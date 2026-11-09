@@ -58,3 +58,26 @@ title: Источники — боковая панель задачи
 - https://github.blog/news-insights/the-library/project-board-side-panel-view/, обращение 09-11-2026 — «Clicking on the title of an issue or pull request card opens a side panel on the right hand side of the screen.»
 - https://github.blog/changelog/2023-01-05-github-issues-january-5th-update/, обращение 09-11-2026 — «now you also have the ability to deep link to a specific issue in the project to open it in the item side-panel»
 - https://raw.githubusercontent.com/remarkjs/react-markdown/main/readme.md, обращение 09-11-2026 — «Use of `react-markdown` is secure by default.» «`skipHtml` (`boolean`, default: `false`) — ignore HTML in markdown completely»
+
+## Раунд 2
+
+- pkg/server/outcome_spine.go:43-69 — `spineSweepInterval = 60 * time.Second`, `spineSweepLookback = 15 * time.Minute`; «A run already stamped is re-offered on every pass until it leaves the window»
+- pkg/server/outcome_spine.go:178-198 — приёмник итога для карточки: `if boardFor := s.cfg.CloudBoardFor; boardFor != nil { … board.SetRunOutcome(…) }`
+- pkg/server/outcome_spine.go:255-261 — подписка на `trigger.KindRunFinished`, `trigger.KindRunFailed`, `trigger.KindRunCancelled`
+- cmd/iterion/server.go:719 — `CloudBoardFor: cloudBoardFor(st),` — конструктор `cloudBoardFor` строит `boardmongo.Store` (строки 264-270)
+- pkg/dispatcher/native/store_lifecycle.go:278-305 — `setRunOutcomeLocked`: запись только при `iss.LastRunID == runID`
+- pkg/dispatcher/native/store_issues.go:894-900 — `StateEventPayload(from, to, byMarker, reason)` → `{"from", "to", "reason"?}`
+- pkg/dispatcher/native/store_issues.go:389-391 — `Type: EvtIssueUpdated, … Payload: map[string]any{"changed": changed}`
+- pkg/dispatcher/tracker/tracker.go:229-275 — причины смены колонки: `watchdog`, `state_rename`, `state_delete`, `unblocked`, `run_finished`, `run_failed`, `unlaunchable`, `launch_refused`, `launch_given_up`
+- pkg/server/runs_notes.go:90-103 — «noteAuthorFromContext derives a display author … preferring the email, then the user id, and finally "operator"»
+- pkg/dispatcher/native/blockers.go:266-270 — «only cycles are rejected at write time» → `fmt.Errorf("blockers: cycle detected")`
+- pkg/server/pipeline_boards.go:88 — `GET /api/v1/native/issues/{id}/dependency-graph`
+- pkg/server/openapi_schema.go:463-464 — маршруты графа зависимостей в описании OpenAPI
+- studio/src/views/Board/issueModal/TicketTab.tsx:84-101 — поле State `disabled={!!initial /* edits go through transition for the audit log */}`, «Drag the card to move between states.»
+- studio/src/views/Board/board/useIssueActions.ts:68-99 — `onSave` шлёт `patchIssue` без `state`; пустые `assignee`/`bot`/`bot_args` уходят как очистка
+- studio/src/hooks/useBoardKeyboard.ts:52-53 — `if (modalOpen) return; if (isTypingTarget(e.target)) return;`
+- studio/src/views/Board/Column.tsx:104 — колонка доски `w-72` (18rem)
+- studio/src/views/PipelineBoard/cardDrawerWidth.ts:12-14 — `DRAWER_WIDTH_STEP = 24`, `DRAWER_WIDTH_STEP_LARGE = 120`
+- docs/adr/076-pipeline-hard-blockers-and-waiting-deps.md:63-65 — «`Create` / `Update` reject blocker lists that would create a cycle (including self-ref).»
+- docs/adr/071-board-as-pipeline-projection.md:162-163 — «Per-card "awaiting input" badge — denormalized signal, no N+1 run fetch (#161).»
+- <store>/dispatcher живой доски владельца (`C:/Users/Shket/.iterion/projects/-C--itterion-test/dispatcher`), 09-11-2026 — 209 задач; 265 комментариев, до 10 на задачу, самый длинный 16 437 символов; авторы: `bugfix/implement` 71, `bugfix/review` 68, `merger` 55, `bugfix/research` 42, `claude` 23, `lead` 2; 182 запуска, до 6 на задачу; 53 задачи с `last_run_id`, из них с `last_run_status` — 0; `events.jsonl` — 2430 строк, 504 КБ: `issue_state_changed` 977, `issue_updated` 350, `issue_last_run_updated` 322, `issue_comment_added` 270, `issue_created` 205
