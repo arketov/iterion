@@ -27,7 +27,8 @@ directly constrains future runs:
 <store-dir>/dispatcher/
   board.json                  # column + custom-field schema
   issues/<encoded-id>.json    # one file per issue
-  events.jsonl                # append-only audit log (monotonic Seq)
+  events.jsonl                # append-only audit log
+  issues.lock                 # cross-process write lock (an empty file)
 ```
 
 `<store-dir>` is the same directory the runtime store uses (resolved
@@ -35,14 +36,21 @@ via [`store.ResolveStoreDir`](../pkg/store/storedir.go)). Issue IDs
 are `native:<uuid>` on the wire; the colon is illegal in NTFS
 filenames, so the on-disk encoding swaps it for `__`.
 
-Writes are serialized through a single mutex. Each mutation appends
-one record to `events.jsonl`. The event types are:
+Every write — from any process (the studio, `iterion dispatch`,
+`iterion issue`, `iterion resume`, the board MCP subprocess) and any store
+instance — holds an exclusive OS lock on `issues.lock`: under it the
+writer re-reads the cards it changes from disk, writes them, and appends
+its record(s) to `events.jsonl`, each `seq` one past the log's last record
+([board task panel — data model](features/board-task-sidebar/data-model.md)).
+How long a writer waits for the lock is the `ITERION_NATIVE_LOCK_WAIT`
+setting of the dispatcher reference. The event types are:
 
 `issue_created`, `issue_updated`, `issue_state_changed`,
 `issue_deleted`, `issue_claimed`, `issue_released`,
 `issue_last_run_updated`, `issue_comment_added`,
 `issue_blockers_updated`, `issue_unblocked`, `issue_gave_up`,
-`board_updated`, `label_rename`, `label_merge`, `label_delete`.
+`issue_launch_refused`, `board_updated`, `label_rename`, `label_merge`,
+`label_delete`.
 
 The dispatcher stamps every issue it processes with `last_run_id`
 (the run that handled it) + `last_workdir` (the worktree path on

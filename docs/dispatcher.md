@@ -1270,6 +1270,7 @@ The kanban store iterion ships with. Storage lives at
 board.json                     # state + custom-field schema
 issues/<id>.json               # one file per issue
 events.jsonl                   # append-only audit log
+issues.lock                    # cross-process write lock
 ```
 
 See [docs/native-tracker.md](native-tracker.md) for the full reference.
@@ -1563,6 +1564,17 @@ resolve that misses re-reads the file or compares `issues/` with the index
 compares the directory listing with the index and reconciles on a
 difference. `GET /api/v1/native/issues?refresh=1` — the Board's **Refresh**
 button — re-reads every card and answers `500` if that scan fails.
+
+**The write lock (native board, `ITERION_NATIVE_LOCK_WAIT`).** Every write to
+the native store — cards, `board.json`, `events.jsonl` — by any process or
+store instance holds an OS lock on `<store-dir>/dispatcher/issues.lock`
+([board task panel — data model](features/board-task-sidebar/data-model.md)).
+A writer waits for it at most `ITERION_NATIVE_LOCK_WAIT`: a Go duration or a
+bare number of seconds, default `10s`; `0`, `0s` or `off` waits without a
+bound; anything else falls back to `10s`, and the store logs the value it
+ignored. A write that runs out of wait changes nothing and fails as busy. On a
+filesystem that cannot lock, the store logs `native store: cross-process write
+lock unavailable …` once and orders writes within its own process only.
 
 **The un-leased horizon (cloud board).** A claim a mixed-fleet write
 stripped of its lease is only reclaimable once nothing has touched the

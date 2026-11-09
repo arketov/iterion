@@ -48,11 +48,12 @@ producer side is never connected**:
 Non-sandboxed claude_code uses the `__mcp-board` **stdio** server (writes the
 board store directly). In a sandbox the store *is* visible (the workspace
 `.iterion/dispatcher` is bind-mounted), so a stdio `__mcp-board` inside the
-container could write it — BUT [pkg/dispatcher/native/store.go:40](../pkg/dispatcher/native/store.go)
-guards writes with only an **in-process `sync.Mutex`** (no flock). The studio
-process and an in-container process are **different processes** → concurrent
-`board.json` writes would corrupt it. The HTTP transport exists precisely to
-**serialize all writes through the one studio process's Store**. So the fix must
+container could write it — BUT the store then guarded writes with only an in-process mutex, so an
+in-container process writing the bind-mounted store could corrupt
+`board.json`. The store now also takes a cross-process OS lock on `issues.lock`
+([board task panel — data model](features/board-task-sidebar/data-model.md)),
+but that lock is not relied on across a container boundary: sandboxed writes
+keep going through the one studio process's store over HTTP. So the fix must
 stay HTTP.
 
 ## The networking constraint
