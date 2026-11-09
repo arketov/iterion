@@ -15,6 +15,13 @@ title: Источники — ТЗ боковой панели задачи
 - Новые модальные поверхности студии берут Radix, а оверлей карточки `/pipelines` модален и держит фокус — `docs/adr/086-pipeline-card-drawer-hand-rolled-overlay.md`, «Decision» и «Consequences».
 - В облаке поля задачи и события хранятся под строчными именами полей Go (`event.issueid`) — `docs/diagrams/data-model-automation.md`.
 - Настройки хранилища доски задаются переменными окружения в написании «длительность Go или число секунд, `0`/`off`» — `docs/dispatcher.md`, раздел «Claim lease + watchdog (native board, ADR-096)», абзац «The index net».
+- Форма 5xx без текста ошибки; `error_code` и `request_id` сохраняются — `docs/agents/engine/http-failures.md`.
+- Прецедент 503 с кодом и без текста ошибки — `bot_tree_busy`, `docs/authoring-lock.md`.
+- Класс by-id: чтение — роль наблюдателя, изменение — роль участника, невидимая и несуществующая задача отвечают одинаковым 404 — `docs/adr/141-board-issues-join-the-by-id-class.md`.
+- Отказ записи хранилища — запись с неизвестным исходом, узел не повторяется вслепую — `docs/adr/151-board-actions-behind-the-action-seam.md`.
+- `iterion issue import` идемпотентен — `docs/cli-reference.md`, раздел `iterion issue`.
+- Опубликованное описание не включает поддерево `/api/v1/native`, кроме литерально зарегистрированных маршрутов — `docs/cloud-rest-api.md` (вводная часть) и `docs/cloud-rest-api-generated.md`, раздел «Scope».
+- Значение `0`, `0s` или `off` у `ITERION_NATIVE_LOCK_WAIT` — ожидание без предела — `docs/dispatcher.md`, абзац «The write lock (native board, `ITERION_NATIVE_LOCK_WAIT`)».
 
 ## Код
 
@@ -42,3 +49,28 @@ title: Источники — ТЗ боковой панели задачи
 - Отмена перехода `Ctrl`/`⌘`+`Z` не срабатывает, когда фокус в поле ввода, в многострочном поле или в редактируемом элементе, и пока открыто окно создания, правки, справки или настроек доски — `studio/src/views/Board/board/useUndoTransitions.ts:56-63`.
 - `iterion remote issues comment` и инструмент оператора `remote_issue_comment` отправляют комментарий без `author` — `cmd/iterion/remote_board.go:136-153`, `pkg/operatormcp/tools_remote.go:793-817`.
 - Межпроцессная блокировка файлом в проекте уже применяется, в том числе на Windows — `pkg/authoringlock/authoringlock.go`, `pkg/botregistry/overrides.go:230-244`.
+- Поля тела комментария `author`, `body`, `bot`, `bot_args`, `transition_to` — `pkg/dispatcher/native/http.go:394-400`.
+- Автор по умолчанию `operator`; порядок «комментарий, отметка бота и аргументов, перевод в колонку»; ответ — задача целиком со статусом 200 — `pkg/dispatcher/native/http.go:416-503`.
+- Слэш-команду разбирает только файловое хранилище, облачное хранилище комментарий только записывает — `pkg/dispatcher/native/http.go:52-58`, `pkg/dispatcher/native/http.go:429-444`, `pkg/server/board_comment.go:19-67`.
+- Пустой текст комментария отвергается в обоих хранилищах — `pkg/dispatcher/native/store_lifecycle.go:477-479`, `pkg/dispatcher/boardmongo/store.go:1024-1026`.
+- Форма комментария; пустой `author` опускается — `pkg/dispatcher/native/issue.go:485-490`.
+- Форма события журнала; `issue_id` и `payload` необязательные — `pkg/dispatcher/native/event.go:44-51`; виды событий — `pkg/dispatcher/native/event.go:8-42`.
+- Данные событий: `issue_last_run_updated` несёт `run_id` и `workdir`, `issue_updated` — `changed` с именами полей, признак ожидания ввода, имя упавшего хука, итог запуска, снятые метки — `pkg/dispatcher/native/store_lifecycle.go:258-260`, `pkg/dispatcher/native/store_lifecycle.go:300-302`, `pkg/dispatcher/native/store_lifecycle.go:334-336`, `pkg/dispatcher/native/store_lifecycle.go:357-359`, `pkg/dispatcher/native/store_issues.go:390-392`, `pkg/dispatcher/native/store_issues.go:1007`.
+- Чтение журнала пропускает неразборные строки; отсутствующий файл журнала — не ошибка — `pkg/dispatcher/native/store_events.go:14-40`.
+- Облачное чтение журнала сортирует по `event.seq` — `pkg/dispatcher/boardmongo/store.go:1152-1170`.
+- Сегодня маршрута чтения событий задачи в REST доски нет — `pkg/dispatcher/native/http.go` (регистрация маршрутов), `pkg/server/server_routes.go:395-405`.
+- Префикс id: не найден — 404 «issue not found», неоднозначный — 400 — `pkg/dispatcher/native/http.go:259-278`.
+- Соответствие ошибок статусам: не найдено — 404, переход отвергнут и конфликт захвата — 409, прочее — 400 — `pkg/dispatcher/native/http.go:910-920`.
+- Форма ответа об ошибке: 4xx — `{"error": …}`, 5xx — без текста с `error_code`, `request_id`, `trace_id`; `retryable` отдаётся только для структурированных ошибок — `internal/httpx/httpx.go:50-86`.
+- Прецедент `bot_tree_busy`: 503 с кодом, текст ошибки только в журнале — `pkg/server/bot_tree_lock.go:394-406`.
+- Автор заметок запуска по личности: email, затем id пользователя, затем `operator` — `pkg/server/runs_notes.go:90-103`.
+- Ступень записи доски инертна на чтении; отказ по роли `member_role_required` — `pkg/server/board_cloud_routes.go:28-115`, `pkg/server/launch_gate.go:742-772`.
+- Локальное монтирование маршрутов доски — только с проверкой входа; облачное — через ступень записи — `pkg/server/server_routes.go:401`, `pkg/server/board_cloud_routes.go:24`.
+- Встроенный HTTP `iterion dispatch` монтирует маршруты доски и диспетчера без остального сервера студии — `pkg/cli/dispatch.go:204`.
+- `dependency-graph` зарегистрирован литерально и описан в спецификации — `pkg/server/pipeline_boards.go:88`, `pkg/server/openapi_schema.go:481`.
+- Спецификация не каталогизирует поддерево `/api/v1/native` — `pkg/server/openapi.go:156`.
+- Обработчики pipeline-board отображают ошибки записи в статусы сами — `pkg/server/pipeline_boards_tasks.go:352-384`; массовые маршруты отвечают списками с `skipped_why` — `pkg/server/pipeline_board_deps.go:165-180`.
+- Из маршрутов диспетчера карточку пишет `DELETE /api/v1/dispatcher/retries/{id}` и отображает ошибки в 404, 409, 502, 503; остальные обработчики карточку не пишут — `pkg/dispatcher/retry_actions.go:230-290`, `pkg/dispatcher/http.go:56-100`.
+- Отказ записи инструмента помечается записью с неизвестным исходом — `pkg/dispatcher/native/boardops/write_outcome.go:1-90`.
+- Код выхода CLI 1 для любого отказа команды, 2 — ошибка ввода; с `--json` — `{"error": …}` — `cmd/iterion/main.go:127-165`.
+- У маршрута комментариев нет собственного предела размера тела; в пакете нет ограничителя тела — `pkg/dispatcher/native/http.go:402-415`.
