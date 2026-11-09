@@ -94,3 +94,17 @@ title: Источники — боковая панель задачи
 - studio/src/views/Board/issueModal/LastRunSection.tsx:147 — `const runLabel = runID ? runID.slice(0, 12) : "";`
 - studio/src/api/native.ts:297-302 — `transitionIssue(id, to)` → `POST /issues/{id}/transition`
 - studio/src/views/PipelineBoard/cardDrawerWidth.ts:7 — `DRAWER_WIDTH_KEY = "pipeline-board.card-drawer-width"`
+
+## Раунд 4
+
+- pkg/dispatcher/subbot.go:35-37 — «The ADR-046 route that would have borrowed the studio's is inert — WithRunLauncher has no non-test caller, so `r.launcher` is always nil and ITERION_DISPATCH_VIA_SERVICE can't switch it on.»
+- pkg/dispatcher/engine_runner.go:103 — `func WithRunLauncher(l RunLauncher) EngineRunnerOption`
+- docs/adr/046-event-driven-runs-trigger-spine.md:165-231 — «Shipped behind a default-off flag; the direct-engine path is unchanged unless opted in.»; «the production cutover (flag-on by default, Service wired into the daemon Manager) is deliberately staged rather than shipped here»
+- cmd/iterion/dispatch.go:38 — `"no-server", false, "Run headless — disable the HTTP surface even if server.port is set"`
+- pkg/dispatcher/commands.go:454 — `func (c *Dispatcher) finishRun(ctx context.Context, issueID string, err error)`; ветка паузы `errors.Is(err, runtime.ErrRunPaused) || errors.Is(err, runtime.ErrRunPausedOperator)`
+- pkg/dispatcher/parked.go:15-26 — «`iterion resume`, the studio run console, answer-from-board — completes the run OUTSIDE the dispatcher … without this sweep the card strands in awaiting_input»
+- pkg/runview/trigger_emit.go:10-18 — «emitRunOutcome publishes a run-outcome trigger.Event when a run leaves the engine»
+- pkg/runview/service_launch.go:1610 — `s.emitRunOutcome(runID, bodyErr)` внутри `spawnRun` (строка 1283); `Resume` (строка 717) вызывает `spawnRun`
+- cmd/iterion/server.go:821 — `NotifiableRuns: notifiableRuns,` в конфигурации облачного сервера
+- pkg/server/outcome_spine.go:238-246 — «The sweep additionally needs cfg.NotifiableRuns (the store's terminal-run window scan, wired in cloud mode): without it the spine degrades to the event-only behaviour»
+- <store>/runs живого хранилища владельца (`C:/Users/Shket/.iterion/projects/-C--itterion-test/runs`), 09-11-2026 — 183 каталога запусков
