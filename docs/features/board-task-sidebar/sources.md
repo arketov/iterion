@@ -22,6 +22,7 @@ title: Источники — ТЗ боковой панели задачи
 - `iterion issue import` идемпотентен — `docs/cli-reference.md`, раздел `iterion issue`.
 - Опубликованное описание не включает поддерево `/api/v1/native`, кроме литерально зарегистрированных маршрутов — `docs/cloud-rest-api.md` (вводная часть) и `docs/cloud-rest-api-generated.md`, раздел «Scope».
 - Значение `0`, `0s` или `off` у `ITERION_NATIVE_LOCK_WAIT` — ожидание без предела — `docs/dispatcher.md`, абзац «The write lock (native board, `ITERION_NATIVE_LOCK_WAIT`)».
+- Раздел «Task panel», таблица «Where it shows» итога запуска, раздел «Custom fields» и таблица REST описывают панель, итог запуска и запись полей доски — `docs/native-tracker.md`; слияние `fields` по ключу, удаление ключа значением `null` и проверка слитого набора описаны в разделе «Custom fields».
 
 ## Код
 
@@ -93,3 +94,17 @@ title: Источники — ТЗ боковой панели задачи
 - Выбор «No repository» у несвязанной задачи ничего не отправляет: снятия связи нет — `studio/src/views/Board/IssueModal.tsx:204-209`.
 - Обработка 401 общая для всех вызовов студии — `studio/src/api/client.ts:27-35`, `:441`, `:613-636`.
 - Тексты отказа записи «Could not save: the server rejected the request (HTTP <status>).» (4xx без текста и 409 без текста) и «The board storage is busy. The comment may have been saved — check the feed before sending again.» (503 при отправке комментария) вводит ТЗ; существующего контракта у них нет. Основание второго — комментарий пишется первым шагом и остаётся при отказе на следующем — [контракт комментариев](contracts/comments-api.md), раздел «Многошаговость, повторы, правило клиента».
+- Запись задачи частичная: указатель `nil` — «не менять»; метки, блокеры и аргументы бота заменяются целиком; `fields` сливаются по ключу, `null` удаляет ключ; слитый набор целиком проверяется схемой доски; обязательное поле без значения даёт `required field "<name>" missing`; название сервером не проверяется (пустое название в окне до фичи отвергал только клиент — обязательное поле формы; название и описание обрезались по краям) — `pkg/dispatcher/native/store_issues.go:262-420`, `pkg/dispatcher/native/board.go:294-313`, `pkg/dispatcher/native/http.go:240-253`. То же в облаке — `pkg/dispatcher/boardmongo/store.go:1262-1345`, `:495-505`.
+- Блокеры: отвергается только цикл (`blockers: cycle detected`), отсутствующий id допустим, дубликаты и пустые значения убираются — `pkg/dispatcher/native/blockers.go:51-69`, `:227-272`.
+- Поля задачи `parent_id`, `claim`, `state_at`, `gave_up`, `runs`, `launch_failures` и их смысл — `pkg/dispatcher/native/issue.go:24-175`; отметка `gave_up` актуальна, пока колонка задачи равна её `state` и либо она сделана до запуска (`launch`), либо её `run_id` совпадает с последним запуском — `pkg/dispatcher/native/issue.go:323-333`.
+- `state_at` — значение типа времени, при JSON-кодировании `omitempty` его не опускает, нулевое значение приходит как год 1 — `pkg/dispatcher/native/issue.go:152` (поведение `encoding/json` для структур; проверить тестом при реализации).
+- Запись запуска несёт `status`, `error`, `failure_code`, `finished_at` — `pkg/store/run.go:1367-1383`.
+- Итог запуска показывает общий компонент вместе с подсказкой по коду — `studio/src/components/shared/LastRunOutcome.tsx`.
+- Окно до фичи: поля шли одним «Save», бот — второй вкладкой; «Required bot arguments are missing.»; очистка бота и исполнителя через `""` и `{}`; дата уходила с дописанным «Z»; поле репозитория только в облаке, для привязанной с номером или ссылкой — чтение, пункт «(disconnected)», «No repository» не отвязывает; подсказка исполнителей — исполнители доски плюс включённые боты каталога, кроме файловых — `studio/src/views/Board/IssueModal.tsx:47-232`, `studio/src/views/Board/board/useIssueActions.ts:68-99`, `studio/src/views/Board/issueModal/TicketTab.tsx`, `studio/src/views/Board/issueModal/BotTab.tsx`, `studio/src/views/Board/issueModal/RepositoryField.tsx`.
+- Ввод меток фиксирует метку по `Enter`, запятой и уходу фокуса, удаляет по `Backspace` в пустом вводе — `studio/src/components/ui/TagInput.tsx:69-115`.
+- Предпросмотр описания показывает сырой текст: отрисовщика Markdown в студии нет — `studio/src/components/ui/MarkdownPreview.tsx`.
+- Блок запросов на слияние окна до фичи (тексты, слияние, форма открытия, CI по первому раскрытию) — `studio/src/views/Board/issueModal/PullRequestsSection.tsx`.
+- Карточные маршруты форджа отдают отказы форджа как 502 с текстом — `pkg/server/board_forge.go`.
+- Список задач доски периодически не перечитывается: опрос раз в 2 с — это состояние диспетчера; список перечитывается лишь при смене набора выполняющихся и повторяющихся запусков (локально) и по «Refresh» — `studio/src/views/Board/board/useDispatcherPoll.ts:125`, `:91-101`.
+- Переход при перетаскивании: оптимистичное обновление карточки, откат при отказе, запись в историю отмены — `studio/src/views/Board/board/useBoardDragDrop.ts:31-76`, `studio/src/views/Board/board/useUndoTransitions.ts`.
+- Значение поля доски типа `date` сервер принимает только как строку RFC 3339; тип `number` — только число — `pkg/dispatcher/native/board.go:315-361`.
