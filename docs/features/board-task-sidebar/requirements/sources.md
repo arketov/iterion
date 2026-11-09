@@ -108,3 +108,20 @@ title: Источники — боковая панель задачи
 - cmd/iterion/server.go:821 — `NotifiableRuns: notifiableRuns,` в конфигурации облачного сервера
 - pkg/server/outcome_spine.go:238-246 — «The sweep additionally needs cfg.NotifiableRuns (the store's terminal-run window scan, wired in cloud mode): without it the spine degrades to the event-only behaviour»
 - <store>/runs живого хранилища владельца (`C:/Users/Shket/.iterion/projects/-C--itterion-test/runs`), 09-11-2026 — 183 каталога запусков
+
+## Раунд 5
+
+- pkg/dispatcher/native/store_lifecycle.go:356-360 — `Type: EvtIssueUpdated, … Payload: map[string]any{"launch_failure": f.Hook}`
+- pkg/dispatcher/boardmongo/store.go:940 — `s.emit(native.Event{Type: native.EvtIssueUpdated, IssueID: id, Payload: map[string]any{"launch_failure": f.Hook}})`
+- pkg/dispatcher/native/issue.go:127-135 — «LaunchFailures records the dispatch attempts that never became a run … capped at MaxLaunchFailures … cleared when a run is finally stamped»
+- pkg/dispatcher/native/store_lifecycle.go:160-183 — `Type: EvtIssueLaunchRefused`; `LaunchRefusalPayload`: `{"refused": false}` при снятии, иначе `refused`, `attempts`, `not_before`, `reason`
+- pkg/dispatcher/boardmongo/store_lease.go:442 — `s.emit(native.Event{Type: native.EvtIssueLaunchRefused, IssueID: id, Payload: native.LaunchRefusalPayload(stamped)})`
+- pkg/dispatcher/native/store_lifecycle.go:408-428 — полезная нагрузка `issue_gave_up`: `gave_up`, `run_id`, `state`, `attempts`, `reason`
+- pkg/dispatcher/native/store_issues.go:544 — `Payload: map[string]any{"from": old, "to": toState, "reopened": true}`
+- pkg/store/mongo/runs.go:852-874 — «every run currently paused on a human interaction (no time bound — it is still waiting, however old), plus runs that reached a terminal status since `since`»; фильтр: `status = paused_waiting_human` или `status ∈ {finished, failed, failed_resumable, cancelled}` и `updated_at >= since`
+- pkg/server/outcome_spine.go:255-261 — подписка приёмника: `trigger.KindRunFinished`, `trigger.KindRunFailed`, `trigger.KindRunCancelled`
+- pkg/cli/resume.go:367 — `eng := runtime.New(wf, s, executor, …)`; pkg/cli/resume.go:488 — `err = eng.Resume(ctx, opts.RunID, answers)`
+- pkg/dispatcher/parked.go:39 — `parked, err := lister.ListAwaitingInput(c.hostMarker)`
+- pkg/dispatcher/retry.go:261 — `func (c *Dispatcher) promoteIfOrphaned(…)`; запись `UpdateRunStatusCoded(… "process orphaned: dispatcher found run … with no live owner", store.FailureProcessOrphaned)`
+- pkg/runview/service_lifecycle.go:166 — `func (s *Service) reconcileOrphans(parent context.Context)`; строка 290 — `s.store.UpdateRunStatusCoded(ctx, id, newStatus, ReasonProcessOrphaned, store.FailureProcessOrphaned)`
+- pkg/dispatcher/native/store_issues.go:142-151 — «A miss may be a card another process wrote whose watch event was lost (Windows replaces a card by rename; see watcher.go) — ask the disk.»
