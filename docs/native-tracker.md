@@ -59,9 +59,10 @@ The dispatcher stamps every issue it processes with `last_run_id`
 the host) when the run finishes — success, failure, or cancel. The
 cloud board dispatcher stamps `last_run_id` right after the launch
 instead, so the studio can link the run while it executes.
-The studio's Board view surfaces these as a "Last run" panel on the
-issue modal with a link back to `/runs/<id>` and a
-`vscode://file/<path>` shortcut to open the worktree.
+The studio's Board view surfaces these as run records in the Activity tab
+of the card's task panel, each with a link back to `/runs/<id>`; in the
+local studio a record with a worktree also has a `vscode://file/<path>`
+shortcut to open it.
 
 **The pointer is the dispatch; the outcome is a second fact.** A card also
 carries what the run in `last_run_id` turned out to be —
@@ -97,7 +98,7 @@ last; the list is cleared when a run is next stamped on the card, and when the
 operator reopens the card. Both stores (files and Mongo) carry it (in Mongo a
 record is one atomic append, so concurrent attempts are not lost),
 `UpdatedAt` is not bumped (it orders dispatching), and the studio renders it on
-the board card, in the card's Ticket tab, and in the *Did not start* panel of
+the board card, in the Details tab of the card's task panel, and in the *Did not start* panel of
 the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue).
 
 **A history entry is a run that exists.** The dispatcher stamps a run into
@@ -178,6 +179,17 @@ optional inserts.
 A state can be both `eligible` and `terminal` — for example a
 `completed` column that triggers a final wrap-up workflow before
 issues leave the board.
+
+### Task panel
+
+Clicking a card on `/board` opens a non-modal task panel on the right
+instead of an *Edit issue* dialog; creating a card stays the *New issue*
+dialog. The panel has two tabs: *Details* (the card's fields, saved as you
+leave each one) and *Activity* (the card's history feed and comments). The
+open card is in the address as `/board?issue=<id>`, the panel width is
+remembered in the browser, and `Esc` closes the panel. The rules live in
+[the board with the panel](features/board-task-sidebar/screens/board-with-panel.md)
+and [the panel frame](features/board-task-sidebar/screens/task-panel.md).
 
 ### Custom fields
 
@@ -311,7 +323,8 @@ routing on an existing card:
 - the capability-gated board tools (`create_issue` and `set_bot` both accept
   `bot` / `bot_args`), exposed over MCP to Claude Code and pi RPC and
   in-process to claw,
-- the studio issue modal,
+- the studio: the *Bot* block of the card's task panel (the New issue
+  dialog when creating a card),
 - or rely on the dispatcher-side `assignee_workflows:` /
   `assignee_dispatch:` mappings keyed on `--assignee` (see
   [docs/dispatcher.md](dispatcher.md)).

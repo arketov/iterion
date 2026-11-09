@@ -579,8 +579,8 @@ lifecycle hook failed first) is therefore **also written on the card**
 attempt, the minted run id and the log path; at most 20, newest last) and
 stays there until the card's next successful launch or until the operator
 reopens the card. The board card
-shows *did not start: after_create hook, exit code 128*, the card's Ticket tab
-lists every attempt under *Did not start* with *Show full error*, and the
+shows *did not start: after_create hook, exit code 128*, the Details tab of
+the card's task panel lists every attempt under *Did not start* with *Show full error*, and the
 *Runs* and *Dispatcher* pages list such cards in a *Did not start* panel even
 while no dispatcher is attached. The failure is not a run: nothing opens a run
 console or a diff for it.
@@ -1116,7 +1116,8 @@ takes the same flags for an existing card — see
 [native-tracker.md](native-tracker.md). The same fields are settable over
 REST (`POST /api/v1/native/issues` or `PATCH /api/v1/native/issues/{id}`
 with `{ "bot": "feature_dev", "bot_args": { "feature_prompt": "…" } }`), via
-the board MCP `set_bot`, or in the studio Launch modal. Operators can also
+the board MCP `set_bot`, or in the studio (the *Bot* block of the card's task
+panel, or the New issue dialog when creating a card). Operators can also
 route purely through `assignee_workflows:` + `assignee_dispatch:`.
 
 ### Per-assignee dispatch overrides
