@@ -1,0 +1,60 @@
+---
+title: Источники — боковая панель задачи
+---
+
+# Источники — боковая панель задачи
+
+## Документация проекта
+
+Прочитано через bars, проект `iterion`.
+
+- docs/native-tracker.md:38-45 — «Each mutation appends one record to `events.jsonl`. The event types are: `issue_created`, `issue_updated`, `issue_state_changed`, … `issue_comment_added`, …»
+- docs/native-tracker.md:52-54 — «The studio's Board view surfaces these as a "Last run" panel on the issue modal with a link back to `/runs/<id>`»
+- docs/native-tracker.md:313-321 — таблица REST: «`/api/v1/native/issues/{id}/comments` | POST | `{author?, body}` — appends a comment»
+- docs/native-tracker.md:385-389 — «a different product surface — a control center … not a saved filter and not a replacement for `/board`»
+- docs/adr/086-pipeline-card-drawer-hand-rolled-overlay.md:85-91 — «New modal surfaces should still reach for the Radix primitives … Any future hand-rolled `aria-modal` surface MUST use `trapTabKey`.»
+- docs/adr/071-board-as-pipeline-projection.md:155-157 — «native cards keep an append-only run history (`RunRefs`, newest-last …), rendered as the per-card run history (#154).»
+- docs/adr/071-board-as-pipeline-projection.md:39-40 — «The board's only human channel (comments / slash-commands) *launches a new run*.»
+- docs/diagrams/data-model-automation.md:7-87 — коллекция `board_events` хранит `event.issueid`; «The inner documents are `native.Issue` and `native.Event` verbatim with no bson tags»
+- docs/session-board.md:1-15 — вкладка Tasks — представление одного запуска в консоли, не задачи доски
+
+## Код проекта
+
+- studio/src/views/Board/BoardKeyboardHelp.tsx:36-48 — «`click` — Select issue», «`title / double-click` — Open issue», «`Enter / e` — Open selected issue», «`Esc` — Clear selection or close»
+- studio/src/views/Board/IssueCard.tsx:105-142 — «The click selects (modified: multi-select), the double-click opens, and the title button below is the keyboard path to the modal.»
+- studio/src/views/Board/IssueModal.tsx:235-243 — `<Dialog open … title={initial ? "Edit issue" : "New issue"} widthClass="max-w-[42rem]">`, форма `max-h-[80vh]`
+- studio/src/views/Board/IssueModal.tsx:175-189 — при незаполненных обязательных аргументах бота сохранение отказывает: «Required bot arguments are missing.»
+- studio/src/views/Board/index.tsx:221 — `const modalOpen = creating || editing !== null || helpOpen || settingsOpen;` передаётся в горячие клавиши доски (строка 270)
+- studio/src/views/Board/board/useUndoTransitions.ts:63 — `if (modalOpen) return;`
+- studio/src/views/Board/issueModal/TicketTab.tsx:63-222 — поля вкладки Ticket: Title, Body, State, Priority, Labels, Assignee, репозиторий, «Did not start», история запусков, PR, поля доски
+- studio/src/views/Board/issueModal/LastRunSection.tsx:93-100 — опрос запуска: `? 5000 : false` для статусов running, queued, paused
+- studio/src/views/Board/issueModal/LastRunSection.tsx:226-273 — «LastRunSection renders the issue's run history inside the Ticket tab … as a LIST (newest-last, one RunPanel per row)»
+- studio/src/api/native.ts:16-77 — интерфейс `NativeIssue` без поля `comments`
+- studio/src/api/native.ts:304-312 — `export function commentIssue(id, body)`; вызовов в студии нет (поиск по `studio/src`)
+- studio/src/views/PipelineBoard/cardDrawerWidth.ts:7-24 — `DRAWER_WIDTH_DEFAULT = 448`, `DRAWER_WIDTH_MIN = 320`, `DRAWER_WIDTH_MAX = 1400`, ширина ограничена окном
+- studio/src/views/Board/board/useDispatcherPoll.ts:125 — `setInterval(() => void tick(), 2000)` — опрос диспетчера доски
+- studio/src/components/Runs/conversation/MarkdownText.tsx:2-4 — `react-markdown`, `remark-gfm`, `rehype-highlight`; `rehype-raw` не подключён
+- pkg/dispatcher/native/issue.go:121-126 — «Runs is the append-only history of dispatcher-spawned runs that processed this issue, newest-last.»
+- pkg/dispatcher/native/issue.go:171-175 — «Comments is the append-only discussion thread on the issue.»
+- pkg/dispatcher/native/issue.go:199-219 — `AppendRunRef` общий для обоих хранилищ, «Growth is uncapped by design.»
+- pkg/dispatcher/native/issue.go:485-490 — `type Comment struct { ID, Author, Body, CreatedAt }`
+- pkg/dispatcher/native/event.go:8-52 — типы событий и запись `Event{Seq, Timestamp, Type, IssueID, Payload}`
+- pkg/dispatcher/native/adapter.go:106-117 — `Comment` пишет с автором `"dispatcher"`; вызовов вне тестов нет (поиск по `pkg` и `cmd`)
+- pkg/dispatcher/native/boardops/ops.go:163, 448-475 — инструмент `comment_issue`, автор по умолчанию `"bot"`
+- pkg/dispatcher/native/boardstore.go:128 — в интерфейсе хранилища из операций с комментариями есть только `AddComment`
+- pkg/dispatcher/native/http.go:94-116 — маршруты REST; маршрута чтения событий задачи нет
+- pkg/dispatcher/native/http.go:416-419 — `if author == "" { author = "operator" }`
+- pkg/dispatcher/native/http.go:429-440 — слэш-команда разбирается, только если хранилище реализует `commentDispatcherSource`; комментарий в коде: «boardmongo doesn't, so cloud just records the comment»
+- pkg/server/board_comment.go:38-67 — `resolveBoardComment` возвращает бота, его аргументы и `native.StateReady`
+- pkg/dispatcher/native/store_lifecycle.go:468-503 — `AddComment` дописывает комментарий и пишет событие `EvtIssueComment`
+- pkg/dispatcher/boardmongo/store.go:1023-1067 — облачный `AddComment`, атомарное дописывание в `issue.comments`
+- pkg/dispatcher/boardmongo/store.go:143-146 — индекс событий только `tenant_id` + `event.seq` (`tenant_seq`)
+- pkg/dispatcher/native/event.go:16 — `EvtIssueComment EventType = "issue_comment_added"`; вне тестов событие только создаётся двумя хранилищами (`store_lifecycle.go:497`, `boardmongo/store.go:1067`), потребителей нет (поиск по `pkg`)
+- карточка native:ebbb47f3-2bf7-4f12-8db7-aceae34fff04, история — комментарии `[lead]` после этапов («План одобрен и запущен.»); комментарий от 2026-11-06 содержит «�» вместо текста
+
+## Внешние источники
+
+- https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/, обращение 09-11-2026 — «Windows under a modal dialog are inert.» «That is, users cannot interact with content outside an active dialog window.» «Escape: Closes the dialog.»
+- https://github.blog/news-insights/the-library/project-board-side-panel-view/, обращение 09-11-2026 — «Clicking on the title of an issue or pull request card opens a side panel on the right hand side of the screen.»
+- https://github.blog/changelog/2023-01-05-github-issues-january-5th-update/, обращение 09-11-2026 — «now you also have the ability to deep link to a specific issue in the project to open it in the item side-panel»
+- https://raw.githubusercontent.com/remarkjs/react-markdown/main/readme.md, обращение 09-11-2026 — «Use of `react-markdown` is secure by default.» «`skipHtml` (`boolean`, default: `false`) — ignore HTML in markdown completely»
