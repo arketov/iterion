@@ -710,6 +710,8 @@ FORGE_TOKEN=... iterion issue import --forge forgejo \
 
 Forge import is one-way/idempotent, skips pull requests, and reads the token only from the named environment variable. See [native tracker](native-tracker.md).
 
+A writing subcommand that cannot take the board's write lock within `ITERION_NATIVE_LOCK_WAIT` fails with exit code 1 and writes nothing — [native tracker](native-tracker.md).
+
 ### `iterion sandbox doctor`
 
 ```bash

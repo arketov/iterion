@@ -43,7 +43,9 @@ writer re-reads the cards it changes from disk, writes them, and appends
 its record(s) to `events.jsonl`, each `seq` one past the log's last record
 ([board task panel — data model](features/board-task-sidebar/data-model.md)).
 How long a writer waits for the lock is the `ITERION_NATIVE_LOCK_WAIT`
-setting of the dispatcher reference. The event types are:
+setting of the dispatcher reference. A writer that runs out of wait fails as
+busy ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
+The event types are:
 
 `issue_created`, `issue_updated`, `issue_state_changed`,
 `issue_deleted`, `issue_claimed`, `issue_released`,
@@ -266,6 +268,10 @@ scheduled for the ticket holds its own in-memory pointer, which wins over the
 persisted one for that attempt — for a ticket the dispatcher has **given up**
 on, the retry was dropped at give-up, so the flag takes effect immediately.
 
+A writing subcommand that cannot take the board write lock in time fails with
+`native store busy: …`, exit code 1, nothing written; `list` and `show` never
+wait ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
+
 `iterion issue list` accepts `--json` (the global flag) to emit
 machine-readable output:
 
@@ -326,11 +332,17 @@ same JWT middleware as `/api/runs/*`.
 | `/api/v1/native/issues/{id}`                 | PATCH  | partial `{title?, body?, labels?, priority?, assignee?, blockers?, fields?, bot?, bot_args?}` |
 | `/api/v1/native/issues/{id}`                 | DELETE | —                                   |
 | `/api/v1/native/issues/{id}/transition`      | POST   | `{to: <state>}`                     |
-| `/api/v1/native/issues/{id}/comments`        | POST   | `{author?, body}` — appends a comment |
+| `/api/v1/native/issues/{id}/comments`        | POST   | `{author?, body, bot?, bot_args?, transition_to?}` — appends a comment; in cloud mode `author` is ignored and the signed-in user (email, else user id) is the author; a leading `/command` launches a bot only on the local board ([contract](features/board-task-sidebar/contracts/comments-api.md)) |
+| `/api/v1/native/issues/{id}/events`          | GET    | — (answers the card's journal events as `{events:[…]}`, in journal order, unfiltered; studio and cloud server — [contract](features/board-task-sidebar/contracts/issue-events-api.md)) |
 | `/api/v1/native/board`                       | GET    | —                                   |
 | `/api/v1/native/board`                       | PUT    | full `Board`                        |
 
 `{id}` accepts the same prefix resolution as the CLI.
+
+A local write that cannot take the board write lock in time answers `503` with
+`error_code: native_store_busy` (no message in the body) and writes nothing;
+every mutating route of this surface answers it the same way, and a read never
+waits for the lock ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
 
 `bot` (string) and `bot_args` (`map[string,string]`) are
 dedicated typed columns on the native `Issue` record; they are not

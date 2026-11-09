@@ -1445,7 +1445,7 @@ when `server.port` is set — pass `iterion dispatch --no-server`.
 | `/api/v1/dispatcher/issues/{id}`                     | GET    | Per-issue dispatcher view.                |
 | `/api/v1/dispatcher/issues/{id}/cancel`              | POST   | Cancel an in-flight run.                 |
 | `/api/v1/dispatcher/retries/{id}/run-now`            | POST   | Make a queued retry due now, keeping its attempt and resume pointer (`202`, `{"issue_id","status":"due","paused"}`); `404` when the issue has no pending retry, `503` the request was cancelled before the dispatcher answered. |
-| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered. |
+| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered or the board's write lock stayed busy (`error_code: native_store_busy`). |
 | `/api/v1/dispatcher/ws`                              | WS     | Snapshot stream (push on each tick).     |
 | `/api/v1/native/*`                                  | —      | Kanban store CRUD (when native is wired).|
 | `/api/server/info`                                  | GET    | SPA bootstrap (flags `dispatcher_enabled`, `native_tracker_enabled`). |
@@ -1572,7 +1572,10 @@ store instance holds an OS lock on `<store-dir>/dispatcher/issues.lock`
 A writer waits for it at most `ITERION_NATIVE_LOCK_WAIT`: a Go duration or a
 bare number of seconds, default `10s`; `0`, `0s` or `off` waits without a
 bound; anything else falls back to `10s`, and the store logs the value it
-ignored. A write that runs out of wait changes nothing and fails as busy. On a
+ignored. A write that runs out of wait changes nothing and fails as busy: `503`
+with `error_code: native_store_busy` over REST, exit code 1 from `iterion
+issue`, a tool error from the board tools
+([contract](features/board-task-sidebar/contracts/file-store-busy.md)). On a
 filesystem that cannot lock, the store logs `native store: cross-process write
 lock unavailable …` once and orders writes within its own process only.
 
