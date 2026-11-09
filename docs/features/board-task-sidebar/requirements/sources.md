@@ -81,3 +81,16 @@ title: Источники — боковая панель задачи
 - docs/adr/076-pipeline-hard-blockers-and-waiting-deps.md:63-65 — «`Create` / `Update` reject blocker lists that would create a cycle (including self-ref).»
 - docs/adr/071-board-as-pipeline-projection.md:162-163 — «Per-card "awaiting input" badge — denormalized signal, no N+1 run fetch (#161).»
 - <store>/dispatcher живой доски владельца (`C:/Users/Shket/.iterion/projects/-C--itterion-test/dispatcher`), 09-11-2026 — 209 задач; 265 комментариев, до 10 на задачу, самый длинный 16 437 символов; авторы: `bugfix/implement` 71, `bugfix/review` 68, `merger` 55, `bugfix/research` 42, `claude` 23, `lead` 2; 182 запуска, до 6 на задачу; 53 задачи с `last_run_id`, из них с `last_run_status` — 0; `events.jsonl` — 2430 строк, 504 КБ: `issue_state_changed` 977, `issue_updated` 350, `issue_last_run_updated` 322, `issue_comment_added` 270, `issue_created` 205
+
+## Раунд 3
+
+- pkg/trigger/event.go:53-68 — `KindRunFinished = "run.finished"`, `KindRunFailed = "run.failed"`, `KindRunCancelled = "run.cancelled"`; «KindRunPaused fires when a run suspends waiting for a human answer (paused_waiting_human) or an operator soft-pause (paused_operator)»
+- pkg/trigger/runoutcome.go:28-55 — «RunOutcomeEventID derives the per-episode event ID: the pending interaction when the run is paused on one, else the status — plus the run's updated_at second … a failed_resumable run resumed and failing again … must notify again rather than dedup against the earlier episode»
+- pkg/store/run.go:124-126 — `return s == RunStatusPausedWaitingHuman || s == RunStatusPausedOperator`
+- pkg/server/outcome_spine.go:89-95 — «At is the run document's UpdatedAt … a late write on the run (the bank's branch push refreshes updated_at minutes after the status) moves it»
+- pkg/server/outcome_spine.go:214-224 — `boardOutcomeRecordID` возвращает `run.Source.IssueID`
+- pkg/dispatcher/engine_runner.go:455 — `IssueID: spec.Issue.ID,` в источнике запуска локального диспетчера
+- studio/src/views/Board/board/useUndoTransitions.ts:56 — `if (!(e.ctrlKey || e.metaKey) || e.key !== "z" || e.shiftKey) return;`
+- studio/src/views/Board/issueModal/LastRunSection.tsx:147 — `const runLabel = runID ? runID.slice(0, 12) : "";`
+- studio/src/api/native.ts:297-302 — `transitionIssue(id, to)` → `POST /issues/{id}/transition`
+- studio/src/views/PipelineBoard/cardDrawerWidth.ts:7 — `DRAWER_WIDTH_KEY = "pipeline-board.card-drawer-width"`
