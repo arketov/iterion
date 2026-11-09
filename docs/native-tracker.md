@@ -591,8 +591,12 @@ state machine). Projection fields on each card: `blockers` (enriched
 `launch_blocked_reason`, `blocking` (reverse index, computed on read).
 When the last blocker reaches `done` (and labels if required), dependents
 in `waiting_deps` auto-promote to `backlog` (or `ready` if
-`bot_args.auto_ready` is truthy) and emit `issue_unblocked`. Full contract:
-[ADR-076](adr/076-pipeline-hard-blockers-and-waiting-deps.md).
+`bot_args.auto_ready` is truthy) and emit `issue_unblocked`. Both the file
+store and the cloud (Mongo) store emit `issue_unblocked`
+(`{from, to, closed_blocker}`) together with an `issue_state_changed` carrying
+`reason: unblocked`; the file store writes them in that order, the cloud store
+writes the state change first. A reader of the log must accept either order.
+Full contract: [ADR-076](adr/076-pipeline-hard-blockers-and-waiting-deps.md).
 
 ### Ticket contract (`bot_args`)
 
