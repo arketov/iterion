@@ -125,3 +125,14 @@ title: Источники — боковая панель задачи
 - pkg/dispatcher/retry.go:261 — `func (c *Dispatcher) promoteIfOrphaned(…)`; запись `UpdateRunStatusCoded(… "process orphaned: dispatcher found run … with no live owner", store.FailureProcessOrphaned)`
 - pkg/runview/service_lifecycle.go:166 — `func (s *Service) reconcileOrphans(parent context.Context)`; строка 290 — `s.store.UpdateRunStatusCoded(ctx, id, newStatus, ReasonProcessOrphaned, store.FailureProcessOrphaned)`
 - pkg/dispatcher/native/store_issues.go:142-151 — «A miss may be a card another process wrote whose watch event was lost (Windows replaces a card by rename; see watcher.go) — ask the disk.»
+
+## Раунд 6
+
+- pkg/eventbus/inproc.go:13-18 — «A consumer that fills its buffer drops events (lossy fan-out) — the publisher must never block … The producer's reconciliation path … is the backstop for a dropped notification.» `const subscriberBufferSize = 256`
+- pkg/eventbus/bus.go:9-12 — «events are at-least-once and lossy under back-pressure, runs are exactly-once and locked»
+- pkg/runview/trigger_emit.go:14-15 — «never blocks the run goroutine on a slow consumer (the bus fan-out is itself lossy)»
+- docs/adr/094-trigger-effect-outbox.md:1-33 — «the lossy-bus doctrine in docs/merge-gate.md ("every consumer needs a reconciliation net")»; «Every other consumer of the lossy bus carries a reconciliation net (gate sweep, usernotify sweep, dispatcher poll).»
+- pkg/dispatcher/native/store.go:36 — `mu    sync.Mutex` — единственное упорядочивание записей файлового хранилища задач
+- pkg/dispatcher/native/store_issues.go:849 — `store.WriteFileAtomic(p, data, filePerm)` — запись задачи атомарной заменой файла
+- pkg/dispatcher/parked.go:63-69 — `case store.RunStatusFinished: … resumed out-of-band and finished … moving awaiting-input card`; `case store.RunStatusFailed: … failed hard`
+- pkg/runview/service_launch.go:1283 — `func (s *Service) spawnRun(` — внутри него на выходе прогона вызывается `s.emitRunOutcome(runID, bodyErr)` (строка 1610)
