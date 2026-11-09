@@ -227,8 +227,11 @@ Field values are rendered into workflow inputs via
 A `PATCH` merges `fields` key by key: a key in the request replaces the stored
 value and a `null` value deletes the key. Every write that carries `fields`
 validates the **merged** set against the board schema, so a required field with
-no value (`required field "<name>" missing`) rejects any write of fields, not
-only a write of that field.
+no value (`required field "<name>" missing`) rejects any write of fields that
+does not supply the missing value, not only a write of that field. The same
+holds for a stored key the board schema no longer defines
+(`unknown field "<name>"`): it rejects every write of fields until a write
+deletes that key with a `null` value; the task panel never sends that deletion.
 
 ## CLI — `iterion issue`
 
