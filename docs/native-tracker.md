@@ -81,6 +81,7 @@ dispatched and worked. Where it shows:
 | `iterion issue show` | `Last run` / `Last run result` (status · code · instant) / `Last run error` |
 | `iterion remote issues list` | a `LAST RUN` column (status · code · instant) |
 | studio board grid | the `↪ last run` chip names the status and turns to the warning tone; the cause rides its title |
+| studio task panel, Details tab | the last run result: status, time, link, code, error text; for a card with no `last_run_status` the status is read from the last run's record |
 | `GET /api/v1/native/issues`, the pipeline-board routes | the fields themselves (the `Issue` schema in [openapi.json](../openapi.json)) |
 
 The same tuple is on a cloud schedule ([scheduling](scheduling.md)) and on a
@@ -184,12 +185,16 @@ issues leave the board.
 
 Clicking a card on `/board` opens a non-modal task panel on the right
 instead of an *Edit issue* dialog; creating a card stays the *New issue*
-dialog. The panel has two tabs: *Details* (the card's fields, saved as you
-leave each one) and *Activity* (the card's history feed and comments). The
+dialog. The panel has two tabs: *Details* (the card's fields, each saved as
+you leave it; the *Bot* block saves with its own **Save**; the column picker,
+blockers and the card's links, the last run result and the *Did not start*
+attempts, and the linked pull requests (cloud)) and *Activity* (the card's
+history feed and comments). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser, and `Esc` closes the panel. The rules live in
-[the board with the panel](features/board-task-sidebar/screens/board-with-panel.md)
-and [the panel frame](features/board-task-sidebar/screens/task-panel.md).
+[the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
+[the panel frame](features/board-task-sidebar/screens/task-panel.md) and
+[the Details tab](features/board-task-sidebar/screens/details-tab.md).
 
 ### Custom fields
 
@@ -218,6 +223,12 @@ issue write — unknown fields and bad types are rejected.
 
 Field values are rendered into workflow inputs via
 `{{issue.fields.<name>}}` in the dispatcher's `dispatch.vars` block.
+
+A `PATCH` merges `fields` key by key: a key in the request replaces the stored
+value and a `null` value deletes the key. Every write that carries `fields`
+validates the **merged** set against the board schema, so a required field with
+no value (`required field "<name>" missing`) rejects any write of fields, not
+only a write of that field.
 
 ## CLI — `iterion issue`
 
