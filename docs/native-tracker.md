@@ -189,12 +189,17 @@ dialog. The panel has two tabs: *Details* (the card's fields, each saved as
 you leave it; the *Bot* block saves with its own **Save**; the column picker,
 blockers and the card's links, the last run result and the *Did not start*
 attempts, and the linked pull requests (cloud)) and *Activity* (the card's
-history feed and comments). The
+history in one feed — creation, column moves, runs (with their status, the
+console link, *View diff* and the answer form of a run waiting for input),
+comments including the automatic ones iterion writes after each run outcome,
+the dispatcher's give-ups and launch refusals, blocker changes — and a comment
+box under the feed that warns when the text starts with a `/command`). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser, and `Esc` closes the panel. The rules live in
 [the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
-[the panel frame](features/board-task-sidebar/screens/task-panel.md) and
-[the Details tab](features/board-task-sidebar/screens/details-tab.md).
+[the panel frame](features/board-task-sidebar/screens/task-panel.md),
+[the Details tab](features/board-task-sidebar/screens/details-tab.md) and
+[the Activity tab](features/board-task-sidebar/screens/activity-tab.md).
 
 ### Custom fields
 
