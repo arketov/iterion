@@ -1069,6 +1069,11 @@ waiting, the dispatcher **does not mint a new run id**.
 | `finished` | Fresh run allowed — dragging the card back to `ready` (or into `in_progress` after the run finished) is the re-queue gesture. A card still in `in_progress` since before the run finished is an unfinished move to `completed_state`: the dispatcher completes it instead of running again. Exception: a card the dispatcher itself returned to an eligible `completed_state` after the clean run (`state_reason = run_finished`) is held until an operator moves it to another column and back — unless the card now names another bot than the one that finished (a hand-off, dispatched as usual). |
 | none, or hard `failed` + ticket explicitly back in `ready` | Fresh run. |
 
+A run whose source names a native board card is also recorded on that
+card, whichever process drives it — the dispatcher, the studio's launch
+service or `iterion resume`: one `iterion` comment per ending or pause,
+and the last-run result on an ending. See [native tracker](native-tracker.md).
+
 `iterion resume --force` (or the studio force-resume) continues **this**
 run after a bot edit. If that resume parks again on a later human node,
 the next dispatcher tick re-parks the same card — it does not start the
