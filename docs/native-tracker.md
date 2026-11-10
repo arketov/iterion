@@ -104,7 +104,9 @@ exactly one comment authored `iterion`. A comment is
 comment's `episode` field, which no other comment carries. It works the same in
 both modes: in the cloud the run-outcome spine writes it (it also listens to
 `run.paused`), locally the write points do. The write is safe to repeat, and
-the comment never launches a bot. The texts are the functional requirement
+the comment never launches a bot. A fork that has not been resumed yet records
+nothing: the fork parks its run in `cancelled` so it can be resumed, but nothing
+has run, so it is not an ending (the data model owns the rule). The texts are the functional requirement
 ФТ-18 ([requirements](features/board-task-sidebar/requirements/functional.md));
 the key and the append rule are in the
 [data model](features/board-task-sidebar/data-model.md); who writes and when is
