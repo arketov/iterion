@@ -58,7 +58,10 @@ The dispatcher stamps every issue it processes with `last_run_id`
 (the run that handled it) + `last_workdir` (the worktree path on
 the host) when the run finishes — success, failure, or cancel. The
 cloud board dispatcher stamps `last_run_id` right after the launch
-instead, so the studio can link the run while it executes.
+instead, so the studio can link the run while it executes. At the end of each
+attempt the run's episode is also recorded on the card — one comment authored
+`iterion` and, for an ending, the last run result
+([architecture](features/board-task-sidebar/architecture.md)).
 The studio's Board view surfaces these as run records in the Activity tab
 of the card's task panel, each with a link back to `/runs/<id>`; in the
 local studio a record with a worktree also has a `vscode://file/<path>`
@@ -68,10 +71,14 @@ shortcut to open it.
 carries what the run in `last_run_id` turned out to be —
 `last_run_status` (the terminal run status), `last_run_error`,
 `last_run_error_code` (a stable `store.FailureCode`) and `last_run_at` —
-written by the run-outcome spine
-([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go)) and only
-while `last_run_id` still names that run, so a late terminal from a run the
-card was re-dispatched past is dropped. Both error fields are cleared by a
+written, in the cloud, by the run-outcome spine
+([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go)) and, locally,
+by the write points that end a run's episode (the studio's run service, the
+dispatcher, `iterion resume`, the orphan watchdogs and the one-time reconcile
+at start); only while `last_run_id` still names that run, so a late terminal
+from a run the card was re-dispatched past is dropped, and never with an older
+`last_run_at` than the one stamped ([architecture](features/board-task-sidebar/architecture.md),
+[data model](features/board-task-sidebar/data-model.md)). Both error fields are cleared by a
 successful run: this is a health signal, not an audit trail (`runs` is the
 audit). Without it a card whose run died reads exactly like a card that was
 dispatched and worked. Where it shows:
@@ -86,7 +93,22 @@ dispatched and worked. Where it shows:
 
 The same tuple is on a cloud schedule ([scheduling](scheduling.md)) and on a
 trigger subscription ([cloud REST API](cloud-rest-api.md#triggers-event-driven-runs)):
-one spine writes it, one studio component renders it.
+in the cloud one spine writes it on all three (on a card, locally, the write
+points above), one studio component renders it.
+
+**Run episode comments.** After every ending (`finished`, `failed`,
+`failed_resumable`, `cancelled`) and every pause (`paused_waiting_human`,
+`paused_operator`) of a run whose source names the card, iterion appends
+exactly one comment authored `iterion`. A comment is
+`{id, author, body, created_at, episode?}`; the episode key lives in the
+comment's `episode` field, which no other comment carries. It works the same in
+both modes: in the cloud the run-outcome spine writes it (it also listens to
+`run.paused`), locally the write points do. The write is safe to repeat, and
+the comment never launches a bot. The texts are the functional requirement
+ФТ-18 ([requirements](features/board-task-sidebar/requirements/functional.md));
+the key and the append rule are in the
+[data model](features/board-task-sidebar/data-model.md); who writes and when is
+in the [architecture](features/board-task-sidebar/architecture.md).
 
 **Why a dispatch did not start.** A dispatch attempt that fails before the
 engine creates the run (a lifecycle hook such as `after_create` exits non-zero)

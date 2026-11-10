@@ -247,6 +247,8 @@ iterion resume --run-id RUN --answer music=@./theme.mp3   # file field → stage
 
 `--file` defaults to the persisted source path. `--force` ignores source drift; `--force-stale` takes over a `running` run whose event stream has been silent for at least 60 seconds. Resume also accepts `--auto-resume`, model/backend overrides, `--fallback`, all `--max-*` budget overrides, permission mode/rules, and the four run-shape toggles `--auto-memory`, `--repo-devbox`, `--loop-budget-guard` and `--supervisors`. None of these launch overrides are persisted on the run, so repeat them when continuity matters. See [resume](resume.md).
 
+When the run names a native board card, the command records each episode of the run it drives on the card (an `iterion` comment and, for an ending, the last run result) in `<store-dir>/dispatcher` when that folder exists; a failed write is a warning in the process log and changes neither the output nor the exit code.
+
 ### `iterion fork`
 
 ```bash
@@ -669,6 +671,8 @@ iterion dispatch iterion.dispatcher.yaml --no-server
 ```
 
 No argument selects the native tracker, the current project's own bots (`bots/`, `examples/`, `.botz/`), and HTTP `:4892` defaults. See [dispatcher](dispatcher.md).
+
+At start it records, once, the episodes of board-card runs that ended or paused in the last 15 minutes and have no comment yet; the studio does the same at its start.
 
 ### `iterion schedule`
 

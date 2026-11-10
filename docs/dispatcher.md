@@ -199,7 +199,11 @@ lifecycle: run `finished` → `agent.completed_state`, hard `failed` →
 `agent.failed_state` (claim released, badge cleared). Resumable statuses
 (`paused_*`, `failed_resumable`, `cancelled`) keep the card parked — it
 genuinely still awaits the operator. The cloud board coordinator runs
-the same sweep for cloud-launched cards.
+the same sweep for cloud-launched cards. Before it moves a card, the sweep
+records the card's last-run episode (comment and last run result) for every
+episode status, so a run finished by `iterion resume` or the run console leaves
+its comment even when the card stays parked
+([architecture](features/board-task-sidebar/architecture.md)).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -332,7 +336,8 @@ Each tick (`polling.interval_ms`, default 30s):
    set (operator closed the GitHub issue, dragged the native card to
    "done"), cancel the worker. The dispatch is yielded back to the
    tracker as the source of truth.
-3. **Sweep the parked cards.** `reconcileParked` finishes the
+3. **Sweep the parked cards.** `reconcileParked` records the episode of each
+   parked card's last run and finishes the
    lifecycle of cards answered out of band; `reconcileStrandedPaused`
    re-parks a paused `last_run`. Both run even while the dispatcher is
    paused.
@@ -809,6 +814,13 @@ git.
 
 So **nothing reaches the branch checked out in your project by itself.** The
 result is a branch you can look at, and the card shows a *Run* row for it.
+
+**What the card records.** When an attempt ends, before it moves the card, the
+dispatcher records the run's episode on the card — an `iterion` comment and, for
+an ending, the last run result — outside the decision loop. Its orphan-run
+watchdog and the sweep of the Awaiting input column do the same. Cards of
+external trackers record nothing
+([architecture](features/board-task-sidebar/architecture.md)).
 
 | Where | What you see |
 |---|---|

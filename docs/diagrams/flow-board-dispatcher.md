@@ -48,7 +48,8 @@ flowchart TD
     hooks --> run["runner.Dispatch - the compiled bot runs"]
     run --> afterrun["after_run - on every return of the dispatch, best-effort, it never overrides the verdict"]
     afterrun --> teardown["clean return only - before_remove, remove the directory, deregister the worktree"]
-    teardown --> fin["finishRun on the actor - free the slot, stamp last_run, choose the disposition"]
+    teardown --> rec["record the run's episode on the card - one iterion comment and, on an ending, the last run result; off the actor, best-effort"]
+    rec --> fin["finishRun on the actor - free the slot, stamp last_run, choose the disposition"]
     fin -- "err is nil" --> okd["COMPLETED - maybeTransitionToCompleted to completed_state, default review, retried with backoff while the claim is held, card stamped run_finished and held if that column is eligible and served by the same bot, then Release"]
     fin -- "ErrRunPaused, ErrRunPausedOperator" --> park["PARKED in awaiting_input - claim RETAINED, heartbeat stopped, never retried"]
     fin -- "resume source changed" --> srchold["REVERT to the source state, then Release - last_run kept, source hold (skip kind source_changed; journalled once adopted), never retried"]
@@ -71,7 +72,7 @@ The three **filing** dispositions — COMPLETED, GAVE UP, REVERT — are execute
 | server | takes the exclusive lock on the workspace root, persists the config, starts | `store.AcquireFileLock`, `Manager.SaveConfig`, `Manager.Start` |
 | server | starts the actor, the boot claim sweeps and the gated watchdog | `Dispatcher.Start`, `sweepJournalledClaims`, `startClaimReaper` |
 | server | the four reconcilers, then the tick's own early returns | `tick`, `reconcileStalled`, `refreshRunningStates`, `refreshCostCap` |
-| server | closes the lifecycle of cards answered out of band, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileStrandedPaused` |
+| server | closes the lifecycle of cards answered out of band, records their runs' episodes on the card, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileStrandedPaused` |
 | forge | discovery, off the actor: unclaimed cards in eligible columns whose hard blockers are done, or open issues by label | `Adapter.ListCandidates`, `BlockersSatisfiedForIssue`, the github, forgejo and gitlab adapters |
 | server | sorts, prunes stale skips, walks against the global and per-state caps | `sortCandidates`, `cmdCandidates.apply`, `hasSlot` |
 | server | routes a fully unassigned card **first**, and steps aside when a pull request already links it | `routeUnassignedIssue`, `linkedPRProbe` |
@@ -141,7 +142,7 @@ The watchdog never clears a claim before deciding: it CAS-**transfers** it, then
 
 | collection | written by | what |
 | --- | --- | --- |
-| `board_issues` | both twins | the card: its column, `claim` / `claim_epoch` / `claimed_at` / `claim_lease_until`, `last_run_id`, `last_workdir`, the awaiting-input badge, the launch-refusal ledger and the give-up stamp; at server start the cloud twin also drops `runs` entries and the `last_run_*` pointer that name a run the run store proves absent (guarded write, unclaimed cards only) |
+| `board_issues` | both twins | the card: its column, `claim` / `claim_epoch` / `claimed_at` / `claim_lease_until`, `last_run_id`, `last_workdir`, the awaiting-input badge, the launch-refusal ledger and the give-up stamp, the `iterion` run-episode comments and the `last_run_*` outcome (the local write points; in the cloud the run-outcome receiver); at server start the cloud twin also drops `runs` entries and the `last_run_*` pointer that name a run the run store proves absent (guarded write, unclaimed cards only) |
 | `board_config` | cloud twin | the board schema the eligible and terminal columns come from (read), and the per-tenant event-seq counter `seq:<tenant>` that every emitted board event `$inc`-upserts: claim, in-progress move, `last_run` stamp, final move, release, launch refusal, give-up, auto-unblock of dependents (`issue_unblocked` + the state move) |
 | `board_events` | both twins | one event per content change — a lease renewal is liveness, so it appends nothing |
 | `trigger_effects` | server | the durable `projection` row a native card move materializes for the bound forge board |
