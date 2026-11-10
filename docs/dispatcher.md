@@ -813,7 +813,8 @@ git.
 4. The run's worktree directory is removed. The branch stays.
 
 So **nothing reaches the branch checked out in your project by itself.** The
-result is a branch you can look at, and the card shows a *Run* row for it.
+result is a branch you can look at, and the task panel's *Activity* tab shows a
+run entry for it.
 
 **What the card records.** When an attempt ends, before it moves the card, the
 dispatcher records the run's episode on the card — an `iterion` comment and, for
@@ -824,8 +825,8 @@ external trackers record nothing
 
 | Where | What you see |
 |---|---|
-| Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Card → *Worktree* row | The directory the run executed in. For a `worktree: auto` run it is removed when the run ends cleanly; the branch is what remains |
+| Task panel (click the card) → **Activity** tab → the run's entry ([the Activity tab](features/board-task-sidebar/screens/activity-tab.md)) | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
+| Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in. For a `worktree: auto` run it is removed when the run ends cleanly; the branch is what remains |
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
