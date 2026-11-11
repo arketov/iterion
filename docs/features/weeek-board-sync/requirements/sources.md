@@ -59,3 +59,16 @@ title: Источники — интеграция с WEEEK
 - https://weeek.net/ru/help/workspace/integracii/api, обращение 11-11-2026 — API позволяет «создавать проекты, доски, колонки, задачи, теги, а также просматривать их, редактировать или удалять»; архивировать и возвращать проекты и завершать задачи; токен создаётся в Настройки → API; «Сообщайте токен только проверенным разработчикам»; базового адреса, лимитов и вебхуков на странице нет
 - https://developers.weeek.net/api-5330168, /api-5330166, /api-5523014, /openapi.json, /api и /changelog, обращение 11-11-2026 — отдают только вводную страницу (Zudoku): «All requests must contain bearer auth header.» Спецификации эндпоинтов, лимитов и вебхуков в полученном содержимом нет
 - Вторичный источник, результат поиска, обращение 11-11-2026 (страница https://icedarold.github.io/gifty-backend/api/weeek_external, пересказ поиска) — `POST /tm/tasks/:id/complete`, `POST /tm/tasks/:id/un-complete`, `POST /tm/tasks/:id/board-column` (перенос в столбец), `POST /tm/tasks/:id/board` (перенос на другую доску). Тело запроса `board-column` не подтверждено. Первоисточником и живым запросом не подтверждено (запись не пробовалась), в требования не переносится: точный вызов записи определяет стадия ТЗ (В-11, В-15)
+
+## Проект, раунд 4
+
+- pkg/dispatcher/native/issue.go:23-31 — `Blockers []string` (жёсткие зависимости); `ParentID` — «planner … ticket that spawned this one. Distinct from Blockers (scheduling deps): ParentID is provenance / campaign ownership so the /pipelines UI can nest children under a plan»
+- pkg/dispatcher/native/blockers.go:41-46 — `BlockerSatisfied`: «only StateDone counts. Terminal non-success states (e.g. blocked = "won't do") must NOT unblock dependents»
+- pkg/dispatcher/native/blockers.go:175 — `CanLaunch(g IssueGetter, iss *Issue)`; pkg/dispatcher/native/adapter.go:71 — кандидаты с неудовлетворёнными блокерами пропускаются
+- docs/native-tracker.md (раздел Board, `waiting_deps`) и docs/adr/076-pipeline-hard-blockers-and-waiting-deps.md (D3) — «`waiting_deps` holds a ticket whose hard blockers are not yet `done`»; «When an issue transitions to `done`, dependents in `waiting_deps` whose blockers are now all satisfied move to `backlog` by default»
+
+## Внешние источники, раунд 4
+
+- https://glama.ai/mcp/servers/maxwellviksna-stack/weeek-mcp/tools/weeek_change_board_column, обращение 11-11-2026 — «POST /tm/tasks/{id}/board-column», «Body: application/json»; поля тела на странице не перечислены (сторонняя обёртка, не первоисточник)
+- https://clawhub.ai/alex-indi/weeek-tasks, обращение 11-11-2026 — команды обёртки «complete-task ID_задачи», «uncomplete-task ID_задачи», «move-board-column ID_задачи --board-column-id ID_колонки»; пути и тело запросов на странице не приведены; лимиты не упомянуты
+- https://developers.weeek.net/api-5330168, обращение 11-11-2026 — получена только вводная: «All requests must contain bearer auth header.» «All requests made will be on behalf of the one who created the token.»; описания эндпоинтов нет
