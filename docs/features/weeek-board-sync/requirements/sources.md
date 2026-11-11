@@ -43,7 +43,7 @@ title: Источники — интеграция с WEEEK
 
 - https://developers.weeek.net/api-5330165 и https://developers.weeek.net/apidoc/project-448657/api-5330164, обращение 11-11-2026 — получена только вводная: «All requests must contain bearer auth header.» «All requests made will be on behalf of the one who created the token.» «Last modified … September 11, 2026». Эндпоинтов, параметров, постраничности, лимитов и вебхуков в полученном тексте нет.
 - https://weeek.net/roadmap, обращение 11-11-2026 — в работе: «Доработка публичного API», «Более стабильные и удобные интеграции». Вебхуки и лимиты не упомянуты.
-- Результат поиска по лимитам и вебхукам WEEEK, обращение 11-11-2026 — ничего, относящегося к WEEEK, не найдено (выдача про другие сервисы). Вторичный пересказ: параметры списка задач `projectId`, `boardId`, `boardColumnId`, `completed` и адрес токена `https://app.weeek.net/ws/_/settings/apps/api`; первоисточником не подтверждено, в требования не переносится.
+- Результат поиска по лимитам и вебхукам WEEEK, обращение 11-11-2026 — ничего, относящегося к WEEEK, не обнаружено (выдача про другие сервисы). Вторичный пересказ: параметры списка задач `projectId`, `boardId`, `boardColumnId`, `completed` и адрес токена `https://app.weeek.net/ws/_/settings/apps/api`; первоисточником не подтверждено, в требования не переносится.
 
 ## Внешние источники, раунд 3
 
@@ -72,3 +72,8 @@ title: Источники — интеграция с WEEEK
 - https://glama.ai/mcp/servers/maxwellviksna-stack/weeek-mcp/tools/weeek_change_board_column, обращение 11-11-2026 — «POST /tm/tasks/{id}/board-column», «Body: application/json»; поля тела на странице не перечислены (сторонняя обёртка, не первоисточник)
 - https://clawhub.ai/alex-indi/weeek-tasks, обращение 11-11-2026 — команды обёртки «complete-task ID_задачи», «uncomplete-task ID_задачи», «move-board-column ID_задачи --board-column-id ID_колонки»; пути и тело запросов на странице не приведены; лимиты не упомянуты
 - https://developers.weeek.net/api-5330168, обращение 11-11-2026 — получена только вводная: «All requests must contain bearer auth header.» «All requests made will be on behalf of the one who created the token.»; описания эндпоинтов нет
+
+## Проект, раунд 6
+
+- pkg/dispatcher/native/blockers.go:268-273 — `ValidateBlockers`: «returns an error when the proposed blockers list would create a cycle for issue id. Missing IDs are allowed (fail-closed at launch); only cycles are rejected at write time.»
+- pkg/dispatcher/native/blockers.go:289-345 — `UnblockTarget` и `PromoteUnblockedDependents`: при `done` блокера зависимые из `waiting_deps`, чьи блокеры все удовлетворены, переходят в `backlog` (или в `ready` при `bot_args.auto_ready`); «Best-effort: a failed promote does not roll back the closed ticket.»
