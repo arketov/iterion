@@ -37,6 +37,10 @@ title: Источники — llm-or-human-answerer
 - pkg/backend/model/executor.go:863 — `func (e *ClawExecutor) ScrubOutput(output map[string]any) map[string]any`
 - pkg/dsl/ir/compile.go:1402-1410 — human с interaction llm/llm_or_human/review требует `model` или `interaction_model`
 - pkg/store/event.go:70-78 — EventHumanInputRequested = "human_input_requested", EventInteractionAnswered = "interaction_answered"
+- pkg/backend/backendcaps/registry.json — вердикты: `interaction-sync` — claude_code shipped, claw shipped, pi partial, codex/kimi/grok/opencode inert; `session-id-resume` — claude_code shipped, claw inert, pi shipped; evidence validate_async_backend.go:50, executor_retry.go:520
+- pkg/backend/model/executor_persist.go:23-30 — `clawPersistEnvelope{Version, SessionID, Slot, Fingerprint, Messages []api.Message}`: сохранённый транскрипт сессии `claw`; executor_persist.go:61-64 — `SessionResumeCapability` для `session: persist`
+- pkg/dsl/ir/validate_async_backend.go:32-50 — комментарий: ask_user проведён для claude_code (нативный MCP-сервер), claw (внутрипроцессный реестр) и pi (встроенное RPC-расширение); codex/kimi/grok/opencode получают только текст протокола в промпте
+- pkg/backend/delegate/delegate.go:36-64 — interactionSystemInstruction (JSON-протокол) и asyncInteractionSystemInstruction (называет `ask_user_async`, `await_answers`, блокирующий `ask_user`; добавляется для `interaction: async`)
 - bots/dep-update-guard/main.bot:859 — `interaction: llm_or_human`; bots/secured-renovacy/main.bot:4790 — `interaction: llm_or_human`
 
 ## Внешние
