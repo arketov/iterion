@@ -30,3 +30,13 @@ title: Источники — нативный диалог открытия ф�
 
 - https://wails.io/docs/reference/runtime/dialog, обращение 10-11-2026 — «OpenFileDialog(ctx context.Context, dialogOptions OpenDialogOptions) (string, error)»; возвращает выбранный файл, пусто при отмене (выдержка из выдачи поиска; прямая загрузка страницы дала 403)
 - https://wails.io/docs/reference/runtime/dialog, обращение 10-11-2026 — «Pattern is a semi-colon separated list of extensions, EG: "*.jpg;*.png"»; «Windows: each FileFilter will show up as a separate entry in the dialog»; «Mac: ... If multiple FileFilters are provided, Wails will use all the Patterns defined» (выдержка из выдачи поиска)
+- pkg/server/server_files.go:622-625,657-720 — отказ `not_workflow_file` по имени до проверки пути; ответы открытия возвращают `Path: req.Path` как получено
+- studio/src/lib/openInEditorTab.ts:55-57 — `notWorkflowRecentToast`: «Removed from recents, not a workflow file: ${path}»
+- studio/src/lib/openInEditorTab.ts:85-130 — `focusExisting` ищет вкладку по `t.params.file === file`; вкладка берёт `result.path || path`, в недавние пишется `path`
+- studio/src/components/Toolbar/useDocumentFileOps.ts:158 — `if (result.path) pushRecent(result.path);`
+- pkg/server/files_list.go:58 — `fileEntry{Name: it.RelPath, ...}`: список файлов отдаёт путь относительно проекта
+- C:/Program Files/Go/src/path/filepath/symlink_windows.go:61 — `toNorm returns the normalized path that is guaranteed to be unique` (Go на Windows нормализует путь в EvalSymlinks; локальный GOROOT, чтение 11-11-2026)
+
+## Пометка о проверке внешних источников
+
+Страница wails.io не открылась ни поиском, ни прямой загрузкой (WebFetch → HTTP 403, обращение 11-11-2026). Обе внешние выдержки выше взяты из выдачи поиска и прямой загрузкой не сверены; локальный код Wails (`vendor/github.com/wailsapp/wails/v2/pkg/runtime/dialog.go:44-52`) подтверждает только сигнатуру `OpenFileDialog`, а примечания про фильтры по платформам остаются непроверенными прямой загрузкой.
