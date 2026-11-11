@@ -33,3 +33,14 @@ title: Источники — интеграция с WEEEK
 - https://developers.weeek.net, обращение 10-11-2026 — «All requests must contain bearer auth header.» «You can get an Access token in the API section of the workspace settings.» «All requests made will be on behalf of the one who created the token.» Заголовок страницы: «Weeek Public API V1», «Last modified on September 11, 2026».
 - https://developers.weeek.net/changelog и https://developers.weeek.net/api, обращение 10-11-2026 — получено только вводное содержимое; разделов эндпоинтов, лимитов запросов и вебхуков в полученном тексте нет.
 - Вторичный источник (результат поиска, страница https://icedarold.github.io/gifty-backend/api/weeek_external вернула 404 при прямом запросе), обращение 10-11-2026 — по пересказу поиска: базовый адрес `https://api.weeek.net/public/v1`; `GET /tm/tasks`, `POST /tm/tasks/:id/complete`, `POST /tm/tasks/:id/un-complete`, `POST /tm/tasks/:id/board-column`, `GET /tm/boards`, `GET /tm/board-columns`; постраничность `perPage`/`offset`, ответ `hasMore`. Не подтверждено первоисточником, в требования не переносится.
+- pkg/dispatcher/tracker/tracker.go:280-289 — «The set is ENUMERATED, never derived from "any reason is machine"»; `IsMachineReason` перечисляет `ReasonWatchdog`, `ReasonStateRename`, `ReasonStateDelete`, `ReasonFieldRename`, `ReasonFieldDelete`, `ReasonUnlaunchable`, `ReasonLaunchRefused`
+- pkg/dispatcher/tracker/tracker.go:92,245 — `type Tracker interface`; `ReasonUnblocked = "unblocked"`
+- pkg/dispatcher/native/issue.go:338-344 — `ExternalRef{Provider, ConnectionID, Repo, Number int, URL, State}`
+- docs/github-board-sync.md:102-110 — локальный режим: `iterion issue import` с `--token-env`, два прохода в одной команде
+- docs/github-board-sync.md:436-455 — «Value already equal ⇒ nothing happens»; «A tie goes to **GitHub**»; «The native write is a CAS»
+
+## Внешние источники, раунд 2
+
+- https://developers.weeek.net/api-5330165 и https://developers.weeek.net/apidoc/project-448657/api-5330164, обращение 11-11-2026 — получена только вводная: «All requests must contain bearer auth header.» «All requests made will be on behalf of the one who created the token.» «Last modified … September 11, 2026». Эндпоинтов, параметров, постраничности, лимитов и вебхуков в полученном тексте нет.
+- https://weeek.net/roadmap, обращение 11-11-2026 — в работе: «Доработка публичного API», «Более стабильные и удобные интеграции». Вебхуки и лимиты не упомянуты.
+- Результат поиска по лимитам и вебхукам WEEEK, обращение 11-11-2026 — ничего, относящегося к WEEEK, не найдено (выдача про другие сервисы). Вторичный пересказ: параметры списка задач `projectId`, `boardId`, `boardColumnId`, `completed` и адрес токена `https://app.weeek.net/ws/_/settings/apps/api`; первоисточником не подтверждено, в требования не переносится.
