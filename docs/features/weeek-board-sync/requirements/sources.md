@@ -22,7 +22,7 @@ title: Источники — интеграция с WEEEK
 - pkg/dispatcher/native/state_guard.go:143-149 — `SetStateOrReopen`
 - pkg/dispatcher/native/issue.go:153-170 — `StateReason`, `External *ExternalRef`
 - pkg/dispatcher/tracker/tracker.go:284 — `IsMachineReason`
-- pkg/forge/board_binding_store.go:39-67 — `DefaultBoardSyncEvery = 2 * time.Minute`, `MinBoardSyncEvery = time.Minute`, `BoardSyncLeaseTTL = 5 * time.Minute`
+- pkg/forge/board_binding_store.go:46-78 — `DefaultBoardSyncEvery = 2 * time.Minute`, `MinBoardSyncEvery = time.Minute`, `BoardSyncLeaseTTL = 5 * time.Minute`
 - pkg/forge/board_binding_store.go:315,369,578 — интерфейс `BoardBindingStore`, `MemoryBoardBindingStore`, `MongoBoardBindingStore`
 - pkg/server/board_binding_routes.go:30-32 — `GET|PUT|DELETE /api/teams/{id}/board-binding`
 - pkg/secrets/generic.go:18-45 — `GenericSecret` с `SealedSecret` (`json:"-"`) и `AllowedHosts`
