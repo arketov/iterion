@@ -30,6 +30,8 @@ Iterion.app  /  iterion-desktop.exe  /  Iterion.AppImage
    │     DetectExternalCLIs / IsFirstRunPending / MarkFirstRunDone
    │     CheckForUpdate / DownloadAndApplyUpdate
    │     OpenExternal / RevealInFinder
+   │     PickWorkflowFile (native open-file dialog for a .bot file; the
+   │     shell calls it when a local pane asks — see "Native dialogs for a pane")
    │     GetServerURL / GetSessionToken (SPA WS helper; local desktop
    │     returns an empty token and dials ws://127.0.0.1:<port>/api/ws...)
    ├─ Native menus + window state persistence
@@ -64,7 +66,9 @@ Two rules make it work:
    callback into the MAIN frame, so an IPC call from an iframe would hang.
    `isDesktop()` therefore returns `false` inside a scoped pane; the pane
    behaves like browser-mode against its demuxed `/x/<id>/api`, and reaches
-   everything it needs over HTTP through the demux proxy.
+   everything it needs over HTTP through the demux proxy. What HTTP cannot
+   give — a native OS dialog — the pane asks the shell for by `postMessage`
+   (see "Native dialogs for a pane" below); only the shell calls the binding.
 
 2. **The asset proxy demultiplexes `/x/<connID>/*`** ([asset_proxy.go](../cmd/iterion-desktop/asset_proxy.go)
    `serveScoped`) against a registry of open connections
@@ -205,6 +209,33 @@ later asks for the current state). Each document mirrors it, together with its
 own `visibilityState`, onto `<html data-view-idle>`, and `app.css` pauses the
 `edge-flow` animation under that attribute.
 
+Native dialogs for a pane. A pane that needs a native OS dialog — today the
+open-file dialog behind "Open from disk…", which picks a `.bot` file of the
+project by path — never calls the binding. It `postMessage`s its parent shell
+an `open-file-dialog` request (protocol `version`, the pane's connection id as
+`projectId`, a fresh `requestId`, and `initialDir`: the project root its server
+reports as `work_dir`, empty when unknown). The shell calls `PickWorkflowFile`
+and answers with `open-file-dialog-reply` messages that carry the same
+`requestId`, posted into the window that asked. The shell acts only on a request
+whose sender is the iframe window of the pane named in `projectId` (`e.source`,
+plus the window's own origin); any other sender is ignored without an answer.
+It acts only for a **local** connection: a cloud pane is answered `rejected` /
+`not_local` and no dialog opens, because a cloud pane renders a remote instance
+and gets no native dialogs; the shell of the browser workspace has no bindings
+and ignores the request. One dialog is open per window, so a request that
+arrives meanwhile is answered `rejected` / `busy`. The first reply is
+`accepted` (the shell took the request — the pane gives up with `no_response`
+if nothing arrives within 5 s); then `done` carries the absolute path the
+binding returned, an empty string when the author cancelled, or `failed`
+carries the dialog's error text. Waiting for the choice has no limit: the
+author may keep the dialog open. The shell cannot close a native dialog, so a
+pane closed or reloaded meanwhile leaves it on screen, and its result is
+dropped when it ends (a reply with no waiting request is ignored). The shell
+does not read, compare, store or log the path; whether it lies inside the
+project is the call of the server of the pane's connection. The pane learns
+that the item is available from its own context: inside the desktop shell and
+`mode` `local` in its server info.
+
 ## Key decisions
 
 ### Why a real `127.0.0.1:<random>` server PLUS Wails AssetServer reverse-proxy
@@ -321,7 +352,7 @@ flips the right CGO/cross flags).
 | `cmd/iterion-desktop/path_fix_other.go` | No-op on non-darwin |
 | `cmd/iterion-desktop/updater*.go` | Ed25519-signed auto-update |
 | `cmd/iterion-desktop/asset_proxy.go` | Wails AssetServer handler: GUI-embedded SPA/static plus `/api/*` reverse-proxy to the selected loopback server (see ADR-002) |
-| `studio/src/lib/desktopBridge.ts` | Typed `window.go.main.App.*` wrappers |
+| `studio/src/lib/desktopBridge.ts` | Typed `window.go.main.App.*` wrappers (shell side), plus the pane-side request to the shell for the native open-file dialog — a pane never calls `window.go` |
 | `studio/src/hooks/useDesktop.ts` | React hook for desktop state |
 | `studio/src/views/Welcome/` | First-run wizard |
 | `studio/src/views/SettingsDialog/` | Local API keys, backends, projects, storage, appearance, updates, and about |
