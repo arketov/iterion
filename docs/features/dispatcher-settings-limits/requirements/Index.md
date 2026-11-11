@@ -4,7 +4,7 @@ title: Требования — dispatcher-settings-limits
 
 # Требования — dispatcher-settings-limits
 
-Статус: черновик · раунд 3
+Статус: зафиксировано 11-11-2026
 Класс: малая
 Создан: 11-11-2026
 
