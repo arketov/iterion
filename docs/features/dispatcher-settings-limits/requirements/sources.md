@@ -50,3 +50,11 @@ title: Источники
 
 - https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html, обращение 11-11-2026 — «If an input error is automatically detected, the item that is in error is identified» (WCAG 2.2, SC 3.3.1, уровень A; критерий дальше требует описать ошибку текстом)
 - https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html, обращение 11-11-2026 — «Color is not used as the only visual means of conveying information, indicating an action, prompting a response» (WCAG 2.2, SC 1.4.1, уровень A)
+
+## Добавлено в раунде 3
+
+- pkg/dispatcher/dispatcher.go:495-510 — `warnCompletedStateIsLaunchColumn`: `cfg.Agent.CompletedState == ""` (в том числе после `none`) или равенство `RunningState` — выход без предупреждения
+- pkg/dispatcher/config.go:656-658 — пустой `tracker.kind` отвергается: «tracker.kind is required (native | github | forgejo | gitlab)»; 678-684 — gitlab требует блок `tracker.gitlab` с host и repo
+- pkg/dispatcher/tracker/gitlab.go:28, 149, 240 — `StateMapping map[string]LabelSelector`; `WorkflowState` карточки выводится из меток через `state_mapping`
+- studio/src/api/dispatcher.ts:102-109 — `GitLabTrackerConfig` с `state_mapping?: Record<string, LabelSelector>`
+- studio/src/components/Dispatcher/SettingsDrawer.tsx:282-296 — форма показывает блоки трекера только для github и forgejo; gitlab в форме не редактируется
