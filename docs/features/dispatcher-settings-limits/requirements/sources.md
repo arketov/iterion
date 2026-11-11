@@ -34,3 +34,19 @@ title: Источники
 ## Внешние
 
 - https://www.w3.org/WAI/WCAG22/Understanding/labels-or-instructions, обращение 11-11-2026 — «Labels or instructions are provided when content requires user input.» (WCAG 2.2, SC 3.3.2, уровень A; по результатам поиска, страница целиком не загружалась)
+
+## Добавлено в раунде 2
+
+- studio/src/components/Dispatcher/SettingsDrawer.tsx:28-100 — `cfg` в состоянии, `formKey` пересоздаёт форму при загрузке, `onSave` вызывает `dispatcher.saveConfig(cfg)`, ошибки идут в общий баннер; `getConfig()` вызывается при открытии
+- studio/src/components/Dispatcher/SettingsDrawer.tsx:219-225 — `update(k, v)` заменяет ключ верхнего уровня; `agent` обновляется как `{ ...(cfg.agent ?? {}), поле }`
+- studio/src/api/native.ts:151-157 — `NativeState { name; display?; color?; terminal?; eligible? }`
+- studio/src/api/dispatcher.ts:86, 96, 106 — `state_mapping?: Record<string, LabelSelector>` у github, forgejo и общего уровня
+- pkg/dispatcher/config.go:356-392 — значения по умолчанию: `DefaultRunningState = "in_progress"`, `DefaultCompletedState = "review"`, `DefaultMergedState = "done"`, `DefaultFailedState = "blocked"`
+- pkg/dispatcher/commands.go:524, 589 — `runningTarget: cfg.Agent.RunningState` — снимок текущего конфига в момент завершения запуска
+- docs/dispatcher.md:1285-1291 — Hot-reload: `agent.max_concurrent[_by_state]` «applied next dispatch decision», `agent.running_state` «applied next dispatch + revert», `stall.timeout_ms` «applied next tick»
+- studio/src/components/Dispatcher/SettingsDrawer.test.tsx:15-35 — тесты подменяют `@/api/dispatcher`, `@/components/ui/Drawer`, `@/store/bots`
+
+### Внешние (раунд 2)
+
+- https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html, обращение 11-11-2026 — «If an input error is automatically detected, the item that is in error is identified» (WCAG 2.2, SC 3.3.1, уровень A; критерий дальше требует описать ошибку текстом)
+- https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html, обращение 11-11-2026 — «Color is not used as the only visual means of conveying information, indicating an action, prompting a response» (WCAG 2.2, SC 1.4.1, уровень A)
