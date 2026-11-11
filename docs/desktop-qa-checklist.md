@@ -37,6 +37,7 @@ For every platform row, walk every scenario column. Mark `✓` (pass), `✗` (fa
 - [ ] Close all projects → Welcome wizard appears (or stays visible).
 - [ ] With two projects open and the second focused on a non-home page (e.g. an open file in the editor), `Ctrl+R` / `Cmd+R` keeps the second tab focused, the tab order, and each project on the page it was on.
 - [ ] With every editor tab closed, `Cmd/Ctrl+K` → **Open file…** opens the file picker; choosing a file that was deleted from disk opens no tab and removes it from Recent.
+- [ ] **Open from disk…** (File menu and editor start page, local connection) shows the OS file dialog, so it is walked on every platform row — Windows, macOS and Linux: it opens in the project folder with `.bot` files only; a `.bot` inside the project opens bound to it and Save overwrites it; a file outside the project (another open project's, or behind a link out of it) gives a warning pointing to Import copy… and changes nothing; Cancel changes nothing; the item is absent on a cloud connection and in the browser studio. Steps: [feature test plan](features/desktop-open-file-dialog/spec/test-plan.md) (in Russian).
 
 ### 3. Settings
 

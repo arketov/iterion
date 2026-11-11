@@ -51,6 +51,18 @@ Walk this list before tagging a release.
 - [ ] Open editor tabs and a recent file in two projects, then reload the
       window (Ctrl/Cmd+R): each project comes back with its own tabs and its
       own Recent list.
+- [ ] **Open from disk…** (File menu and the editor start page, local
+      project): the OS file dialog opens in the project folder and offers
+      `.bot` files only; a `.bot` inside the project opens bound to it
+      (Save overwrites the file; the tab and Recent name it relative to
+      the project); a file outside the project — another open project's,
+      or behind a link out of it — shows a warning that points to Import
+      copy… and changes nothing; Cancel changes nothing. The item is
+      absent on a cloud connection and in the browser studio. The dialog
+      is the OS's own, so walk it on Windows, macOS and Linux; the steps
+      are in the
+      [test plan of the feature](features/desktop-open-file-dialog/spec/test-plan.md)
+      (in Russian).
 - [ ] Removing a project leaves its filesystem untouched.
 
 ## Settings
