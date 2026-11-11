@@ -27,6 +27,17 @@ title: Источники — llm-or-human-answerer
 - docs/adr/089-session-persist.md:77-110, 243-256 (через bars) — сессия при паузе; при сбое загрузки состояния CLI-сессии «strip `_session_id` … warn + fresh»
 - docs/async-interaction.md:130-145 (через bars) — HTTP MCP транспорт ask-user в песочнице; «If the listener fails to bind, the tools are disabled with a loud per-node warning (never silently)»
 - docs/persisted-formats.md:511-534 (через bars) — формат interactions/<interaction_id>.json
+- pkg/backend/model/executor_build_task.go:1460 — `InteractionEnabled:    f.interaction != ir.InteractionNone,`
+- pkg/backend/delegate/mcp_board.go:28-35 — refuseBoardWithoutServer: возвращает `&ErrCapabilityUnsupported{Capability: "board.* capabilities (no iterion binary can serve the board MCP server ...)"`; коммит 85b4de826 «fix(desktop): serve __mcp-board from the desktop binary and refuse board nodes with no server»
+- pkg/backend/delegate/async_capability.go:18 — `type ErrCapabilityUnsupported struct`
+- pkg/backend/delegate/claude_code_hooks.go:189-199 — askUserSandboxHTTPServer: `if task.AskUserHTTPEndpoint == "" || task.AskUserRunToken == "" { return nil }`
+- pkg/backend/delegate/claude_code.go:1425 — комментарий: writes the store.TurnCheckpoint that anchors a FORK (`claude --resume <id> --fork-session`)
+- pkg/backend/model/claw_backend.go:251 — `result.SessionID = task.SessionID` (механизм форка сессии для claw в коде не обнаружен)
+- pkg/runtime/engine_events.go:22-39 — emitBranch: «when the executor implements SecretScrubber, the event and its console line carry the redacted copy ... the data the engine reads back — checkpoint, interaction records — keeps the values»
+- pkg/backend/model/executor.go:863 — `func (e *ClawExecutor) ScrubOutput(output map[string]any) map[string]any`
+- pkg/dsl/ir/compile.go:1402-1410 — human с interaction llm/llm_or_human/review требует `model` или `interaction_model`
+- pkg/store/event.go:70-78 — EventHumanInputRequested = "human_input_requested", EventInteractionAnswered = "interaction_answered"
+- bots/dep-update-guard/main.bot:859 — `interaction: llm_or_human`; bots/secured-renovacy/main.bot:4790 — `interaction: llm_or_human`
 
 ## Внешние
 
