@@ -11,6 +11,7 @@ title: Источники — нативный диалог открытия ф�
 - cmd/iterion-desktop/connections.go:54-61 — `activeConn{id, kind "local"|"cloud", serverURL, ...}`: поля пути проекта нет
 - go.mod:138 — `github.com/wailsapp/wails/v2 v2.14.0`
 - vendor/github.com/wailsapp/wails/v2/pkg/runtime/dialog.go:44-52 — `OpenFileDialog(ctx, OpenDialogOptions) (string, error)`; DefaultDirectory должен существовать, иначе ошибка
+- vendor/github.com/wailsapp/wails/v2/pkg/runtime/dialog.go:35-37,46-48 — `if !fs.DirExists(dialogOptions.DefaultDirectory) { return "", fmt.Errorf("default directory '%s' does not exist", ...) }` (чтение 11-11-2026)
 - pkg/server/server_files.go:477-540 — safePath/safePathWithin: абсолютный путь принимается как есть, раскрытие символьных ссылок самого длинного существующего префикса, отказ «path escapes working directory»
 - pkg/server/server_files.go:542-553 — pathContains сравнивает строки с учётом регистра (HasPrefix)
 - pkg/server/server_files.go:598-638 — `not_workflow_file`: имя проверяется до диска, затем проверяется и разрешённый путь
