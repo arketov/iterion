@@ -157,9 +157,9 @@ html[data-state="cloud"] .hbar { height: 40px; border-bottom: 1px solid var(--co
 .home h2 { margin: 0; font-size: var(--text-title); font-weight: 600; color: var(--color-fg-default); }
 .home p { margin: 4px 0 0; font-size: var(--text-body); color: var(--color-fg-muted); }
 .home code { font-family: var(--font-mono); }
-.row-h { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
-.row-h .lab { font-size: var(--text-body); font-weight: 500; color: var(--color-fg-muted); }
-.row-h .acts { display: flex; align-items: center; gap: 4px; }
+.row-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 0 4px; }
+.row-h .lab { white-space: nowrap; font-size: var(--text-body); font-weight: 500; color: var(--color-fg-muted); }
+.row-h .acts { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .fgrp-t { padding: 0 4px; font-size: var(--text-caption); color: var(--color-fg-subtle); }
 .flist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .frow { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius-sm); background: transparent; border: 0; color: var(--color-fg-default); font-size: var(--text-body); text-align: left; cursor: pointer; }
