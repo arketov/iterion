@@ -298,7 +298,6 @@ textarea.field { height: auto; padding: 6px 10px; font-size: var(--text-title); 
   .sb-row { justify-content: center; padding: 8px 0; }
   .sb-search, .sb-project { justify-content: center; padding: 0; width: 32px; }
   .hdr { padding: 0 12px; }
-  .hdr-r .btn-secondary { display: none; }
   .ctl .btn:not(.btn-primary) span, .ctl .hide-narrow { display: none; }
   .tp { width: 100%; }
 }
