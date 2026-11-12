@@ -54,11 +54,22 @@ the board card and as a row of the Dispatcher page's *Won't dispatch* table
 |---|---|---|
 | names neither an assignee nor a bot | `no_assignee` | **no assignee** |
 | its assignee is not a bot of the project — a person's name (`artem`), a typo, or a bot disabled on the Bots page | `no_bot` | **no bot (artem)** |
+| has a bot but every slot is busy — the global `max_concurrent` or the state's `max_concurrent_by_state` | `queued` | **queued — waiting for a slot (ready N/M)** |
+
+`queued` is not a refusal: the card is routable and starts when a slot frees
+(the Dispatcher page lists it in a neutral *Queued* block, not in *Won't
+dispatch*). Treat `dispatch_skips` as "cards that are not running and why",
+not only as refusals.
 
 Assign one of the project's bots in the issue editor and the next poll picks
-the card up. A project with no bots yet still starts: every card waits as *no
-bot* until a bot is added — the folders are read at each dispatch, so a bot
-created later needs no change to the settings. Hand-written YAML keeps the old
+the card up. The `no_assignee` / `no_bot` refusal is re-judged on every poll,
+also while every slot is busy (discovery runs at the global cap too): once the
+card has a bot the refusal is replaced by `queued` and then cleared when the
+card starts. A project with no bots yet still starts: every card waits as *no
+bot* until a bot is added — the folders are read at each dispatch (once per
+refused card per poll: the *no bot* / *disabled* verdict and its reason come
+from the same read), so a bot created later needs no change to the settings.
+Hand-written YAML keeps the old
 meaning unless you add `require_assignee: true` (the `workflow:` fallback
 still runs unassigned cards, and cards whose assignee matches no bot,
 otherwise).
@@ -160,6 +171,7 @@ stateDiagram-v2
     claimed --> retained: PARKED on a pause, or HELD on an operator cancel - the claim stays, the heartbeat stops
     claimed --> unclaimed: ReleaseOwned after the finish transition - the disposition is on the card
     retained --> unclaimed: the boot sweep drops it once THIS daemon pid is gone, and dispatch re-parks
+    retained --> unclaimed: the settled-claim sweep - the lease ran out, this daemon holds it and the run is finished, hard-failed or gone from the card
     retained --> recovery: the lease ran out AND the run has left paused or cancelled - while the park reason stands the pre-transfer table conserves the claim instead
     claimed --> recovery: the lease ran out with nobody renewing - an owner that died mid-run, and only with the watchdog on
     superseded --> [*]: whoever holds the card now decides what happens next
@@ -198,12 +210,43 @@ console, or `iterion resume`), so a per-tick **parked sweep**
 lifecycle: run `finished` → `agent.completed_state`, hard `failed` →
 `agent.failed_state` (claim released, badge cleared). Resumable statuses
 (`paused_*`, `failed_resumable`, `cancelled`) keep the card parked — it
-genuinely still awaits the operator. The cloud board coordinator runs
-the same sweep for cloud-launched cards. Before it moves a card, the sweep
+genuinely still awaits the operator. A run that was **answered and is
+working again** (`running` / `queued`) no longer awaits anyone, so the card
+leaves the column at once: it moves to `agent.running_state`
+(`in_progress`), the ⏸ badge is cleared and the claim is released. The card
+then sits in an eligible column with a live run, so the sweep registers the
+same journalled adopted hold as a force-resumed card
+([source-changed hold](#source-changed-hold), `dispatcher/source-holds.json`,
+entry marked `parked`): no fresh dispatch, and the run's end files the card to
+`agent.completed_state` / `agent.failed_state`. A run that pauses again is
+re-parked by `reconcileStrandedPaused`; one that stops `failed_resumable` or
+`cancelled` drops the hold and leaves the card in `in_progress`, where the
+table below takes over. One more exception: a dispatcher-owned run that was
+resumed out-of-band and then killed by a studio restart reads
+`failed_resumable` / `PROCESS_ORPHANED`; nobody is left to resume it and
+`awaiting_input` is no launch column, so the sweep returns the card to
+`agent.running_state` (claim released, badge cleared) and the next dispatch
+resumes the same run (table below). The cloud board coordinator runs the same
+sweep for cloud-launched cards.
+
+Before it moves a card, the sweep
 records the card's last-run episode (comment and last run result) for every
 episode status, so a run finished by `iterion resume` or the run console leaves
 its comment even when the card stays parked
 ([architecture](features/board-task-sidebar/architecture.md)).
+
+That sweep only sees cards still in `awaiting_input`. When the resumed run
+moves its own card out of the column (to `blocked`, say) — or an operator
+drags the card back to `ready` — the pause's claim would stay for good, and a
+claimed card is never offered by `ListCandidates`. A second per-tick sweep,
+`reconcileSettledClaims`, frees it: the claim is this daemon's, its lease
+(15 minutes after the last heartbeat) has run out, no worker or retry owns the
+card, and the last run is absent, `finished` or hard `failed`. The lease is
+what protects a live finish worker, which keeps renewing it until its last
+write. The column is not looked at and the card is not moved; a `paused_*`,
+`failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
+board parks a card without a claim, so it needs no such sweep. Design:
+[ADR-166](adr/166-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -235,7 +278,7 @@ again — see [terminal-state keys](#terminal-state-keys).) A `failed_resumable`
 so the board's **Retry** means *resume* on a dispatcher-owned board even
 though the studio's own admission loop would have minted a fresh run. Drop
 the pointer to make the restart deterministic: ⋯ → **Retry from zero** on the
-pipeline board, or `iterion issue update --clear-last-run`. Same for a
+pipeline board (it also releases a claim the card still holds), or `iterion issue update --clear-last-run`. Same for a
 `cancelled` `last_run`, which holds the ticket (no fresh sibling) but is
 never auto-resumed — resume it explicitly, or drop the pointer.
 
@@ -257,7 +300,9 @@ a `source_changed` badge on the card with two buttons:
   forced resume fails again the card returns to its column with the badge.
 - **Start over (reset last run)** — drops the pointer (same as
   `iterion issue update --clear-last-run`); the next tick dispatches a fresh
-  run.
+  run. The sweep drops the hold and its badge on the next tick whatever the
+  slot count, and a `source_changed` badge left without its hold is swept
+  every tick too.
 
 The refusal hold itself is memory only: a daemon restart costs one extra
 claim → refusal → hold cycle. Once a force-resume is adopted the hold is
@@ -265,8 +310,8 @@ journalled in `<store>/dispatcher/source-holds.json` and survives a daemon
 restart, so a run that finishes later files the card to
 `agent.completed_state` instead of minting a fresh sibling (the adopted card
 sits in `in_progress`, an eligible column, with no claim). It is a journal and
-not a claim on purpose: the boot sweep releases a dead pid's claim on Unix,
-Windows never sweeps it, and the claim watchdog
+not a claim on purpose: the boot sweep releases a dead pid's claim (on Unix and
+on Windows), and the claim watchdog
 (`ITERION_BOARD_CLAIM_REAPER`) is opt-in. A tracker without a `last_run` pointer
 (github/forgejo) keeps the legacy park in `awaiting_input`, since nothing
 could lift a hold there.
@@ -289,6 +334,7 @@ which tickets are being worked on right now. Behaviour:
 | Run cancelled by the operator (`ErrRunCancelled`) | No revert, no retry: the claim is retained and the ticket stays held until an explicit resume |
 | Operator moved the card out of `running_state` mid-run (`refreshRunningStates` interrupts the run) | Interrupt, release claim — **not** a failed attempt: no retry is scheduled, `max_attempts` is not spent, no give-up fires, and the card stays in the column the operator put it in. The run is left `failed_resumable`; moving the card back to an eligible state resumes it from its checkpoint |
 | Run failed (non-cancel)                | Revert state, release claim, schedule retry         |
+| Run stopped by the provider's usage window (`USAGE_LIMIT_BLOCKED`, including an `ITERION_USAGE_CAP_*` cap) | Revert state, release claim, park the card in the retry queue until the window reopens — **not** a failed attempt: `max_attempts` is not spent, no give-up fires, and no new card is picked up meanwhile ([Giving up](#giving-up-agentmax_attempts)) |
 | Run finished cleanly (`err == nil`)    | **No revert.** If the workflow moved the state itself (docs-refresh → `review`), that is honoured. If it left the card in `running_state`, the dispatcher moves it to `agent.completed_state` (default `review`) — see `maybeTransitionToCompleted`. A transient write failure is retried with backoff while the card stays claimed; after a restart, a finished card still in `running_state` is completed instead of re-run ([terminal-state keys](#terminal-state-keys)). The move is stamped `run_finished` on the card (`state_reason`) and on the `issue_state` event. |
 | Daemon shutdown (Ctrl+C, SIGTERM)      | Revert each in-flight ticket's transition           |
 
@@ -338,9 +384,10 @@ Each tick (`polling.interval_ms`, default 30s):
    tracker as the source of truth.
 3. **Sweep the parked cards.** `reconcileParked` records the episode of each
    parked card's last run and finishes the
-   lifecycle of cards answered out of band; `reconcileStrandedPaused`
-   re-parks a paused `last_run`. Both run even while the dispatcher is
-   paused.
+   lifecycle of cards answered out of band; `reconcileSettledClaims`
+   releases the claim a settled run left on a card that moved out of
+   `awaiting_input`; `reconcileStrandedPaused` re-parks a paused
+   `last_run`. All run even while the dispatcher is paused.
 4. **The gates that end the tick here.** Paused, the daily spend cap
    reached (`limits.max_cost_per_day_usd`), or already at
    `agent.max_concurrent` — that last one returns without calling the
@@ -458,6 +505,7 @@ card stays visible after its first line.
 | Stall timeout                 | Same exponential backoff                               |
 | External state change         | Same                                                   |
 | Hook failure (`after_create` or `before_run`) | Same — see [Hook failure](#hook-failure) |
+| Provider usage window shut (`USAGE_LIMIT_BLOCKED`) | The window's reset + 1 min (15 min when unknown), charges no attempt — see [Giving up](#giving-up-agentmax_attempts) |
 | Sandbox setup failure (image pull, container start, `postCreate`, a broken CLI install inside the sandbox) | Fixed schedule instead: 60 s, 180 s, 300 s, then **parked** — the next retry is one hour out |
 
 The exponential row doubles from 10 s (10, 20, 40, … s) and stops growing
@@ -687,6 +735,21 @@ retry, never gives up and never overwrites the column the operator chose (see
 [the in-progress transition](#in-progress-transition-agentrunning_state)). A stall
 reap, which carries the same interruption cause but no operator move, still counts.
 
+A run the **provider's usage window** stopped (`USAGE_LIMIT_BLOCKED` — the
+subscription's 5-hour or weekly wall, or an `ITERION_USAGE_CAP_*` cap firing
+below it, see [usage caps](usage-caps.md)) is not an attempt either: waiting is
+the only cure, and re-picking it would hit the same wall. The card goes back to
+its source state and waits in the retry queue, with `Attempt` unchanged, until
+the reset the provider named plus one minute (15 minutes when the answer names
+none; never later than `ITERION_RETRY_MAX_WAIT`, 8 days by default). Until
+then the dispatcher takes **no new card** — in-flight runs are untouched — and
+afterwards the run continues from its checkpoint like any retry.
+`ITERION_RETRY_USAGE_WINDOW=off` restores the ordinary attempt ladder above.
+The wait lives in memory: a restart forgets it, and the first refusal after the
+restart re-establishes it. *Retry now* on a parked row does not lift the wall —
+new and due cards wait for the reset either way. A plain, short-lived throttle
+(`RATE_LIMITED` without a usage window) keeps the ordinary ladder.
+
 A successful give-up also **stamps** the issue (`Issue.gave_up` — the run, the
 state written, the attempt count — plus an `issue_gave_up` event). The stamp
 exists because the give-up's target and the board's own Close target are the
@@ -900,7 +963,11 @@ a `sh` and a PowerShell variant and picks the one that matches the shell; on
 Windows the saved config carries `shell: pwsh` (or `powershell`) with it.
 A config saved by an older version holds the `sh` variant with no `shell:`:
 when the studio loads it on a PowerShell host, that exact old preset is
-rewritten into the PowerShell variant (and saved). The saved preset also holds
+rewritten into the PowerShell variant (and saved). So is its shortened form: only
+`set -e`, `PROJECT_DIR="…"` and a single
+`git -C "$PROJECT_DIR" [-c key=value …] worktree add --detach "$ITERION_WORKSPACE" HEAD`
+(blank and `#` lines aside); any other command or argument makes the hook
+yours, and it is left alone. The saved preset also holds
 the project path of the host that built it, so a config opened from another OS
 (WSL or Linux over a shared project `.iterion`, a shared `ITERION_HOME` or
 `--store-dir`) cannot run it as it is. When `after_create` is exactly the
@@ -1431,7 +1498,7 @@ tracker:
     token: $GITLAB_TOKEN
     include_labels: [ready]
     exclude_labels: [blocked]
-    claimed_label: iterion-claimed   # required
+    claimed_label: iterion-claimed   # optional, defaults to iterion-claimed
     state_mapping:
       ready:       { labels_include: [ready] }
       in_progress: { labels_include: [claimed] }

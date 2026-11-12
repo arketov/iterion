@@ -187,7 +187,8 @@ else's blockers).
 `awaiting_input` holds a dispatched card whose run paused for input
 (a `human` node, or an operator soft-pause): the dispatcher parks the
 card there — non-eligible, claim retained — and a per-tick sweep moves
-it on once the run reaches a terminal status (see the "Paused runs"
+it on as soon as the run is answered and working again (back to
+`in_progress`) and files it once the run reaches a terminal status (see the "Paused runs"
 section in [docs/dispatcher.md](dispatcher.md)). Boards persisted by an
 older iterion are **schema-upgraded automatically** on store open
 (filesystem) or on read (Mongo): missing `inbox` is prepended, missing
@@ -567,7 +568,11 @@ Two surfaces drop the pointer, and both keep the run *history*
   /api/v1/pipeline-board/tasks/{id}/reset` with `{"fresh": true}`) — the
   board answer, offered wherever Retry is once the run has settled. It
   cancels the tree, drops the pointer, then restages, so both launch
-  authorities can only mint a new run.
+  authorities can only mint a new run. It then releases a claim the card
+  still holds (a run that paused on a human node leaves one), which a
+  claimed card would otherwise hide from the dispatcher. Plain Retry leaves
+  it: the dispatcher's settled-claim sweep frees it once the lease has run
+  out, at most 15 minutes after the last heartbeat.
 - `iterion issue update <id> --clear-last-run` — the CLI equivalent, for a
   ticket you are already driving from a terminal.
 
@@ -654,8 +659,11 @@ generic inputs list.
 
 **Upsert.** Planners re-run without flooding the board: `POST …/tasks` with
 `upsert: true` and `bot_args.input_path` updates the existing card matching
-`(bot, input_path)` (title / blockers / bot_args). Does **not** reset state
-when the ticket is already `in_progress` / `done` / `awaiting_input`.
+`(bot, input_path)` (title / blockers / bot_args). A `parent_id` (or `spawned_from`) in the request
+is applied to the matched card like on create (`Issue.ParentID` plus the
+`spawned_from` stamp); a re-run that names no parent keeps the stored one.
+Does **not** reset state when the ticket is already `in_progress` / `done` /
+`awaiting_input`.
 
 **Multi-engine access.** Board mutations do not require Claude-specific MCP
 tools. The canonical fallbacks work across Claude Code, claw, pi, Kimi, Grok,
@@ -682,7 +690,7 @@ perform an N+1 traversal over issues, checkpoints and child runs:
 | `/api/v1/pipeline-board/tasks/{id}/ready` | POST | `{ready}` stages Ready when hard deps are done, else parks in `waiting_deps` (or 409); unstage → backlog |
 | `/api/v1/pipeline-board/tasks/{id}` | PATCH | Edit a not-yet-run ticket (title, body, labels, priority, bot, bot_args, blockers) |
 | `/api/v1/pipeline-board/tasks/{id}` | DELETE | Delete a ticket (issue only, never a run); 409 while any run in its tree is active |
-| `/api/v1/pipeline-board/tasks/{id}/reset` | POST | Cancel every active run in the ticket's tree, then restage it to Ready. Optional body `{"fresh": true}` (⋯ → *Retry from zero*) also drops `last_run_id` before restaging, so no launch authority can resume the discarded run; refused with 409 — before the sweep, nothing touched — while any run in the tree is non-terminal |
+| `/api/v1/pipeline-board/tasks/{id}/reset` | POST | Cancel every active run in the ticket's tree, then restage it to Ready. Optional body `{"fresh": true}` (⋯ → *Retry from zero*) also drops `last_run_id` before restaging, so no launch authority can resume the discarded run, and releases a claim the card still holds so the dispatcher can take it; refused with 409 — before the sweep, nothing touched — while any run in the tree is non-terminal |
 | `/api/v1/pipeline-board/tasks/{id}/close` | POST | Cancel the ticket's tree and file it terminal (`blocked`, never `done`); also clears a dispatcher give-up stamp — Close is the acknowledgement |
 | `/api/v1/pipeline-board/tasks/{id}/dependency-graph` | GET | Limited-depth hard-dep graph (also `GET /api/v1/native/issues/{id}/dependency-graph`) |
 | `/api/v1/pipeline-board/bulk/ready` | POST | `{ids?\|family_id?\|pipeline_kind?}` stage many tickets Ready (skip open blockers by default) |
@@ -701,7 +709,7 @@ loop (or the explicit "Launch now"). A board launch requires a git worktree:
 in a non-git folder, or a repository with no commits, it fails at setup instead
 of running in place in the project folder, and its run is labelled with the
 source `pipeline_board`. See
-[ADR-164](adr/164-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
+[ADR-167](adr/167-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
 
 Task ingestion reuses native issues in this slice. A task appears before launch
 only when its `Issue.Bot` names a bot; once a run exists, manual/API/scheduled

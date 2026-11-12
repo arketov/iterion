@@ -32,6 +32,12 @@ type sourceHold struct {
 	// console) and the card was moved to RunningState to follow it. Adopted
 	// holds are the only ones persisted (see sourceHoldJournal).
 	adopted bool
+	// fromParked: the card was parked in awaiting_input, the operator answered
+	// and the run resumed (adoptResumedParkedRun). Persisted with the entry. A
+	// resumable stop or a cancel of such a run drops the hold and leaves the
+	// card in RunningState: the dispatcher's own failed_resumable/cancelled
+	// rules take over, nothing is left to say "bot source changed".
+	fromParked bool
 }
 
 // hasLastRunSeam reports whether the tracker persists the last_run pointer
@@ -115,6 +121,20 @@ func (c *Dispatcher) dropSourceHold(issueID string) {
 // last_run drops the hold. An adopted hold is journalled so the follow-up
 // survives a daemon restart. Local disk I/O only, safe on the actor.
 func (c *Dispatcher) reconcileSourceHolds(ctx context.Context) {
+	// A source_changed skip belongs to a hold: holdSourceChanged registers both on
+	// a tracker with the last_run seam. A skip left without its hold (the hold was
+	// forgotten, or the entry outlived it) is stale and nothing else clears it
+	// while every slot is busy. Trackers without the seam use the legacy park
+	// path, which records the skip with an empty Kind and is untouched here.
+	if c.hasLastRunSeam() {
+		for id, s := range c.state.dispatchSkips {
+			if s.Kind == DispatchSkipSourceChanged {
+				if _, held := c.state.sourceHolds[id]; !held {
+					delete(c.state.dispatchSkips, id)
+				}
+			}
+		}
+	}
 	if len(c.state.sourceHolds) == 0 {
 		return
 	}
@@ -181,6 +201,10 @@ func (c *Dispatcher) reconcileSourceHolds(ctx context.Context) {
 			if !h.adopted {
 				continue
 			}
+			if h.fromParked {
+				c.dropSourceHold(id)
+				continue
+			}
 			// The forced resume failed again: give the card back; the next
 			// dispatch pass restores the badge.
 			if c.moveHeldCard(ctx, id, h.identifier, cfg.Agent.RunningState, h.sourceState) {
@@ -189,7 +213,7 @@ func (c *Dispatcher) reconcileSourceHolds(ctx context.Context) {
 				moved = true
 			}
 		case store.RunStatusCancelled:
-			if h.adopted {
+			if h.adopted && !h.fromParked {
 				if c.moveHeldCard(ctx, id, h.identifier, cfg.Agent.RunningState, h.sourceState) {
 					moved = true
 				}

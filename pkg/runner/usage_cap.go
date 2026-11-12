@@ -105,6 +105,12 @@ type runCredKeys struct {
 	// (model.DetectedClawSpecUnder, the run's allowlist applied): the spec
 	// such a leg is asked about, exactly as the admission asks it.
 	detected func(nodeID string) (string, error)
+	// trust is the run's workspace trust (msg.Trust, the run document's own
+	// mirrored on the wire): the arm resolves the run's calls under it, so a
+	// leg an untrusted run's crossing refuses — a forfait, the launcher's
+	// ambient env (ADR-162 decision 7) — spends nothing to meter, exactly as
+	// the launch's admission reads it.
+	trust store.RunTrust
 }
 
 // scopeFor returns the meter scope a reading on this slot belongs to: the
@@ -154,7 +160,7 @@ func (k runCredKeys) bySlot(slot string) string {
 // subscription is the org's, and merging it with the deployment's would
 // make one org's exhausted window park every other tenant's runs.
 func usageCapCredKeys(ctx context.Context, msg *queue.RunMessage) runCredKeys {
-	k := runCredKeys{scope: usagecap.ScopePlatform, detected: model.DetectedClawSpecUnder(msg.LLMProviders)}
+	k := runCredKeys{scope: usagecap.ScopePlatform, detected: model.DetectedClawSpecUnder(msg.LLMProviders), trust: msg.Trust}
 	creds, ok := secrets.CredentialsFromContext(ctx)
 	// The pod's ambient credential exists whether or not the run carries a
 	// bundle, and a stamped run refuses it: its nothing-held default stays on
@@ -364,6 +370,9 @@ func (k runCredKeys) routeKey(ctx context.Context, route model.WireRoute) (key s
 	if err != nil {
 		return "", false
 	}
+	// The arm answers under the run's trust (ADR-162 decision 7): the same
+	// leg the launch's admission reads, not a trusted shadow of it.
+	ctx = credroute.WithRunTrust(ctx, k.trust)
 	placement := credroute.Sandbox{Contained: k.sandboxed}
 	for i, leg := range route.Legs {
 		spec := route.LegSpec(i, base)
@@ -858,13 +867,19 @@ func ladderEscapes(wf *ir.Workflow, msg *queue.RunMessage, sandboxed bool) map[s
 	//   - a codex stage on a SANDBOXED run is refused by the screen
 	//     (fallback_apply.go) — the runner's own sandbox tiers are known
 	//     here, so the refusal is decided, not guessed;
-	//   - an unmappable model (StageModel's no-mapping pairs) is dropped
-	//     per node — checked against the node's own model.
+	//   - an unmappable model (StageModel's no-mapping pairs, and a node
+	//     routed to the team's gateway under the run's team_gateway content
+	//     boundary) is dropped per node — checked against the node's own
+	//     model and the boundary the message carries.
 	// RESIDUAL, said: the per-node predicates (ungated ask-rules, tools
 	// inversion, session continuity) are not re-judged here — a stage
 	// refused by one of them after its park was deleted converts the
 	// durable retry into a bare failure. Delivery-1 boundary.
 	ovs := modelOverridesFromMsg(msg.ModelOverrides)
+	// The screen's own reading of each node's route, over the vars the
+	// materializing screen reads (the message's): a `{{vars.model}}` node
+	// is judged by the route the run decides, never by its template text.
+	reading := ir.NewPolicyLadderReading(wf, msg.Vars)
 	for _, st := range stages {
 		if st.Backend == delegate.BackendClaudeCode {
 			continue // the anthropic wire itself: no escape
@@ -883,21 +898,18 @@ func ladderEscapes(wf *ir.Workflow, msg *queue.RunMessage, sandboxed bool) map[s
 			if !ok || nn.NodeKind() != ir.NodeAgent || len(nn.GetFallbacks()) > 0 {
 				continue
 			}
-			// The EFFECTIVE model — the override the launch stamped wins
+			// The EFFECTIVE route — the override the launch stamped wins
 			// over the declared field, exactly as the materializing
-			// screen's own nodeModel callback reads it. A node with no
+			// screen's own route callback reads it (LadderRoute), mapped
+			// through the screen's own per-node mapping. A node with no
 			// model of its own has NO ladder: the materializer drops its
 			// stages (StageModel maps nothing modelless), so it cannot
 			// escape off the capped wire — the park stands. A model that
 			// maps nothing likewise drops the stage (named there) and is
 			// no escape. (R27b623: the declared field alone disagreed
 			// with the materializer whenever an override decided.)
-			ov := ovs.ForNode(nn.NodeID(), nn.NodeKind())
-			nodeModel := nn.GetLLMFields().Model
-			if ov.Model != "" {
-				nodeModel = ov.Model
-			}
-			if _, mappable, _ := llmroute.StageModel(st.Backend, st.Provider, nodeModel, llmroute.ResolveClasses(msg.FallbackModelClasses)); !mappable {
+			nodeModel, nodeProvider := ovs.LadderRoute(nn)
+			if _, mappable, _ := reading.StageModel(st.Backend, st.Provider, nodeModel, nodeProvider, llmroute.ResolveClasses(msg.FallbackModelClasses), msg.ContentBoundary.TeamGateway()); !mappable {
 				continue
 			}
 			escapes[nn.NodeID()] = true
@@ -965,11 +977,11 @@ func preflightSupervisors(ctx context.Context, wf *ir.Workflow, msg *queue.RunMe
 		return nil
 	}
 	funded := map[string]supervise.Spec{}
-	for _, spec := range runview.FundedSupervisorSpecs(ctx, supervise.SpecsFromWorkflow(wf, vars, logger), msg.ContentBoundary, msg.RunnerPool, logger) {
+	for _, spec := range runview.FundedSupervisorSpecs(ctx, supervise.SpecsFromWorkflow(wf, vars, modelOverridesFromMsg(msg.ModelOverrides), logger), msg.ContentBoundary, msg.RunnerPool, logger) {
 		funded[spec.Name] = spec
 	}
 	var out []supervisorRoute
-	for _, site := range model.CallSites(model.RouteView{Workflow: wf, Vars: vars}, nil) {
+	for _, site := range model.CallSites(model.RouteView{Workflow: wf, Overrides: modelOverridesFromMsg(msg.ModelOverrides), Vars: vars}, nil) {
 		if site.Kind != model.SiteSupervisor {
 			continue
 		}
@@ -1044,7 +1056,7 @@ func (k runCredKeys) supervisorKey(ctx context.Context, spec, hint string) (key 
 	if _, _, err := model.ParseModelSpec(spec); err != nil {
 		return "", false
 	}
-	spend, err := credroute.Resolve(ctx, credroute.Call{
+	spend, err := credroute.Resolve(credroute.WithRunTrust(ctx, k.trust), credroute.Call{
 		Backend: delegate.BackendClaw, Spec: spec, Leg: credroute.Leg{Provider: hint}, Role: credroute.RoleSupervisor,
 	})
 	if err != nil {

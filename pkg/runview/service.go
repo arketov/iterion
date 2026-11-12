@@ -165,6 +165,12 @@ type LaunchSpec struct {
 	// onto the run doc beside RetryPolicy. Nil = the consumer applies the
 	// package defaults.
 	LLMRoutePolicy *store.RunLLMRoutePolicy
+	// PoolAttachment is the pool attachment already RESOLVED by the launch
+	// site (ADR-164): the frozen {pool, strategy} — nil when no attachment
+	// resolved (today's pool behavior), non-nil with an empty PoolID when a
+	// level resolved-disabled. Snapshotted verbatim onto the run doc beside
+	// LLMRoutePolicy.
+	PoolAttachment *store.RunPoolAttachment
 	// ModelOverrides are launch-time per-node/-group backend+model overrides
 	// (studio Launch dropdowns). Each entry targets nodes by selector (node id,
 	// id glob, or kind keyword agent|judge) and wins over the node's DSL
@@ -184,6 +190,11 @@ type LaunchSpec struct {
 	// the folded list. Within the launch's own rows, specificity rules as
 	// before.
 	ModelOverrides []ModelOverrideEntry
+	// LaunchModelOverrides is the launch's own rows as ModelOverrides held
+	// them before the fold: foldAndScreen records them here, and the launch
+	// stamps them on the run document (store.Run.LaunchModelOverrides) for
+	// the subbot children of the run's tree. A caller never sets it.
+	LaunchModelOverrides []ModelOverrideEntry
 	// RoutingPolicy is the launch-frozen outcome contract (validated
 	// and hashed by the HTTP layer); persisted on the run doc and
 	// replayed from it on resume.
@@ -248,6 +259,30 @@ type LaunchSpec struct {
 	// RepoSHAExpected pins the commit this launch admitted, for a RepoRef an
 	// untrusted party can move. Empty disables the runner's comparison.
 	RepoSHAExpected string
+	// ForkAuthorSubject is the per-contributor metering subject the fork
+	// review lane's admission composed (orgusage.ForkAuthorSubject's exact
+	// spelling, built on the metering id the org budget used). Persisted on
+	// the run document and mirrored onto the queue message, so the runner's
+	// recordOrgSpend charges the author's dollars beside the org's and every
+	// resume/retry re-enters the SAME subject. Empty on every trusted
+	// launch.
+	ForkAuthorSubject string
+	// Admitted is what the launch gate judged for this launch, stamped by the
+	// surface that crossed it (the run launch API, the inbound webhook tail):
+	// the trust it admitted and the fork author subject it charged. Launch
+	// compares it with the trust the launch is published under — its own,
+	// lowered to that of the runs it is launched from — and refuses an
+	// untrusted launch on a nil or a different admission
+	// (CheckLaunchAdmitted). Nil on every surface that crossed no gate.
+	Admitted *GateAdmission
+	// ForkLanePool is the runner pool an UNTRUSTED launch executes on
+	// (ADR-162 Q3 and decision 10): the pool its fork-lane config names, or
+	// the pool the untrusted run it is launched from was stamped with
+	// (inheritSourceTrust). The cloud publisher stamps it as the run's
+	// RunnerPool — the document and the wire — so a fork run lands on that
+	// pool alone, and refuses an untrusted launch that names none. Empty on
+	// every trusted launch, whose pool is its team's mapping.
+	ForkLanePool string
 	// ProjectPath is the stable forge slug ("group/project") the run
 	// targets, persisted on the run so the studio can filter/group runs
 	// by repository and the runner's spend meter (repoForSpend) can charge
@@ -255,10 +290,17 @@ type LaunchSpec struct {
 	// the inbound webhooks, the repo-targeted POST /api/runs, and the
 	// board dispatcher (#2371, D33); empty otherwise.
 	ProjectPath string
-	// BotID is the bot bundle name (e.g. "review-pr") this run launches.
-	// The cloud publisher uses it to resolve bot-secret bindings during
-	// credential sealing. Empty for plain .bot launches.
+	// BotID is the id of the bot this run launches: a catalogue bot's
+	// name ("review-pr"), a team or platform bot's slug
+	// ("review-pr-pool"). The cloud publisher uses it to resolve
+	// bot-secret bindings during credential sealing; memory, pledges and
+	// the BYOK audience key on it too. Empty for plain .bot launches.
 	BotID string
+	// BotManifestName is the manifest name of the bundle the launch serves
+	// — the second spelling the routing cells' bot dimension reaches the
+	// bot by (a team fork keeps its catalogue bot's name under its own
+	// slug). Never an identity key: the launch fold alone reads it.
+	BotManifestName string
 	// BundleDir, when set, is the launch-materialized directory of a resolved
 	// cloud bundle (catalog, team bot or platform override): compile merges
 	// its prompts/ into the AST exactly like a baked bundle's, so they
@@ -416,6 +458,19 @@ func ModelOverridesFromRun(rows []store.RunModelOverride) model.ModelOverrides {
 	return model.OverridesFrom(out)
 }
 
+// ModelOverrideEntriesFromRun reads persisted rows back as launch entries,
+// the inverse of RunModelOverrides.
+func ModelOverrideEntriesFromRun(rows []store.RunModelOverride) []ModelOverrideEntry {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]ModelOverrideEntry, len(rows))
+	for i, r := range rows {
+		out[i] = ModelOverrideEntry{Selector: r.Selector, Backend: r.Backend, Model: r.Model, Provider: r.Provider, Effort: r.Effort}
+	}
+	return out
+}
+
 // RunModelOverrides converts the launch entries into the persisted
 // representation stamped on the run record (so the studio Overview can show
 // what a run was launched with) and, in cloud mode, published on the queue for
@@ -467,6 +522,13 @@ type ResumeSpec struct {
 	// ReceiptID correlates the durable mission action with run_resumed. It is
 	// host-issued and never accepted from an assistant artifact directly.
 	ReceiptID string
+	// Admitted is what the launch gate judged for this resume, stamped by the
+	// surfaces that cross it (the HTTP resume, the WS answer, the retry
+	// sweeper); nil on every surface that crosses none. Resume and the cloud
+	// publisher's SubmitResume compare it with the run document they resume
+	// (CheckResumeAdmitted): an untrusted run is never resumed on a nil or a
+	// mismatched admission.
+	Admitted *GateAdmission
 	// Source mirrors LaunchSpec.Source: cloud-mode callers can supply
 	// the .bot contents inline so the server pod does not need to
 	// resolve FilePath against a local filesystem.
@@ -909,6 +971,11 @@ type Service struct {
 	// in the user's own checkout.
 	forgeToken ForgeTokenResolver
 
+	// forkKeyPinCheck reports whether a key pin's row still exists, so a fork
+	// drops a pin the credential sweep would have cleared (Fork). Installed by
+	// the server via WithForkKeyPinCheck; nil keeps every pin the parent froze.
+	forkKeyPinCheck ForkKeyPinCheck
+
 	// completionNotifier POSTs a run-completion webhook when an
 	// in-process run carrying a callback URL reaches a terminal state.
 	// Default-constructed in NewService; never nil for in-process runs.
@@ -1147,6 +1214,17 @@ type ResumePolicyFiller func(ctx context.Context, run *store.Run, spec *ResumeSp
 
 func WithResumePolicyFiller(fn ResumePolicyFiller) ServiceOption {
 	return func(s *Service) { s.resumePolicyFiller = fn }
+}
+
+// ForkKeyPinCheck reports whether the API key row keyID still exists in the
+// tenant's key store: false with a nil error only when the row is gone. An
+// error is a store that could not answer.
+type ForkKeyPinCheck func(ctx context.Context, tenantID, keyID string) (exists bool, err error)
+
+// WithForkKeyPinCheck wires the key-row lookup a fork reads to drop a key pin
+// whose key no longer exists (Fork). See ForkKeyPinCheck.
+func WithForkKeyPinCheck(fn ForkKeyPinCheck) ServiceOption {
+	return func(s *Service) { s.forkKeyPinCheck = fn }
 }
 
 // WithForgeTokenResolver wires the forge-credential lookup used to merge

@@ -13,19 +13,18 @@ flowchart TD
     tick["tick - polling.interval_ms, default 30s, on the actor"]
     tick --> stalled["reconcileStalled - interrupt a run whose last event is older than stall.timeout_ms, default 10 min; 0 disables"]
     stalled --> refresh["refreshRunningStates - interrupt a run whose card no longer reads the state we moved it to, another eligible column included, and force-reap one that vanished from the tracker"]
-    refresh --> sweeps["reconcileParked and reconcileStrandedPaused - the sweeps that run even while paused"]
+    refresh --> sweeps["reconcileParked, reconcileSettledClaims and reconcileStrandedPaused - the sweeps that run even while paused"]
     sweeps --> paused{"paused?"}
     paused -- "yes" --> stop1["return - paused means no NEW work"]
     paused -- "no" --> cap{"daily spend cap reached?"}
     cap -- "yes" --> stop1
-    cap -- "no" --> gcap{"running at agent.max_concurrent?"}
-    gcap -- "yes" --> stop2["return WITHOUT calling the tracker"]
-    gcap -- "no" --> infl{"a discovery already in flight?"}
-    infl -- "yes" --> stop2
+    cap -- "no" --> infl{"a discovery already in flight?"}
+    infl -- "yes" --> stop2["return"]
     infl -- "no" --> disc["launchDiscovery OFF the actor - tracker.ListCandidates"]
     disc --> sorted["cmdCandidates back on the actor - re-check pause and cap, sort by priority desc, created_at asc, identifier asc"]
     sorted --> walk{"this candidate - a free slot, and not already claimed or retry-queued locally?"}
-    walk -- "no" --> skipnext["break on the global cap, continue on a per-state cap or a local claim"]
+    walk -- "no, a local claim" --> skipnext["continue"]
+    walk -- "no, a cap is full" --> queued["noteQueued - re-judge require_bot (no_assignee or no_bot), else record the queued skip, then continue"]
     walk -- "yes" --> router{"the ticket router, on a card with no bot and no assignee - does a pull request already link it?"}
     router -- "yes" --> aside["recordDispatchSkip and a bot:billy label - the PR webhook owns the work, no claim"]
     router -- "no, or the router is off" --> bot{"resolveExplicitBot - the named bot resolves AND has an active route?"}
@@ -72,7 +71,7 @@ The three **filing** dispositions — COMPLETED, GAVE UP, REVERT — are execute
 | server | takes the exclusive lock on the workspace root, persists the config, starts | `store.AcquireFileLock`, `Manager.SaveConfig`, `Manager.Start` |
 | server | starts the actor, the boot claim sweeps and the gated watchdog | `Dispatcher.Start`, `sweepJournalledClaims`, `startClaimReaper` |
 | server | the four reconcilers, then the tick's own early returns | `tick`, `reconcileStalled`, `refreshRunningStates`, `refreshCostCap` |
-| server | closes the lifecycle of cards answered out of band, records their runs' episodes on the card, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileStrandedPaused` |
+| server | closes the lifecycle of cards answered out of band, records their runs' episodes on the card, releases the claim a settled run left on a card that moved out of `awaiting_input`, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileSettledClaims`, `reconcileStrandedPaused` |
 | forge | discovery, off the actor: unclaimed cards in eligible columns whose hard blockers are done, or open issues by label | `Adapter.ListCandidates`, `BlockersSatisfiedForIssue`, the github, forgejo and gitlab adapters |
 | server | sorts, prunes stale skips, walks against the global and per-state caps | `sortCandidates`, `cmdCandidates.apply`, `hasSlot` |
 | server | routes a fully unassigned card **first**, and steps aside when a pull request already links it | `routeUnassignedIssue`, `linkedPRProbe` |
@@ -100,7 +99,7 @@ The claim's own state machine lives with the feature: [dispatcher.md — State m
 | `unclaimed` | `claim` empty or absent — the Mongo CAS reads an absent field as unclaimed | `Store.Claim`, `Coordinator.Claim` |
 | `claimed` | the holder owns the card: `claim`, a bumped `claim_epoch`, `claimed_at`, `claim_lease_until` | `native.ClaimLeaseDuration` (15 min), `Store.ownedFilter` |
 | `superseded` | the fence refuses this holder's writes — every later move and the release included | `tracker.ErrClaimConflict`, `claimSession.Lost` |
-| `retained` | a deliberate long-term hold: the parking brake of a paused run, or an operator cancel | `finishRun`, `stopClaimSession`, ADR-014 |
+| `retained` | a deliberate long-term hold: the parking brake of a paused run, or an operator cancel; left by the settled-claim sweep once the lease ran out and the run is finished, hard-failed or gone | `finishRun`, `stopClaimSession`, `reconcileSettledClaims`, ADR-014 |
 | `recovery` | a watchdog holds the card under its own marker while it decides and files | `ReclaimExpired`, `ReaperMarkerPrefix`, `keepAfterTransfer` |
 
 The watchdog never clears a claim before deciding: it CAS-**transfers** it, then re-takes the decision on the state it observed *with* ownership. One pure table serves both twins — a read error, a live run, any pause, an operator cancel and an armed continuation all conserve; a gone-but-recorded run is filed with a give-up stamp rather than re-dispatched. It is off unless `ITERION_BOARD_CLAIM_REAPER` is on, and a tracker without both `ClaimLeaser` and `ClaimReaper` logs one warning and stays off.
@@ -122,7 +121,7 @@ The watchdog never clears a claim before deciding: it CAS-**transfers** it, then
 
 - **`paused`** — the manager's desired state: the sweeps still run, retries and stall detection still fire, nothing new is dispatched.
 - **the daily spend cap** (`limits.max_cost_per_day_usd`) — the tick returns, and the gate is re-checked when the off-actor discovery lands.
-- **`agent.max_concurrent`** — breaks the walk, and short-circuits the tick *before* the tracker call; **`agent.max_concurrent_by_state`** only skips that candidate, because another column may have room.
+- **`agent.max_concurrent`** and **`agent.max_concurrent_by_state`** — a full cap does not stop the tick or the walk: discovery still runs and every candidate without a slot goes through `noteQueued`, which re-judges `require_bot` (a stale `no_assignee` / `no_bot` is refreshed or replaced) and records a `queued` skip (`queued — waiting for a slot (ready N/M)`) for a routable card. Nothing is dispatched; `dispatch()` clears the skip once a slot frees.
 - **a linked pull request** — the ticket router runs *before* the bot guard, on a card with neither bot nor assignee: a linked PR means the inbound PR webhook already owns the work, so the dispatcher steps aside with a visible skip and a `bot:billy` label rather than starting a second, branch-less run. A tracker that cannot answer the probe routes to the implement bot instead.
 - **`bot … can't be resolved`** / **`no active dispatch route`** — an operator-visible skip, no claim: running the default workflow would report a misleading success.
 - **the last_run holds** — `refusing a fresh sibling` for a running, queued or foreign-paused run; `cancelled by the operator`, which names `--clear-last-run` as the way out; an unreadable run or an unopenable store holds too, fail-closed.

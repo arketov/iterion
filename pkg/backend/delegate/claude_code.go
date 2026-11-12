@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/backendcaps"
+	"github.com/arketov/iterion/pkg/backend/credroute"
 	"github.com/arketov/iterion/pkg/backend/delegate/claudesdk"
 	"github.com/arketov/iterion/pkg/backend/permission"
 	"github.com/arketov/iterion/pkg/backend/rewrite"
@@ -801,10 +802,6 @@ func (b *ClaudeCodeBackend) buildSpawnOptions(task Task) ([]claudesdk.Option, fu
 	// does not need its own permission gate.
 	opts = append(opts, claudesdk.WithPermissionMode("bypassPermissions"))
 
-	// The CLI requires --verbose when using --output-format=stream-json in
-	// --print mode. The SDK always uses stream-json, so we must enable verbose.
-	opts = append(opts, claudesdk.WithVerbose(true))
-
 	// Stderr forwarding is registered once, further down (the
 	// stderrBuf-capturing callback): WithStderrCallback assigns (not
 	// appends) the SDK's single callback slot, so a logger-only
@@ -906,7 +903,7 @@ func (b *ClaudeCodeBackend) buildSpawnOptions(task Task) ([]claudesdk.Option, fu
 			proc.SetWorkDir(cmd, cwd)
 			files.pinHost(cmd, flagSettings)
 			b.Logger.Info("claude-code: host exec %v (cwd=%s, stdin=%v, task_env_keys=%v)",
-				redactedArgvPreview(path, cmd.Args[1:]), cwd, openStdin, keys)
+				hostExecPreview(cmd), cwd, openStdin, keys)
 			se.started()
 			return cmd
 		}))
@@ -964,6 +961,13 @@ func (b *ClaudeCodeBackend) Execute(ctx context.Context, task Task) (result Resu
 			return Result{}, err
 		}
 	}
+
+	// The run's workspace trust rides the delegate's ctx (ADR-162 decision
+	// 7): under it the crossing hands keys as Layer 2 placeholders and the
+	// channels the egress proxy cannot hold are refused (crossingRefusal,
+	// the probes). The task carries the trust the engine stamped
+	// (stampWorkspace), never re-derived from the workspace.
+	ctx = credroute.WithRunTrust(ctx, task.WorkspaceTrust)
 	// cliTurnCompleted records that the CLI carried this call to its own
 	// ResultMessage. It is the discriminator turnFinished needs and the
 	// defer below cannot read: `rm` is declared further down, so the
@@ -1785,6 +1789,11 @@ func (b *ClaudeCodeBackend) setupCredsAndSession(ctx context.Context, task Task,
 	if err := ambientStampRefusal(ctx, inheritAmbient); err != nil {
 		return opts, "", credSpawn{}, err
 	}
+	// The untrusted crossing (ADR-162 decision 7): a channel the egress
+	// proxy cannot hold — a forfait — is refused here, not crossed.
+	if err := crossingRefusal(ctx, task, credEnv); err != nil {
+		return opts, "", credSpawn{}, err
+	}
 	// The model half of the same refusal: a funded facade route whose id the
 	// facade does not serve is not "served" — it is substituted under the
 	// requested label. Refused before the spawn, typed `unavailable`, so the
@@ -2213,7 +2222,6 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 		claudesdk.WithResume(sessionID),
 		claudesdk.WithOutputFormat(schema),
 		claudesdk.WithPermissionMode("bypassPermissions"),
-		claudesdk.WithVerbose(true),
 		claudesdk.WithStderrCallback(func(line string) {
 			if line != "" {
 				b.Logger.Info("[%s#%d/fmt] %s", task.NodeID, task.Iteration, line)
@@ -2402,6 +2410,11 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 	// The hintless half of the same stamp doctrine (Pass 2 resumes the
 	// same session on the same route, so it holds the same line).
 	if err := ambientStampRefusal(ctx, inheritAmbient); err != nil {
+		return nil, credSpawn{}, nil, err
+	}
+	// The untrusted crossing (ADR-162 decision 7), Pass 2 holding Pass 1's
+	// line: a channel the egress proxy cannot hold is refused, not crossed.
+	if err := crossingRefusal(ctx, task, credEnv); err != nil {
 		return nil, credSpawn{}, nil, err
 	}
 	// The substitution refusal of Pass 1 (setupCredsAndSession): this pass

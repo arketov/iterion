@@ -18,9 +18,11 @@ import (
 // with its claim retained forever.
 //
 // finished → CompletedState; hard-failed (non-resumable) → FailedState.
-// Operator-owned statuses (paused_*, failed_resumable, cancelled) and in-flight
-// ones (running, queued) stay parked — the card genuinely still awaits the
-// operator. Native-tracker only (optional-interface seam, same as
+// A dispatcher-owned run orphaned by a restart (failed_resumable /
+// PROCESS_ORPHANED) returns its card to RunningState so dispatch resumes it.
+// Operator-owned statuses (paused_*, other failed_resumable, cancelled) and
+// in-flight ones (running, queued) stay parked — the card genuinely still
+// awaits the operator. Native-tracker only (optional-interface seam, same as
 // stampLastRun/setAwaitingInput); every call is local disk I/O, safe on
 // the actor per the ADR-028 Step 3 boundary.
 func (c *Dispatcher) reconcileParked(ctx context.Context) {
@@ -60,7 +62,28 @@ func (c *Dispatcher) reconcileParked(ctx context.Context) {
 			continue
 		}
 		var target string
-		switch c.runStatusFrom(rs, runID) {
+		run, loadErr := c.loadRunForDecision(rs, runID, "parked sweep")
+		if loadErr != nil {
+			continue
+		}
+		switch run.Status {
+		case store.RunStatusRunning, store.RunStatusQueued:
+			// The operator answered and the run is working again: the card
+			// no longer awaits anyone. Follow it out of the column.
+			if c.adoptResumedParkedRun(ctx, iss, runID, cfg.Agent.RunningState) {
+				moved = true
+			}
+			continue
+		case store.RunStatusFailedResumable:
+			// A restart killed the run after an out-of-band resume: nobody
+			// is left to resume it and awaiting_input is no launch column,
+			// so hand the card back to the running column for the
+			// dispatcher to resume the same run.
+			if !isDispatcherOrphanedRun(run) || cfg.Agent.RunningState == "" {
+				continue
+			}
+			target = cfg.Agent.RunningState
+			c.logger.Info("dispatcher: %s run %s was orphaned by a restart — returning the awaiting-input card to %q so it resumes", iss.Identifier, runID, target)
 		case store.RunStatusFinished:
 			target = cfg.Agent.CompletedState
 			c.logger.Info("dispatcher: %s resumed out-of-band and finished (run=%s) — moving awaiting-input card to %q", iss.Identifier, runID, target)
@@ -86,6 +109,113 @@ func (c *Dispatcher) reconcileParked(ctx context.Context) {
 		moved = true
 	}
 	if moved {
+		c.fireSnapshot()
+	}
+}
+
+// adoptResumedParkedRun moves a parked card whose run was answered and resumed
+// out-of-band (still running or queued) from awaiting_input to the running
+// column, so the board stops saying "this needs me" while the bot works.
+//
+// The card then sits in an eligible column with a live run, so it is protected
+// the way reconcileSourceHolds protects a force-resumed card: an adopted hold,
+// journalled, stops a fresh dispatch and files the card when the run ends. The
+// claim is released LAST, once the hold is durable. A run that pauses again is
+// re-parked by reconcileStrandedPaused. Returns true when the card moved.
+func (c *Dispatcher) adoptResumedParkedRun(ctx context.Context, iss tracker.Issue, runID, runningState string) bool {
+	if runningState == "" || runningState == native.StateAwaitingInput {
+		return false
+	}
+	if !c.moveHeldCard(ctx, iss.ID, iss.Identifier, native.StateAwaitingInput, runningState) {
+		return false
+	}
+	c.setAwaitingInput(iss.ID, false, nil)
+	if c.state.sourceHolds == nil {
+		c.state.sourceHolds = map[string]*sourceHold{}
+	}
+	c.state.sourceHolds[iss.ID] = &sourceHold{
+		identifier:  iss.Identifier,
+		runID:       runID,
+		sourceState: native.StateAwaitingInput,
+		adopted:     true,
+		fromParked:  true,
+	}
+	c.persistSourceHolds()
+	c.dropJournalAfterRelease(iss.ID, iss.Identifier,
+		c.tracker.Release(ctx, iss.ID, c.hostMarker))
+	c.logger.Info("dispatcher: %s run %s was answered and resumed out-of-band — card moved from awaiting-input to %q and followed to its end", iss.Identifier, runID, runningState)
+	return true
+}
+
+// reconcileSettledClaims releases the claim a paused run left behind when the
+// card is no longer in awaiting_input. A pause retains the claim on purpose
+// (ADR-014); reconcileParked frees it only for cards still parked. When the run
+// resumes out-of-band and moves its OWN card elsewhere (blocked, done, or back
+// to ready after an operator drag), the claim stays for good and
+// ListCandidates never offers the card again.
+//
+// A claim is released only when this daemon holds it, its lease ran out (a
+// live finish worker keeps renewing it until its last write, so the lease is
+// what tells a dead hold from the window after finishRun dropped the running
+// entry), no worker or retry owns the card, and the last run is settled:
+// absent, finished or hard-failed. Paused, resumable, cancelled and in-flight
+// runs keep it. The card's column is never touched. Native-tracker only.
+func (c *Dispatcher) reconcileSettledClaims(ctx context.Context, now time.Time) {
+	lister, ok := c.tracker.(interface {
+		ListSettledClaimCandidates(marker string, cutoff time.Time) ([]tracker.Issue, error)
+	})
+	if !ok {
+		return
+	}
+	look, ok := c.tracker.(interface {
+		LastRunForIssue(id string) (string, error)
+	})
+	if !ok {
+		return
+	}
+	cands, err := lister.ListSettledClaimCandidates(c.hostMarker, now)
+	if err != nil {
+		c.logger.Warn("dispatcher: settled-claim sweep list: %v", err)
+		return
+	}
+	if len(cands) == 0 {
+		return
+	}
+	var rs *store.FilesystemRunStore
+	released := false
+	for _, iss := range cands {
+		if _, running := c.state.running[iss.ID]; running {
+			continue
+		}
+		if _, retrying := c.state.retries[iss.ID]; retrying {
+			continue
+		}
+		if _, draining := c.state.tombstones[iss.ID]; draining {
+			continue
+		}
+		runID, err := look.LastRunForIssue(iss.ID)
+		if err != nil {
+			continue
+		}
+		if runID != "" {
+			if rs == nil {
+				if rs, err = c.openRunStore(); err != nil {
+					c.logger.Debug("dispatcher: open store for settled-claim sweep: %v", err)
+					return
+				}
+			}
+			switch c.runStatusFrom(rs, runID) {
+			case store.RunStatusFinished, store.RunStatusFailed:
+			default:
+				continue // paused / resumable / cancelled / in flight / unreadable — still held
+			}
+		}
+		c.logger.Info("dispatcher: %s holds a settled claim (column=%s, run=%s) — released", iss.Identifier, iss.WorkflowState, runID)
+		c.dropJournalAfterRelease(iss.ID, iss.Identifier,
+			c.tracker.Release(ctx, iss.ID, c.hostMarker))
+		released = true
+	}
+	if released {
 		c.fireSnapshot()
 	}
 }
@@ -244,6 +374,16 @@ func (c *Dispatcher) reconcileStrandedPaused(ctx context.Context) {
 	if moved {
 		c.fireSnapshot()
 	}
+}
+
+// isDispatcherOrphanedRun reports whether the run is a dispatcher-owned
+// failed_resumable run whose process died (PROCESS_ORPHANED, written by the
+// boot/periodic reaper or the dispatcher's own probe) — the one resumable
+// failure the dispatcher resumes without an operator.
+func isDispatcherOrphanedRun(r *store.Run) bool {
+	return r != nil && r.Status == store.RunStatusFailedResumable &&
+		r.FailureCode == store.FailureProcessOrphaned &&
+		r.Source != nil && r.Source.Kind == store.RunSourceKindDispatcher
 }
 
 // isDispatcherPausedRun reports whether the run sits on a human/operator

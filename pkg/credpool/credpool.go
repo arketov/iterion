@@ -41,6 +41,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/clock"
 	"github.com/arketov/iterion/pkg/orgusage"
+	"github.com/arketov/iterion/pkg/secrets"
 )
 
 // ---------------------------------------------------------------------------
@@ -50,6 +51,10 @@ import (
 // Pool is one org's mutualised credential pool. A deployment normally runs
 // exactly one (id == the owning org id); the type carries an explicit ID so
 // a deployment can run several without a schema change.
+//
+// Since the named key pools (ADR-164) a pool also carries an owner and a
+// visibility. The zero values keep every legacy row meaning what it always
+// meant: an org-owned pool open to its audience.
 type Pool struct {
 	ID    string `bson:"_id" json:"id"`
 	OrgID string `bson:"org_id" json:"org_id"`
@@ -60,6 +65,116 @@ type Pool struct {
 	Audience  Audience  `bson:"audience" json:"audience"`
 	CreatedAt time.Time `bson:"created_at" json:"created_at"`
 	UpdatedAt time.Time `bson:"updated_at" json:"updated_at"`
+	// OwnerType says what kind of principal owns the pool: "" (org, the
+	// legacy reading — every pre-ADR-164 row), "org", "user" or "platform".
+	// OwnerID names it: the org id, the user id, or empty for the platform
+	// (the deployment itself). The owner decides who manages the pool and
+	// who its private entries serve — not who may DRAW on it (that is
+	// Audience, or an attachment).
+	OwnerType PoolOwnerType `bson:"owner_type,omitempty" json:"owner_type,omitempty"`
+	OwnerID   string        `bson:"owner_id,omitempty" json:"owner_id,omitempty"`
+	// Visibility sorts pools into the two draw surfaces. "audience" ("" on
+	// legacy rows) answers the legacy walk: the whole-bundle tier and the
+	// fallback door reach it through ListEnabled + Audience. "private"
+	// answers NOTHING without an explicit pool attachment — no audience
+	// walk, no door probe; the attachment IS the consent. A private pool is
+	// the BYO default: one user's forfaits serving their own launches (or
+	// whatever scope they explicitly attached) and nobody else's.
+	Visibility PoolVisibility `bson:"visibility,omitempty" json:"visibility,omitempty"`
+}
+
+// PoolOwnerType is the kind of principal that owns a pool.
+type PoolOwnerType string
+
+const (
+	// PoolOwnerOrg — an organisation. "" reads as this (legacy rows).
+	PoolOwnerOrg PoolOwnerType = "org"
+	// PoolOwnerUser — a single user (BYO).
+	PoolOwnerUser PoolOwnerType = "user"
+	// PoolOwnerPlatform — the deployment itself (the instance default pool).
+	PoolOwnerPlatform PoolOwnerType = "platform"
+)
+
+// PoolVisibility decides which draw surface may reach a pool.
+type PoolVisibility string
+
+const (
+	// PoolVisibilityAudience — reachable through the legacy walk
+	// (ListEnabled + Audience). "" reads as this (legacy rows).
+	PoolVisibilityAudience PoolVisibility = "audience"
+	// PoolVisibilityPrivate — reachable ONLY through an explicit pool
+	// attachment.
+	PoolVisibilityPrivate PoolVisibility = "private"
+)
+
+// EffectiveOwnerType resolves the legacy zero value.
+func (p Pool) EffectiveOwnerType() PoolOwnerType {
+	if p.OwnerType == "" {
+		return PoolOwnerOrg
+	}
+	return p.OwnerType
+}
+
+// EffectiveVisibility resolves the legacy zero value.
+func (p Pool) EffectiveVisibility() PoolVisibility {
+	if p.Visibility == "" {
+		return PoolVisibilityAudience
+	}
+	return p.Visibility
+}
+
+// OwnedBy reports whether principal (ownerType, ownerID) manages this pool.
+// The zero ownerType names the caller's own org row shape: an org id matches
+// the pool's org.
+func (p Pool) OwnedBy(ownerType PoolOwnerType, ownerID string) bool {
+	switch p.EffectiveOwnerType() {
+	case PoolOwnerPlatform:
+		return ownerType == PoolOwnerPlatform
+	case PoolOwnerUser:
+		return ownerType == PoolOwnerUser && ownerID != "" && p.OwnerID == ownerID
+	default:
+		if ownerType == PoolOwnerOrg || ownerType == "" {
+			return ownerID != "" && p.OrgID == ownerID
+		}
+		return false
+	}
+}
+
+// Validate checks a pool before it is stored. It keeps the owner trio and
+// the visibility honest: a user pool carries no OrgID (the Audience
+// org-implicit rule must never silently open a private pool), and private
+// is a user-only shape (an org or platform pool that wants to serve by
+// attachment only sets a zero Audience instead — the zero narrows).
+func (p Pool) Validate() error {
+	switch p.OwnerType {
+	case "", PoolOwnerOrg:
+		if p.OwnerType == PoolOwnerOrg && p.OwnerID != "" && p.OwnerID != p.OrgID {
+			return fmt.Errorf("credpool: an org pool's owner must be its org (owner %q != org %q)", p.OwnerID, p.OrgID)
+		}
+	case PoolOwnerUser:
+		if p.OwnerID == "" {
+			return fmt.Errorf("credpool: a user pool must name its owner")
+		}
+		if p.OrgID != "" {
+			return fmt.Errorf("credpool: a user pool must not carry an OrgID — the audience org-implicit rule would open it to the org's teams")
+		}
+	case PoolOwnerPlatform:
+		if p.OrgID != "" {
+			return fmt.Errorf("credpool: a platform pool belongs to the deployment, not to org %q", p.OrgID)
+		}
+	default:
+		return fmt.Errorf("credpool: unknown pool owner type %q", p.OwnerType)
+	}
+	switch p.Visibility {
+	case "", PoolVisibilityAudience:
+	case PoolVisibilityPrivate:
+		if p.EffectiveOwnerType() != PoolOwnerUser {
+			return fmt.Errorf("credpool: only a user pool can be private — an org or platform pool narrows with a zero Audience instead")
+		}
+	default:
+		return fmt.Errorf("credpool: unknown pool visibility %q", p.Visibility)
+	}
+	return nil
 }
 
 // Audience decides who may draw on a pool. The four predicates are
@@ -336,6 +451,31 @@ type Pledge struct {
 	// Bots optionally restricts which bot ids this credential may run.
 	// Empty means any bot the pool serves.
 	Bots []string `bson:"bots,omitempty" json:"bots,omitempty"`
+	// Backend is the harness this entry serves (an llmroute harness name),
+	// and Model the verbatim model id (ADR-122). Both empty — the default —
+	// means the entry funds whatever pair its slot would natively carry: a
+	// subscription runs its own CLI, a vendor key serves its provider's
+	// default. Model set names the entry-level override above the
+	// credential's default-model seat (#2906 will land that seat on the
+	// ApiKey row; until then the entry override IS the only name). A
+	// GATEWAY entry (api_key lent as openai_compatible) must set Model:
+	// the verbatim gateway id is what the run's fallback rung needs to
+	// compose, and a gateway credential with no model id is a seal that
+	// answers nothing.
+	Backend string `bson:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `bson:"model,omitempty" json:"model,omitempty"`
+	// Priority orders the entry inside a `priority` strategy (ADR-164):
+	// lower first, equal priorities keep the pool's fairness ranking. Zero
+	// is a valid priority (the natural "first" for a single pool) — only a
+	// negative value is refused.
+	Priority int `bson:"priority,omitempty" json:"priority,omitempty"`
+	// LendScope names the reserved secrets scope the lent credential lives
+	// under, for operator-pushed entries: "" is a personal lender (the
+	// ordinary GetOwned read), secrets.OrgTierTenantID(orgID) or
+	// secrets.PlatformTenantID() an operator-pushed one (read by
+	// owner-scope, never re-scoped cross-tenant — a borrower can never
+	// repoint somebody else's credential).
+	LendScope string `bson:"lend_scope,omitempty" json:"lend_scope,omitempty"`
 	// FallbackUse consents this credential to serve a FALLBACK rung of a
 	// run that holds its own credential — the routing policy's ladder
 	// needing a kind the run lacks (ADR-121 § The per-family pool
@@ -393,6 +533,32 @@ func (p Pledge) Validate() error {
 	if p.Source == SourceAPIKey && strings.TrimSpace(p.KeyID) == "" {
 		return fmt.Errorf("credpool: an api_key pledge must name the key it lends")
 	}
+	// A gateway entry must name the verbatim model id it serves (ADR-122):
+	// it is what the run's fallback rung composes, and a gateway credential
+	// without one is a seal that answers nothing.
+	if p.Source == SourceAPIKey && string(secrets.ProviderOpenAICompatible) == p.Ref && strings.TrimSpace(p.Model) == "" {
+		return fmt.Errorf("credpool: a gateway (openai_compatible) entry must name the verbatim model id it serves")
+	}
+	if strings.TrimSpace(p.Backend) != p.Backend || strings.ContainsAny(p.Backend, " \t/:") {
+		return fmt.Errorf("credpool: backend %q is not a harness name", p.Backend)
+	}
+	if strings.ContainsAny(p.Model, " \t") {
+		return fmt.Errorf("credpool: model %q carries whitespace — model ids are verbatim (ADR-122)", p.Model)
+	}
+	if p.Priority < 0 {
+		return fmt.Errorf("credpool: priority cannot be negative")
+	}
+	switch p.LendScope {
+	case "":
+	case secrets.PlatformTenantID:
+	default:
+		// OrgTierTenantID("") is the bare "orgtier:" prefix; a scope names
+		// an org only when something follows it.
+		rest, ok := strings.CutPrefix(p.LendScope, secrets.OrgTierTenantID(""))
+		if !ok || rest == "" {
+			return fmt.Errorf("credpool: lend_scope %q is neither personal, the platform scope, nor an orgtier:<org> scope", p.LendScope)
+		}
+	}
 	if err := p.Limits.Validate(); err != nil {
 		return err
 	}
@@ -409,11 +575,8 @@ func (p Pledge) Cooling(now time.Time) bool {
 // token, surfaced to the donor and in the acquisition trace so "why did
 // nobody serve this run" is answerable.
 func (p Pledge) Available(now time.Time, botID string) (bool, Status) {
-	if !p.Enabled {
-		return false, StatusPaused
-	}
-	if p.Health != HealthOK && p.Health != "" {
-		return false, StatusUnhealthy
+	if parked := p.parked(); parked != "" {
+		return false, parked
 	}
 	if p.Cooling(now) {
 		return false, StatusCooling
@@ -440,10 +603,39 @@ func (p Pledge) AvailableForLaunch(now time.Time, botID string) (bool, Status) {
 	if ok, status := p.Available(now, botID); !ok {
 		return false, status
 	}
-	if len(p.Bots) > 0 && !p.servesBot(botID) {
-		return false, StatusBotFiltered
+	if refused := p.launchRefusal(botID); refused != "" {
+		return false, refused
 	}
 	return true, StatusActive
+}
+
+// parked is the pledge's own state that holds it out of every selection:
+// paused by its donor, or unhealthy. "" when neither.
+func (p Pledge) parked() Status {
+	if !p.Enabled {
+		return StatusPaused
+	}
+	if p.Health != HealthOK && p.Health != "" {
+		return StatusUnhealthy
+	}
+	return ""
+}
+
+// launchRefusal is the part of AvailableForLaunch no clock clears: the pledge
+// parked (paused, unhealthy), or its bot allow-list refusing the launch —
+// fail closed on an empty bot id, as AvailableForLaunch. "" when the pledge
+// serves the launch once its cooldown ends, its sharing hours open and its
+// ledger admits. Available reports the cooldown and the sharing hours before
+// the allow-list, so its status alone cannot tell an entry that will serve
+// this launch from one that never will.
+func (p Pledge) launchRefusal(botID string) Status {
+	if parked := p.parked(); parked != "" {
+		return parked
+	}
+	if len(p.Bots) > 0 && !p.servesBot(botID) {
+		return StatusBotFiltered
+	}
+	return ""
 }
 
 func (p Pledge) servesBot(botID string) bool {
@@ -519,9 +711,33 @@ type Lease struct {
 	// takeover's own, and stays silent on this lease.
 	SupersededByPublishedAt *time.Time `bson:"superseded_by_published_at,omitempty" json:"superseded_by_published_at,omitempty"`
 	// ExpiresAt bounds an abandoned lease. A pod killed mid-run never
-	// reports, so without this the donor would lose a concurrency slot
-	// permanently; the sweeper closes anything past this instant.
-	ExpiresAt time.Time `bson:"expires_at" json:"expires_at"`
+	// reports, so without this the donor would lose a concurrency dial
+	// (MaxConcurrentRuns) permanently; the sweeper closes anything past
+	// this instant. AttachmentID stamps the DRAW cap row (att:) the
+	// admission reserved against — empty for a legacy (unattached) grant,
+	// so a legacy lease reads as no attachment everywhere.
+	ExpiresAt    time.Time `bson:"expires_at" json:"expires_at"`
+	AttachmentID string    `bson:"attachment_id,omitempty" json:"attachment_id,omitempty"`
+	// AttConsumedRunUnit records whether THIS lease's att: admission was a
+	// Reserve (a fresh draw unit the release must refund) versus a Renew —
+	// it is NOT the donor flag's echo: a resume onto a different pledge of
+	// the same attachment consumes a donor unit while the att: row renews,
+	// and gating the att: refund on ConsumedRunUnit would under-count the
+	// borrower's draw cap (the round-2 review's R95acf7 shape). Empty
+	// AttachmentID leaves it meaningless.
+	AttConsumedRunUnit bool `bson:"att_consumed_run_unit,omitempty" json:"att_consumed_run_unit,omitempty"`
+	// Held marks the entry the strategy SWITCHED to under reset_hold
+	// (ADR-164): a better-ranked entry of the same kind was skipped
+	// (margin, cooldown, exhaustion, health) or the run already held this
+	// entry. A resume prefers the run's newest held entry of the kind over
+	// re-ranking, until the entry reset route clears the mark.
+	Held bool `bson:"held,omitempty" json:"held,omitempty"`
+	// AttemptID names the credential resolution that opened the lease —
+	// the leases ONE attempt seals side by side (the attached tier's
+	// forfait and gateway slots) share it. The attempt's report settles
+	// exactly these siblings, whatever their state, and never a lease of
+	// another attempt of the same run. Empty on single-lease acquisitions.
+	AttemptID string `bson:"attempt_id,omitempty" json:"attempt_id,omitempty"`
 }
 
 // Lease outcomes. Free-form for display, but these three are load-bearing:
@@ -534,8 +750,9 @@ const (
 	// OutcomeSuperseded — a later attempt of the same run took over.
 	OutcomeSuperseded = "superseded"
 	// OutcomeSupersededReported — a superseded lease its own attempt later
-	// reported against: the supersede charged nothing, the stamp's CAS let
-	// exactly one report charge, and the lease no longer reads as a plain
+	// settled: the supersede charged nothing, the stamp's CAS let exactly
+	// one FINAL report charge (interim reports charged it as they came,
+	// without the stamp), and the lease no longer reads as a plain
 	// supersede (Reopen's CAS misses it). HasServedAttempt reads it as
 	// SERVED — the attempt did run and pay — so a later acquisition of the
 	// run RENEWS the donor's allowance instead of reserving a unit, which
@@ -546,7 +763,10 @@ const (
 	// over, and the takeover holds no lease of its own, so a report of the
 	// takeover must never charge this lease (ReportAttempt stays silent).
 	OutcomeSupersededGrantless = "superseded_grantless"
-	// OutcomeNotLaunched — the grant was returned; the run never started.
+	// OutcomeNotLaunched — the grant was returned: the run never started on
+	// it, or its attempt was parked before settling (a captured release —
+	// an earlier delivery's interim spend stays booked, its run unit is
+	// given back all the same, #3151).
 	OutcomeNotLaunched = "not_launched"
 )
 
@@ -558,9 +778,9 @@ const (
 //   - not_launched: Release already gave its run unit back, so treating it
 //     as an admission would let the next attempt renew against a unit that
 //     no longer exists — and slip past the donor's daily ceiling.
-//   - superseded: the attempt it belonged to was still open when the next
-//     one asked, i.e. it died without reporting. Same reasoning as
-//     abandoned, minus the wait for the sweeper.
+//   - superseded: the attempt it belonged to had not settled (no final
+//     report) when the next one asked — at most interim reports charged
+//     it. Same reasoning as abandoned, minus the wait for the sweeper.
 var nonAdmissionOutcomes = []string{OutcomeAbandoned, OutcomeNotLaunched, OutcomeSuperseded}
 
 func isNonAdmission(outcome string) bool {

@@ -13,6 +13,7 @@ import (
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/cloudsched"
+	"github.com/arketov/iterion/pkg/credpool"
 	"github.com/arketov/iterion/pkg/forge"
 	"github.com/arketov/iterion/pkg/llmroute"
 	"github.com/arketov/iterion/pkg/retrypolicy"
@@ -60,6 +61,10 @@ type createScheduleReq struct {
 	// STRICTLY through the RawMessage (a camelCase typo must 400, not
 	// silently store a no-op block audited as set).
 	Routing json.RawMessage `json:"routing,omitempty"`
+	// Pool block (ADR-164; validated on create) — the binding-level pool
+	// opt-in, decoded STRICTLY through decodePoolBlock like the routing
+	// block beside it. On create, `null` and absent both mean no block.
+	Pool json.RawMessage `json:"pool,omitempty"`
 }
 
 type updateScheduleReq struct {
@@ -88,6 +93,17 @@ type updateScheduleReq struct {
 	// what it does not know about), `null` clears it, an object replaces it
 	// wholesale. The same mechanic the platform record's PUT uses.
 	Routing json.RawMessage `json:"routing,omitempty"`
+	// Pool block (ADR-164): the binding-level opt-in — {pool_id, enabled,
+	// strategy{mode, margin_pct, triggers, reset_hold}}. ABSENT leaves the
+	// stored block untouched, `null` clears it (the schedule inherits
+	// again), an object replaces it wholesale. Validated at record-write
+	// time (validatePoolBindingWrite): an ENABLED block needs the pool to
+	// exist, be enabled and CONSENT (an org pool of this team's org, a user
+	// pool whose audience admits the team); an opt-out block (enabled
+	// false) grants nothing and needs only a valid shape. An enabled block
+	// is the machine lane's grant: the schedule's launches draw the named
+	// pool because an admin of this team wrote it.
+	Pool json.RawMessage `json:"pool,omitempty"`
 }
 
 // decodeScheduleRouting decodes a schedule request's routing block through
@@ -207,6 +223,14 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, routeErr.status, "%s", routeErr.err.Error())
 		return
 	}
+	createPool, _, poolErr := s.decodeAndValidatePoolBlock(r.Context(), teamID, req.Pool)
+	if poolErr != nil {
+		httpError(w, http.StatusBadRequest, "%s", poolErr.Error())
+		return
+	}
+	if !s.schedulePoolBindingAdmitted(w, r, id, teamID, createPool) {
+		return
+	}
 	now := s.scheduleNow()
 	sb := cloudsched.ScheduledBot{
 		ID:              uuid.NewString(),
@@ -233,6 +257,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		RetryMaxWait:      req.RetryMaxWait,
 		RetryJitter:       req.RetryJitter,
 		Routing:           routing,
+		Pool:              createPool,
 		CreatedBy:         id.UserID,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -377,6 +402,31 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearRouting := patchRouting == nil && routingSpoke
+	// The pool block (ADR-164): absent leaves the stored block, null
+	// clears (the schedule inherits again), an object replaces — validated
+	// at write time like the create lane (shape, the pool's existence and
+	// consent).
+	patchPool, poolSpoke, poolErr := decodePoolBlock(req.Pool)
+	if poolErr != nil {
+		httpError(w, http.StatusBadRequest, "%s", poolErr.Error())
+		return
+	}
+	// An edit dialog sends the whole record back: echoing the stored block
+	// unchanged is no pool write at all — the row keeps its block AND its
+	// provenance (a projected block stays the integration's), and the
+	// write validation and the review gate judge only a CHANGE (a stored
+	// block whose pool was disabled since must not refuse a pause).
+	if patchPool.Equal(cur.Pool) {
+		patchPool, poolSpoke = nil, false
+	}
+	if err := s.validatePoolBindingWrite(r.Context(), teamID, patchPool); err != nil {
+		httpError(w, http.StatusBadRequest, "%s", err.Error())
+		return
+	}
+	if !s.schedulePoolBindingAdmitted(w, r, id, teamID, patchPool) {
+		return
+	}
+	clearPool := patchPool == nil && poolSpoke
 	// Same merge-then-validate for the retry policy: a patch touching one
 	// retry field must not be able to leave the row incoherent.
 	mergedRetry := cur.RetryPolicy()
@@ -410,6 +460,8 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	patch.RetryJitter = req.RetryJitter
 	patch.Routing = patchRouting
 	patch.ClearRouting = clearRouting
+	patch.Pool = patchPool
+	patch.ClearPool = clearPool
 	// cron and interval_seconds are mutually exclusive cadences; whichever
 	// the request provides recomputes NextFireAt and clears the other. The
 	// exclusive switch (not two independent ifs) makes each patch field set
@@ -498,4 +550,29 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditTenant(r, teamID, "schedule.deleted", "schedule", sb.ID, map[string]any{"bot_id": sb.BotID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// schedulePoolBindingAdmitted gates a schedule write that binds a LIVE pool
+// behind the org's provisioning review, as the repo-bots API does: a
+// recurring unattended run drawing a shared pool is exactly what an org
+// requiring approval reviews. A schedule has no parking lane, so an org
+// that would review the binding refuses it here (409) — an org admin binds
+// it, or the binding rides an integration through the repo-bots API. An
+// opt-out block binds nothing and needs no review. Writes the refusal and
+// returns false when the write must not proceed.
+func (s *Server) schedulePoolBindingAdmitted(w http.ResponseWriter, r *http.Request, id auth.Identity, teamID string, pool *credpool.Binding) bool {
+	if pool == nil || !pool.Enabled {
+		return true
+	}
+	gateOrg, err := s.provisionOrgRequiringApproval(r.Context(), id, teamID, true)
+	if err != nil {
+		httpError(w, http.StatusServiceUnavailable, "provision-approval gate unavailable: %v", err)
+		return false
+	}
+	if gateOrg != "" {
+		httpError(w, http.StatusConflict,
+			"this org reviews shared-pool bindings: an org admin binds pool %q on this schedule, or bind it through the repo-bots API (/api/teams/{id}/forge/repo-bots), which queues it for an org admin", pool.PoolID)
+		return false
+	}
+	return true
 }
