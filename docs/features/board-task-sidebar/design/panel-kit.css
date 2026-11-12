@@ -302,3 +302,10 @@ textarea.field { height: auto; padding: 6px 10px; font-size: var(--text-title); 
   .ctl .btn:not(.btn-primary) span, .ctl .hide-narrow { display: none; }
   .tp { width: 100%; }
 }
+
+/* Toast (studio/src/components/shared/Toast.tsx): fixed bottom-4 right-4, rounded-lg, border, shadow-md, text-sm */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: var(--z-toast); display: flex; flex-direction: column; gap: 8px; }
+.toast { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-lg); border: 1px solid; box-shadow: var(--shadow-md); font-size: var(--text-title); }
+.toast-success { background: var(--color-success-soft); color: var(--color-success-fg); border-color: var(--color-success); }
+.toast-x { margin-left: 4px; display: inline-flex; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; padding: 0; }
+.toast-x:hover { background: var(--color-scrim-soft); }
