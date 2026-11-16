@@ -214,7 +214,7 @@ flowchart TB
 
 Показывается под полем `Completed state` по правилу [источника колонок](column-source.md) («Условие»): только для native, при загруженной доске, когда действующее значение — колонка с признаком eligible и не равно действующему `running_state` (ФТ-8). Текст подставляет действующее значение вместо `<column>`: при пустом поле это умолчание сервера `review`.
 
-> “<column>” is a column the dispatcher takes cards from. A bot that does not move its card itself would be started again after every clean finish, so the dispatcher holds such a card until you move it to another column and back; a card that another bot picks up is not held. Choose a column the dispatcher does not take cards from, or none (disabled) if the bot does not move the card itself.
+> “<column>” is a column the dispatcher takes cards from. A bot that does not move its card itself would be started again after every clean finish, so the dispatcher holds such a card until you move it to another column and back; a card that another bot picks up is not held. Prefer a column the dispatcher does not take cards from, or none (disabled), unless the bot moves the card itself.
 
 Смысл — серверный, не упрощённое «будет заново запущен» из ФТ-8 (ОВ-3.1; факты — [источник колонок](column-source.md), «Условие»). Подстроки: `takes cards from`, `another column and back`. Предупреждение не блокирует Save, не меняет значение, связано с полем `Completed state` через `aria-describedby`, не показывается при включённом `none (disabled)`.
 
