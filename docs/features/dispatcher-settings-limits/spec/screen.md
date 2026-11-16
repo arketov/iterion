@@ -150,9 +150,9 @@ flowchart TB
 
 #### Per-column limits (подсказка таблицы)
 
-> The limit counts running cards by the column the card is taken from. “Max concurrent dispatches” is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by “Max concurrent dispatches”. A limit of 0 closes the column. Applies on save, no restart needed. Cards already running are not interrupted.
+> The limit counts running cards by the column the card is taken from. “Max concurrent dispatches” is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by “Max concurrent dispatches”. A limit of 0 closes the column. Applies on save, no restart needed.
 
-Видна всегда, при пустой таблице и при любом числе строк. Говорит четыре вещи ФТ-5: (а) счёт по колонке, из которой карточка взята; (б) общий лимит проверяется первым, лимит колонки его не превысит; (в) колонка без строки не ограничена, кроме общего лимита; (г) 0 закрывает колонку. Про прерывание обхода очереди текст не говорит: общий лимит и лимит колонки обход не прерывают (`concept.md`, «Как диспетчер считает слоты»; решение — ОВ-1.9). Последнее предложение — смысл горячей перезагрузки ([концепция](concept.md), «Как диспетчер считает слоты», п. 6): сообщение «применяется при сохранении» не должно читаться как «прервёт работающие».
+Видна всегда, при пустой таблице и при любом числе строк. Говорит четыре вещи ФТ-5: (а) счёт по колонке, из которой карточка взята; (б) общий лимит проверяется первым, лимит колонки его не превысит; (в) колонка без строки не ограничена, кроме общего лимита; (г) 0 закрывает колонку. Про прерывание обхода очереди текст не говорит: общий лимит и лимит колонки обход не прерывают (`concept.md`, «Как диспетчер считает слоты»; решение — ОВ-1.9). Текст подсказки — ровно эти четыре факта и фраза применения; поведение при снижении лимита ниже числа работающих запусков описано в концепции (п. 6) и в подсказку не входит.
 
 Подстроки (ФТ-5, ФТ-9): `column the card is taken from`, `Max concurrent dispatches`, `cannot exceed`, `no row`, `Applies on save, no restart needed`.
 
