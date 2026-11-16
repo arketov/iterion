@@ -184,6 +184,15 @@ per-state** (`agent.max_concurrent_by_state`). A workflow state in
 the per-state map cannot exceed its individual cap even when the
 global cap has room.
 
+A run holds the slot of the column its card was **first claimed from**, which
+the dispatcher records on the run as `source.claimed_from_state`
+([persisted formats](persisted-formats.md)). A run resumed after a studio
+restart (for example `PROCESS_ORPHANED`, whose card the parked sweep returns to
+`agent.running_state`) therefore keeps charging that column, not
+`running_state`; if its slot is taken, the card waits as `queued`, naming that
+column. Runs without the field (created before it existed) are counted in the
+card's current column.
+
 ### Paused runs — the `awaiting_input` column + parked sweep
 
 > The studio's own launch loop never runs beside a configured dispatcher
@@ -240,7 +249,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-166](adr/166-settled-claim-sweep.md).
+[ADR-171](adr/171-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -675,7 +684,7 @@ record that carries no column-entry time counts as an unfinished transition.
 With `completed_state: none` there is nothing to complete and the old
 behaviour stays. The cloud dispatcher keeps its own watchdog for finished
 runs; this guard is the native tracker's. Design record:
-[ADR-166](adr/166-finish-worker-retries-completed-state-move.md).
+[ADR-170](adr/170-finish-worker-retries-completed-state-move.md).
 
 #### `completed_state` and eligible columns
 
