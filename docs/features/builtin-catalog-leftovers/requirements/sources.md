@@ -43,3 +43,6 @@ title: Источники — остатки встроенного катало
 - pkg/dispatcher/routing_runner.go:123-134 — «`BotDispatchVars` ... ok is false when key routes through a static assignee_workflows entry».
 - pkg/dispatcher/loop.go:1435-1447 — `recordDispatchSkipKind` пишет `DispatchSkipView` в `c.state.dispatchSkips`.
 - pkg/dispatcher/loop.go:1414-1422 — `declaredVarsFor` возвращает только набор имён объявленных переменных (без признака обязательности).
+- git 7e6e9a271^:pkg/cli/run.go:268,379,974-1010 — `wf, wfHash, iterFile, ... := resolveWorkflow(opts)`; `FilePath: iterFile`; `resolveWorkflow` вызывает `ResolveRecipePath(opts.File)` и возвращает `resolved`: в `FilePath` лежал путь материализованной копии, а не имя рецепта (раунд 4).
+- git 7e6e9a271^:pkg/cli/embedded_recipes.go:37-59 — «Resolution order: 1. If the path exists on disk, return it as-is. 2. ... materialise the bot ... into a stable per-user cache directory and return the main's path there»; кэш — `os.UserCacheDir()` или `os.TempDir()` + `iterion/embedded-recipes`.
+
