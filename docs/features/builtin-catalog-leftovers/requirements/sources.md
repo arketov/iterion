@@ -35,3 +35,11 @@ title: Источники — остатки встроенного катало
 - docs/recipes.md:1-33 — «рецепт» там — JSON-оверлей `--recipe`, не бот по имени.
 - git 7e6e9a271 (06-11-2026) — удалены `pkg/cli/embedded_recipes.go` (`ResolveRecipePath`, кэш `os.UserCacheDir()/iterion/embedded-recipes`) и `pkg/server/embedded_recipe.go`; «a run launched by name under an earlier release still resumes from the recipe cached under the run store».
 - git d929e419 — в истории репозитория не найден.
+- pkg/server/runs_source.go:62-71 — порядок на сервере: `safePath` (путь как есть), затем `resolveCachedInlineSource`, затем `resolveCachedEmbeddedRecipe`.
+- pkg/cli/storeanchor.go:39-41 — `runStoreDir(iterFile, override)` = `store.ResolveStoreDir(storeAnchorDir(iterFile), override)`.
+- pkg/cli/resume.go:143-147,176 — `RunResumeWithFile`: каталог хранилища вычисляется до чтения `r.FilePath`.
+- git 7e6e9a271^:pkg/cli/embedded_recipes.go:54-59 — «base, err := os.UserCacheDir() ... return filepath.Join(base, "iterion", "embedded-recipes")»; `ResolveRecipePath` отдавал путь материализованной копии.
+- docs/cli-reference.md:231-248 — «`--file` defaults to the persisted source path».
+- pkg/dispatcher/routing_runner.go:123-134 — «`BotDispatchVars` ... ok is false when key routes through a static assignee_workflows entry».
+- pkg/dispatcher/loop.go:1435-1447 — `recordDispatchSkipKind` пишет `DispatchSkipView` в `c.state.dispatchSkips`.
+- pkg/dispatcher/loop.go:1414-1422 — `declaredVarsFor` возвращает только набор имён объявленных переменных (без признака обязательности).
