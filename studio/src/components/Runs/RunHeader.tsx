@@ -19,6 +19,7 @@ import WSStatusDot from "@/components/shared/WSStatusDot";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useConfirm } from "@/hooks/useConfirm";
 import { formatCredentialFingerprint, formatDateTime, formatRelative } from "@/lib/format";
+import { runFileEditorUrl } from "@/lib/runFilePath";
 import { useRunStore, type WsState } from "@/store/run";
 import { useServerInfoStore } from "@/store/serverInfo";
 
@@ -76,6 +77,7 @@ export default function RunHeader({ run, active, wsState, viewer, onResetLayout,
   const [editingName, setEditingName] = useState(false);
   const [, setLocation] = useLocation();
   const cloud = useServerInfoStore((s) => s.info?.mode === "cloud");
+  const projectWorkDir = useServerInfoStore((s) => s.info?.work_dir);
 
   // canAct is the caller's standing for THIS run, server-resolved
   // (ADR-148): a viewer — a team viewer, an org-admin-lineage reader, an
@@ -446,9 +448,7 @@ export default function RunHeader({ run, active, wsState, viewer, onResetLayout,
             it stays readable but doesn't compete with the run name. */}
         <div className="flex items-center gap-3 text-micro text-fg-subtle flex-wrap">
           <BotChip run={run} fileBase={fileBase} onOpenFile={(p) =>
-            setLocation(
-              `/editor?file=${encodeURIComponent(p)}&from=${encodeURIComponent(run.id)}`,
-            )
+            setLocation(runFileEditorUrl(p, projectWorkDir, run.id))
           } />
           {/* Which BUNDLE of that bot ran. Only a tier that is not the
               image's own catalog gets a chip — `baked` is the ordinary

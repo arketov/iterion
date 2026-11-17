@@ -13,7 +13,9 @@ import {
   formatTime,
 } from "@/lib/format";
 import { readBooleanFlag, writeBooleanFlag } from "@/lib/localStorageFlag";
+import { runFileEditorUrl } from "@/lib/runFilePath";
 import { useNodeLabel } from "@/lib/runChat/useNodeLabel";
+import { useServerInfoStore } from "@/store/serverInfo";
 
 import { FollowLivePill } from "./FollowLivePill";
 import { IterationCrumb } from "./IterationCrumb";
@@ -44,6 +46,7 @@ export function DetailHeader({
   onToggleFollowLive?: () => void;
 }) {
   const [, setLocation] = useLocation();
+  const workDir = useServerInfoStore((s) => s.info?.work_dir);
   const nodeLabel = useNodeLabel();
   const label = nodeLabel(exec.ir_node_id);
   const referenceId = `${runId}/${exec.ir_node_id}`;
@@ -169,11 +172,7 @@ export function DetailHeader({
             size="sm"
             variant="ghost"
             onClick={() =>
-              setLocation(
-                `/editor?file=${encodeURIComponent(filePath)}&node=${encodeURIComponent(
-                  exec.ir_node_id,
-                )}&from=${encodeURIComponent(runId)}`,
-              )
+              setLocation(runFileEditorUrl(filePath, workDir, runId, exec.ir_node_id))
             }
           >
             ↗
