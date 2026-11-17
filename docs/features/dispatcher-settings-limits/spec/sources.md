@@ -137,3 +137,33 @@ title: Источники ТЗ — dispatcher-settings-limits
 
 - Критерии WCAG 2.2: SC 1.4.1 (не только цвет), SC 3.3.1 (ошибка названа текстом), SC 3.3.2 (подписи и инструкции) — [источники требований](../requirements/sources.md); SC 2.5.3 (метка в имени): https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html; SC 4.1.3 (сообщения о состоянии): https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html.
 - Поле ввода со списком (`input` с атрибутом `list`) — стандартный элемент HTML: https://html.spec.whatwg.org/multipage/input.html#the-list-attribute; поведение окна подсказок задаёт браузер.
+
+## Часть 6 — документация и её скоуп
+
+### Что говорят общие документы сейчас
+
+- Таблица Hot-reload называет `polling.interval_ms`, `agent.max_concurrent[_by_state]`, `agent.running_state`, `agent.max_retry_backoff_ms`, `hooks.*`, `dispatch.vars`, `workspace.persist`, `stall.timeout_ms`, `require_assignee`, `assignee_dispatch`, маршрутизацию, `tracker.kind`, `workspace.root` и учётные данные трекера; строк для `max_attempts`, `completed_state`, `failed_state` нет — [dispatcher.md, Hot-reload](../../../dispatcher.md#hot-reload); подтверждено точным поиском по каждому ключу в `docs` (три ключа встречаются в описании смысла, в таблице — нет).
+- Абзац об учёте слотов говорит про общий лимит плюс лимит по колонке и про колонку, из которой карточка взята первой; записи без лимита, нуля и снижения лимита в нём нет, а `max_concurrent_by_state` в разделе встречается один раз — [dispatcher.md, State machine](../../../dispatcher.md#state-machine); точный поиск по `max_concurrent_by_state` в `docs`.
+- Форму описывают только абзацы о маршрутизации и сбросе (раздел «Routing by issue assignee»), о пересборке маршрутизации при сохранении из формы (Hot-reload, абзац после таблицы), о маске токена (The saved config) и how-to (шаг 3, подписи переменных, «Workflow path»); полей секции «Concurrency & retry» и её подписей документы не называют — точные поиски `Settings drawer`, `settings form`, `Dispatcher settings`, `Concurrency & retry`, `Max concurrent dispatches`, `per-state caps`, `SettingsDrawer` по `docs`. Снимка формы настроек в документации нет: единственный снимок Dispatcher — панель, [dispatcher.md](../../../dispatcher.md), «TL;DR — explicit YAML» (подпись «dispatcher dashboard with config card and run/retry tables»).
+- Секции формы настроек: General, Routing, Tracker, «Dispatch — workflow vars», Polling, «Concurrency & retry», Workspace, Hooks, «Stall detection» — studio/src/components/Dispatcher/SettingsDrawer.tsx:227-425.
+- Строка Dispatcher в «The sidebar» говорит «its settings» без перечня — [studio-overview.md](../../../studio-overview.md). Строки how-to о `queued` и повторах называют `max_concurrent`, `max_concurrent_by_state` и `agent.max_attempts (10)` без места в студии — [howto-board-bot.md](../../../howto-board-bot.md), «Things that go wrong».
+- ADR 015 — запись решения о попытках, о форме и студии в ней сказано только «Operator visibility improves without a frontend change» (раздел «Consequences») — [ADR 015](../../../adr/015-dispatcher-retry-attempt-cap.md).
+- Ключ `max_attempts` вне диспетчера доски: политика повторов запуска по окну квоты провайдера (`docs/scheduling.md`, `docs/environment-variables.md`, `docs/usage-caps.md`) и повтор доставки вебхука (`docs/webhooks/retry.md`) — точный поиск `max_attempts` по `docs`.
+- `CHANGELOG.md` руками не правится — AGENTS.md («Non-negotiables»); `docs/changelog/` — генерируемые страницы.
+
+### Описание тика и код
+
+- Пункт 4 «Polling tick» утверждает, что при полном `agent.max_concurrent` тик «возвращается, не обращаясь к трекеру»; пункт 7 — «dispatch as long as both global and per-state slots have room» — [dispatcher.md, Polling tick](../../../dispatcher.md#polling-tick).
+- Код: тик возвращается при паузе, при исчерпании дневного лимита расходов, при закрытом окне квоты провайдера и при обнаружении, ещё идущем в фоне; полный общий лимит в этом списке не стоит, обнаружение запускается и при нём (комментарий «Discovery runs even at the global cap») — pkg/dispatcher/loop.go:42-86. Единственная проверка общего лимита — при решении о каждом кандидате: pkg/dispatcher/loop.go:412-422 (других обращений к `MaxConcurrent` в проверках слотов нет — поиск по `pkg/dispatcher`).
+- Обход продолжается: кандидат без места получает метку «queued» и идёт следующий; цикл не прерывается — pkg/dispatcher/commands.go:202-213 (комментарий «Keep scanning»).
+- Те же утверждения в самой странице и диаграмме: Quick start («discovery runs at the global cap too») — [dispatcher.md, Quick start](../../../dispatcher.md#quick-start-zero-config); [диаграмма, Guards that refuse](../../../diagrams/flow-board-dispatcher.md#guards-that-refuse).
+- Лимит 0 закрывает колонку (`>= cap` при нуле всегда истинно), колонка без записи ограничена только общим лимитом — pkg/dispatcher/loop.go:412-422. Подмена конфига не отменяет запущенные карточки — pkg/dispatcher/commands.go:226-241 (часть 1).
+
+### Чтение ключей
+
+- Удаление повтора из очереди («Remove from queue») читает `failed_state` из действующего конфига на момент запроса — pkg/dispatcher/retry_actions.go:80-96. Остальные моменты чтения ключей — часть 2 («Что и когда читает работающий диспетчер»).
+
+### Гейт для правок документов
+
+- `task check` включает проверку сгенерированных карт (`gen:check`, `map:check`), тесты, бренд и остальное — Taskfile.yml:656-671. Относительные ссылки и якоря проверяет отдельная задача `docs:links` (`go run -mod=vendor ./scripts/docslinks`), её вариант `docs:links:new` показывает только ссылки, сломанные изменением, — Taskfile.yml:839-858; в `task check` она не входит.
+- Правило «документ правится в том же изменении, что и поведение» ни в одном документе `docs/agents`, `docs/development.md`, `docs/philosophy.md` не найдено (смысловой поиск по этим местам) — ТЗ на него не ссылается.
