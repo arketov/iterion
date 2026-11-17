@@ -165,5 +165,5 @@ title: Источники ТЗ — dispatcher-settings-limits
 
 ### Гейт для правок документов
 
-- `task check` включает проверку сгенерированных карт (`gen:check`, `map:check`), тесты, бренд и остальное — Taskfile.yml:656-671. Относительные ссылки и якоря проверяет отдельная задача `docs:links` (`go run -mod=vendor ./scripts/docslinks`), её вариант `docs:links:new` показывает только ссылки, сломанные изменением, — Taskfile.yml:839-858; в `task check` она не входит.
+- `task check` включает проверку сгенерированных карт (`gen:check`, `map:check`), тесты, бренд и остальное — Taskfile.yml:656-671. Относительные ссылки и якоря проверяет отдельная задача `docs:links` (`go run -mod=vendor ./scripts/docslinks`), её вариант `docs:links:new` показывает только ссылки, сломанные изменением, — Taskfile.yml:839-858; в `task check` она не входит. Запуск `go run -mod=vendor ./scripts/docslinks` на Windows-хосте этой ветки завершился ошибкой «stat <folder>/handoff.md … syntax is incorrect» (код выхода 2) — ссылка с шаблонным именем папки в docs/BARS_INSTRUCTION.md:185; проверка не дошла до остальных файлов.
 - Правило «документ правится в том же изменении, что и поведение» ни в одном документе `docs/agents`, `docs/development.md`, `docs/philosophy.md` не найдено (смысловой поиск по этим местам) — ТЗ на него не ссылается.
