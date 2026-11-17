@@ -12,7 +12,7 @@ describe("runFileEditorPath", () => {
   });
 
   it("reduces a Windows path with the drive letter in another case, in slash form", () => {
-    expect(runFileEditorPath("c:\Users\Me\Proj\bots\flow.bot", "C:\Users\Me\Proj")).toBe(
+    expect(runFileEditorPath("c:\\Users\\Me\\Proj\\bots\\flow.bot", "C:\\Users\\Me\\Proj")).toBe(
       "bots/flow.bot",
     );
     expect(runFileEditorPath("C:/Users/me/proj/bots/Flow.bot", "c:/users/ME/Proj/")).toBe("bots/Flow.bot");
@@ -33,8 +33,8 @@ describe("runFileEditorPath", () => {
   });
 
   it("agrees with the reduction Open… applies to a typed path", () => {
-    const workDir = "C:\Work\Proj";
-    for (const p of ["c:\work\proj\bots\a.bot", "C:/Work/Proj/b.bot", "/etc/c.bot", "D:\x\d.bot"]) {
+    const workDir = "C:\\Work\\Proj";
+    for (const p of ["c:\\work\\proj\\bots\\a.bot", "C:/Work/Proj/b.bot", "/etc/c.bot", "D:\\x\\d.bot"]) {
       const typed = normalizeWorkflowPath(p, workDir);
       expect(runFileEditorPath(p, workDir)).toBe(typed.ok ? typed.path : p);
     }

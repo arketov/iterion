@@ -14,7 +14,7 @@ import { relativeToProjectRoot } from "@/lib/openByPath";
  *  or one with no workDir to compare with is returned unchanged. */
 export function runFileEditorPath(filePath: string, workDir?: string | null): string {
   if (!workDir) return filePath;
-  const slashed = filePath.replace(/\/g, "/");
+  const slashed = filePath.replace(/\\/g, "/");
   if (!(slashed.startsWith("/") || /^[A-Za-z]:\//.test(slashed))) return filePath;
   return relativeToProjectRoot(slashed, workDir) ?? filePath;
 }
