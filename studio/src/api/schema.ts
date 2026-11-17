@@ -493,6 +493,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/price-feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/admin/price-feeds
+         * @description Super-admin only. The platform's feed list, folded below every org and team.
+         */
+        get: operations["getAdminPriceFeeds"];
+        /**
+         * PUT /api/admin/price-feeds
+         * @description Super-admin only. Body {"feeds": [feed, ...] | null, "expected_updated_at": RFC3339 (optional CAS)}: the list replaces the platform's feed list, null clears it; audited as platform.price_feeds.updated.
+         */
+        put: operations["putAdminPriceFeeds"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/price-feeds/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/admin/price-feeds/sync
+         * @description Super-admin only. Forces one platform feed's refresh (name) or every enabled one's, answering what changed per id.
+         */
+        post: operations["postAdminPriceFeedsSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runner-pools": {
         parameters: {
             query?: never;
@@ -2347,7 +2391,10 @@ export interface paths {
         };
         /** GET /api/orgs/{id}/price-feeds */
         get: operations["getOrgsByIdPriceFeeds"];
-        /** PUT /api/orgs/{id}/price-feeds */
+        /**
+         * PUT /api/orgs/{id}/price-feeds
+         * @description Org-admin only. Body {"feeds": [feed, ...] | null, "expected_updated_at": RFC3339 (optional CAS)}: the list replaces the org's feed list, null clears it.
+         */
         put: operations["putOrgsByIdPriceFeeds"];
         post?: never;
         delete?: never;
@@ -3459,6 +3506,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/discard-branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/runs/{id}/discard-branch */
+        post: operations["postRunsByIdDiscardBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/events": {
         parameters: {
             query?: never;
@@ -4525,6 +4591,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bots/{name}/triggers/from-invocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/bots/{name}/triggers/from-invocation */
+        post: operations["postTeamsByIdBotsByNameTriggersFromInvocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/config-editor/shares": {
         parameters: {
             query?: never;
@@ -5046,6 +5132,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/intakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/intakes */
+        get: operations["getTeamsByIdIntakes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/intakes/{sub}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/intakes/{sub} */
+        get: operations["getTeamsByIdIntakesBySub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/intakes/{sub}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/intakes/{sub}/replay */
+        post: operations["postTeamsByIdIntakesBySubReplay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/invitations": {
         parameters: {
             query?: never;
@@ -5247,6 +5392,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/pairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/pairs */
+        get: operations["getTeamsByIdPairs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/pairs/{sub}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/pairs/{sub}/replay */
+        post: operations["postTeamsByIdPairsBySubReplay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/plugin-sources": {
         parameters: {
             query?: never;
@@ -5340,8 +5524,33 @@ export interface paths {
         };
         /** GET /api/teams/{id}/price-feeds */
         get: operations["getTeamsByIdPriceFeeds"];
-        /** PUT /api/teams/{id}/price-feeds */
+        /**
+         * PUT /api/teams/{id}/price-feeds
+         * @description Team-admin only. Body {"feeds": [feed, ...] | null, "expected_updated_at": RFC3339 (optional CAS)}: the list replaces the team's feed list, null clears it.
+         */
         put: operations["putTeamsByIdPriceFeeds"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/price-feeds/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/price-feeds/effective
+         * @description Member-readable. The team's effective price-feed table — the one a run launched now for the team seals, for the requested ids — and per gateway id the answering entry and accepted efforts beside every level and feed stating it, the fold's warnings, and a note that the runner's own environment tables are not visible from the server.
+         */
+        get: operations["getTeamsByIdPriceFeedsEffective"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5484,6 +5693,67 @@ export interface paths {
         /** POST /api/teams/{id}/status */
         post: operations["postTeamsByIdStatus"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/triggers */
+        get: operations["getTeamsByIdTriggers"];
+        put?: never;
+        /** POST /api/teams/{id}/triggers */
+        post: operations["postTeamsByIdTriggers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/triggers/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/triggers/preview */
+        post: operations["postTeamsByIdTriggersPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/triggers/{sub}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/triggers/{sub} */
+        get: operations["getTeamsByIdTriggersBySub"];
+        /** PUT /api/teams/{id}/triggers/{sub} */
+        put: operations["putTeamsByIdTriggersBySub"];
+        post?: never;
+        /** DELETE /api/teams/{id}/triggers/{sub} */
+        delete: operations["deleteTeamsByIdTriggersBySub"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5871,6 +6141,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/intakes */
+        get: operations["getV1Intakes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intakes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/v1/intakes/{id} */
+        get: operations["getV1IntakesById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intakes/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/v1/intakes/{id}/replay */
+        post: operations["postV1IntakesByIdReplay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/limits/cost": {
         parameters: {
             query?: never;
@@ -6082,6 +6407,42 @@ export interface paths {
         get: operations["getV1NativeIssuesByIdDependencyGraph"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/pairs */
+        get: operations["getV1Pairs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pairs/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/v1/pairs/{id}/replay */
+        post: operations["postV1PairsByIdReplay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6546,6 +6907,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/triggers/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/v1/triggers/preview */
+        post: operations["postV1TriggersPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/triggers/{id}": {
         parameters: {
             query?: never;
@@ -6578,6 +6956,25 @@ export interface paths {
         put?: never;
         /** POST /api/validate */
         post: operations["postValidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webhooks/c/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/webhooks/c/{id} */
+        post: operations["postWebhooksCById"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7231,6 +7628,10 @@ export interface components {
             max_runs_per_day?: number;
             max_usd_per_day?: number;
         };
+        EffortsEntry: {
+            feed: string;
+            values: string[];
+        };
         Entry: {
             backends?: string[];
             context_window: number;
@@ -7737,6 +8138,26 @@ export interface components {
             strict?: boolean;
             triggers?: string[];
         };
+        PreEngineRefusal: {
+            code: string;
+            hint?: string;
+            message: string;
+            /** Format: date-time */
+            observed_at: string;
+            phase: string;
+            /** Format: date-time */
+            published_at?: string;
+            /** Format: date-time */
+            queued_at?: string;
+        };
+        PricefeedEntry: {
+            declared?: boolean;
+            feed: string;
+            fresh_for: number;
+            /** Format: date-time */
+            refreshed_at: string;
+            spec: components["schemas"]["Spec"];
+        };
         ProjectSyncConflict: {
             /** Format: date-time */
             at?: string;
@@ -7852,6 +8273,7 @@ export interface components {
             parent_node_id?: string;
             parent_run_id?: string;
             permission_mode?: string;
+            pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
             queue_position?: number;
             rewindable?: boolean;
@@ -7929,13 +8351,16 @@ export interface components {
             viewer?: components["schemas"]["RunViewer"];
         };
         RunSource: {
+            claimed_from_state?: string;
             client_id?: string;
             conversation_id?: string;
             delivery_id?: string;
+            intake_id?: string;
             issue_id?: string;
             issue_identifier?: string;
             issue_title?: string;
             kind?: string;
+            pair_id?: string;
             schedule_id?: string;
             schedule_name?: string;
         };
@@ -7964,6 +8389,7 @@ export interface components {
             name?: string;
             parent_node_id?: string;
             parent_run_id?: string;
+            pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
             queue_position?: number;
             repo_root?: string;
@@ -8011,6 +8437,7 @@ export interface components {
             max_output_tokens?: number;
             output_cost_per_m?: number;
             reasoning?: boolean;
+            reasoning_efforts?: string[];
             temperature?: boolean;
             tool_call?: boolean;
         };
@@ -8027,12 +8454,17 @@ export interface components {
         Subscription: {
             args_var?: string;
             bot_id: string;
+            connection_id?: string;
+            connector_key?: string;
             consume_labels?: boolean;
             /** Format: date-time */
             created_at: string;
             created_by?: string;
             cron?: string;
             enabled: boolean;
+            filters?: {
+                [key: string]: string[];
+            };
             guard?: string;
             guard_timeout?: string;
             guard_var?: string;
@@ -8054,8 +8486,10 @@ export interface components {
             match: components["schemas"]["Matcher"];
             max_concurrent?: number;
             mode?: string;
+            no_live_run?: string;
             origin?: string;
             overlap?: string;
+            poller?: string;
             repo?: string;
             retry_jitter?: string;
             retry_max_attempts?: number;
@@ -8067,11 +8501,16 @@ export interface components {
             };
             stale_after?: string;
             tenant_id?: string;
+            trigger_id?: string;
             /** Format: date-time */
             updated_at: string;
+            var_map?: {
+                [key: string]: string;
+            };
             vars?: {
                 [key: string]: string;
             };
+            when?: string;
         };
         SyncOutcome: {
             changes?: components["schemas"]["EntryChange"][];
@@ -8081,6 +8520,14 @@ export interface components {
             /** Format: date-time */
             refreshed_at?: string;
             status: string;
+        };
+        Table: {
+            efforts?: {
+                [key: string]: components["schemas"]["EffortsEntry"];
+            };
+            entries: {
+                [key: string]: components["schemas"]["PricefeedEntry"];
+            };
         };
         Token: {
             /** Format: date-time */
@@ -8854,6 +9301,7 @@ export interface components {
             tokens_out: number;
         };
         previewCostRequest: {
+            ambient_context?: string;
             backend?: string;
             backend_names?: string[];
             file_path?: string;
@@ -8871,6 +9319,9 @@ export interface components {
             effective?: components["schemas"]["previewEffectiveSettings"];
             nodes: components["schemas"]["previewCostNode"][];
             notes?: string[];
+            route_refusals?: {
+                [key: string]: string;
+            };
             tokens_max: number;
             tokens_min: number;
         };
@@ -8886,20 +9337,56 @@ export interface components {
             compress: components["schemas"]["previewEffectiveKnob"];
             permission: components["schemas"]["previewEffectiveKnob"];
         };
+        priceFeedContributor: {
+            answers_efforts?: boolean;
+            answers_entry?: boolean;
+            efforts?: string[];
+            feed: string;
+            scope: string;
+            scope_id?: string;
+            spec?: components["schemas"]["Spec"];
+        };
+        priceFeedEffectiveModel: {
+            contributors?: components["schemas"]["priceFeedContributor"][];
+            efforts?: components["schemas"]["EffortsEntry"];
+            efforts_named_only?: boolean;
+            entry?: components["schemas"]["PricefeedEntry"];
+            entry_named_only?: boolean;
+            id: string;
+        };
+        priceFeedEffectiveOverBudget: {
+            budget: number;
+            bytes: number;
+        };
+        priceFeedEffectiveScope: {
+            feeds?: string[];
+            id?: string;
+            scope: string;
+            unread?: string;
+        };
+        priceFeedEffectiveView: {
+            /** Format: date-time */
+            at: string;
+            models: components["schemas"]["priceFeedEffectiveModel"][];
+            org_id?: string;
+            over_budget?: components["schemas"]["priceFeedEffectiveOverBudget"];
+            runner_env_fallback: string;
+            scopes: components["schemas"]["priceFeedEffectiveScope"][];
+            table?: components["schemas"]["Table"];
+            team_id: string;
+            warnings?: string[];
+        };
         priceFeedView: {
+            /** Format: date-time */
+            declared_at?: string;
             entries?: number;
             feed: components["schemas"]["FeedConfig"];
             fresh_for?: number;
             last_error?: string;
+            redacted_params?: string[];
             /** Format: date-time */
             refreshed_at?: string;
             status: string;
-        };
-        priceFeedsPutReq: {
-            /** Format: date-time */
-            expected_updated_at?: string;
-            /** Format: byte */
-            feeds: string;
         };
         priceFeedsSyncReq: {
             name?: string;
@@ -10318,6 +10805,112 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAdminPriceFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["priceFeedsView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putAdminPriceFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["priceFeedsView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postAdminPriceFeedsSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["priceFeedsSyncReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["priceFeedsSyncResponse"];
+                };
+            };
             /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
             401: {
                 headers: {
@@ -13542,11 +14135,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["priceFeedsPutReq"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -15058,6 +15647,26 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DiagnosticProjection"];
                 };
+            };
+        };
+    };
+    postRunsByIdDiscardBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -16663,6 +17272,27 @@ export interface operations {
             };
         };
     };
+    postTeamsByIdBotsByNameTriggersFromInvocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTeamsByIdConfigEditorShares: {
         parameters: {
             query?: never;
@@ -17568,6 +18198,68 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdIntakes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdIntakesBySub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdIntakesBySubReplay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTeamsByIdInvitations: {
         parameters: {
             query?: never;
@@ -17867,6 +18559,47 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdPairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdPairsBySubReplay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTeamsByIdPluginSources: {
         parameters: {
             query?: never;
@@ -18092,11 +18825,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["priceFeedsPutReq"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -18105,6 +18834,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["priceFeedsView"];
+                };
+            };
+        };
+    };
+    getTeamsByIdPriceFeedsEffective: {
+        parameters: {
+            query?: {
+                /** @description A gateway model id to report (repeatable; compared lower-cased and trimmed). Absent reports every id a level states. The ids are also the fold's narrowing set, as a run naming them gets. */
+                model?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["priceFeedEffectiveView"];
                 };
             };
         };
@@ -18307,6 +19061,129 @@ export interface operations {
             header?: never;
             path: {
                 id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdTriggersPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdTriggersBySub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putTeamsByIdTriggersBySub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteTeamsByIdTriggersBySub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sub: string;
             };
             cookie?: never;
         };
@@ -18833,6 +19710,64 @@ export interface operations {
             };
         };
     };
+    getV1Intakes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getV1IntakesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postV1IntakesByIdReplay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getV1LimitsCost: {
         parameters: {
             query?: never;
@@ -19080,6 +20015,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DependencyGraphResponse"];
                 };
+            };
+        };
+    };
+    getV1Pairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postV1PairsByIdReplay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19756,6 +20729,24 @@ export interface operations {
             };
         };
     };
+    postV1TriggersPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getV1TriggersById: {
         parameters: {
             query?: never;
@@ -19823,6 +20814,26 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postWebhooksCById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

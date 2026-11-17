@@ -1508,6 +1508,11 @@ func (o *Orchestrator) syncSchedulesWithPool(ctx context.Context, tenantID, inte
 			if inv.Kind != bundle.InvocationKindSchedule || inv.Schedule == nil {
 				continue
 			}
+			// A mode no lane honours (deliver until #3136) schedules nothing:
+			// a cloud schedule fires a launch, never what the mode asked.
+			if _, err := inv.EffectiveMode(); err != nil {
+				continue
+			}
 			// Operator's chosen cron overrides the manifest suggested_cron.
 			// The suggestion is kept beside the resolved cron: it is the
 			// invocation's lane identity, and the carry below pairs on it
@@ -2008,12 +2013,18 @@ func buildBotRules(bots []string, frByBot map[string]*bundle.ForgeRequirements, 
 			if inv.Kind != bundle.InvocationKindForge || inv.Forge == nil {
 				continue
 			}
+			// A mode no lane honours (deliver until #3136) provisions no
+			// rule: refused here, it can never be dispatched as a launch.
+			mode, err := inv.EffectiveMode()
+			if err != nil {
+				continue
+			}
 			eventSet[inv.Forge.Event] = true
 			for _, a := range inv.Forge.Actions {
 				actionSet[a] = true
 			}
 			if rule.Mode == "" {
-				rule.Mode = string(inv.EffectiveMode())
+				rule.Mode = string(mode)
 			}
 			if inv.Board != nil {
 				rule.LabelAllowlist = dedupSorted(append(rule.LabelAllowlist, inv.Board.AllLabels...))
@@ -2108,6 +2119,28 @@ func GateValueDisables(v string) bool {
 		return false
 	}
 	return true
+}
+
+// PublishModeVar is the launch var that puts a publishing bot in evaluation
+// mode (bots/review-pr, bots/revi-converse). Operators set it — a launch's
+// vars, an integration's pinned launch vars — and so can a bot holding
+// board.create, through a card's bot_args; a forge event's payload never
+// does.
+const PublishModeVar = "publish_mode"
+
+// PublishModeWithholds classifies one publish_mode value: true for exactly
+// "off", the evaluation mode in which the bot runs its whole review or answer
+// and posts nothing — no review, no reply, no commit status. Every other
+// value, the empty default included, publishes. Exact, no folding: the two
+// bots declare the var `[enum: "", "off"]`, so the engine admits no other
+// spelling, and they compare the same literal; a `$` expansion, which only
+// the engine could read, is refused at the server's launch admission
+// (runview.GateLaunchVars). Read by the server's run-level gate arms (the
+// launch claim, the reconciler, the auto-fix lane, the pause and DLQ
+// notices), by the publish-grant mint and by the hand-off walk: such a run
+// owes the merge gate nothing, holds no grant, and seeds no consumer.
+func PublishModeWithholds(v string) bool {
+	return v == "off"
 }
 
 // operatorGateDisabled reports whether the repo's operator launch vars pin
@@ -2261,9 +2294,15 @@ func (o *Orchestrator) buildCommandMap(ctx context.Context, teamID string, bots 
 			if inv.Kind != bundle.InvocationKindCommand || inv.Command == nil {
 				continue
 			}
+			mode, err := inv.EffectiveMode()
+			if err != nil {
+				// Refused typed (ResolveMode): the command routes nowhere
+				// rather than default to a launch.
+				continue
+			}
 			route := webhooks.CommandRoute{
 				BotID:          b,
-				Mode:           string(inv.EffectiveMode()),
+				Mode:           string(mode),
 				ArgsVar:        inv.ArgsVar,
 				ContextVars:    inv.ContextVars,
 				Scope:          inv.Command.Scope,

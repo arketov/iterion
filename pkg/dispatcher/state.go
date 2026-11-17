@@ -65,6 +65,11 @@ type state struct {
 	// candidates in tick); an entry is cleared the moment its issue
 	// successfully claims. Actor-goroutine-owned; no mutex needed.
 	dispatchSkips map[string]DispatchSkipView
+	// routerNoProbeWarned records that the "ticket_router is on but the tracker
+	// cannot probe linked PRs" warning was already logged, so it fires once per
+	// process rather than on every unassigned card. Actor-goroutine-owned; no
+	// mutex needed.
+	routerNoProbeWarned bool
 	// lastRunHoldWarned records the "refusing a fresh sibling" warn
 	// already emitted for an issue (value = the reason). The dispatchSkips
 	// entry can't carry this dedup: dispatch() deletes it before
@@ -231,6 +236,20 @@ type runningEntry struct {
 	// dispatch.vars. Kept so the dispatcher can render a fresh prompt
 	// on retry without re-fetching from the tracker.
 	issueSnapshot tracker.Issue
+
+	// slotState is the column whose per-state slot (slotsByState) this run
+	// holds: the column its card was first claimed from, which differs from
+	// WorkflowState when a run is resumed from the running column after a
+	// restart. Empty = WorkflowState. Never read by refreshRunningStates.
+	slotState string
+}
+
+// slotColumn is the column whose slotsByState counter this run holds.
+func (r *runningEntry) slotColumn() string {
+	if r.slotState != "" {
+		return r.slotState
+	}
+	return r.WorkflowState
 }
 
 // touchEvent records that an event was observed for this entry. Safe
@@ -364,6 +383,10 @@ const DispatchSkipCompletionPending = "completion_pending"
 // last_run.
 const DispatchSkipSourceChanged = "source_changed"
 
+// DispatchSkipQueued is DispatchSkipView.Kind for a routable card that waits for
+// a free slot (global or per-state cap). It is not a refusal.
+const DispatchSkipQueued = "queued"
+
 // DispatchSkipView is one entry of the "won't dispatch" surface: an
 // eligible issue the dispatcher refused to claim because its explicit
 // bot can't be resolved to a workflow file, or resolves but has no
@@ -383,7 +406,8 @@ type DispatchSkipView struct {
 	// is on), "no_bot" (the assignee is not a routable bot, same policy),
 	// "completion_pending" (the run finished but the move to completed_state
 	// failed and is being retried), "source_changed" (the last run cannot
-	// resume: the bot source changed), or empty for the bot-misconfiguration
+	// resume: the bot source changed), "queued" (a routable card waiting for a
+	// concurrency slot — not a refusal), or empty for the bot-misconfiguration
 	// family.
 	Kind string `json:"kind,omitempty"`
 }

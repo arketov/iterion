@@ -54,9 +54,18 @@ the board card and as a row of the Dispatcher page's *Won't dispatch* table
 |---|---|---|
 | names neither an assignee nor a bot | `no_assignee` | **no assignee** |
 | its assignee is not a bot of the project — a person's name (`artem`), a typo, or a bot disabled on the Bots page | `no_bot` | **no bot (artem)** |
+| has a bot but every slot is busy — the global `max_concurrent` or the state's `max_concurrent_by_state` | `queued` | **queued — waiting for a slot (ready N/M)** |
+
+`queued` is not a refusal: the card is routable and starts when a slot frees
+(the Dispatcher page lists it in a neutral *Queued* block, not in *Won't
+dispatch*). Treat `dispatch_skips` as "cards that are not running and why",
+not only as refusals.
 
 Assign one of the project's bots in the issue editor and the next poll picks
-the card up. A project with no bots yet still starts: every card waits as *no
+the card up. The `no_assignee` / `no_bot` refusal is re-judged on every poll,
+also while every slot is busy (discovery runs at the global cap too): once the
+card has a bot the refusal is replaced by `queued` and then cleared when the
+card starts. A project with no bots yet still starts: every card waits as *no
 bot* until a bot is added — the folders are read at each dispatch (once per
 refused card per poll: the *no bot* / *disabled* verdict and its reason come
 from the same read), so a bot created later needs no change to the settings.
@@ -175,6 +184,15 @@ per-state** (`agent.max_concurrent_by_state`). A workflow state in
 the per-state map cannot exceed its individual cap even when the
 global cap has room.
 
+A run holds the slot of the column its card was **first claimed from**, which
+the dispatcher records on the run as `source.claimed_from_state`
+([persisted formats](persisted-formats.md)). A run resumed after a studio
+restart (for example `PROCESS_ORPHANED`, whose card the parked sweep returns to
+`agent.running_state`) therefore keeps charging that column, not
+`running_state`; if its slot is taken, the card waits as `queued`, naming that
+column. Runs without the field (created before it existed) are counted in the
+card's current column.
+
 ### Paused runs — the `awaiting_input` column + parked sweep
 
 > The studio's own launch loop never runs beside a configured dispatcher
@@ -231,7 +249,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-166](adr/166-settled-claim-sweep.md).
+[ADR-171](adr/171-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -285,7 +303,9 @@ a `source_changed` badge on the card with two buttons:
   forced resume fails again the card returns to its column with the badge.
 - **Start over (reset last run)** — drops the pointer (same as
   `iterion issue update --clear-last-run`); the next tick dispatches a fresh
-  run.
+  run. The sweep drops the hold and its badge on the next tick whatever the
+  slot count, and a `source_changed` badge left without its hold is swept
+  every tick too.
 
 The refusal hold itself is memory only: a daemon restart costs one extra
 claim → refusal → hold cycle. Once a force-resume is adopted the hold is
@@ -664,7 +684,7 @@ record that carries no column-entry time counts as an unfinished transition.
 With `completed_state: none` there is nothing to complete and the old
 behaviour stays. The cloud dispatcher keeps its own watchdog for finished
 runs; this guard is the native tracker's. Design record:
-[ADR-166](adr/166-finish-worker-retries-completed-state-move.md).
+[ADR-170](adr/170-finish-worker-retries-completed-state-move.md).
 
 #### `completed_state` and eligible columns
 
@@ -863,7 +883,7 @@ result is a branch you can look at, and the card shows a *Run* row for it.
 | Where | What you see |
 |---|---|
 | Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Card → *Worktree* row | The directory the run executed in. For a `worktree: auto` run it is removed when the run ends cleanly; the branch is what remains |
+| Card → *Worktree* row | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the card then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
@@ -881,8 +901,13 @@ the card on: `agent.merged_state` (default `done`) — see
 [terminal-state keys](#terminal-state-keys).
 
 **Reject it.** Do not merge; nothing in your project changed. To drop the work
-for good, delete the branch from the project folder, with the id from the run
-header:
+for good, press **Discard** on the card's *Branch* row. A branch whose commits
+are not merged anywhere is refused first; the studio asks you to confirm, and
+confirming deletes the branch and its commits for good. Discard works on a local
+run that has ended, only on a branch that is still at the run's final commit and
+named `iterion/run/…` (a branch you named yourself with `--branch-name` is never
+deleted by it). You can also delete the branch from the project folder, with the
+id from the run header:
 
 ```bash
 git branch -D iterion/run/<run-id>
@@ -893,8 +918,9 @@ longer in an eligible state). A change that was already merged is undone with
 git as usual — `git revert <merged-commit>`; the run header shows the commit.
 
 **Branches pile up.** Every finished run that committed something leaves its own
-`iterion/run/<run-id>` branch in your project, merged or not, and nothing
-deletes them: remove the ones you will not merge.
+`iterion/run/<run-id>` branch in your project, merged or not, and merging does
+not delete it. Only **Discard** (or `git branch -D`) removes one: remove the
+ones you will not merge, and the ones already merged.
 
 **A bot with `worktree: none`** (an unset `worktree:` means `auto`) writes
 straight into the dispatcher workspace, a detached HEAD, with no finalization
@@ -937,7 +963,11 @@ a `sh` and a PowerShell variant and picks the one that matches the shell; on
 Windows the saved config carries `shell: pwsh` (or `powershell`) with it.
 A config saved by an older version holds the `sh` variant with no `shell:`:
 when the studio loads it on a PowerShell host, that exact old preset is
-rewritten into the PowerShell variant (and saved). The saved preset also holds
+rewritten into the PowerShell variant (and saved). So is its shortened form: only
+`set -e`, `PROJECT_DIR="…"` and a single
+`git -C "$PROJECT_DIR" [-c key=value …] worktree add --detach "$ITERION_WORKSPACE" HEAD`
+(blank and `#` lines aside); any other command or argument makes the hook
+yours, and it is left alone. The saved preset also holds
 the project path of the host that built it, so a config opened from another OS
 (WSL or Linux over a shared project `.iterion`, a shared `ITERION_HOME` or
 `--store-dir`) cannot run it as it is. When `after_create` is exactly the
@@ -1273,7 +1303,19 @@ it never blocks an issue and never dedups against a PR-webhook it can't
 observe. An explicit per-ticket `Bot`/assignee always wins; the router
 only touches fully-unassigned issues. With the router off and
 `require_assignee: true`, an unassigned card is not dispatched at all
-(see [Quick start](#quick-start-zero-config)). Implemented in
+(see [Quick start](#quick-start-zero-config)).
+
+**The router outranks `require_assignee`.** It names the implement bot
+before the `require_assignee` guard runs, so with `ticket_router.enabled`
+an unassigned card is never held for want of an assignee. On a tracker
+without the PR probe (native, forgejo) that means **every** unassigned card
+in a dispatchable column starts a paid run of the implement bot; the
+dispatcher logs one WARN per process the first time it routes this way. To
+make unassigned cards wait for an assignee, keep `ticket_router` off. The
+decision and its rejected alternative are in
+[ADR-169](adr/169-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+
+Implemented in
 [pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`).
 
 ## Hot-reload

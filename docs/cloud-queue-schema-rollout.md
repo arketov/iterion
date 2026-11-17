@@ -28,7 +28,7 @@ for the dated super-admin API, existing-run resume exemption and local
 
 - **Explicit compatibility window.** A consumer accepts only
   `[MinSchemaVersion, SchemaVersion]` and rejects anything outside it in both
-  directions. The current v30 consumer accepts v27 through v30: a v27
+  directions. The current v32 consumer accepts v27 through v32: a v27
   message predates the wire-carried `bot_source_tier`, and the run document
   its publisher persisted already carries the stamp — the runner re-reads the
   tier from there, so the #1959 floor never silently drops; a v28 message
@@ -379,6 +379,63 @@ as a schema bump.
 > Runner-first left the DLQ byte-identical — depth 30, `last_seq` 220, newest
 > message hours older than the rollout — with no
 > `iterion_runner_admission_rejected_total` sample anywhere in the fleet.
+
+## v31: codemode in the compiled IR
+
+**What rose.** `codemode:` (ADR-165) reaches the runner inside `ir_compiled`.
+No RunMessage field was added — the value rides a field that already travels —
+and the bump is the ADDITIVE-field rule's case rather than a formality: the IR
+decoder is a plain `json.Unmarshal` with no `DisallowUnknownFields`, so a
+pre-codemode runner DROPS the key and runs the node without the tool its
+author declared. A run that still succeeds while doing the thing its launch
+was configured not to do is v=5's shape.
+
+**Order: server first.** `MinSchemaVersion` stays 27, so a new runner accepts
+every message the old server still publishes, and an old runner parks a v31
+message transiently until the fleet is upgraded.
+
+**What this bump does NOT cover, and what answers it instead.** A v30 message
+published by a v5.32.x server can itself carry `codemode: on`: that release
+compiled the attribute on every backend and only warned (C338). Such a message
+is INSIDE the accept window, so the fence never sees it — an upgraded runner
+recompiles it, C339 refuses it, and the run parks on the DLQ as
+`ErrIRUnloadable`. The answer is the migration on ADR-165, not a version
+number: re-route the node to a backend that serves codemode, or declare
+`codemode: off`.
+
+## v32: the codemode bounds, in the same carrier
+
+**What rose.** The `codemode:` block's seven bounds (ADR-165) reach the runner
+inside `ir_compiled`. That field is the compiled **AST**, so they travel as the
+`codemode` object's own keys (`tool_calls`, `wall`, `cpu`, `memory`,
+`script_bytes`, `result_bytes`, `tool_result_bytes`) beside its `mode` — not
+under a key of their own. An earlier draft named a `codemode_bounds` key here:
+that name is real but belongs to ANOTHER wire — `delegate.IOTask`, the sandbox
+relay — and on this one it existed only as three json tags on `ir.Workflow`,
+`AgentNode` and `JudgeNode`, a struct family nothing marshals; they are gone.
+No RunMessage field was added — the value rides a field that already
+travels — and no `MinSchemaVersion` move: it stays **27**.
+
+**Why a bump, when the fallback is TIGHTER.** This is the opposite direction
+from v31 and it still needs one. A pre-bounds runner drops the key and runs
+every program under `scripthost.DefaultLimits`, so it cannot fail OPEN and the
+refusal an author meets is loud — *"the script has spent its budget of 64 tool
+calls"*. But "cannot fail open" is only the first of the exemption's two
+conditions. The second is that the field **carries no operator choice**, which
+is what let `BudgetOverrides.cap_imposed` in without a bump: the publisher
+DERIVES that one. Declared bounds are an operator's choice, and the
+additive-field rule names their class itself — *budget caps*. A stale runner
+silently re-making that choice is the correctness bug the rule exists for,
+whichever direction the silence goes in.
+
+**What this bump does NOT cover.** A v31 message carrying the bounds is
+impossible: v31 is the release that compiled the attribute without the block
+form, so no v31 publisher can put a bound inside its `codemode` object. There is no window here of the
+kind v31 had to name.
+
+**Order: server first,** as the default. An old runner parks a v32 message
+transiently until the fleet is upgraded; a new runner accepts every message the
+old server still publishes.
 
 ## Rollout procedure for a schema bump vN → vN+1
 

@@ -81,9 +81,16 @@ type LaunchSpec struct {
 	// Preset is the name of an in-source preset (presets: block) to
 	// apply before Vars. Unknown name → launch error. Empty means no
 	// preset.
-	Preset  string
-	RunID   string        // optional explicit ID; auto-generated when empty
-	Timeout time.Duration // 0 disables
+	Preset string
+	RunID  string // optional explicit ID; auto-generated when empty
+	// SubmissionKey makes the launch an idempotent submission (submission.go):
+	// the run id is derived from the key and the caller's tenant, and a key
+	// whose run already exists answers from that run — completing a cloud run
+	// persisted but never published, refusing a spent one — instead of
+	// failing or creating a second run. A RunID set beside it must be the
+	// derived one.
+	SubmissionKey string
+	Timeout       time.Duration // 0 disables
 	// MergeInto controls the worktree-finalization fast-forward target
 	// for `worktree: auto` runs. "" or "current" → FF the user's
 	// currently-checked-out branch (default); "none" → skip FF;
@@ -448,6 +455,30 @@ func toModelOverrides(entries []ModelOverrideEntry) model.ModelOverrides {
 	return ModelOverridesFromRun(RunModelOverrides(entries))
 }
 
+// knownLaunchOverrides marks a launch's own rows as known to the executor
+// (ExecutorSpec.LaunchModelOverrides): empty rows say the launch carried none.
+func knownLaunchOverrides(o model.ModelOverrides) *model.ModelOverrides { return &o }
+
+// LaunchOverridesOfRun is the launch's own rows among a run's overrides, as
+// its document records them (store.Run.LaunchModelOverrides — a subbot
+// child's records its tree's root rows). A document that records none holds
+// no launch row, unless its routing policy froze no override cell: then its
+// overrides are the launch's rows whole (a CLI launch, or a document written
+// before the field). A document written before the field WITH policy cells
+// cannot be split, and reads as cells only.
+func LaunchOverridesOfRun(run *store.Run) model.ModelOverrides {
+	if run == nil {
+		return model.ModelOverrides{}
+	}
+	if len(run.LaunchModelOverrides) > 0 {
+		return ModelOverridesFromRun(run.LaunchModelOverrides)
+	}
+	if run.LLMRoutePolicy == nil || len(run.LLMRoutePolicy.Overrides) == 0 {
+		return ModelOverridesFromRun(run.ModelOverrides)
+	}
+	return model.ModelOverrides{}
+}
+
 // ModelOverridesFromRun adapts persisted pins through the same fold used by
 // launch and cloud execution, including the operator's reasoning effort.
 func ModelOverridesFromRun(rows []store.RunModelOverride) model.ModelOverrides {
@@ -691,6 +722,8 @@ type RunSummary struct {
 	UpdatedAt  time.Time       `json:"updated_at"`
 	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	// PreEngineRefusal explains a refused delivery without inventing a failed status.
+	PreEngineRefusal *store.PreEngineRefusal `json:"pre_engine_refusal,omitempty"`
 	// FailureCode is Error's machine-readable classification (ADR-095);
 	// empty = unknown/legacy.
 	FailureCode store.FailureCode `json:"failure_code,omitempty"`

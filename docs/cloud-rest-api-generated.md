@@ -85,6 +85,9 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `POST` | `/api/admin/orgs/{id}/status` | platform admin | yes |
 | `GET` | `/api/admin/orgs/{id}/teams` | platform admin | yes |
 | `GET` | `/api/admin/orgs/{id}/usage` | platform admin | yes |
+| `GET` | `/api/admin/price-feeds` | platform admin | yes |
+| `PUT` | `/api/admin/price-feeds` | platform admin | yes |
+| `POST` | `/api/admin/price-feeds/sync` | platform admin | yes |
 | `GET` | `/api/admin/runner-pools` | platform admin | yes |
 | `PUT` | `/api/admin/runner-pools` | platform admin | yes |
 | `GET` | `/api/admin/runs` | platform admin | yes |
@@ -228,6 +231,14 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `POST` | `/api/v1/forge/dispatch-workflow` | open | no |
 | `POST` | `/api/v1/forge/publish-review` | open | no |
 | `GET` | `/api/v1/forge/pull-request` | open | no |
+
+## `/api/intakes` family
+
+| Method | Path | Auth | Spec |
+|---|---|---|---|
+| `GET` | `/api/v1/intakes` | session + write rung | yes |
+| `GET` | `/api/v1/intakes/{id}` | session + write rung | yes |
+| `POST` | `/api/v1/intakes/{id}/replay` | session + write rung | yes |
 
 ## `/api/legal` family
 
@@ -412,6 +423,13 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `PATCH` | `/api/orgs/{id}/teams/{team_id}/caps` | session | yes |
 | `GET` | `/api/orgs/{id}/usage` | session | yes |
 
+## `/api/pairs` family
+
+| Method | Path | Auth | Spec |
+|---|---|---|---|
+| `GET` | `/api/v1/pairs` | session + write rung | yes |
+| `POST` | `/api/v1/pairs/{id}/replay` | session + write rung | yes |
+
 ## `/api/parse` family
 
 | Method | Path | Auth | Spec |
@@ -534,6 +552,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `GET` | `/api/runs/{id}/commits/{sha}` | session | yes |
 | `GET` | `/api/runs/{id}/commits/{sha}/diff` | session | yes |
 | `GET` | `/api/runs/{id}/diagnostic` | session | yes |
+| `POST` | `/api/runs/{id}/discard-branch` | session | yes |
 | `GET` | `/api/runs/{id}/events` | session | yes |
 | `GET` | `/api/runs/{id}/files` | session | yes |
 | `GET` | `/api/runs/{id}/files/content` | session | yes |
@@ -618,6 +637,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `DELETE` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `GET` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `PUT` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
+| `POST` | `/api/teams/{id}/bots/{name}/triggers/from-invocation` | session | yes |
 | `GET` | `/api/teams/{id}/config-editor/shares` | session | yes |
 | `GET` | `/api/teams/{id}/config-editor/shares/{sid}/config` | session | yes |
 | `PATCH` | `/api/teams/{id}/config-editor/shares/{sid}/config` | session | yes |
@@ -659,6 +679,9 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `PATCH` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | session | yes |
 | `GET` | `/api/teams/{id}/forge/repos` | session | yes |
 | `POST` | `/api/teams/{id}/forge/repos` | session | yes |
+| `GET` | `/api/teams/{id}/intakes` | session | yes |
+| `GET` | `/api/teams/{id}/intakes/{sub}` | session | yes |
+| `POST` | `/api/teams/{id}/intakes/{sub}/replay` | session | yes |
 | `GET` | `/api/teams/{id}/invitations` | session | yes |
 | `POST` | `/api/teams/{id}/invitations` | session | yes |
 | `DELETE` | `/api/teams/{id}/invitations/{invite_id}` | session | yes |
@@ -673,6 +696,8 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `POST` | `/api/teams/{id}/oauth/{kind}/authorize/start` | session | yes |
 | `POST` | `/api/teams/{id}/oauth/{kind}/credentials` | session | yes |
 | `POST` | `/api/teams/{id}/oauth/{kind}/refresh` | session | yes |
+| `GET` | `/api/teams/{id}/pairs` | session | yes |
+| `POST` | `/api/teams/{id}/pairs/{sub}/replay` | session | yes |
 | `GET` | `/api/teams/{id}/plugin-sources` | session | yes |
 | `POST` | `/api/teams/{id}/plugin-sources` | session | yes |
 | `DELETE` | `/api/teams/{id}/plugin-sources/{source_id}` | session | yes |
@@ -684,6 +709,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `PUT` | `/api/teams/{id}/pool-attachment` | session | yes |
 | `GET` | `/api/teams/{id}/price-feeds` | session | yes |
 | `PUT` | `/api/teams/{id}/price-feeds` | session | yes |
+| `GET` | `/api/teams/{id}/price-feeds/effective` | session | yes |
 | `POST` | `/api/teams/{id}/price-feeds/sync` | session | yes |
 | `GET` | `/api/teams/{id}/provision-approvals` | session | yes |
 | `GET` | `/api/teams/{id}/routing-policy` | session | yes |
@@ -698,6 +724,12 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `DELETE` | `/api/teams/{id}/secrets/{secret_id}` | session | yes |
 | `PATCH` | `/api/teams/{id}/secrets/{secret_id}` | session | yes |
 | `POST` | `/api/teams/{id}/status` | session | yes |
+| `GET` | `/api/teams/{id}/triggers` | session | yes |
+| `POST` | `/api/teams/{id}/triggers` | session | yes |
+| `POST` | `/api/teams/{id}/triggers/preview` | session | yes |
+| `DELETE` | `/api/teams/{id}/triggers/{sub}` | session | yes |
+| `GET` | `/api/teams/{id}/triggers/{sub}` | session | yes |
+| `PUT` | `/api/teams/{id}/triggers/{sub}` | session | yes |
 | `GET` | `/api/teams/{id}/webhooks` | session | yes |
 | `POST` | `/api/teams/{id}/webhooks` | session | yes |
 | `DELETE` | `/api/teams/{id}/webhooks/{webhook_id}` | session | yes |
@@ -714,6 +746,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `POST` | `/api/v1/triggers` | session + write rung | yes |
 | `POST` | `/api/v1/triggers/emit` | session + write rung | yes |
 | `GET` | `/api/v1/triggers/health` | session + write rung | yes |
+| `POST` | `/api/v1/triggers/preview` | session + write rung | yes |
 | `DELETE` | `/api/v1/triggers/{id}` | session + write rung | yes |
 | `GET` | `/api/v1/triggers/{id}` | session + write rung | yes |
 | `PUT` | `/api/v1/triggers/{id}` | session + write rung | yes |
@@ -734,6 +767,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 
 | Method | Path | Auth | Spec |
 |---|---|---|---|
+| `POST` | `/api/webhooks/c/{id}` | open | yes |
 | `POST` | `/api/webhooks/deliveries/{id}/retry` | platform admin | yes |
 | `POST` | `/api/webhooks/forgejo/{id}` | open | yes |
 | `POST` | `/api/webhooks/generic/{id}` | open | yes |

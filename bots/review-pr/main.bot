@@ -116,8 +116,9 @@
 ## dispatches by the connection's provider (GitHub / GitLab /
 ## Forgejo-Gitea) — no forge names in this DSL (universal-bots
 ## doctrine). A deterministic `publish_health` gate flags a no-op /
-## failed publish (findings existed but 0 comments landed) or a review
-## body that did not land, so a façade is never silent. `post_to_board`
+## failed publish (findings existed but 0 comments landed and the forge
+## reports no fold into the review body) or a review body that did not
+## land, so a façade is never silent. `post_to_board`
 ## remains the local sink; both run.
 ##
 ## Remaining enhancement (not yet built): auto-resolve base/head from
@@ -385,6 +386,27 @@ vars:
   ## workspace credentials.
   forge_publish_url: string = ""
   forge_publish_token: string = ""
+  ## EVALUATION MODE. "" (the default) publishes as above. "off" runs the
+  ## whole review — reviewers, merge, the merge floor, the request
+  ## publish_review builds and the gate verdict it would carry — and sends
+  ## nothing to the forge: publish_review makes no request to the
+  ## forge-publish endpoint (no review, no commit status), `tier_expand`
+  ## turns `post_to_board` off whatever it says, and the server holds the run
+  ## to it — no publish grant is minted, its gate arms (the launch claim, the
+  ## reconciler, the pause notices) owe the run nothing, and its review seeds
+  ## no fixer. publish_health judges the review as the forge would have taken
+  ## it: `evaluation mode` when nothing else is wrong, never OK, and degraded
+  ## whenever what the review carries is (a lost finding set, findings all
+  ## reclassified). For measuring cost and quality on a live pull request
+  ## without posting on it. The workspace report (`report_path`) is still
+  ## written: it is the run's own scratch, not the team's. Operators set it
+  ## (--var, bot_args, a remote launch, an integration's pinned launch vars),
+  ## and so can a bot holding board.create, through a card's bot_args; a pull
+  ## request's author or a webhook payload never can. The server reads the
+  ## literal: a `$` expansion is refused at its launch admission. The read-only
+  ## contract of the reviewers and the merge step stays prompt-enforced in
+  ## this mode (docs/merge-gate.md).
+  publish_mode: string [enum: "", "off"] = ""
 
 secrets:
   ## Forge API token for OTHER forge uses (e.g. cloning a private repo on
@@ -631,12 +653,17 @@ workflow review_pr:
     ## of names whichever twin merged. The engine writes `_fallback_used`
     ## only on a node it did not serve with its first choice, and
     ## `_session_fingerprint` is the routing label a facade would otherwise
-    ## hide behind a model id.
+    ## hide behind a model id. `_reasoning_effort_*` is the effort the twin
+    ## was dispatched at and who decided it.
     ai_converge_model: "{{outputs.converge._model}}",
     ai_converge_backend: "{{outputs.converge._backend}}",
     ai_converge_tokens: "{{outputs.converge._tokens}}",
     ai_converge_fallback: "{{outputs.converge._fallback_used}}",
     ai_converge_wire: "{{outputs.converge._session_fingerprint}}",
+    ai_converge_effort: "{{outputs.converge._reasoning_effort_applied}}",
+    ai_converge_effort_source: "{{outputs.converge._reasoning_effort_source}}",
+    ai_converge_effort_requested: "{{outputs.converge._reasoning_effort_requested}}",
+    ai_converge_effort_lowered: "{{outputs.converge._reasoning_effort_lowered}}",
   }
 
   converge_gpt -> pr_gate with {
@@ -652,6 +679,10 @@ workflow review_pr:
     ai_converge_tokens: "{{outputs.converge_gpt._tokens}}",
     ai_converge_fallback: "{{outputs.converge_gpt._fallback_used}}",
     ai_converge_wire: "{{outputs.converge_gpt._session_fingerprint}}",
+    ai_converge_effort: "{{outputs.converge_gpt._reasoning_effort_applied}}",
+    ai_converge_effort_source: "{{outputs.converge_gpt._reasoning_effort_source}}",
+    ai_converge_effort_requested: "{{outputs.converge_gpt._reasoning_effort_requested}}",
+    ai_converge_effort_lowered: "{{outputs.converge_gpt._reasoning_effort_lowered}}",
   }
 
   ## No PR target → finish after the board + report (the default,
@@ -684,19 +715,35 @@ workflow review_pr:
     ## is sent (z.ai answers a claude id with GLM), so `_model` alone
     ## cannot tell the published table which family actually served.
     ai_reviewer_claude_wire: "{{outputs.reviewer_claude._session_fingerprint}}",
+    ai_reviewer_claude_effort: "{{outputs.reviewer_claude._reasoning_effort_applied}}",
+    ai_reviewer_claude_effort_source: "{{outputs.reviewer_claude._reasoning_effort_source}}",
+    ai_reviewer_claude_effort_requested: "{{outputs.reviewer_claude._reasoning_effort_requested}}",
+    ai_reviewer_claude_effort_lowered: "{{outputs.reviewer_claude._reasoning_effort_lowered}}",
     ai_reviewer_gpt_model: "{{outputs.reviewer_gpt._model}}",
     ai_reviewer_gpt_backend: "{{outputs.reviewer_gpt._backend}}",
     ai_reviewer_gpt_tokens: "{{outputs.reviewer_gpt._tokens}}",
     ai_reviewer_gpt_wire: "{{outputs.reviewer_gpt._session_fingerprint}}",
+    ai_reviewer_gpt_effort: "{{outputs.reviewer_gpt._reasoning_effort_applied}}",
+    ai_reviewer_gpt_effort_source: "{{outputs.reviewer_gpt._reasoning_effort_source}}",
+    ai_reviewer_gpt_effort_requested: "{{outputs.reviewer_gpt._reasoning_effort_requested}}",
+    ai_reviewer_gpt_effort_lowered: "{{outputs.reviewer_gpt._reasoning_effort_lowered}}",
     ai_reviewer_claude_glance_model: "{{outputs.reviewer_claude_glance._model}}",
     ai_reviewer_claude_glance_backend: "{{outputs.reviewer_claude_glance._backend}}",
     ai_reviewer_claude_glance_tokens: "{{outputs.reviewer_claude_glance._tokens}}",
     ai_reviewer_claude_glance_fallback: "{{outputs.reviewer_claude_glance._fallback_used}}",
     ai_reviewer_claude_glance_wire: "{{outputs.reviewer_claude_glance._session_fingerprint}}",
+    ai_reviewer_claude_glance_effort: "{{outputs.reviewer_claude_glance._reasoning_effort_applied}}",
+    ai_reviewer_claude_glance_effort_source: "{{outputs.reviewer_claude_glance._reasoning_effort_source}}",
+    ai_reviewer_claude_glance_effort_requested: "{{outputs.reviewer_claude_glance._reasoning_effort_requested}}",
+    ai_reviewer_claude_glance_effort_lowered: "{{outputs.reviewer_claude_glance._reasoning_effort_lowered}}",
     ai_reviewer_gpt_glance_model: "{{outputs.reviewer_gpt_glance._model}}",
     ai_reviewer_gpt_glance_backend: "{{outputs.reviewer_gpt_glance._backend}}",
     ai_reviewer_gpt_glance_tokens: "{{outputs.reviewer_gpt_glance._tokens}}",
     ai_reviewer_gpt_glance_wire: "{{outputs.reviewer_gpt_glance._session_fingerprint}}",
+    ai_reviewer_gpt_glance_effort: "{{outputs.reviewer_gpt_glance._reasoning_effort_applied}}",
+    ai_reviewer_gpt_glance_effort_source: "{{outputs.reviewer_gpt_glance._reasoning_effort_source}}",
+    ai_reviewer_gpt_glance_effort_requested: "{{outputs.reviewer_gpt_glance._reasoning_effort_requested}}",
+    ai_reviewer_gpt_glance_effort_lowered: "{{outputs.reviewer_gpt_glance._reasoning_effort_lowered}}",
     ## The merge step's telemetry comes through pr_gate, not from a twin:
     ## `mono_family` decides which of `converge` / `converge_gpt` ran, and
     ## the run table must name the one that did.
@@ -705,6 +752,10 @@ workflow review_pr:
     ai_converge_tokens: "{{outputs.pr_gate.ai_converge_tokens}}",
     ai_converge_fallback: "{{outputs.pr_gate.ai_converge_fallback}}",
     ai_converge_wire: "{{outputs.pr_gate.ai_converge_wire}}",
+    ai_converge_effort: "{{outputs.pr_gate.ai_converge_effort}}",
+    ai_converge_effort_source: "{{outputs.pr_gate.ai_converge_effort_source}}",
+    ai_converge_effort_requested: "{{outputs.pr_gate.ai_converge_effort_requested}}",
+    ai_converge_effort_lowered: "{{outputs.pr_gate.ai_converge_effort_lowered}}",
     pr_url: "{{outputs.pr_gate.pr_url}}",
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     effective_review_mode: "{{outputs.tier_expand.effective_review_mode}}",
@@ -725,13 +776,18 @@ workflow review_pr:
   publish_review -> publish_health with {
     published: "{{outputs.publish_review.published}}",
     body_missing: "{{outputs.publish_review.body_missing}}",
+    fallback: "{{outputs.publish_review.fallback}}",
     comments_posted: "{{outputs.publish_review.comments_posted}}",
     total_findings: "{{outputs.pr_gate.total_findings}}",
+    findings_in_review: "{{outputs.publish_review.findings_in_review}}",
+    comments_sent: "{{outputs.publish_review.comments_sent}}",
+    findings_reclassified: "{{outputs.publish_review.findings_reclassified}}",
     skipped_reason: "{{outputs.publish_review.skipped_reason}}",
     review_url: "{{outputs.publish_review.review_url}}",
     gate_requested: "{{outputs.publish_review.gate_requested}}",
     gate_posted: "{{outputs.publish_review.gate_posted}}",
     gate_skipped_reason: "{{outputs.publish_review.gate_skipped_reason}}",
+    evaluation: "{{outputs.publish_review.evaluation}}",
   }
 
   publish_health -> done

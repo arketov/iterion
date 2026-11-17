@@ -242,6 +242,9 @@ func (s *Server) routes() {
 		s.registerGitHubWebhookRoute()
 		s.registerForgejoWebhookRoute()
 		s.registerGenericWebhookRoute()
+		if s.connectorIntakes != nil {
+			s.registerConnectorIngressRoute()
+		}
 	}
 
 	// Bot-secret bindings (policy wrapper over generic secrets).
@@ -444,6 +447,12 @@ func (s *Server) routes() {
 	// Automations view. No-op without a TriggerStore.
 	if s.cfg.TriggerStore != nil {
 		s.registerTriggerRoutes()
+		// The connector intake's dead-letter view and replays: a re-judged
+		// pair reads its subscription from the trigger store.
+		if s.connectorIntakes != nil {
+			s.registerConnectorDeadLetterRoutes()
+		}
+		s.registerTeamTriggerRoutes()
 	}
 	// Cross-run stats aggregation backing /insights. No-op when the
 	// server runs without a run-store handle (cloud control plane).

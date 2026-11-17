@@ -40,6 +40,7 @@ export type RunSourceKind =
   | "manual"
   | "studio_chat"
   | "webhook"
+  | "connector"
   | "schedule"
   | "dispatcher"
   | "pipeline_board"
@@ -611,6 +612,9 @@ export interface RunSource {
   issue_id?: string;
   issue_identifier?: string;
   issue_title?: string;
+  // Dispatcher runs: the board column the card was first claimed from; a
+  // run resumed after a restart holds that column's concurrency slot.
+  claimed_from_state?: string;
   // Schedule provenance (kind === "schedule"): the stable schedule
   // identity the overlap gate queries, plus its human label when it
   // differs. Mirror of store.RunSource.
@@ -1054,6 +1058,13 @@ export interface PreviewCostResponse {
   // list becoming inert on a CLI backend, or the tools claude_code withholds
   // from every node whatever the list says (#2815).
   backend_options?: Record<string, Record<string, PreviewBackendOption>>;
+  // Per LLM node (#3259): why the backend the run will ACTUALLY take — the
+  // inherit route, resolved exactly as runtime admission resolves it — is
+  // refused by a declared capability (codemode, ambient_context). The
+  // refusal is terminal at dispatch, so the launch dialog renders it on the
+  // node row: the "inherit" choice is the node's declaration and cannot be
+  // deselected, so saying so is the only screen before the run.
+  route_refusals?: Record<string, string>;
 }
 
 export interface PreviewBackendOption {
