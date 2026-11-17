@@ -155,13 +155,14 @@ title: Источники ТЗ — dispatcher-settings-limits
 
 - Пункт 4 «Polling tick» утверждает, что при полном `agent.max_concurrent` тик «возвращается, не обращаясь к трекеру»; пункт 7 — «dispatch as long as both global and per-state slots have room» — [dispatcher.md, Polling tick](../../../dispatcher.md#polling-tick).
 - Код: тик возвращается при паузе, при исчерпании дневного лимита расходов, при закрытом окне квоты провайдера и при обнаружении, ещё идущем в фоне; полный общий лимит в этом списке не стоит, обнаружение запускается и при нём (комментарий «Discovery runs even at the global cap») — pkg/dispatcher/loop.go:42-86. Единственная проверка общего лимита — при решении о каждом кандидате: pkg/dispatcher/loop.go:412-422 (других обращений к `MaxConcurrent` в проверках слотов нет — поиск по `pkg/dispatcher`).
+- Закрытое окно квоты провайдера возвращает тик до обнаружения (pkg/dispatcher/loop.go:58-62); описание — [dispatcher.md, Giving up](../../../dispatcher.md#giving-up-agentmax_attempts) («Until then the dispatcher takes **no new card**»); прежний пункт 4 «Polling tick» окно не называет.
 - Обход продолжается: кандидат без места получает метку «queued» и идёт следующий; цикл не прерывается — pkg/dispatcher/commands.go:202-213 (комментарий «Keep scanning»).
 - Те же утверждения в самой странице и диаграмме: Quick start («discovery runs at the global cap too») — [dispatcher.md, Quick start](../../../dispatcher.md#quick-start-zero-config); [диаграмма, Guards that refuse](../../../diagrams/flow-board-dispatcher.md#guards-that-refuse).
 - Лимит 0 закрывает колонку (`>= cap` при нуле всегда истинно), колонка без записи ограничена только общим лимитом — pkg/dispatcher/loop.go:412-422. Подмена конфига не отменяет запущенные карточки — pkg/dispatcher/commands.go:226-241 (часть 1).
 
 ### Чтение ключей
 
-- Удаление повтора из очереди («Remove from queue») читает `failed_state` из действующего конфига на момент запроса — pkg/dispatcher/retry_actions.go:80-96. Остальные моменты чтения ключей — часть 2 («Что и когда читает работающий диспетчер»).
+- Моменты, когда работающий диспетчер читает `max_attempts`, `completed_state`, `failed_state`, — часть 2 («Что и когда читает работающий диспетчер»); строки Hot-reload в черновике М-1 повторяют эти моменты и ничего к ним не добавляют.
 
 ### Гейт для правок документов
 

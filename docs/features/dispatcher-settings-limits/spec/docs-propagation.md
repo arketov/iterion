@@ -40,7 +40,7 @@ title: Документация: что реализация обязана об
 | М-1 | [`docs/dispatcher.md`, Hot-reload](../../../dispatcher.md#hot-reload) | В таблице нет `max_attempts`, `completed_state`, `failed_state` | Три строки и предложение под таблицей |
 | М-2 | [`docs/dispatcher.md`, The saved config](../../../dispatcher.md#the-saved-config) | Говорит, что форма не затирает токен; что она правит в секции лимитов, не говорит | Абзац: что правит секция «Concurrency & retry» и правило «нетронутое сохраняется как прочитано» |
 | М-3 | [`docs/dispatcher.md`, State machine](../../../dispatcher.md#state-machine) | Слоты: общий плюс по колонке; колонка взятия названа; где задать, про колонку без записи, про 0 и про снижение лимита нет | Где задать и три уточнения |
-| М-4 | [`docs/dispatcher.md`, Polling tick](../../../dispatcher.md#polling-tick), пункты 4 и 7 | Пункт 4: при полном общем лимите тик «возвращается, не обращаясь к трекеру»; пункт 7: брать, «пока в обоих лимитах есть место» | Полный лимит тик и обход не прерывает: карточка без места остаётся `queued` |
+| М-4 | [`docs/dispatcher.md`, Polling tick](../../../dispatcher.md#polling-tick), пункты 4 и 7 | Пункт 4: при полном общем лимите тик «возвращается, не обращаясь к трекеру», закрытое окно квоты провайдера не названо; пункт 7: брать, «пока в обоих лимитах есть место» | Полный лимит тик и обход не прерывает: карточка без места остаётся `queued`; перечень условий выхода из тика полон |
 | М-5 | [`docs/dispatcher.md`](../../../dispatcher.md): In-progress transition, Terminal-state keys, `completed_state` and eligible columns, Giving up | Ключи описаны, формы нет | По одному предложению: в каком поле формы ключ и что пишет «none (disabled)» или «No limit» |
 | М-6 | [`docs/studio-overview.md`](../../../studio-overview.md), строка Dispatcher | «its settings» | Назвать, что в настройках: лимиты, попытки, состояния карточек |
 | М-7 | [`docs/howto-board-bot.md`](../../../howto-board-bot.md), «Things that go wrong»: строки «queued» и «The card keeps retrying» | «raise `max_concurrent` / `max_concurrent_by_state`» без места в студии; «`agent.max_attempts` (10)» без места в студии | Назвать место в форме |
@@ -74,20 +74,20 @@ title: Документация: что реализация обязана об
 ```markdown
 | `agent.max_attempts`                           | applied when a run fails; the attempts the card already used count against the new cap |
 | `agent.completed_state`                        | applied when a run finishes cleanly  |
-| `agent.failed_state`                           | applied when a card's attempts run out or a queued retry is removed |
+| `agent.failed_state`                           | applied when a card's attempts run out |
 ```
 
 Предложение сразу под таблицей:
 
 > `agent.max_attempts`, `agent.completed_state` and `agent.failed_state` are read when a run ends, from the config in force at that moment: a run that started before a save and ends after it follows the new values.
 
-Проверка: когда работающий диспетчер читает каждый ключ — [модель состояния](form-state.md), «Горячая перезагрузка»; чтение `failed_state` при удалении повтора из очереди — [источники](sources.md), «Часть 6».
+Проверка: когда работающий диспетчер читает каждый ключ — [модель состояния](form-state.md), «Горячая перезагрузка»; формулировки строк повторяют эту таблицу и новых моментов чтения не вводят.
 
 ### М-2. The saved config
 
 Новый абзац после абзаца «Saving while the dispatcher runs reloads it …»:
 
-> The studio's **Settings** form edits the concurrency and retry keys in its **Concurrency & retry** section: `agent.max_concurrent` (*Max concurrent dispatches*), one limit per column in `agent.max_concurrent_by_state` (the *Per-column limits* table), `agent.max_attempts` (*Max attempts*; **No limit** writes `-1`) and `agent.running_state`, `agent.completed_state` and `agent.failed_state` (under *Card states*; **none (disabled)** writes `none`). `agent.merged_state` has no field and stays as written. A field the operator did not touch is saved exactly as it was read, so a hand-written `max_attempts: 0` or a column that is not on the board survives a save; a limit row that is empty, negative or not a whole number is not saved, and the form says so beside the row. The form warns about a duplicate column and about a name it cannot find on the board, and never refuses a save for it; the server does not check column names either.
+> The studio's **Settings** form edits the concurrency and retry keys in its **Concurrency & retry** section: `agent.max_concurrent` (*Max concurrent dispatches*), one limit per column in `agent.max_concurrent_by_state` (the *Per-column limits* table), `agent.max_attempts` (*Max attempts*; **No limit** writes `-1`) and `agent.running_state`, `agent.completed_state` and `agent.failed_state` (under *Card states*; **none (disabled)** writes `none`). `agent.merged_state` has no field and stays as written. A field the operator did not touch is saved exactly as it was read, so a column that is not on the board or a hand-written `running_state: none` survives a save; a limit row that is empty, negative or not a whole number is not saved, and the form says so beside the row. The form warns about a duplicate column and about a name it cannot find on the board, and never refuses a save for it; the server does not check column names either.
 
 Проверка: правила «нетронутое — как прочитано», «строка с недопустимым лимитом не сохраняется», «предупреждение, не запрет» — [модель состояния](form-state.md), «Сборка `agent.*`», «Правила проверки», «Совместимость сохранённых конфигов»; сервер не проверяет имена колонок — [источники](sources.md), «Часть 2».
 
@@ -103,13 +103,13 @@ title: Документация: что реализация обязана об
 
 Пункт 4. Сейчас: «The gates that end the tick here. Paused, the daily spend cap reached (`limits.max_cost_per_day_usd`), or already at `agent.max_concurrent` — that last one returns without calling the tracker at all. A discovery still in flight also returns; the next tick re-evaluates.» Станет:
 
-> 4. **The gates that end the tick here.** Paused, or the daily spend cap reached (`limits.max_cost_per_day_usd`). A full `agent.max_concurrent` is not one of them: discovery still runs (step 5) and each candidate without room is marked `queued` (step 7). A discovery still in flight also returns; the next tick re-evaluates.
+> 4. **The gates that end the tick here.** Paused, the daily spend cap reached (`limits.max_cost_per_day_usd`), or the provider's usage window shut (see *Giving up*). A full `agent.max_concurrent` is not one of them: discovery still runs (step 5) and each candidate without room is marked `queued` (step 7). A discovery still in flight also returns; the next tick re-evaluates.
 
 Пункт 7. Сейчас: «Dispatch. Walk candidates, skip those already claimed locally or queued for retry, and dispatch as long as both global and per-state slots have room.» Станет:
 
 > 7. **Dispatch.** Walk the candidates in order and skip those already claimed locally or queued for retry. A candidate starts only when both the global cap and the cap of the state it is taken from have room, the global one checked first; otherwise it is marked `queued` and the walk goes on, so a full state never holds back cards of the other states.
 
-Проверка: Quick start того же документа («discovery runs at the global cap too») и [диаграмма](../../../diagrams/flow-board-dispatcher.md#guards-that-refuse) уже говорят это; код — [источники](sources.md), «Часть 6». Правка не про форму: она устраняет расхождение, из-за которого формулировка ФТ-5 (б) о прерывании обхода расходится с кодом (ОВ-1.9).
+Проверка: Quick start того же документа («discovery runs at the global cap too») и [диаграмма](../../../diagrams/flow-board-dispatcher.md#guards-that-refuse) уже говорят это; код — [источники](sources.md), «Часть 6». Перечень условий в пункте 4 дополнен закрытым окном квоты провайдера (раздел «Giving up (`agent.max_attempts`)» того же документа описывает окно и то, что пока оно закрыто, новых карточек диспетчер не берёт): по коду тик возвращается и при нём, а прежний текст его не называл, так что исправленный пункт без него остался бы неточным. Перечень полон по коду: пауза, дневной лимит расходов, закрытое окно квоты, обнаружение в полёте. Правка не про форму: она устраняет расхождение, из-за которого формулировка ФТ-5 (б) о прерывании обхода расходится с кодом (ОВ-1.9).
 
 ### М-5. Указатели на поля формы
 
