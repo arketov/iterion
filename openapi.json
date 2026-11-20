@@ -889,6 +889,32 @@
         ],
         "type": "object"
       },
+      "CodemodeBoundsRequest": {
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer"
+          },
+          "result_bytes": {
+            "type": "integer"
+          },
+          "script_bytes": {
+            "type": "integer"
+          },
+          "tool_calls": {
+            "type": "integer"
+          },
+          "tool_result_bytes": {
+            "type": "integer"
+          },
+          "wall": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Comment": {
         "properties": {
           "author": {
@@ -1145,10 +1171,19 @@
           "bot_id": {
             "type": "string"
           },
+          "codemode": {
+            "type": "string"
+          },
+          "codemode_bounds": {
+            "$ref": "#/components/schemas/CodemodeBoundsRequest"
+          },
           "llm_routing": {
             "$ref": "#/components/schemas/Policy"
           },
           "permission": {
+            "type": "string"
+          },
+          "review_mode": {
             "type": "string"
           },
           "source": {
@@ -3845,6 +3880,9 @@
           "delivery_id": {
             "type": "string"
           },
+          "intake_id": {
+            "type": "string"
+          },
           "issue_id": {
             "type": "string"
           },
@@ -3855,6 +3893,9 @@
             "type": "string"
           },
           "kind": {
+            "type": "string"
+          },
+          "pair_id": {
             "type": "string"
           },
           "schedule_id": {
@@ -4146,7 +4187,19 @@
           "args_var": {
             "type": "string"
           },
+          "backfill": {
+            "type": "integer"
+          },
+          "backfill_done": {
+            "type": "boolean"
+          },
           "bot_id": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "connector_key": {
             "type": "string"
           },
           "consume_labels": {
@@ -4164,6 +4217,15 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "filters": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
           },
           "guard": {
             "type": "string"
@@ -4221,11 +4283,26 @@
           "mode": {
             "type": "string"
           },
+          "no_live_run": {
+            "type": "string"
+          },
           "origin": {
             "type": "string"
           },
           "overlap": {
             "type": "string"
+          },
+          "poll_query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "poller": {
+            "type": "string"
+          },
+          "poller_since": {
+            "type": "integer"
           },
           "repo": {
             "type": "string"
@@ -4257,15 +4334,27 @@
           "tenant_id": {
             "type": "string"
           },
+          "trigger_id": {
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "var_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "vars": {
             "additionalProperties": {
               "type": "string"
             },
             "type": "object"
+          },
+          "when": {
+            "type": "string"
           }
         },
         "required": [
@@ -5503,16 +5592,21 @@
           "display_name": {
             "type": "string"
           },
+          "password": {
+            "type": "string"
+          },
           "scheme_id": {
             "type": "string"
           },
           "token": {
             "type": "string"
+          },
+          "username": {
+            "type": "string"
           }
         },
         "required": [
-          "connector",
-          "token"
+          "connector"
         ],
         "type": "object"
       },
@@ -5559,6 +5653,9 @@
           "scheme_id": {
             "type": "string"
           },
+          "scheme_kind": {
+            "type": "string"
+          },
           "scopes_known": {
             "type": "boolean"
           },
@@ -5585,6 +5682,7 @@
           "alias",
           "base_url",
           "scheme_id",
+          "scheme_kind",
           "placement",
           "capabilities",
           "status",
@@ -5604,6 +5702,9 @@
           "display_name": {
             "type": "string"
           },
+          "password": {
+            "type": "string"
+          },
           "status": {
             "type": "string"
           },
@@ -5611,6 +5712,9 @@
             "type": "string"
           },
           "token": {
+            "type": "string"
+          },
+          "username": {
             "type": "string"
           }
         },
@@ -6954,6 +7058,60 @@
         },
         "type": "object"
       },
+      "previewCodemodeBounds": {
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer"
+          },
+          "result_bytes": {
+            "type": "integer"
+          },
+          "script_bytes": {
+            "type": "integer"
+          },
+          "tool_calls": {
+            "type": "integer"
+          },
+          "tool_result_bytes": {
+            "type": "integer"
+          },
+          "wall": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_calls",
+          "wall",
+          "cpu",
+          "memory",
+          "script_bytes",
+          "result_bytes",
+          "tool_result_bytes"
+        ],
+        "type": "object"
+      },
+      "previewCodemodeLimits": {
+        "properties": {
+          "ceiling": {
+            "$ref": "#/components/schemas/previewCodemodeBounds"
+          },
+          "default": {
+            "$ref": "#/components/schemas/previewCodemodeBounds"
+          },
+          "memory_floor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default",
+          "ceiling",
+          "memory_floor"
+        ],
+        "type": "object"
+      },
       "previewCostNode": {
         "properties": {
           "cost_max_usd": {
@@ -6993,6 +7151,9 @@
       },
       "previewCostRequest": {
         "properties": {
+          "ambient_context": {
+            "type": "string"
+          },
           "backend": {
             "type": "string"
           },
@@ -7001,6 +7162,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "codemode": {
+            "type": "string"
           },
           "file_path": {
             "type": "string"
@@ -7025,6 +7189,9 @@
             },
             "type": "object"
           },
+          "codemode_limits": {
+            "$ref": "#/components/schemas/previewCodemodeLimits"
+          },
           "cost_max_usd": {
             "type": "number"
           },
@@ -7045,6 +7212,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "route_refusals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "tokens_max": {
             "type": "integer"
@@ -10899,6 +11072,30 @@
         ]
       }
     },
+    "/api/me/pool/entries/{pledge}": {
+      "delete": {
+        "operationId": "deleteMePoolEntriesByPledge",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "DELETE /api/me/pool/entries/{pledge}",
+        "tags": [
+          "me"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "pledge",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/me/pool/history": {
       "get": {
         "operationId": "getMePoolHistory",
@@ -13950,6 +14147,30 @@
         }
       ]
     },
+    "/api/runs/{id}/discard-branch": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postRunsByIdDiscardBranch",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/runs/{id}/discard-branch",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/api/runs/{id}/events": {
       "get": {
         "operationId": "getRunsByIdEvents",
@@ -15820,6 +16041,38 @@
         ]
       }
     },
+    "/api/teams/{id}/bots/{name}/triggers/from-invocation": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdBotsByNameTriggersFromInvocation",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/bots/{name}/triggers/from-invocation",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/config-editor/shares": {
       "get": {
         "operationId": "getTeamsByIdConfigEditorShares",
@@ -17003,6 +17256,94 @@
         ]
       }
     },
+    "/api/teams/{id}/intakes": {
+      "get": {
+        "operationId": "getTeamsByIdIntakes",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/intakes",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/intakes/{sub}": {
+      "get": {
+        "operationId": "getTeamsByIdIntakesBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/intakes/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/intakes/{sub}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdIntakesBySubReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/intakes/{sub}/replay",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/invitations": {
       "get": {
         "operationId": "getTeamsByIdInvitations",
@@ -17352,6 +17693,62 @@
           }
         },
         "summary": "POST /api/teams/{id}/oauth/{kind}/refresh",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/pairs": {
+      "get": {
+        "operationId": "getTeamsByIdPairs",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/pairs",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/pairs/{sub}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdPairsBySubReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/pairs/{sub}/replay",
         "tags": [
           "teams"
         ]
@@ -17869,6 +18266,30 @@
         ]
       }
     },
+    "/api/teams/{id}/sources": {
+      "get": {
+        "operationId": "getTeamsByIdSources",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/sources",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/teams/{id}/status": {
       "parameters": [
         {
@@ -17888,6 +18309,122 @@
           }
         },
         "summary": "POST /api/teams/{id}/status",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers": {
+      "get": {
+        "operationId": "getTeamsByIdTriggers",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/triggers",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdTriggers",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/triggers",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers/preview": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdTriggersPreview",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/triggers/preview",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers/{sub}": {
+      "delete": {
+        "operationId": "deleteTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "DELETE /api/teams/{id}/triggers/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "get": {
+        "operationId": "getTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/triggers/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/triggers/{sub}",
         "tags": [
           "teams"
         ]
@@ -18359,6 +18896,92 @@
         ]
       }
     },
+    "/api/v1/connectors/{id}/icon": {
+      "get": {
+        "operationId": "getV1ConnectorsByIdIcon",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/connectors/{id}/icon",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/intakes": {
+      "get": {
+        "operationId": "getV1Intakes",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/intakes",
+        "tags": [
+          "intakes"
+        ]
+      }
+    },
+    "/api/v1/intakes/{id}": {
+      "get": {
+        "operationId": "getV1IntakesById",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/intakes/{id}",
+        "tags": [
+          "intakes"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/intakes/{id}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postV1IntakesByIdReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/intakes/{id}/replay",
+        "tags": [
+          "intakes"
+        ]
+      }
+    },
     "/api/v1/limits/cost": {
       "get": {
         "operationId": "getV1LimitsCost",
@@ -18605,6 +19228,44 @@
           }
         }
       ]
+    },
+    "/api/v1/pairs": {
+      "get": {
+        "operationId": "getV1Pairs",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/pairs",
+        "tags": [
+          "pairs"
+        ]
+      }
+    },
+    "/api/v1/pairs/{id}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postV1PairsByIdReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/pairs/{id}/replay",
+        "tags": [
+          "pairs"
+        ]
+      }
     },
     "/api/v1/pipeline-board": {
       "get": {
@@ -19280,6 +19941,20 @@
         ]
       }
     },
+    "/api/v1/sources": {
+      "get": {
+        "operationId": "getV1Sources",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/sources",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
     "/api/v1/triggers": {
       "get": {
         "operationId": "getV1Triggers",
@@ -19347,6 +20022,20 @@
           }
         },
         "summary": "GET /api/v1/triggers/health",
+        "tags": [
+          "triggers"
+        ]
+      }
+    },
+    "/api/v1/triggers/preview": {
+      "post": {
+        "operationId": "postV1TriggersPreview",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/triggers/preview",
         "tags": [
           "triggers"
         ]

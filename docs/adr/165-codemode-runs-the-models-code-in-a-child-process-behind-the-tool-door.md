@@ -351,3 +351,280 @@ runtime needs makes it crash — measured at 64 MiB, `script_host_died` with a
 SIGSEGV where the caller asked for `memory_exceeded`. A tenant can therefore
 write a `memory:` that produces an unexplained crash instead of a typed
 refusal. Its own ticket.
+
+## Amendment — 2026-11-15: the bounds get an author surface, and the A/B that did not show a gain
+
+Two things landed together, and only one of them is good news.
+
+### The surface (CM-5d, #3301)
+
+Seven of the bounds this record calls for are now declarable: the `codemode:`
+block, `Form: BlockOrIdent` on `sandbox`'s precedent, hosted on the workflow,
+agents and judges. Operational detail in
+[dsl.md](../dsl.md) and
+[codemode-confinement](../agents/backends/codemode-confinement.md#the-authors-surface);
+the decisions this record owns are these four.
+
+- **`ir.CodemodeBounds` IS `scripthost.Limits`**, not a struct that maps onto
+  it. One type means one spelling of the seven numbers, so the `wall_ms`
+  defect the host's own field doc records — a hand-written bound enforced a
+  million times tighter — cannot be reintroduced by a second declaration.
+- **The rungs resolve FIELD BY FIELD**, node over workflow, not
+  nearest-rung-wins. The workflow rung is a *default* by its own field doc; a
+  workflow raising `tool_calls` for a whole bot must not be erased by a node
+  that only wanted a longer `wall`. It is the per-field filling `Limits.Clamp`
+  already does one rung down, so the ladder is one rule applied twice.
+- **Clamped, never refused.** The parent reduces a request above `Ceiling` and
+  reports it; the compiler says it earlier (**C347**), and that is all it does.
+  A diagnostic that also lowered the value would give the bound two owners and
+  silence `OnClamp` on exactly its own case. **C348** is bounds beside a
+  `mode: off`, **C349** a duration that is not one.
+- **Schema v32.** The bounds ride `ir_compiled`, as the switch does. A stale
+  runner drops them and runs the DEFAULTS — tighter, and its refusal is loud —
+  which satisfies the rollout runbook's first exemption condition but not its
+  second: the exemption also asks that the field carry no operator choice, and
+  declared bounds are the rule's own named class, *budget caps*.
+
+### The A/B, and why it is reported as a non-result
+
+The switch was activated on a read-only audit node — `assessment.survey`'s
+shape, `tools: [read_file, glob, grep]`, no shell — on `claw` +
+`openai/gpt-6-sol`, over this repository's own bot catalog pinned by commit,
+two `.bot` files differing by one line, three runs per arm interleaved.
+
+**It showed no gain.** Arm B was worse on every axis: +56% turns, +75% tokens,
++76% cost, +76% wall. And that number is not a result either — per-run spreads
+were 1.5× to 2.8× within each arm, and the answer was wrong in 3 of 6 runs, so
+the task sat at the model's competence limit and a share of what was measured
+is the model. The honest statement is that **this measurement does not show a
+gain and, at n=3 with that variance, cannot show one in either direction**. The
+first pair alone read −32% tokens; the replicates reversed the sign. Spend:
+$1.37.
+
+**This is a gap in the criterion above, not only in the measurement.** That
+amendment specifies what to count, which turns to exclude and three ways a run
+voids itself — and says nothing about **n**. A criterion whose sign flips
+between n=1 and n=3 is not yet a criterion. CM-17 owes a replicate count and a
+spread it refuses to conclude under, decided before its own measurement runs.
+
+### What the measurement did deliver
+
+- **The 64-call default is the wall, measured.** One program surveying 39 files
+  spent **40 of 64**; another attempt at the same task crossed it and came back
+  *"the script has spent its budget of 64 tool calls. Aggregate in the script,
+  or ask the operator to raise the bound"*. That sentence named a bound no
+  author could raise, which is what CM-5d answers — the surface arrived from a
+  refusal rather than from this record's reasoning.
+- **Two premises of this record are refuted.** A no-shell node is not unable to
+  loop: it keeps `grep`, which aggregates server-side, and claw **batches
+  parallel tool calls** (2 to 4 per turn was observed). So "one call per turn",
+  the phrase the tool's own description uses, is not what the baseline does,
+  and the turn axis is not where codemode wins on this kind of task.
+- **A second product defect, from measurement**: the tool description never
+  said `call()` is synchronous, so the model wrote `await call(...)` and lost a
+  program to a `SyntaxError`. Its own ticket
+  ([#3311](https://github.com/SocialGouv/iterion/issues/3311)); the sentence is
+  fixed in this slice because the description was already being touched.
+
+
+## Amendment — 2026-11-16: the bounds measured at scale, and what that does to CM-17
+
+The 11-15 amendment reported the small A/B and its non-result. The second
+measurement ran the same read-only audit node — `assessment.survey`'s shape,
+`claw` + `openai/gpt-6-sol` — at a scale chosen so the question could not be
+answered by the baseline's aggregation, and in **three arms** instead of two:
+arm A without codemode, arm B with codemode at the **default** bounds, arm C
+with the bound **declared** (`tool_calls: 256`). B and C differ by exactly one
+declaration, so that pair is immune to "grep aggregates well" and measures
+this record's surface itself.
+
+**The scale.** The corpus is this repository's Go tests: 21 478 matches across
+98 top-level directories of `pkg/`. A whole-repository grep result is
+**2 148 KiB against the 64 KiB per-tool-result bound**; 7 of the 98
+directories overflow it on their own; the mechanical strategy — one grep per
+directory plus a sub-split — costs ~130 calls. **Above the default 64, below
+256**: the bound the surface declares sits exactly across the wall.
+
+**The bound bit, measured.** Arm B hit the tool-call budget **14 times** in
+three runs (one run collapsing into eight blind retries and 206 k tokens);
+arm C hit it **twice**. Arm C finished **−29 % turns, −17 % wall, −39 % mean
+error at equal token cost** (845 k vs 838 k). The ceiling's doc sentence —
+*"ask the operator to raise the bound"* — now names a bound an author can
+actually raise, which is what #3301 delivers. Control: on the pre-CM-5d
+binary, arm C is a **syntax error** (`E002`/`E003`), arm B compiles — the
+third arm provably exercises the new surface.
+
+**The oracle was wrong, and the arms caught it.** The stated question counts
+test functions declared `(t *testing.T)`; the first oracle also counted the
+83 `TestMain(m *testing.M)` functions, so it answered 21 478 where the true
+answer is **21 395**. The discrepancy surfaced because all three arms
+clustered just below the wrong number — a gap too regular for noise. An
+oracle is subject to the same rule as any sentence a fix writes: it executes,
+or it is the next finding.
+
+**What this measurement does NOT establish, stated as firmly**: **no arm was
+exact.** The best run of arm B landed 23 off; arm C's best two were ~250 off;
+and one run of B and one of C collapsed onto the **same wrong 4 161** — a
+shared partial-coverage path, not noise. The task again exceeded the model's
+competence, so what the scale run establishes is the bound's bite and its
+cost, **not a CM-17 win for the declared surface**. Together with the 11-15
+amendment the criterion gap is now precise: CM-17 owes a replicate count **n**,
+a spread it refuses to conclude under, **and a reliability precondition** —
+the task must be one the model completes exactly, measured before the run,
+or the measurement keeps billing for the model. Spend: **$10.67** for this
+run, on top of the first measurement's $1.37.
+
+## Amendment — 2026-11-16 (bis): CM-17 measured on a synthetic corpus; the default stays opt-in
+
+The 11-15 amendment demanded a reliability precondition before any further
+measurement; the operator decided the direction the same day: measure the
+MECHANISM on a synthetic corpus, where the counting task's answer is exact by
+construction and the model's competence stops being the confound.
+
+**The corpus**: 98 directories × 42 files × 5 functions = 20 580 declarations,
+generated deterministically — every property the scale measurement relied on
+holds: a whole-corpus grep is **744 KiB against the 64 KiB per-result bound**,
+no single directory overflows it, and the mechanical strategy costs ~100
+calls — above the default 64, below 256.
+
+**Three arms, interleaved, the headline pair differing by one declaration**
+(B: codemode at the default bounds; C: `tool_calls: 256`):
+
+- **All six runs EXACT** — 20 580 total, 98 directories, per the manifest.
+  The reliability precondition is met by construction; the competence
+  confound is gone.
+- **The bound's bite, clean**: budget refusals — 3 runs × 1 in B, **0 in C**.
+  C: **−21 % turns, −31 % mean cost (1.09 vs 1.57 $), −22 % wall**, at equal
+  mean tokens (527 k vs 766 k — the spreads overlap).
+- Arm A (no codemode, n=1, context only): answered **1 050** — it covered 5
+  of 98 directories after its whole-corpus grep hit the truncation bound,
+  and said so in `method` while leaving `bound_hit` empty.
+- Side lesson from #3327's first CI attempt, recorded for the next witness
+  author: a real-child witness that resolves the INSTALLED binary fails in
+  CI ("exec: no command"); re-execute the test binary (childHost) and assert
+  what the seam owes — Clamp fires OnClamp before any spawn attempt.
+
+**The decision**: codemode's default **stays opt-in**. The mechanism is
+proven — the raised bound removes the wall and every budget refusal while
+every run lands exact — but the win axes are refusals/wall/cost, **not
+turns** (−21 % only), and the 11-13 abandonment criterion was written on the
+turn axis. That criterion stays AS WRITTEN with this caveat now recorded:
+the turn axis was refuted as codemode's win axis on BOTH corpora, so it will
+never fire a flip; a flip, if ever, would be decided on the measured axes
+per workload. An operator reading this record decides per workload; the
+measurement is the base. Total measurement spend across the three runs of
+records: **$1.37 + $10.67 + ~$8**.
+
+## Amendment — 2026-11-17: the launch gets a rung above the DSL (CM-5e)
+
+The bounds an author declares are static per `.bot`; the CM-17 measurement
+recorded the failure shape that makes a LAUNCH-time rung necessary: a run
+stops at *"the script has spent its budget of 64 tool calls … ask the
+operator to raise the bound"* — and the operator had nothing to raise. The
+launch request now carries the override, the strongest rung of both ladders:
+
+- **Mode**: `--codemode on|off` / API `codemode`. It wins over node and
+  workflow DSL in BOTH directions — an operator may keep a declared
+  capability off for one run, and may arm it on a node whose author stayed
+  silent (with the default bounds, since the author set none; a backend that
+  serves no codemode tool refuses at dispatch, and the launch preview screens
+  that under `route_refusals` before the run). An explicit launch choice is a
+  declaration in the `Declared()` sense — the terminal refusal applies to it
+  exactly as to an authored one.
+- **Bounds**: `--codemode-tool-calls` and its six siblings / API
+  `codemode_bounds`, field by field with the ONE rule the authored rungs
+  already follow: a field the launch set wins, a field it left at zero keeps
+  the authored value. `ResolveCodemodeBounds` walks three rungs with the same
+  `pick` closure — "one rule applied three times rather than three rules that
+  happen to meet". The platform ceiling and the 64 MiB memory floor still
+  apply behind it: the launch can WARN above the ceiling (the compile-time
+  twin C347 named in the warning) but never bypass a bound by asking.
+- **No environment rung**, again and deliberately (ADR-132 §1): the launch
+  request and the queue message (schema v33 — the `off` direction fails open
+  on a stale runner, the v21 class) are the only carriers above the DSL.
+- **Persisted and replayed**, the direction `docs/resume.md` names for
+  ADR-based work: the launch stamps its choice on the run doc
+  (`CodemodeOverride` / `CodemodeBoundsOverride`), and every resume that
+  does not re-state it replays that decision — CLI, studio, cloud runner,
+  retry sweeper. The sibling knobs (ambient, auto-memory) carry the
+  recompute-on-purpose caveat because nothing persists them; codemode's
+  launch choice is authoritative run intent for the same reason the
+  permission gate's is, and a resume that said nothing must not re-arm a
+  capability the operator killed at launch. An explicit resume re-state
+  still wins.
+- **Launch warnings**, not refusals, for the two shapes the compiler already
+  warns about (C347 above ceiling, C348 bounds beside an off): the runtime
+  still enforces the truth, so the launch names the compile-time twin in its
+  warning instead of refusing — philosophy 1, a bound with two owners is the
+  defect, not a warning.
+
+## Amendment — 2026-11-18: the network wall is seccomp, not Landlock (#3371)
+
+The 2026-11-10 reasoning that "Landlock is not filesystem-only" overstated what
+it gives: Landlock has exactly two network rights, `BIND_TCP` and
+`CONNECT_TCP`, from ABI 4. Measured with the real `Confine`, a confined child
+could therefore send **UDP on every kernel**, and on the production nodes
+(kernel 6.1, ABI 2, #3299) **open TCP as well**. `codemode-confinement.md`
+already recorded the UDP residual as "not this slice"; the production kernel
+made it the whole network.
+
+**Decision (Jo):** the child denies itself socket **creation** with a seccomp
+filter installed by `Confine` after the Landlock domain — `socket`,
+`socketpair` and the `io_uring` trio answer `EACCES`, on every thread
+(`SECCOMP_FILTER_FLAG_TSYNC`), and a syscall under another architecture or the
+x32 ABI kills the process. The child needs no socket: its channel to the parent
+is two pipes, and it refuses to run with an inherited socket, which would walk
+around a creation-only filter. A socket can also be **borrowed** from another
+process: `pidfd_getfd` duplicates one out of the runner, and `ptrace` or
+`process_vm_writev` make the runner act. Landlock's ptrace scoping refuses all
+of them from ABI 1, but the ABI-0 posture has only Yama, a host setting; so the
+same filter denies those four calls too (found by revi on #3374). The filter
+needs no privilege and holds on any
+kernel with seccomp, ABI 0 included; it was measured to install and refuse all
+of the above under docker's and containerd's default profiles with every
+capability dropped. amd64 and arm64 carry rows; any other architecture fails
+the confinement rather than run without the wall, and `confinementVerdict`
+offers no allowance for a posture without it.
+
+Rejected, each measured: a **network namespace per child** — the tighter wall,
+refused `EPERM` under `RuntimeDefault` (`CLONE_NEWUSER` needs `CAP_SYS_ADMIN`
+there; `unshare` from a running Go process is `EINVAL` anyway), so it would
+cost the runner pod's own posture; a **kernel upgrade** alone — ABI 4 still
+leaves UDP open; a **NetworkPolicy** — the child shares the runner's network
+namespace, so a policy cannot tell them apart. The escape suite's network arms
+no longer depend on the ABI and run on every lane, which retires the CI record
+`ITERION_CODEMODE_ALLOW_NO_LANDLOCK_NET`.
+
+## Amendment — 2026-11-18 (bis): the memory bound is room, not a total (#3383)
+
+`Limits.Memory` was applied as an absolute `RLIMIT_DATA`. The shipped script
+host holds ~86 MiB of data segment before the interpreter exists, because the
+Go 1.26 runtime maps a 64 MiB heap arena read-write and only ~9 MiB of it is
+resident. So at the 64 MiB floor the child started **above** its own bound.
+Every mapping the runtime then needed was refused: a GC span-queue buffer, a
+memory-profile bucket, an arena. A script pushing 10 000 strings died of a
+SIGSEGV in the garbage collector 5 runs out of 5 (`script_host_died`), while
+128 MiB passed.
+
+The same class turned up as three CI flakes on 18/11. A test-binary child at
+the floor died 2 runs out of 60 on `1+1`, and a test helper that lowered its
+own limit to 32 MiB died 3 runs out of 40, whenever the profiler's random
+sample asked for a chunk. It also explains the 768 MiB race floor the tests
+carried.
+
+**Decision (Jo):** `memory:` is the program's **growth** budget. `Confine`
+reads its own `VmData`, which is `mm->data_vm`, the very counter the limit is
+compared with, before the deny-all ruleset closes `/proc`. It then sets
+`RLIMIT_DATA = base + Memory`, and reports the base as
+`Applied.MemoryBaseBytes`. This is the meaning the parent's resident-set probe
+already had (growth from a baseline, #3299). The floor, default and ceiling
+keep their numbers and now mean room, whatever the binary weighs. Measured on
+the shipped binary at the floor: the 10 000-push script completes, and a memory
+bomb dies with the runtime's own `out of memory`, the typed `memory_exceeded`.
+The race floor is retired: the race suite passes at 64 MiB of room, three runs
+out of three.
+
+Consequence for sizing: a child can hold its base plus `memory:`, ~86 + 256 MiB
+under the default. The base is mostly reserved, not resident, so a pod budget
+should count the resident base (~9 MiB) plus the room per concurrent child.
+`Ceiling().Memory` still caps the room a tenant may ask for.
