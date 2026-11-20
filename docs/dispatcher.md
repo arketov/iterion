@@ -1333,7 +1333,7 @@ already links it:
 ```yaml
 ticket_router:
   enabled: true
-  implement_bot: feature-dev   # bot for a PR-less issue (default)
+  implement_bot: feature-dev   # bot for a PR-less issue (default); must be found under bots.paths or routed in assignee_workflows
 ```
 
 **GitHub setup note.** GitHub's `gh issue edit --add-label` errors if the
@@ -1368,8 +1368,52 @@ make unassigned cards wait for an assignee, keep `ticket_router` off. The
 decision and its rejected alternative are in
 [ADR-174](adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
 
+**When the implement bot cannot run.** The router only names the bot; the
+card then goes through the same guard as a card whose bot was set by hand.
+When the bot is not found under `bots.paths` and `assignee_workflows` has no
+entry for it — the usual case is a project that keeps no `feature-dev`
+there while `ticket_router.enabled` is true and `implement_bot` is empty —
+the unassigned card is **not** claimed and **not** run on the default
+`workflow:` (with or without `require_assignee`): it stays in its column and
+shows in the *Won't dispatch* table. The reason keeps the plain explanation
+and adds where the name came from and the three ways out:
+
+```text
+bot "feature-dev" can't be resolved (<why the registry could not find it>); it was chosen by ticket_router, not by the card (ticket_router.implement_bot is empty, so it defaults to "feature-dev"); fix: put the bot under bots.paths, route it in assignee_workflows, or set ticket_router.implement_bot to another bot
+```
+
+With `implement_bot` set, the clause in brackets reads
+`ticket_router.implement_bot is "<value>"`. A bot that is found but switched
+off in the catalog gets a different first sentence and different ways out:
+
+```text
+bot "my-bot" has no active dispatch route (disabled in catalog or unrouted); it was chosen by ticket_router, not by the card (ticket_router.implement_bot is "my-bot"); fix: enable the bot in the catalog, route it in assignee_workflows, or set ticket_router.implement_bot to another bot
+```
+
+The skip is rewritten on every tick and clears itself once the bot resolves.
+The dispatcher logs one WARN per bot name per process, not one per card and
+tick:
+
+```text
+dispatcher: <the reason above> — skipping the cards ticket_router sends to this bot (refusing to silently run the default workflow); logged once per bot name, retried every tick
+```
+
+A different `implement_bot` that does not resolve logs one more line. A card
+whose bot was set by hand keeps its plain reason and its WARN on every tick.
+
+**A statically routed implement bot runs.** For the bot the router chose, an
+`assignee_workflows` entry with the same name (matched as
+[above](#routing-by-issue-assignee)) is enough: the card is dispatched to that
+workflow even when the bot is not under `bots.paths`. A config that names the
+same bot in `ticket_router` (or leaves the default) and in
+`assignee_workflows` therefore starts a paid run of that workflow for every
+unassigned card: check the pair before enabling the router. A card whose
+`Bot` is set by hand is still looked up under `bots.paths` first; an
+`assignee_workflows` entry does not stand in for the bot file there.
+
 Implemented in
-[pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`).
+[pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`,
+and `resolveExplicitBot` for the checks above).
 
 ## Hot-reload
 
