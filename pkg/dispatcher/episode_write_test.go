@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -363,5 +364,87 @@ func TestRunWorkerStillReportsTheEndWhenTheCardWasDeleted(t *testing.T) {
 	c.runWorker(context.Background(), hookLifecycleEntry(card.ID, runID, wsPath), false, DispatchSpec{RunID: runID, WorkspacePath: wsPath})
 	if cmd := popRunFinished(t, c); cmd.err != nil {
 		t.Fatalf("cmdRunFinished.err = %v; the board write must not change the outcome", cmd.err)
+	}
+}
+
+// Sequence В of the architecture: `iterion resume` (point 8) and the Awaiting
+// input pass of a running dispatcher (point 5) write the same finished episode
+// from two stores of one board folder while the studio's REST route adds an
+// operator's comment through a third. One auto-comment, the operator's comment
+// kept, the result written — read from disk.
+func TestResumeAndReconcileParkedWriteOneFinishedEpisodeWhileAnOperatorComments(t *testing.T) {
+	dir := t.TempDir()
+	boardDir := filepath.Join(dir, "dispatcher")
+	dispatcherStore := epBoard(t, dir) // the dispatcher's own store
+	card := epCard(t, dispatcherStore, native.StateAwaitingInput)
+	if _, err := dispatcherStore.Claim(card.ID, "test-host-1"); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	const runID = "ep-two-writers"
+	epWriteRun(t, dir, runID, card, store.RunStatusFinished)
+	if err := dispatcherStore.SetLastRun(card.ID, runID, ""); err != nil {
+		t.Fatalf("SetLastRun: %v", err)
+	}
+	if err := dispatcherStore.SetAwaitingInput(card.ID, true); err != nil {
+		t.Fatalf("SetAwaitingInput: %v", err)
+	}
+	c, _ := epDispatcher(t, dir, dispatcherStore, nil, nil, Hooks{})
+
+	// The `iterion resume` process: its own run store, its own board store
+	// opened from disk by the step's registry.
+	resumeRuns, err := store.New(dir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	resumeBoards := episode.NewLocalBoards()
+	t.Cleanup(resumeBoards.Close)
+	resumeStep := episode.NewLocalStep(resumeRuns, dir, resumeBoards, nil)
+
+	// The studio's REST route: a third store on the same folder.
+	studioStore, err := native.NewStore(boardDir)
+	if err != nil {
+		t.Fatalf("native.NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = studioStore.Close() })
+
+	start := make(chan struct{})
+	done := make(chan struct{}, 3)
+	go func() { <-start; resumeStep.Record(context.Background(), runID); done <- struct{}{} }()
+	go func() { <-start; c.reconcileParked(context.Background()); done <- struct{}{} }()
+	go func() {
+		<-start
+		if _, _, err := studioStore.AddComment(card.ID, "operator", "looks good, thanks"); err != nil {
+			t.Errorf("operator comment: %v", err)
+		}
+		done <- struct{}{}
+	}()
+	close(start)
+	for i := 0; i < 3; i++ {
+		<-done
+	}
+
+	disk, err := native.NewStore(boardDir)
+	if err != nil {
+		t.Fatalf("native.NewStore: %v", err)
+	}
+	defer func() { _ = disk.Close() }()
+	got, err := disk.Get(card.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	var auto, operator int
+	for _, cm := range got.Comments {
+		switch {
+		case cm.Author == "iterion" && cm.Episode != "":
+			auto++
+		case cm.Author == "operator" && cm.Body == "looks good, thanks":
+			operator++
+		}
+	}
+	if auto != 1 || operator != 1 {
+		t.Fatalf("comments = %+v; want exactly one auto-comment and the operator's comment", got.Comments)
+	}
+	if got.LastRunStatus != "finished" {
+		t.Errorf("last run result = %q; want finished", got.LastRunStatus)
 	}
 }
