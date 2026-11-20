@@ -319,6 +319,12 @@ func (s *Store) setRunOutcomeLocked(iss *Issue, runID, status, errMsg, errCode s
 	if iss.LastRunID == "" || iss.LastRunID != runID {
 		return nil
 	}
+	// A late outcome never moves the card's result backwards: the recorded
+	// instant belongs to this same run (setLastRunLocked clears it when the
+	// pointer moves), so an older run.updated_at is a stale write.
+	if iss.LastRunAt != nil && at.Before(*iss.LastRunAt) {
+		return nil
+	}
 	if iss.LastRunStatus == status && iss.LastRunError == errMsg && iss.LastRunErrorCode == errCode {
 		return nil
 	}
@@ -553,6 +559,57 @@ func (s *Store) AddComment(id, author, body string) (updated *Issue, comment *Co
 		return nil, nil, err
 	}
 	return cloneIssue(iss), &c, nil
+}
+
+// AddEpisodeComment is "append if the key is absent" (BoardStore): under the
+// cross-process write lock the issue is read from disk, its comments are
+// checked for the episode key, and the comment is appended only when the key
+// is missing. A key already present writes nothing and emits nothing, so two
+// processes (or a process and a sweep) writing one episode leave one comment.
+func (s *Store) AddEpisodeComment(id, author, body, episode string) (added bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.recoverMutator("AddEpisodeComment", &err)
+	if strings.TrimSpace(body) == "" {
+		return false, errors.New("comment: body required")
+	}
+	if episode == "" {
+		return false, errors.New("comment: episode key required")
+	}
+	iss, err := s.readIssueLocked(id)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range iss.Comments {
+		if c.Episode == episode {
+			return false, nil
+		}
+	}
+	c := Comment{
+		ID:        uuid.NewString(),
+		Author:    author,
+		Body:      body,
+		CreatedAt: time.Now().UTC(),
+		Episode:   episode,
+	}
+	iss.Comments = append(iss.Comments, c)
+	iss.UpdatedAt = c.CreatedAt
+	if err := s.writeIssueLocked(iss); err != nil {
+		return false, err
+	}
+	s.setIndexLocked(iss.ID, cloneIssue(iss))
+	if err := s.emitPostCommitEvent(Event{
+		Type:    EvtIssueComment,
+		IssueID: id,
+		Payload: map[string]any{"comment_id": c.ID, "author": author},
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Release clears the claim if it matches the given marker. Releasing an

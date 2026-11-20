@@ -112,7 +112,10 @@ type BoardStore interface {
 	// (the cloud). A no-op — nil error, no event — unless LastRunID still
 	// names runID: the card reports its CURRENT run, and a late terminal
 	// from a run it has been re-dispatched past is not the card's state.
-	// Empty errMsg/errCode CLEAR a previous failure.
+	// Empty errMsg/errCode CLEAR a previous failure. An outcome whose at is
+	// OLDER than the recorded last_run_at is not applied (a late write never
+	// moves the card's result backwards), and a repeat of the recorded
+	// outcome writes nothing.
 	SetRunOutcome(id, runID, status, errMsg, errCode string, at time.Time) error
 	// SetAwaitingInput denormalizes onto the issue whether its most recent
 	// run parked awaiting human/operator input, so the board grid can badge
@@ -126,6 +129,15 @@ type BoardStore interface {
 	// AddComment appends a note to the issue's discussion thread and
 	// returns the updated issue plus the created comment.
 	AddComment(id, author, body string) (*Issue, *Comment, error)
+	// AddEpisodeComment is "append if the key is absent": ONE atomic store
+	// operation that appends a comment carrying the episode key to the
+	// thread unless a comment of the issue already has that key. added is
+	// false (nil error, no write, no event) when the key is already there;
+	// tracker.ErrNotFound when the issue is gone. When added, the write is
+	// AddComment's — new uuid, created_at from the writing process's clock,
+	// updated_at bumped, an issue_comment_added event — plus the key. The
+	// auto-comment step (pkg/dispatcher/episode) is the only caller.
+	AddEpisodeComment(id, author, body, episode string) (added bool, err error)
 
 	// Resolve maps a full id, a bare uuid or a prefix to the full id:
 	// tracker.ErrNotFound for none, an error wrapping ErrAmbiguousPrefix for

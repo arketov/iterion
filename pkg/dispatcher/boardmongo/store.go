@@ -901,6 +901,11 @@ func (s *Store) SetRunOutcome(id, runID, status, errMsg, errCode string, at time
 	if iss.LastRunID == "" || iss.LastRunID != runID {
 		return nil
 	}
+	// A late outcome never moves the card's result backwards (FS twin: the
+	// same comparison in native.Store.setRunOutcomeLocked).
+	if iss.LastRunAt != nil && at.Before(*iss.LastRunAt) {
+		return nil
+	}
 	if iss.LastRunStatus == status && iss.LastRunError == errMsg && iss.LastRunErrorCode == errCode {
 		return nil
 	}
@@ -1112,6 +1117,57 @@ func (s *Store) AddComment(id, author, body string) (*native.Issue, *native.Comm
 		return nil, nil, backendErr(err)
 	}
 	return iss, &c, nil
+}
+
+// AddEpisodeComment is "append if the key is absent": ONE conditional update
+// of the issue document. The filter carries the whole condition — tenant, id
+// and NO comment with this episode key ($ne over an array path matches only
+// when no element equals the value) — so two replicas writing one episode
+// cannot both append. A filter that matched nothing is told apart by one read:
+// the issue exists → the episode is already written (success, nothing
+// changed, no event); it does not → tracker.ErrNotFound.
+func (s *Store) AddEpisodeComment(id, author, body, episode string) (bool, error) {
+	if strings.TrimSpace(body) == "" {
+		return false, errors.New("comment: body required")
+	}
+	if episode == "" {
+		return false, errors.New("comment: episode key required")
+	}
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	c := native.Comment{
+		ID:        uuid.NewString(),
+		Author:    author,
+		Body:      body,
+		CreatedAt: time.Now().UTC(),
+		Episode:   episode,
+	}
+	cm, err := toBSON(c)
+	if err != nil {
+		return false, fmt.Errorf("boardmongo: marshal comment: %w", err)
+	}
+	res, err := s.issues.UpdateOne(ctx,
+		bson.M{"_id": id, "tenant_id": s.tenant, "issue.comments.episode": bson.M{"$ne": episode}},
+		mongo.Pipeline{{{Key: "$set", Value: bson.M{
+			// Same shape as AddComment: concatArrays over a coalesced array,
+			// $literal against "$"-prefixed free text.
+			"issue.comments": bson.M{"$concatArrays": bson.A{
+				bson.M{"$ifNull": bson.A{"$issue.comments", bson.A{}}}, bson.M{"$literal": bson.A{cm}}}},
+			"issue.updatedat": c.CreatedAt,
+		}}}})
+	if err != nil {
+		return false, backendErr(fmt.Errorf("boardmongo: append episode comment: %w", err))
+	}
+	if res.MatchedCount == 0 {
+		if _, err := s.get(ctx, id); err != nil {
+			return false, backendErr(err)
+		}
+		return false, nil
+	}
+	if err := s.emit(native.Event{Type: native.EvtIssueComment, IssueID: id, Payload: map[string]any{"comment_id": c.ID, "author": author}}); err != nil {
+		return false, backendErr(err)
+	}
+	return true, nil
 }
 
 // ErrAmbiguousIssue marks an issue id PREFIX that names more than one
