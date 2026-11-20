@@ -83,6 +83,11 @@ function send(data: unknown, source: unknown, origin: string = window.location.o
   });
 }
 
+// last is the final element (Array.prototype.at is past the studio's lib target).
+function last<T>(items: T[]): T | undefined {
+  return items[items.length - 1];
+}
+
 // A binding the test settles by hand; one call = one pending dialog.
 function pendingDialog() {
   const calls: { resolve: (path: string) => void; reject: (e: unknown) => void }[] = [];
@@ -289,7 +294,7 @@ describe("the shell's native open-file dialog channel", () => {
     send(request({ projectId: secondId, requestId: "r2" }), second.win);
 
     expect(desktop.pickWorkflowFile).toHaveBeenCalledTimes(1);
-    expect(second.replies().at(-1)).toMatchObject({
+    expect(last(second.replies())).toMatchObject({
       requestId: "r2",
       status: "rejected",
       code: "busy",
@@ -299,7 +304,7 @@ describe("the shell's native open-file dialog channel", () => {
     await dialog.settle(0, "/a/x.bot");
     send(request({ projectId: secondId, requestId: "r3" }), second.win);
     expect(desktop.pickWorkflowFile).toHaveBeenCalledTimes(2);
-    expect(second.replies().at(-1)).toMatchObject({ requestId: "r3", status: "accepted" });
+    expect(last(second.replies())).toMatchObject({ requestId: "r3", status: "accepted" });
   });
 
   it("TO-4.11 ignores a repeat of the live request's requestId: no reply, no second binding call", async () => {
@@ -369,7 +374,7 @@ describe("the shell's native open-file dialog channel", () => {
 
     // The dialog is still on screen: another pane is refused.
     send(request({ projectId: "b", requestId: "r2" }), b.win);
-    expect(b.replies().at(-1)).toMatchObject({ requestId: "r2", status: "rejected", code: "busy" });
+    expect(last(b.replies())).toMatchObject({ requestId: "r2", status: "rejected", code: "busy" });
     expect(desktop.pickWorkflowFile).toHaveBeenCalledTimes(1);
 
     await dialog.settle(0, "/a/late.bot");
@@ -378,7 +383,7 @@ describe("the shell's native open-file dialog channel", () => {
     expect(b.replies().map((m) => m.status)).toEqual(["rejected"]);
 
     send(request({ projectId: "b", requestId: "r3" }), b.win);
-    expect(b.replies().at(-1)).toMatchObject({ requestId: "r3", status: "accepted" });
+    expect(last(b.replies())).toMatchObject({ requestId: "r3", status: "accepted" });
     expect(desktop.pickWorkflowFile).toHaveBeenCalledTimes(2);
   });
 
