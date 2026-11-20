@@ -2,9 +2,11 @@ package native
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -43,9 +45,18 @@ func (s *Store) ScanEvents(visit func(*Event) bool) error {
 // ---------------------------------------------------------------------------
 
 // writeEventLineLocked formats an event and appends a single line to
-// events.jsonl with fsync. Increments s.seq on success.
+// events.jsonl with fsync. Under the write lock the number is one more than the
+// larger of the log's last readable record and the highest number this store
+// has read or written (s.seq - 1), so writers of several processes never repeat
+// a number; s.seq follows it on success.
 func (s *Store) writeEventLineLocked(evt Event) error {
-	evt.Seq = s.seq
+	seq := s.seq
+	if last, ok, err := lastEventSeq(filepath.Join(s.root, eventsFile)); err != nil {
+		return fmt.Errorf("native store: read the events tail: %w", err)
+	} else if ok && last+1 > seq {
+		seq = last + 1
+	}
+	evt.Seq = seq
 	if evt.Timestamp.IsZero() {
 		evt.Timestamp = time.Now().UTC()
 	}
@@ -106,7 +117,7 @@ func (s *Store) writeEventLineLocked(evt Event) error {
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("native store: sync event: %w", err)
 	}
-	s.seq++
+	s.seq = seq + 1
 	return nil
 }
 
@@ -160,4 +171,56 @@ func (s *Store) emitPostCommitEvent(evt Event) error {
 		s.logger.Warn("native store: event log fsync failed; buffered for replay on next operation: %v", err)
 	}
 	return nil
+}
+
+// lastEventSeq is the number of the last readable record of the log at path:
+// the one a torn tail or a malformed line does not hide, which ScanEvents skips
+// the same way. ok is false for a missing, empty or wholly unreadable log. It
+// reads a window from the end and widens it until a record fits, so the cost
+// follows the tail, not the log.
+func lastEventSeq(path string) (seq int64, ok bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false, err
+	}
+	size := info.Size()
+	for window := int64(64 << 10); ; window *= 2 {
+		start := size - window
+		if start < 0 {
+			start = 0
+		}
+		buf := make([]byte, size-start)
+		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+			return 0, false, err
+		}
+		// A window that starts inside a line cannot vouch for that line's head.
+		if start > 0 {
+			if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+				buf = buf[i+1:]
+			} else {
+				buf = nil
+			}
+		}
+		lines := bytes.Split(buf, []byte{'\n'})
+		for i := len(lines) - 1; i >= 0; i-- {
+			if len(bytes.TrimSpace(lines[i])) == 0 {
+				continue
+			}
+			var e Event
+			if json.Unmarshal(lines[i], &e) == nil {
+				return e.Seq, true, nil
+			}
+		}
+		if start == 0 {
+			return 0, false, nil
+		}
+	}
 }

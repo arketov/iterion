@@ -948,6 +948,28 @@ func writeBoard(w http.ResponseWriter, s BoardStore) {
 	writeJSON(w, http.StatusOK, b)
 }
 
+// writeErr answers err with status — except a write that ran out of wait for
+// the store's lock, which is 503 native_store_busy whatever status the route
+// chose for its own errors (contracts/file-store-busy.md): a 5xx body carries no
+// message, so the text goes to the log and the code is what tells the client.
 func writeErr(w http.ResponseWriter, status int, err error) {
+	if WriteStoreBusy(w, err) {
+		return
+	}
 	httpx.WriteError(w, status, "", err.Error())
+}
+
+// WriteStoreBusy answers 503 native_store_busy when err is, or wraps, a write
+// that ran out of wait for the store's lock, and reports whether it did. The
+// body is the project's 5xx form — no error text, a request_id, X-Request-ID,
+// no Retry-After and no retryable — and the text goes to the server log
+// (httpx.WriteError). Every route that writes the file store asks it before
+// mapping an error of its own, so no route turns the refusal into a 400, 409,
+// 502 or 500 (contracts/file-store-busy.md).
+func WriteStoreBusy(w http.ResponseWriter, err error) bool {
+	if !IsStoreBusy(err) {
+		return false
+	}
+	httpx.WriteError(w, http.StatusServiceUnavailable, CodeStoreBusy, err.Error())
+	return true
 }

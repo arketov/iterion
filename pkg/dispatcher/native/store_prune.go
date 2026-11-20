@@ -97,6 +97,10 @@ func (s *Store) PruneRunRefs(exists func(runID string) bool, grace time.Duration
 	confirmedExists := func(runID string) bool { return !missing[runID] }
 
 	// Phase 3: re-check each card against its fresh state and write.
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("PruneRunRefs", &err)

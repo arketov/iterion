@@ -1,8 +1,9 @@
 // Package native implements iterion's first-class issue/kanban tracker.
 // Issues live as one JSON file per issue under <root>/issues/, a board
 // config sits at <root>/board.json, and every mutation appends a
-// monotonically-sequenced record to <root>/events.jsonl. All writes are
-// serialized through a single mutex; reads scan the filesystem.
+// monotonically-sequenced record to <root>/events.jsonl. Every write is
+// serialized inside the process by a mutex and between processes by an OS lock
+// on <root>/issues.lock (store_lock.go); reads take neither lock.
 package native
 
 import (
@@ -32,6 +33,17 @@ const (
 // concurrent use.
 type Store struct {
 	root string
+
+	// wmu orders the writers of this Store ahead of the OS lock (store_lock.go):
+	// it is taken first and held to the end of the write, mu is taken inside it.
+	// fileLock, lockUnavailable and lockWaitIgnored belong to its holder.
+	wmu             sync.Mutex
+	fileLock        fileLocker
+	lockUnavailable bool
+	lockWaitIgnored string
+	// writeHeld is true while a write holds wmu: readIssueLocked then reads
+	// the card from disk, not from the index.
+	writeHeld atomic.Bool
 
 	mu    sync.Mutex
 	board *Board
