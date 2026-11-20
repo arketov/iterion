@@ -494,16 +494,46 @@ func (s *Server) safePath(relPath string) (string, error) {
 // (handleGetRunFileContent / handleSaveRunFileContent), so a fix here covers
 // both surfaces.
 func safePathWithin(base, relPath string) (string, error) {
+	res, err := resolveWithin(base, relPath)
+	if err != nil {
+		return "", err
+	}
+	return res.resolved, nil
+}
+
+// errPathEscapes is the refusal of a path whose real location is outside the
+// root: the check ran and said "outside", as opposed to a root or a path that
+// could not be resolved at all. Its text is the one every caller has always
+// answered with; handleOpenFile alone tells the two apart (errors.Is) to
+// answer it with outside_project.
+var errPathEscapes = errors.New("path escapes working directory")
+
+// withinResolution is what one run of the containment check established.
+type withinResolution struct {
+	// resolved is the real path (symlinks followed on the existing prefix).
+	resolved string
+	// baseReal is the real path of the root the check judged against, so a
+	// caller naming the file relative to the root uses the very root the
+	// verdict was reached against.
+	baseReal string
+	// abs is the cleaned absolute path the request named, links not followed.
+	abs string
+}
+
+// resolveWithin is safePathWithin that also hands back what the verdict was
+// reached from (the root's real path, the request's own absolute path). The
+// single containment boundary: safePathWithin is a wrapper over it.
+func resolveWithin(base, relPath string) (withinResolution, error) {
 	if base == "" {
-		return "", fmt.Errorf("no working directory configured")
+		return withinResolution{}, fmt.Errorf("no working directory configured")
 	}
 	baseAbs, err := filepath.Abs(base)
 	if err != nil {
-		return "", fmt.Errorf("workdir abs: %w", err)
+		return withinResolution{}, fmt.Errorf("workdir abs: %w", err)
 	}
 	baseReal, err := filepath.EvalSymlinks(baseAbs)
 	if err != nil {
-		return "", fmt.Errorf("workdir resolve: %w", err)
+		return withinResolution{}, fmt.Errorf("workdir resolve: %w", err)
 	}
 
 	// Compute the requested absolute path (without symlink resolution yet).
@@ -522,7 +552,7 @@ func safePathWithin(base, relPath string) (string, error) {
 	}
 	abs, err = filepath.Abs(abs)
 	if err != nil {
-		return "", err
+		return withinResolution{}, err
 	}
 
 	// Resolve symlinks for the longest existing prefix; keep the trailing
@@ -530,13 +560,75 @@ func safePathWithin(base, relPath string) (string, error) {
 	// a brand-new file inside an existing directory.
 	resolved, err := evalSymlinksLongestPrefix(abs)
 	if err != nil {
-		return "", err
+		return withinResolution{}, err
 	}
 
 	if !pathContains(baseReal, resolved) {
-		return "", fmt.Errorf("path escapes working directory")
+		return withinResolution{}, errPathEscapes
 	}
-	return resolved, nil
+	return withinResolution{resolved: resolved, baseReal: baseReal, abs: abs}, nil
+}
+
+// projectRelPath names the file of an absolute request relative to the
+// project, the way GET /api/files names it: `/`-separated, no `./`, `..`,
+// drive letter or trailing separator, the spelling on disk. The directories
+// are the real ones (links followed); the last component is the entry of its
+// directory and is NOT followed, so a link to a file is called by its own
+// name. A link whose directory is outside the project has no place in it, and
+// the real path of its target is named instead. "" when nothing can be named
+// (the caller keeps the request's path).
+func projectRelPath(res withinResolution) string {
+	rel := ""
+	dir, leaf := filepath.Split(res.abs)
+	if dirReal, err := evalSymlinksLongestPrefix(filepath.Clean(dir)); err == nil && pathContains(res.baseReal, dirReal) {
+		rel = relUnder(res.baseReal, filepath.Join(dirReal, diskEntryName(dirReal, leaf)))
+	}
+	if rel == "" {
+		rel = relUnder(res.baseReal, res.resolved)
+	}
+	return rel
+}
+
+// relUnder is target relative to base in `/` form, "" when it is not a
+// proper path under base.
+func relUnder(base, target string) string {
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+// diskEntryName is the name dir's entry for leaf is recorded under. Where the
+// file system matches names without regard to case (Windows) or by short
+// name, the spelling of the request is not the spelling on disk, and the
+// recorded one is wanted; the request's own spelling stands when the
+// directory lists leaf as is or cannot be read.
+func diskEntryName(dir, leaf string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return leaf
+	}
+	for _, e := range entries {
+		if e.Name() == leaf {
+			return leaf
+		}
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), leaf) {
+			return e.Name()
+		}
+	}
+	want, err := os.Lstat(filepath.Join(dir, leaf))
+	if err != nil {
+		return leaf
+	}
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil && os.SameFile(fi, want) {
+			return e.Name()
+		}
+	}
+	return leaf
 }
 
 // pathContains reports whether target is base or a path under base, after
@@ -597,6 +689,11 @@ func (s *Server) handleListFiles(w http.ResponseWriter, _ *http.Request) {
 // `.bot` files, and nothing else of the workspace is served through it.
 const errCodeNotWorkflowFile = "not_workflow_file"
 
+// errCodeOutsideProject is the `error_code` of an open of a `.bot` whose real
+// path lies outside the project root. Only handleOpenFile answers it; the
+// other routes sharing the containment check answer as they always have.
+const errCodeOutsideProject = "outside_project"
+
 // refuseNonWorkflowOpen answers an open of a file that is not a workflow
 // source: 400, the one answer whether or not the file exists.
 func (s *Server) refuseNonWorkflowOpen(w http.ResponseWriter, r *http.Request, reqPath string) {
@@ -623,11 +720,22 @@ func (s *Server) handleOpenFile(w http.ResponseWriter, r *http.Request) {
 		s.refuseNonWorkflowOpen(w, r, req.Path)
 		return
 	}
-	absPath, err := s.safePath(req.Path)
+	// The root is taken ONCE: the verdict and the path the answer names are
+	// both reckoned from the same one, whatever a project switch does meanwhile.
+	res, err := resolveWithin(s.currentWorkDir(), req.Path)
 	if err != nil {
+		if errors.Is(err, errPathEscapes) {
+			// The check ran and put the file outside the project: a code of
+			// its own, the same answer whether or not the file exists. Neither
+			// the root nor the file's content goes into the body.
+			s.httpErrorCode(w, r, http.StatusBadRequest, errCodeOutsideProject,
+				"path is outside the project: %s", req.Path)
+			return
+		}
 		httpError(w, http.StatusBadRequest, "invalid path: %v", err)
 		return
 	}
+	absPath := res.resolved
 	// ...and the file it RESOLVES to is judged too: safePath follows symlinks
 	// inside the workspace, and `x.bot` linked to `.env` is a workflow by name
 	// only.
@@ -644,6 +752,15 @@ func (s *Server) handleOpenFile(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "file not found: %s", req.Path)
 		return
 	}
+	// A relative request is answered as sent. An absolute one inside the
+	// project is answered with the file's path relative to it, so the answer is
+	// the one a request naming that path would get.
+	openPath := req.Path
+	if filepath.IsAbs(req.Path) {
+		if rel := projectRelPath(res); rel != "" {
+			openPath = rel
+		}
+	}
 	// A file the reader refuses whole — past the read budget or the size
 	// cap, or no text it reads (not UTF-8) — opens as its refusal: the
 	// file's bytes to look at, no document of it (the empty one), bindable
@@ -651,14 +768,14 @@ func (s *Server) handleOpenFile(w http.ResponseWriter, r *http.Request) {
 	// and why, and its remedy. No write takes such an open: the studio
 	// refuses a salvage, and every save reads the file as stored under its
 	// lock before it writes (checkStoredFile).
-	pr, err := parser.Parse(req.Path, string(data))
+	pr, err := parser.Parse(openPath, string(data))
 	var refused *parser.ReadRefusal
 	if errors.As(err, &refused) {
-		writeRefusedOpen(w, openFileResponse{Source: string(data), Path: req.Path, ConfirmedDiskPath: confirmedDiskPath, ReadRefusal: readRefusalOf(refused)}, refused.Diagnostic)
+		writeRefusedOpen(w, openFileResponse{Source: string(data), Path: openPath, ConfirmedDiskPath: confirmedDiskPath, ReadRefusal: readRefusalOf(refused)}, refused.Diagnostic)
 		return
 	}
 	if pr.File == nil {
-		writeRefusedOpen(w, openFileResponse{Source: string(data), Path: req.Path, ConfirmedDiskPath: confirmedDiskPath}, firstErrorOf(pr.Diagnostics))
+		writeRefusedOpen(w, openFileResponse{Source: string(data), Path: openPath, ConfirmedDiskPath: confirmedDiskPath}, firstErrorOf(pr.Diagnostics))
 		return
 	}
 	var diags []string
@@ -705,7 +822,7 @@ func (s *Server) handleOpenFile(w http.ResponseWriter, r *http.Request) {
 		// it did not read, and since the budget that cut it short is the
 		// reader's, no revision of the files tells a later save that a
 		// larger budget reads them all — binding it would write them away.
-		writeJSON(w, unitOpenResponse{Source: string(data), Document: json.RawMessage(docJSON), Diagnostics: diags, Path: req.Path, ConfirmedDiskPath: confirmedDiskPath, Unit: unitInfoOf(view, req.Path, declaredFragments(nil, view.Root()).asDiskLoadOf(view.Main())), Bindable: !parseHasErrors(pr.Diagnostics) && view.Whole(), ReadRefusal: unitReadRefusal(view)})
+		writeJSON(w, unitOpenResponse{Source: string(data), Document: json.RawMessage(docJSON), Diagnostics: diags, Path: openPath, ConfirmedDiskPath: confirmedDiskPath, Unit: unitInfoOf(view, openPath, declaredFragments(nil, view.Root()).asDiskLoadOf(view.Main())), Bindable: !parseHasErrors(pr.Diagnostics) && view.Whole(), ReadRefusal: unitReadRefusal(view)})
 		return
 	}
 	docJSON, err := ast.MarshalFile(pr.File)
@@ -717,7 +834,7 @@ func (s *Server) handleOpenFile(w http.ResponseWriter, r *http.Request) {
 		Source:            string(data),
 		Document:          json.RawMessage(docJSON),
 		Diagnostics:       diags,
-		Path:              req.Path,
+		Path:              openPath,
 		ConfirmedDiskPath: confirmedDiskPath,
 		// The document is what the parser SALVAGED when the parse left
 		// errors — the file minus the region it could not read.
