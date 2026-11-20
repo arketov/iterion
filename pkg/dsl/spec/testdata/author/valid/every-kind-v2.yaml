@@ -188,6 +188,15 @@ nodes:
     compress: on
     auto_memory: off
     ambient_context: none
+    codemode:
+      mode: "on"
+      tool_calls: 256
+      wall: "2m"
+      cpu: "45s"
+      memory: 536870912
+      script_bytes: 524288
+      result_bytes: 2097152
+      tool_result_bytes: 131072
     permission: ask
     allow: ["Read(**)"]
     ask: ["Bash(git *)"]
@@ -244,6 +253,7 @@ nodes:
     reasoning_effort: high
     sandbox: none
     ambient_context: operator
+    codemode: "off"
   - router: split
     mode: fan_out_each
     over: "input.files"
@@ -391,6 +401,7 @@ workflow:
   compress: on
   auto_memory: on
   ambient_context: all
+  codemode: "on"
   loop_budget_guard: on
   repo_devbox: off
   workspace_checkpoint: on

@@ -407,10 +407,11 @@ const (
 	// limit, node}. A run that emits it has, deliberately, spent past
 	// what it declared: the operator must be able to see that in the
 	// events, not only in the invoice.
-	EventBudgetExitGrace EventType = "budget_exit_grace"
-	EventRunFinished     EventType = "run_finished"
-	EventRunFailed       EventType = "run_failed"
-	EventRunCancelled    EventType = "run_cancelled"
+	EventBudgetExitGrace     EventType = "budget_exit_grace"
+	EventRunFinished         EventType = "run_finished"
+	EventRunFailed           EventType = "run_failed"
+	EventRunPreEngineRefused EventType = "run_pre_engine_refused"
+	EventRunCancelled        EventType = "run_cancelled"
 	// EventAlert is an in-process-only run-health alert (stall, budget,
 	// failure) fanned out to studio browser sessions via the event
 	// broker. It is NEVER persisted to events.jsonl — the alert Manager
@@ -675,7 +676,8 @@ const (
 	// contains a node using backend=claw — the engine forwards the
 	// call to iterion __claw-runner inside the container. Data:
 	//   - reason: short summary
-	//   - limitations_v1: known V1 caveats
+	//   - limitations_v1: the caveats of this path (launcher-side MCP and
+	//     ask_user tools, docs/sandbox.md "Claw backend in sandbox")
 	EventSandboxClawRoutedViaRunner EventType = "sandbox_claw_routed_via_runner"
 	// EventSandboxHostStateMounted fires when the runtime auto-binds
 	// the host's persistent state directories (`~/.iterion` run store

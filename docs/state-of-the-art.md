@@ -200,7 +200,7 @@ All 26 epics, their mark, and where the detail lives. Counts are board items
 | 📦 [Sandbox](https://github.com/SocialGouv/iterion/issues/1405) | 🟠 | 19 | isolation and the permission gate |
 | 🎨 [Studio](https://github.com/SocialGouv/iterion/issues/1412) | 🟠 | 13 | editor, board, run console, desktop |
 | 📡 [Vigie](https://github.com/SocialGouv/iterion/issues/1397) | 🟠 | 1 | the watch feed in production |
-| 🔄 [Automation](https://github.com/SocialGouv/iterion/issues/1413) | 🟡 | 14 | board, dispatcher, triggers, schedules |
+| 🔄 [Automation](https://github.com/SocialGouv/iterion/issues/1413) | 🟡 | 14 | board, dispatcher, triggers, schedules, [event sources](event-sources.md) — pushed and polled ([#3269](https://github.com/SocialGouv/iterion/issues/3269), gaps in [#3396](https://github.com/SocialGouv/iterion/issues/3396)) |
 | 🤖 [Bot catalogue](https://github.com/SocialGouv/iterion/issues/1399) | 🟡 | 13 | 38 bundles, shapes, `dsl: 2`, dogfood |
 | 🏷️ [Brand & product home](https://github.com/SocialGouv/iterion/issues/1429) | 🟡 | 1 | what iterion says it is, and how it talks to users |
 | ☁️ [Cloud plane](https://github.com/SocialGouv/iterion/issues/1407) | 🟡 | 13 | tenancy, replicas, persistence |
@@ -215,6 +215,8 @@ All 26 epics, their mark, and where the detail lives. Counts are board items
 | ⚙️ [Runtime](https://github.com/SocialGouv/iterion/issues/1403) | 🟡 | 24 | fan-out, checkpoints, resume, rewind |
 | 🛡️ [Seki](https://github.com/SocialGouv/iterion/issues/1398) | 🟡 | 9 | security audit on the cloud |
 | 🧠 [Memory & knowledge](https://github.com/SocialGouv/iterion/issues/1430) | ⚪ | 1 | scopes, the knowledge store, lifecycle, quotas |
+| 🛰️ [Standing crews](https://github.com/SocialGouv/iterion/issues/3133) | ⚪ | 13 | bots that stay addressable, wake on events, remember and work together — opened 2026-11-10 by [the live-agents study](references/live-agents-openmausbot.md), counted that day |
+| 🧩 [Codemode](https://github.com/SocialGouv/iterion/issues/3153) | ⚪ | 3 | the model writes code that calls the node's own tools; claw absorbed into the tree; one reference harness — opened 2026-11-10, counted that day. Nothing of the runtime is wired: what is measured is the fold's fallout and the fact that cloud runs are **not** sandboxed by default |
 
 ## ✅ Keeping this page honest
 

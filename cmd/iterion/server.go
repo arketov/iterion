@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -35,6 +34,8 @@ import (
 	iterconfig "github.com/arketov/iterion/pkg/config"
 	"github.com/arketov/iterion/pkg/configshare"
 	"github.com/arketov/iterion/pkg/connection"
+	"github.com/arketov/iterion/pkg/connector/intake"
+	"github.com/arketov/iterion/pkg/connector/poller"
 	"github.com/arketov/iterion/pkg/credpool"
 	"github.com/arketov/iterion/pkg/credusage"
 	"github.com/arketov/iterion/pkg/dispatcher/boardmongo"
@@ -154,7 +155,15 @@ their settings).`,
 // zero values mean "no limit" — the safe default for existing
 // deployments. Per-org overrides live on the Team document and are
 // managed via PATCH /api/admin/orgs/{id}.
-func orgLimitDefaultsFromEnv() server.OrgLimitDefaults {
+//
+// The fork review lane's per-contributor bound is the exception
+// (ADR-162 Q4): its platform default is 20 runs / $20, because it is
+// the perimeter against an outside party rather than operator
+// convenience — an unset value is a number, and the escape hatch is
+// the explicit `unbounded` (the literal string, on either env var,
+// which resolves to no cap). Any other value that is not a positive
+// number is refused at boot (forkBoundEnvInt), 0 included.
+func orgLimitDefaultsFromEnv() (server.OrgLimitDefaults, error) {
 	intEnv := func(key string) int {
 		n, err := strconv.Atoi(os.Getenv(key))
 		if err != nil || n < 0 {
@@ -169,7 +178,78 @@ func orgLimitDefaultsFromEnv() server.OrgLimitDefaults {
 	if f, err := strconv.ParseFloat(os.Getenv("ITERION_ORG_DEFAULT_MONTHLY_COST_CAP_USD"), 64); err == nil && f > 0 {
 		d.MonthlyCostCapUSD = f
 	}
-	return d
+	var err error
+	if d.ForkAuthorRunQuota, err = forkBoundEnvInt(forkAuthorRunQuotaEnv, defaultForkAuthorRunQuota); err != nil {
+		return server.OrgLimitDefaults{}, err
+	}
+	if d.ForkAuthorCostCapUSD, err = forkBoundEnvFloat(forkAuthorCostCapEnv, defaultForkAuthorCostCapUSD); err != nil {
+		return server.OrgLimitDefaults{}, err
+	}
+	return d, nil
+}
+
+// The fork review lane's per-contributor bound knobs (ADR-162 Q4) and the
+// values the platform ships when they are unset.
+const (
+	forkAuthorRunQuotaEnv       = "ITERION_ORG_DEFAULT_FORK_AUTHOR_RUN_QUOTA"
+	forkAuthorCostCapEnv        = "ITERION_ORG_DEFAULT_FORK_AUTHOR_COST_CAP_USD"
+	defaultForkAuthorRunQuota   = 20
+	defaultForkAuthorCostCapUSD = 20.0
+	forkBoundUnbounded          = "unbounded"
+)
+
+// forkBoundEnvInt / forkBoundEnvFloat read a fork-author bound knob. Unset
+// resolves to the shipped default, because the bound is a perimeter and its
+// unset state is a number, never "open". The literal `unbounded`
+// (case-insensitive) resolves to 0 — no cap, the ONE spelling of the escape
+// hatch. A positive number is the cap. Everything else is refused, typed, at
+// boot: a 0 would be a second, implicit spelling of `unbounded` (the
+// neighbouring ITERION_ORG_DEFAULT_* knobs read 0 as "no limit", so an
+// operator setting it by analogy would open the perimeter without meaning
+// to), and a negative or unparseable value is a typo the default must not
+// silently replace.
+func forkBoundEnvInt(key string, def int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	switch {
+	case raw == "":
+		return def, nil
+	case strings.EqualFold(raw, forkBoundUnbounded):
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, forkBoundEnvError(key, raw)
+	}
+	return n, nil
+}
+
+func forkBoundEnvFloat(key string, def float64) (float64, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	switch {
+	case raw == "":
+		return def, nil
+	case strings.EqualFold(raw, forkBoundUnbounded):
+		return 0, nil
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, forkBoundEnvError(key, raw)
+	}
+	// One predicate for every value the counter cannot enforce as a cap —
+	// 0 and negatives, NaN, inf, a sub-millidollar amount that rounds to 0,
+	// one past int64 millidollars: each would read as "no cap" in AllowRun,
+	// a second spelling of `unbounded`.
+	if _, ok := orgusage.CostCapMillis(f); !ok {
+		return 0, forkBoundEnvError(key, raw)
+	}
+	return f, nil
+}
+
+// errForkBoundEnv types the boot refusal of a fork-author bound knob.
+var errForkBoundEnv = errors.New("server: invalid fork-author bound")
+
+func forkBoundEnvError(key, raw string) error {
+	return fmt.Errorf("%w: %s=%q — set a positive number (the per-contributor cap; a dollar cap of at least one millidollar, 0.001), the literal %q (no cap), or leave it unset (the shipped default); 0 is not a spelling of unbounded", errForkBoundEnv, key, raw, forkBoundUnbounded)
 }
 
 // trustedProxyWarning names what a trusted-proxy list costs a deployment
@@ -520,12 +600,11 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		}(),
 		// The SAME resolver instance the server's admin PUT invalidates —
 		// publish-time pinning sees a mutation immediately on this replica.
-		// The run's effective price-feed table (ADR-163): folded fresh at
-		// every launch and resume from the tenant stores above; nil when
-		// no fresh feed answers and the operator table is the floor.
-		PriceFeedEffective: func(ctx context.Context, orgID, teamID string, named []string) json.RawMessage {
-			return server.EffectivePriceFeed(ctx, stores.priceFeedConfigs, stores.priceFeedStates, orgID, teamID, named, logger.Warn)
-		},
+		// The run's effective price-feed table (ADR-163): folded at every
+		// launch and resume from the feed stores above (platform, org and
+		// team documents); nil when no feed answers and the operator table
+		// is the floor.
+		PriceFeedEffective: server.PublisherPriceFeedEffective(stores.priceFeedConfigs, stores.priceFeedStates, logger.Warn),
 		SandboxImage: func(ctx context.Context) string {
 			return sandboxResolver.Get(ctx).EffectiveImage()
 		},
@@ -710,6 +789,21 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	orgDefaults, err := orgLimitDefaultsFromEnv()
+	if err != nil {
+		return err
+	}
+	// The connector ingress lane's dials: a value that does not parse
+	// refuses to start the server rather than read as the default — the
+	// operator stated a bound.
+	intakeRetention, err := intake.RetentionFromEnv(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
+	intakeBacklogMax, err := intake.BacklogMaxFromEnv(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
 
 	srv := server.New(server.Config{
 		Port:        serverOpts.port,
@@ -807,10 +901,14 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		WebhookDeliveries:           stores.webhooks.Deliveries,
 		WebhookCounter:              stores.webhooks.Counter,
 		WebhookDeferred:             stores.webhooks.Deferred,
+		ConnectorIntakes:            intake.NewMongoStore(st.DB()),
+		ConnectorPollers:            poller.NewMongoStore(st.DB()),
+		ConnectorIntakeRetention:    intakeRetention,
+		ConnectorIntakeBacklogMax:   intakeBacklogMax,
 		ConfigShares:                stores.configShares,
 		OrgUsage:                    stores.orgUsage,
 		CredUsage:                   stores.credUsage,
-		OrgDefaults:                 orgLimitDefaultsFromEnv(),
+		OrgDefaults:                 orgDefaults,
 		CredPoolBroker:              credBroker,
 		CredPoolPools:               stores.credPools,
 		CredPoolAttachments:         stores.credAttachments,
@@ -1040,6 +1138,8 @@ func buildCloudStores(ctx context.Context, st *mongostore.Store, logger *iterlog
 		{"audit", func(c context.Context) error { return audit.EnsureSchema(c, st.DB()) }},
 		{"board", func(c context.Context) error { return boardmongo.EnsureSchema(c, st.DB()) }},
 		{"trigger_subscriptions", func(c context.Context) error { return trigger.NewMongoSubscriptionStore(st.DB()).EnsureSchema(c) }},
+		{"connector_intake", func(c context.Context) error { return intake.EnsureSchema(c, st.DB()) }},
+		{"connector_poller", func(c context.Context) error { return poller.EnsureSchema(c, st.DB()) }},
 		{"assistant_run_watches", func(c context.Context) error { return runwatch.NewMongoStore(st.DB()).EnsureSchema(c) }},
 		{"scheduled_bots", func(c context.Context) error { return cloudsched.EnsureSchema(c, st.DB()) }},
 		{"config_shares", func(c context.Context) error { return configshare.EnsureSchema(c, st.DB()) }},

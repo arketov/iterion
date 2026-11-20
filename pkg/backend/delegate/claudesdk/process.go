@@ -33,9 +33,6 @@ type processConfig struct {
 	SystemPrompt       string
 	AppendSystemPrompt string
 	Cwd                string
-	// Verbose is kept for source compatibility. buildArgs emits --verbose
-	// regardless: the stream-json output format the SDK always uses requires it.
-	Verbose bool
 
 	AllowedTools    []string
 	DisallowedTools []string
@@ -96,7 +93,7 @@ func buildArgs(cfg processConfig, streaming bool) []string {
 	// using --print, --output-format=stream-json requires --verbose", exit
 	// 1). The flag is therefore part of the output-format contract, not an
 	// option: it is emitted here, unconditionally and right beside the
-	// format, so no caller composition (or a missing WithVerbose) can drop it.
+	// format, so no caller composition can drop it.
 	args = append(args, "--output-format", "stream-json", "--verbose")
 	if streaming {
 		args = append(args, "--input-format", "stream-json")
@@ -276,7 +273,9 @@ type spawnOptions struct {
 	// directly: the builder is responsible for passing them through
 	// the runtime-native channels (e.g. `--workdir` / `--env` flags
 	// to `docker exec`).
-	CommandBuilder CommandBuilder
+	CommandBuilder              CommandBuilder
+	PreserveCommandCancellation bool
+	ProcessStarted              func(*exec.Cmd)
 	// OpenStdin opens a writable pipe to the child stdin (required by the
 	// streaming Session: NDJSON messages are written there). When false,
 	// cmd.Stdin is left nil so Go attaches /dev/null to the child stdin —
@@ -366,12 +365,19 @@ func spawnProcess(ctx context.Context, cliPath string, args []string, opts spawn
 	// …and make ctx cancellation reach that subtree, not just the leader:
 	// close() is the shutdown path, but it only runs once the read loop
 	// returns, which a descendant holding stdout can hold off indefinitely.
-	terminateGroupOnCancel(cmd)
+	if opts.CommandBuilder == nil || !opts.PreserveCommandCancellation {
+		terminateGroupOnCancel(cmd)
+	} else if cmd.Err == nil && cmd.Cancel == nil {
+		return nil, fmt.Errorf("claude: owned cancellation requires a Cancel hook")
+	}
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("claude: start: %w", err)
 	}
 	started = true
+	if opts.ProcessStarted != nil {
+		opts.ProcessStarted(cmd)
+	}
 
 	scanner := bufio.NewScanner(stdout)
 	// 10 MB buffer for large NDJSON lines.

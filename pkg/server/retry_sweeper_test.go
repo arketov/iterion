@@ -18,7 +18,6 @@ import (
 	"github.com/arketov/iterion/pkg/cloud/metrics"
 	"github.com/arketov/iterion/pkg/eventbus"
 	iterlog "github.com/arketov/iterion/pkg/log"
-	"github.com/arketov/iterion/pkg/reviewtopology"
 	"github.com/arketov/iterion/pkg/runview"
 	"github.com/arketov/iterion/pkg/server/cloudpublisher"
 	"github.com/arketov/iterion/pkg/store"
@@ -39,6 +38,8 @@ type fakeRetryLister struct {
 	probeRefs  []mongostore.RetryDueRef
 	probeCalls []probeScan
 	probeErr   error
+	// credRefs is what the credential probe's scan returns.
+	credRefs []mongostore.RetryDueRef
 	// dueErr is the same shape for the DUE scan: rows AND an error, so the
 	// caller's error check is what the test exercises rather than an empty
 	// slice that would pass either way.
@@ -69,6 +70,10 @@ func (f *fakeRetryLister) ListRunsForRetryProbe(_ context.Context, now time.Time
 		return f.probeRefs[:limit], f.probeErr
 	}
 	return f.probeRefs, f.probeErr
+}
+
+func (f *fakeRetryLister) ListRunsForCredentialProbe(_ context.Context, _ time.Time, _ int) ([]mongostore.RetryDueRef, error) {
+	return f.credRefs, nil
 }
 
 // fakeRetryStore records the sweeper's decisions. Embedding store.RunStore
@@ -142,6 +147,11 @@ func (f *fakeRetryStore) PullRunRetry(ctx context.Context, runID string, expecte
 		return false, f.pullErr
 	}
 	return f.pullOK, nil
+}
+
+// ReleaseRunRetry is a pull on a probe's answer, recorded with the pulls.
+func (f *fakeRetryStore) ReleaseRunRetry(ctx context.Context, runID string, expectedAfter, releaseAt time.Time, _ string) (bool, error) {
+	return f.PullRunRetry(ctx, runID, expectedAfter, releaseAt)
 }
 
 // RearmProbedRunRetry models the store's CAS on the marker: no marker on the
@@ -399,14 +409,29 @@ func TestCircuitRetryDelaySpreadsRunsAndHonorsOriginalHorizon(t *testing.T) {
 
 // TestSweepDueRetries_TransientDenialReArms pins the denial classification: a
 // monthly quota refills on the 1st and a concurrency cap clears in minutes,
-// so those must defer the retry rather than throw the run away.
+// so those must defer the retry rather than throw the run away. Every token
+// by name, the fork lane's included (ADR-162 decision 5): an unreadable team
+// or org, an unreachable or erring counter and the author's monthly ceilings
+// are blips or calendar conditions, and a fork run's paid continuation is
+// never abandoned on one (the sweeper's abandonRetry).
+//
+// Mutation: narrow the fork case of retryDenialIsTransient to
+// denyForkTeamUnreadable → the six other fork tokens red, each by name.
 func TestSweepDueRetries_TransientDenialReArms(t *testing.T) {
-	for _, reason := range []string{denyMonthlyRunQuota, denyMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited} {
+	for _, reason := range []string{
+		denyMonthlyRunQuota, denyMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited, denyRepoQuota,
+		denyForkTeamUnreadable, denyForkOrgUnreadable, denyForkMeteringUnavailable, denyForkMeteringError,
+		denyForkAuthorRuns, denyForkAuthorCost, denyResumeRunUnreadable, denyForkFundingUnreadable,
+	} {
 		if !retryDenialIsTransient(reason) {
 			t.Errorf("%s classified permanent — the run would be dropped for a condition that clears itself", reason)
 		}
 	}
-	for _, reason := range []string{denyOrgSuspended, denyNoWorkspace, "some_future_code"} {
+	// An unfunded fork run is refused identically on every cycle until a
+	// key is provisioned: abandoned, and the operator's resume wakes it.
+	// Nor is a fork run whose program cannot be built, or whose pool the
+	// lane's rule refuses: both answer identically on every cycle.
+	for _, reason := range []string{denyOrgSuspended, denyNoWorkspace, denyForkRunUnfunded, denyForkFundingUnjudgeable, denyForkLanePoolRefused, "some_future_code"} {
 		if retryDenialIsTransient(reason) {
 			t.Errorf("%s classified transient — it needs a human, and re-arming would loop forever", reason)
 		}
@@ -748,6 +773,34 @@ func TestSweepDueRetries_APoolRemapAbandonsInsteadOfReArming(t *testing.T) {
 	// (auth store + org resolution wired) — deferred to P1b, which wires it.
 }
 
+// The fork lane's pool rule is a PERMANENT refusal on the same terms as a
+// pool remap (ADR-162 Q3): an untrusted run whose frozen pool its team's
+// mapping or another team's sovereignty now forbids is refused identically
+// every cycle, so the sweeper abandons it with the refusal's own words.
+// Mutation: drop the ErrForkLanePool branch → the retry is re-armed (red on
+// the abandon assertion).
+func TestSweepDueRetries_AForkLanePoolRefusalAbandonsInsteadOfReArming(t *testing.T) {
+	st := newFakeRetryStore()
+	st.claimWins["run-a"] = true
+	resumer := &fakeResumer{failing: fmt.Errorf("cloudpublisher: resume of run %s refused: %w: team %s is mapped to the sovereign pool %q, and its untrusted run names %q",
+		"run-a", cloudpublisher.ErrForkLanePool, "t1", "sovereign", "forks")}
+	s := newRetrySweeperServer(t, st, resumer)
+
+	at := time.Now().UTC().Add(-time.Minute)
+	s.sweepDueRetries(context.Background(), &fakeRetryLister{refs: []mongostore.RetryDueRef{dueRef("run-a", at)}}, resumer, time.Now().UTC())
+
+	reason, ok := st.abandoned["run-a"]
+	if !ok {
+		t.Fatalf("a fork-lane pool refusal must ABANDON the retry, got abandoned=%v re-armed=%v", st.abandoned, st.rearmed)
+	}
+	if !strings.Contains(reason, "sovereign") {
+		t.Fatalf("the abandon reason %q does not carry the refusal's own words", reason)
+	}
+	if len(st.rearmed) != 0 {
+		t.Fatalf("a fork-lane pool refusal must never be re-armed: %v", st.rearmed)
+	}
+}
+
 // A run whose last failure left an effect undecided is final for automation:
 // its stale armed retry is disarmed, never resumed — a resume could repeat a
 // call that already took effect, or run a node beside a command still running.
@@ -768,36 +821,5 @@ func TestSweepDueRetries_AmbiguousRunIsDisarmedNotResumed(t *testing.T) {
 	reason, ok := st.abandoned["run-amb"]
 	if !ok || !strings.Contains(reason, "AMBIGUOUS_EFFECT") {
 		t.Fatalf("the stale retry was not disarmed naming the undecided effect: %q (%v)", reason, ok)
-	}
-}
-
-// A review family nothing serves any more is a PERMANENT refusal too, and
-// the auto-retry lane is the one the incident hit: the pin is frozen at
-// launch, so every cycle replays it against the same absent credential. The
-// sweeper abandons with the refusal's own text — which names the family, the
-// available ones and the remedy — instead of re-arming a queued→failed flap
-// until the attempt budget burns (#1221). Red when the
-// reviewtopology.ErrUnservableFamily branch is dropped.
-func TestSweepDueRetries_AnUnservableFamilyAbandonsInsteadOfReArming(t *testing.T) {
-	st := newFakeRetryStore()
-	st.claimWins["run-dead-pin"] = true
-	resumer := &fakeResumer{failing: fmt.Errorf("refusing to resume: %w", reviewtopology.RefusePinnedFamily(
-		reviewtopology.FamilyGPT, reviewtopology.InventoryFromCredentialNames([]string{"anthropic"}, nil), reviewtopology.AtResume))}
-	s := newRetrySweeperServer(t, st, resumer)
-
-	at := time.Now().UTC().Add(-time.Minute)
-	s.sweepDueRetries(context.Background(), &fakeRetryLister{refs: []mongostore.RetryDueRef{dueRef("run-dead-pin", at)}}, resumer, time.Now().UTC())
-
-	reason, ok := st.abandoned["run-dead-pin"]
-	if !ok {
-		t.Fatalf("a resume refused for an unservable family must ABANDON the retry, got abandoned=%v re-armed=%v", st.abandoned, st.rearmed)
-	}
-	if len(st.rearmed) != 0 {
-		t.Fatalf("an unservable family must never be re-armed: %v", st.rearmed)
-	}
-	for _, want := range []string{`"gpt"`, "claude", "launch a fresh run"} {
-		if !strings.Contains(reason, want) {
-			t.Errorf("the abandon reason does not carry %q — an operator reads this on the doc: %s", want, reason)
-		}
 	}
 }

@@ -101,6 +101,12 @@ func (p *parser) parseWorkflowDecl() *ast.WorkflowDecl {
 			wd.AmbientContext = p.expectIdent()
 			p.skipNewlines()
 
+		case TokenCodemode:
+			// Both forms, the mode folded into the block — the
+			// parseCodemodeBlock reader consumes the keyword itself.
+			wd.Codemode = p.parseCodemodeBlock("workflow")
+			p.skipNewlines()
+
 		case TokenLoopBudgetGuard:
 			p.next() // consume "loop_budget_guard"
 			p.expect(TokenColon)

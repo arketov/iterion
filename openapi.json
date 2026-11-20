@@ -889,6 +889,32 @@
         ],
         "type": "object"
       },
+      "CodemodeBoundsRequest": {
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer"
+          },
+          "result_bytes": {
+            "type": "integer"
+          },
+          "script_bytes": {
+            "type": "integer"
+          },
+          "tool_calls": {
+            "type": "integer"
+          },
+          "tool_result_bytes": {
+            "type": "integer"
+          },
+          "wall": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Comment": {
         "properties": {
           "author": {
@@ -1145,10 +1171,19 @@
           "bot_id": {
             "type": "string"
           },
+          "codemode": {
+            "type": "string"
+          },
+          "codemode_bounds": {
+            "$ref": "#/components/schemas/CodemodeBoundsRequest"
+          },
           "llm_routing": {
             "$ref": "#/components/schemas/Policy"
           },
           "permission": {
+            "type": "string"
+          },
+          "review_mode": {
             "type": "string"
           },
           "source": {
@@ -1450,6 +1485,24 @@
             "type": "number"
           }
         },
+        "type": "object"
+      },
+      "EffortsEntry": {
+        "properties": {
+          "feed": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "feed",
+          "values"
+        ],
         "type": "object"
       },
       "Entry": {
@@ -3121,6 +3174,68 @@
         },
         "type": "object"
       },
+      "PreEngineRefusal": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "queued_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase",
+          "code",
+          "message",
+          "observed_at"
+        ],
+        "type": "object"
+      },
+      "PricefeedEntry": {
+        "properties": {
+          "declared": {
+            "type": "boolean"
+          },
+          "feed": {
+            "type": "string"
+          },
+          "fresh_for": {
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/Spec"
+          }
+        },
+        "required": [
+          "feed",
+          "refreshed_at",
+          "fresh_for",
+          "spec"
+        ],
+        "type": "object"
+      },
       "ProjectSyncConflict": {
         "properties": {
           "at": {
@@ -3499,6 +3614,9 @@
           "permission_mode": {
             "type": "string"
           },
+          "pre_engine_refusal": {
+            "$ref": "#/components/schemas/PreEngineRefusal"
+          },
           "project_path": {
             "type": "string"
           },
@@ -3750,6 +3868,9 @@
       },
       "RunSource": {
         "properties": {
+          "claimed_from_state": {
+            "type": "string"
+          },
           "client_id": {
             "type": "string"
           },
@@ -3757,6 +3878,9 @@
             "type": "string"
           },
           "delivery_id": {
+            "type": "string"
+          },
+          "intake_id": {
             "type": "string"
           },
           "issue_id": {
@@ -3769,6 +3893,9 @@
             "type": "string"
           },
           "kind": {
+            "type": "string"
+          },
+          "pair_id": {
             "type": "string"
           },
           "schedule_id": {
@@ -3849,6 +3976,9 @@
           },
           "parent_run_id": {
             "type": "string"
+          },
+          "pre_engine_refusal": {
+            "$ref": "#/components/schemas/PreEngineRefusal"
           },
           "project_path": {
             "type": "string"
@@ -4002,6 +4132,12 @@
           "reasoning": {
             "type": "boolean"
           },
+          "reasoning_efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "temperature": {
             "type": "boolean"
           },
@@ -4051,7 +4187,19 @@
           "args_var": {
             "type": "string"
           },
+          "backfill": {
+            "type": "integer"
+          },
+          "backfill_done": {
+            "type": "boolean"
+          },
           "bot_id": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "connector_key": {
             "type": "string"
           },
           "consume_labels": {
@@ -4069,6 +4217,15 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "filters": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
           },
           "guard": {
             "type": "string"
@@ -4126,11 +4283,26 @@
           "mode": {
             "type": "string"
           },
+          "no_live_run": {
+            "type": "string"
+          },
           "origin": {
             "type": "string"
           },
           "overlap": {
             "type": "string"
+          },
+          "poll_query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "poller": {
+            "type": "string"
+          },
+          "poller_since": {
+            "type": "integer"
           },
           "repo": {
             "type": "string"
@@ -4162,15 +4334,27 @@
           "tenant_id": {
             "type": "string"
           },
+          "trigger_id": {
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "var_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "vars": {
             "additionalProperties": {
               "type": "string"
             },
             "type": "object"
+          },
+          "when": {
+            "type": "string"
           }
         },
         "required": [
@@ -4212,6 +4396,26 @@
         "required": [
           "feed",
           "status"
+        ],
+        "type": "object"
+      },
+      "Table": {
+        "properties": {
+          "efforts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EffortsEntry"
+            },
+            "type": "object"
+          },
+          "entries": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PricefeedEntry"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "entries"
         ],
         "type": "object"
       },
@@ -4983,6 +5187,9 @@
       },
       "attachmentView": {
         "properties": {
+          "attached": {
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -5005,6 +5212,7 @@
         },
         "required": [
           "scope_id",
+          "attached",
           "pool_id",
           "enabled",
           "strategy",
@@ -5384,16 +5592,21 @@
           "display_name": {
             "type": "string"
           },
+          "password": {
+            "type": "string"
+          },
           "scheme_id": {
             "type": "string"
           },
           "token": {
             "type": "string"
+          },
+          "username": {
+            "type": "string"
           }
         },
         "required": [
-          "connector",
-          "token"
+          "connector"
         ],
         "type": "object"
       },
@@ -5440,6 +5653,9 @@
           "scheme_id": {
             "type": "string"
           },
+          "scheme_kind": {
+            "type": "string"
+          },
           "scopes_known": {
             "type": "boolean"
           },
@@ -5466,6 +5682,7 @@
           "alias",
           "base_url",
           "scheme_id",
+          "scheme_kind",
           "placement",
           "capabilities",
           "status",
@@ -5485,6 +5702,9 @@
           "display_name": {
             "type": "string"
           },
+          "password": {
+            "type": "string"
+          },
           "status": {
             "type": "string"
           },
@@ -5492,6 +5712,9 @@
             "type": "string"
           },
           "token": {
+            "type": "string"
+          },
+          "username": {
             "type": "string"
           }
         },
@@ -6835,6 +7058,60 @@
         },
         "type": "object"
       },
+      "previewCodemodeBounds": {
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer"
+          },
+          "result_bytes": {
+            "type": "integer"
+          },
+          "script_bytes": {
+            "type": "integer"
+          },
+          "tool_calls": {
+            "type": "integer"
+          },
+          "tool_result_bytes": {
+            "type": "integer"
+          },
+          "wall": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_calls",
+          "wall",
+          "cpu",
+          "memory",
+          "script_bytes",
+          "result_bytes",
+          "tool_result_bytes"
+        ],
+        "type": "object"
+      },
+      "previewCodemodeLimits": {
+        "properties": {
+          "ceiling": {
+            "$ref": "#/components/schemas/previewCodemodeBounds"
+          },
+          "default": {
+            "$ref": "#/components/schemas/previewCodemodeBounds"
+          },
+          "memory_floor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "default",
+          "ceiling",
+          "memory_floor"
+        ],
+        "type": "object"
+      },
       "previewCostNode": {
         "properties": {
           "cost_max_usd": {
@@ -6874,6 +7151,9 @@
       },
       "previewCostRequest": {
         "properties": {
+          "ambient_context": {
+            "type": "string"
+          },
           "backend": {
             "type": "string"
           },
@@ -6882,6 +7162,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "codemode": {
+            "type": "string"
           },
           "file_path": {
             "type": "string"
@@ -6906,6 +7189,9 @@
             },
             "type": "object"
           },
+          "codemode_limits": {
+            "$ref": "#/components/schemas/previewCodemodeLimits"
+          },
           "cost_max_usd": {
             "type": "number"
           },
@@ -6926,6 +7212,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "route_refusals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "tokens_max": {
             "type": "integer"
@@ -6988,8 +7280,161 @@
         ],
         "type": "object"
       },
+      "priceFeedContributor": {
+        "properties": {
+          "answers_efforts": {
+            "type": "boolean"
+          },
+          "answers_entry": {
+            "type": "boolean"
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "feed": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/Spec"
+          }
+        },
+        "required": [
+          "scope",
+          "feed"
+        ],
+        "type": "object"
+      },
+      "priceFeedEffectiveModel": {
+        "properties": {
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/priceFeedContributor"
+            },
+            "type": "array"
+          },
+          "efforts": {
+            "$ref": "#/components/schemas/EffortsEntry"
+          },
+          "efforts_named_only": {
+            "type": "boolean"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/PricefeedEntry"
+          },
+          "entry_named_only": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "priceFeedEffectiveOverBudget": {
+        "properties": {
+          "budget": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "budget"
+        ],
+        "type": "object"
+      },
+      "priceFeedEffectiveScope": {
+        "properties": {
+          "feeds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "unread": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "type": "object"
+      },
+      "priceFeedEffectiveView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/priceFeedEffectiveModel"
+            },
+            "type": "array"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "over_budget": {
+            "$ref": "#/components/schemas/priceFeedEffectiveOverBudget"
+          },
+          "runner_env_fallback": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/priceFeedEffectiveScope"
+            },
+            "type": "array"
+          },
+          "table": {
+            "$ref": "#/components/schemas/Table"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "team_id",
+          "at",
+          "scopes",
+          "models",
+          "runner_env_fallback"
+        ],
+        "type": "object"
+      },
       "priceFeedView": {
         "properties": {
+          "declared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "entries": {
             "type": "integer"
           },
@@ -7002,6 +7447,12 @@
           "last_error": {
             "type": "string"
           },
+          "redacted_params": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "refreshed_at": {
             "format": "date-time",
             "type": "string"
@@ -7013,22 +7464,6 @@
         "required": [
           "feed",
           "status"
-        ],
-        "type": "object"
-      },
-      "priceFeedsPutReq": {
-        "properties": {
-          "expected_updated_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "feeds": {
-            "format": "byte",
-            "type": "string"
-          }
-        },
-        "required": [
-          "feeds"
         ],
         "type": "object"
       },
@@ -7277,6 +7712,12 @@
       },
       "updateOrgReq": {
         "properties": {
+          "fork_author_cost_cap_usd": {
+            "type": "number"
+          },
+          "fork_author_run_quota": {
+            "type": "integer"
+          },
           "memory_quota_bytes": {
             "type": "integer"
           },
@@ -8657,6 +9098,98 @@
           }
         }
       ]
+    },
+    "/api/admin/price-feeds": {
+      "get": {
+        "description": "Super-admin only. The platform's feed list, folded below every org and team.",
+        "operationId": "getAdminPriceFeeds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/priceFeedsView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "GET /api/admin/price-feeds",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Super-admin only. Body {\"feeds\": [feed, ...] | null, \"expected_updated_at\": RFC3339 (optional CAS)}: the list replaces the platform's feed list, null clears it; audited as platform.price_feeds.updated.",
+        "operationId": "putAdminPriceFeeds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/priceFeedsView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "PUT /api/admin/price-feeds",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/price-feeds/sync": {
+      "post": {
+        "description": "Super-admin only. Forces one platform feed's refresh (name) or every enabled one's, answering what changed per id.",
+        "operationId": "postAdminPriceFeedsSync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/priceFeedsSyncReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/priceFeedsSyncResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "POST /api/admin/price-feeds/sync",
+        "tags": [
+          "admin"
+        ]
+      }
     },
     "/api/admin/runner-pools": {
       "get": {
@@ -10539,6 +11072,30 @@
         ]
       }
     },
+    "/api/me/pool/entries/{pledge}": {
+      "delete": {
+        "operationId": "deleteMePoolEntriesByPledge",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "DELETE /api/me/pool/entries/{pledge}",
+        "tags": [
+          "me"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "pledge",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/me/pool/history": {
       "get": {
         "operationId": "getMePoolHistory",
@@ -11786,17 +12343,8 @@
         }
       ],
       "put": {
+        "description": "Org-admin only. Body {\"feeds\": [feed, ...] | null, \"expected_updated_at\": RFC3339 (optional CAS)}: the list replaces the org's feed list, null clears it.",
         "operationId": "putOrgsByIdPriceFeeds",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/priceFeedsPutReq"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -13598,6 +14146,30 @@
           }
         }
       ]
+    },
+    "/api/runs/{id}/discard-branch": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postRunsByIdDiscardBranch",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/runs/{id}/discard-branch",
+        "tags": [
+          "runs"
+        ]
+      }
     },
     "/api/runs/{id}/events": {
       "get": {
@@ -15469,6 +16041,38 @@
         ]
       }
     },
+    "/api/teams/{id}/bots/{name}/triggers/from-invocation": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdBotsByNameTriggersFromInvocation",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/bots/{name}/triggers/from-invocation",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/config-editor/shares": {
       "get": {
         "operationId": "getTeamsByIdConfigEditorShares",
@@ -16652,6 +17256,94 @@
         ]
       }
     },
+    "/api/teams/{id}/intakes": {
+      "get": {
+        "operationId": "getTeamsByIdIntakes",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/intakes",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/intakes/{sub}": {
+      "get": {
+        "operationId": "getTeamsByIdIntakesBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/intakes/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/intakes/{sub}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdIntakesBySubReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/intakes/{sub}/replay",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/invitations": {
       "get": {
         "operationId": "getTeamsByIdInvitations",
@@ -17006,6 +17698,62 @@
         ]
       }
     },
+    "/api/teams/{id}/pairs": {
+      "get": {
+        "operationId": "getTeamsByIdPairs",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/pairs",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/pairs/{sub}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdPairsBySubReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/pairs/{sub}/replay",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/plugin-sources": {
       "get": {
         "operationId": "getTeamsByIdPluginSources",
@@ -17235,17 +17983,8 @@
         }
       ],
       "put": {
+        "description": "Team-admin only. Body {\"feeds\": [feed, ...] | null, \"expected_updated_at\": RFC3339 (optional CAS)}: the list replaces the team's feed list, null clears it.",
         "operationId": "putTeamsByIdPriceFeeds",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/priceFeedsPutReq"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -17263,6 +18002,49 @@
           "teams"
         ]
       }
+    },
+    "/api/teams/{id}/price-feeds/effective": {
+      "get": {
+        "description": "Member-readable. The team's effective price-feed table — the one a run launched now for the team seals, for the requested ids — and per gateway id the answering entry and accepted efforts beside every level and feed stating it, the fold's warnings, and a note that the runner's own environment tables are not visible from the server.",
+        "operationId": "getTeamsByIdPriceFeedsEffective",
+        "parameters": [
+          {
+            "description": "A gateway model id to report (repeatable; compared lower-cased and trimmed). Absent reports every id a level states. The ids are also the fold's narrowing set, as a run naming them gets.",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/priceFeedEffectiveView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/teams/{id}/price-feeds/effective",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/teams/{id}/price-feeds/sync": {
       "parameters": [
@@ -17484,6 +18266,30 @@
         ]
       }
     },
+    "/api/teams/{id}/sources": {
+      "get": {
+        "operationId": "getTeamsByIdSources",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/sources",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/teams/{id}/status": {
       "parameters": [
         {
@@ -17503,6 +18309,122 @@
           }
         },
         "summary": "POST /api/teams/{id}/status",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers": {
+      "get": {
+        "operationId": "getTeamsByIdTriggers",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/triggers",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdTriggers",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/triggers",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers/preview": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdTriggersPreview",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/triggers/preview",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/triggers/{sub}": {
+      "delete": {
+        "operationId": "deleteTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "DELETE /api/teams/{id}/triggers/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "get": {
+        "operationId": "getTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/triggers/{sub}",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sub",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdTriggersBySub",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/triggers/{sub}",
         "tags": [
           "teams"
         ]
@@ -17974,6 +18896,92 @@
         ]
       }
     },
+    "/api/v1/connectors/{id}/icon": {
+      "get": {
+        "operationId": "getV1ConnectorsByIdIcon",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/connectors/{id}/icon",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/intakes": {
+      "get": {
+        "operationId": "getV1Intakes",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/intakes",
+        "tags": [
+          "intakes"
+        ]
+      }
+    },
+    "/api/v1/intakes/{id}": {
+      "get": {
+        "operationId": "getV1IntakesById",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/intakes/{id}",
+        "tags": [
+          "intakes"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/intakes/{id}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postV1IntakesByIdReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/intakes/{id}/replay",
+        "tags": [
+          "intakes"
+        ]
+      }
+    },
     "/api/v1/limits/cost": {
       "get": {
         "operationId": "getV1LimitsCost",
@@ -18220,6 +19228,44 @@
           }
         }
       ]
+    },
+    "/api/v1/pairs": {
+      "get": {
+        "operationId": "getV1Pairs",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/pairs",
+        "tags": [
+          "pairs"
+        ]
+      }
+    },
+    "/api/v1/pairs/{id}/replay": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postV1PairsByIdReplay",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/pairs/{id}/replay",
+        "tags": [
+          "pairs"
+        ]
+      }
     },
     "/api/v1/pipeline-board": {
       "get": {
@@ -18895,6 +19941,20 @@
         ]
       }
     },
+    "/api/v1/sources": {
+      "get": {
+        "operationId": "getV1Sources",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/v1/sources",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
     "/api/v1/triggers": {
       "get": {
         "operationId": "getV1Triggers",
@@ -18967,6 +20027,20 @@
         ]
       }
     },
+    "/api/v1/triggers/preview": {
+      "post": {
+        "operationId": "postV1TriggersPreview",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/v1/triggers/preview",
+        "tags": [
+          "triggers"
+        ]
+      }
+    },
     "/api/v1/triggers/{id}": {
       "delete": {
         "operationId": "deleteV1TriggersById",
@@ -19033,6 +20107,30 @@
         "summary": "POST /api/validate",
         "tags": [
           "validate"
+        ]
+      }
+    },
+    "/api/webhooks/c/{id}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postWebhooksCById",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/webhooks/c/{id}",
+        "tags": [
+          "webhooks"
         ]
       }
     },

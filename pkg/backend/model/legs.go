@@ -93,15 +93,20 @@ func routerModelFallback() (spec string, packaged bool) {
 // is expanded, parsed, and the allowlist applied (dropForbidden). See
 // ClawExecutor.resolveProviderChain for the vocabulary.
 func (c chainReading) providerChain(node ir.Node) []chainElement {
-	// A launch-time provider override (a routing-policy cell or the
-	// launch's own rows) carries the same vocabulary as the node's own
-	// field — a validated cell may name a multi-step chain or a
-	// `provider:model` step — so it is read through the ONE parse below.
-	// Returning the raw string as a single element handed dispatch a
-	// provider name no credential family matches, while the write gate
-	// and the credential preview certified each step of the chain.
+	return c.dropForbidden(node, parseProviderChain(c.providerField(node)))
+}
+
+// providerField is the node's `provider:` field as dispatch resolves it,
+// before the parse: a launch-time provider override (a routing-policy cell or
+// the launch's own rows) collapses the node's own field. The override carries
+// the same vocabulary as the node's field — a validated cell may name a
+// multi-step chain or a `provider:model` step — so it is read through the ONE
+// parse (providerChain). Handing dispatch the raw string as a single element
+// named a provider no credential family matches, while the write gate and the
+// credential preview certified each step of the chain.
+func (c chainReading) providerField(node ir.Node) string {
 	if ov := c.overrides.ForNode(node.NodeID(), node.NodeKind()); ov.Provider != "" {
-		return c.dropForbidden(node, parseProviderChain(c.field(ov.Provider)))
+		return c.field(ov.Provider)
 	}
 	var raw string
 	switch n := node.(type) {
@@ -112,7 +117,7 @@ func (c chainReading) providerChain(node ir.Node) []chainElement {
 	case *ir.RouterNode:
 		raw = n.Provider
 	}
-	return c.dropForbidden(node, parseProviderChain(c.field(raw)))
+	return c.field(raw)
 }
 
 // dropForbidden drops every chain element whose resolved provider is outside
@@ -125,15 +130,11 @@ func (c chainReading) dropForbidden(node ir.Node, chain []chainElement) []chainE
 	out := make([]chainElement, 0, len(chain))
 	dropped := false
 	for _, el := range chain {
-		p := strings.ToLower(strings.TrimSpace(el.Provider))
-		if p == "" {
-			m := el.Model
-			if m == "" {
-				m = base
-			}
-			p = providerOfModelSpec(m)
+		m := el.Model
+		if m == "" {
+			m = base
 		}
-		if p != "" && !c.allowed[p] {
+		if AllowlistDrops(c.allowed, el.Provider, m) {
 			dropped = true
 			continue
 		}
@@ -143,6 +144,24 @@ func (c chainReading) dropForbidden(node ir.Node, chain []chainElement) []chainE
 		return chain
 	}
 	return out
+}
+
+// AllowlistDrops reports whether dispatch's allowlist drop (dropForbidden)
+// drops a chain element sending hint beside model — the element's own
+// model, else the node's baseline — under allowed (AllowedProviderSet; nil
+// drops nothing): the hint names the provider, else the provider the model
+// spends (providerOfModelSpec); an element naming neither is kept. A launch
+// screen that rebuilds the elements dispatch builds reads it, so it drops
+// what dispatch drops before it collapses a chain.
+func AllowlistDrops(allowed map[string]bool, hint, model string) bool {
+	if allowed == nil {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(hint))
+	if p == "" {
+		p = providerOfModelSpec(model)
+	}
+	return p != "" && !allowed[p]
 }
 
 // Legs is the chain dispatch walks for node under v (ADR-161 decision 2):

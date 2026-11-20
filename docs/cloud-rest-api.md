@@ -35,9 +35,10 @@ tree both ways by `pkg/server/docs_rest_inventory_test.go`.
 (The `/api/v1/native`, `/api/v1/dispatcher`, `/api/v1/mcp/board` and
 `/api/v1/mcp/runs` sub-trees register on the *same* mux but bypass the
 route recorder — they are handed the bare `ServeMux` rather than the recording
-wrapper — so they are deliberately absent from that spec, and so are the three
+wrapper — so they are deliberately absent from that spec, and so are the four
 run-token forge routes (`POST /api/v1/forge/publish-review`,
-`GET /api/v1/forge/pull-request`, `POST /api/v1/forge/delivery-preflight`).
+`GET /api/v1/forge/pull-request`, `POST /api/v1/forge/delivery-preflight`,
+`POST /api/v1/forge/dispatch-workflow`).
 The exception worth knowing:
 the forge-facing `/api/v1/native/issues/*` routes and the dependency
 graph go through the recorded path and therefore **do** appear.)
@@ -394,7 +395,7 @@ asymmetry: not listable there, still mutable there.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/teams/{id}/api-keys` | team member | List team's BYOK keys |
+| `GET` | `/api/teams/{id}/api-keys` | team member | List team's BYOK keys (a user-scoped personal key is not listed — see `/api/me/api-keys`) |
 | `POST` | `/api/teams/{id}/api-keys` | team admin | Create — `base_url` required for `openai_compatible` (https, canonical; literal non-public addresses and reserved names refused) and refused elsewhere; `repos` restricts the key to repositories (full forge paths, no URL or glob); unknown fields and a second JSON value are refused (strict) |
 | `PATCH` | `/api/teams/{id}/api-keys/{key_id}` | team admin | Rename, toggle default, ROTATE the sealed secret (same shape gate as create, new `last4` + fingerprint), set `max_concurrent_runs` (0 = uncapped), replace the `bots` or `repos` audience, move a gateway key's `base_url` — a rotation: `secret` is required in the same request and is sealed under the new URL, a move without it is `400` (the stored secret is never re-sealed for a host its holder did not prove it for), re-sending the stored URL is a no-op — and every rotation of a gateway key answers `409` when another writer rotated or moved the key between the read and the write; `base_url` on a vendor key is `400`, blank included (a create ignores an empty one as absent); unknown fields and a second JSON value are refused (strict) — an absent field is left alone, `"bots": []` clears it. The write is a `$set` of the named fields only, never a replace of the row. A row whose `provider` this server build does not know (written by a newer server during a rolling update, or left by a rollback) is refused with `409`, audited as `refused`: update it from a current server, or delete it |
 | `DELETE` | `/api/teams/{id}/api-keys/{key_id}` | team admin | Delete — `404` on a row that is absent or tenant-hidden, never a success receipt for a no-op revoke |
@@ -624,6 +625,7 @@ CRUD (operator-side) plus per-provider delivery URLs.
 | `POST` | `/api/webhooks/github/{id}` | webhook HMAC | Inbound PR delivery |
 | `POST` | `/api/webhooks/forgejo/{id}` | webhook HMAC | Inbound PR delivery (also Gitea headers) |
 | `POST` | `/api/webhooks/generic/{id}` | webhook token (or HMAC opt-in) | Bot-agnostic JSON delivery |
+| `POST` | `/api/webhooks/c/{id}` | as the connector package's `ingress:` declares | Connector ingress delivery, stored to the intake ([connector ingress](webhooks.md#connector-ingress)) |
 
 Source: [pkg/server/webhooks_routes.go](../pkg/server/webhooks_routes.go).
 Full reference: [webhooks.md](webhooks.md).
@@ -670,9 +672,10 @@ pool — full model in [credential-pool.md](credential-pool.md).
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/me/pool` | member | Your pledges and what they have served |
-| `PUT` | `/api/me/pool/{source}/{ref}` | member | Create or update a pledge (ceilings, sharing window, bot allow-list) |
-| `DELETE` | `/api/me/pool/{source}/{ref}` | member | Withdraw a pledge |
+| `GET` | `/api/me/pool` | member | Your pledges and what they have served. Each entry carries its `id` (and `key_id` for an api_key pledge) |
+| `PUT` | `/api/me/pool/{source}/{ref}` | member | Create or update a pledge (ceilings, sharing window, bot allow-list). The body's `key_id` completes an api_key pledge's identity |
+| `DELETE` | `/api/me/pool/entries/{pledge}` | member | Withdraw one pledge by its own id — the only address that names one of two keys of one provider. A pledge of somebody else answers 404 |
+| `DELETE` | `/api/me/pool/{source}/{ref}` | member | Withdraw, kept one release as a shim for the id route. Exact for an `oauth` pair; an api_key pair takes `?key_id=`, and without it a single match is withdrawn while several answer 400 |
 | `GET` | `/api/me/pool/history` | member | The runs your quota served |
 | `GET` | `/api/teams/{id}/pool` | team member | The pool's policy. The donor roster rides along only for an org admin/owner (`canManageOrg`) — who lends, and how much they have given, is the contributors' own business |
 | `PUT` | `/api/teams/{id}/pool` | org admin | Set the audience policy deciding who may draw. The pool document is keyed by ORG, so a team admin/owner who is not also an org admin/owner is refused `403` |
@@ -905,6 +908,7 @@ so a new id-addressed route cannot land unclassified:
 | `POST` | `/api/runs/{id}/merge/conflicts/finalize` | member | Commit the resolved merge and continue the pipeline |
 | `POST` | `/api/runs/{id}/merge/conflicts/abort` | member | Abandon the merge; the storage branch is preserved |
 | `POST` | `/api/runs/{id}/commit-and-finalize` | member | Commit pending work and finalise |
+| `POST` | `/api/runs/{id}/discard-branch` | member | Delete a finished local run's `iterion/run/<id>` storage branch and clear `final_branch`. Body `{"force": bool}`; 204. A branch whose commits are not merged is refused with 409 `error_code: branch_unmerged` until `force` is sent; a live run, a moved or foreign branch, or a run with no local repository (cloud) is a plain 409 |
 | `POST` | `/api/runs/{id}/rename` | member | Rename a run |
 | `GET` | `/api/runs/{id}/children` | viewer | Child (subbot) runs |
 | `GET` | `/api/runs/{id}/review/scope` / `…/review/diff` | viewer | Human-gate review scope and its diff ([review-scope.md](review-scope.md)) |

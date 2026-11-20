@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SocialGouv/claw-code-go/pkg/api"
 	"github.com/arketov/iterion/pkg/backend/backendcaps"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
 
 	"github.com/arketov/iterion/pkg/backend/cost"
 	"github.com/arketov/iterion/pkg/backend/credroute"
@@ -234,6 +234,81 @@ func (e *ClawExecutor) retryDelegateLoopReask(ctx context.Context, nodeID string
 	return e.retryDelegateLoopChain(ctx, nodeID, backendName, sharedSession, nil, fn, reask)
 }
 
+// toolTurnsAnchorCarry hands every attempt of a node execution the anchor
+// of its tool-step budget (delegate.Task.ToolTurnsAnchor): the last
+// completed tool turn of the conversation its first attempt started from,
+// as the first attempt that reports one fixes it. A retry replays what the
+// dead attempt left (claw's session store holds it) and is charged the turns
+// that replay holds after this anchor, so the anchor must be the first
+// attempt's, never one a retry fixes from its own replay.
+//
+// A carry over the run's session store (newToolTurnsAnchorCarry) keeps the
+// anchor beside the session until the node succeeds, pauses for a human
+// (EndToolStepBudget) or a recovery pause ends its execution
+// (EndNodeExecution): the engine's recovery re-runs a failed node through a
+// fresh dispatch, on the session the executor keeps on error, and that
+// re-run is a retry of the same execution.
+type toolTurnsAnchorCarry struct {
+	anchor *string
+	// store, runID and key address the session the anchor is kept beside;
+	// a nil store keeps it for this carry alone.
+	store      *nodeSessionStore
+	runID, key string
+}
+
+// newToolTurnsAnchorCarry is the carry of task's session in ctx's store,
+// starting from the anchor kept beside it.
+func newToolTurnsAnchorCarry(ctx context.Context, task *delegate.Task) toolTurnsAnchorCarry {
+	runID, store := runtimeContextFrom(ctx)
+	if runID == "" {
+		store = nil
+	}
+	key := taskSessionKey(*task)
+	return toolTurnsAnchorCarry{anchor: store.anchorOf(runID, key), store: store, runID: runID, key: key}
+}
+
+// EndToolStepBudget ends the tool-step budget of nodeID's execution in
+// runID: the anchor kept beside its session is dropped, so the execution
+// resumed after a human pause fixes its own from the conversation it resumes
+// with — the pause point, the answer included — and is charged only the
+// turns after it. An answer the interaction model gives without pausing
+// ends nothing: the run goes on under the same budget.
+func (e *ClawExecutor) EndToolStepBudget(runID, nodeID string) {
+	if e.sessions == nil || runID == "" {
+		return
+	}
+	e.sessions.dropAnchor(runID, e.sessionKeyOf(nodeID))
+}
+
+// EndNodeExecution ends nodeID's execution in runID at a recovery pause:
+// the session it left and its tool-step budget are dropped, so the node
+// re-executed once the operator acknowledges starts from what it started
+// from — no conversation, or the slot the engine restores — with the whole
+// bound, as a cold resume, whose executor holds neither, re-executes it.
+func (e *ClawExecutor) EndNodeExecution(runID, nodeID string) {
+	if e.sessions == nil || runID == "" {
+		return
+	}
+	e.sessions.evict(runID, e.sessionKeyOf(nodeID))
+}
+
+// attempt is task as the next attempt runs it.
+func (c *toolTurnsAnchorCarry) attempt(task delegate.Task) delegate.Task {
+	task.ToolTurnsAnchor = c.anchor
+	return task
+}
+
+// observe reads an attempt's result: the first anchor reported is the
+// execution's, kept beside the session.
+func (c *toolTurnsAnchorCarry) observe(res delegate.Result) {
+	if c.anchor != nil || res.ToolTurnsAnchor == nil {
+		return
+	}
+	anchor := *res.ToolTurnsAnchor
+	c.anchor = &anchor
+	c.store.keepAnchor(c.runID, c.key, anchor)
+}
+
 // retryDelegateLoopChain is retryDelegateLoop with knowledge of whether
 // the caller has a fallback route that would take THIS failure, which
 // lets it skip a budget that cannot succeed (see shouldRetryInPlace).
@@ -401,6 +476,15 @@ func foldSpend(prev, next delegate.Result, sharedSession bool) delegate.Result {
 	// log line; the budget clocks its own elapsed), but a node that spent
 	// five minutes before a 30s retry reported the 30s.
 	next.Duration += prev.Duration
+	// Thinking and the tool turns are per-attempt counts like the tokens:
+	// every backend reports the thinking of its own turns and claw the tool
+	// turns of its own invocation, so the attempts' figures are disjoint
+	// and SUM. The later attempt's alone would report a node whose attempts
+	// thought 463k tokens as its last attempt's 185k, and a last attempt
+	// that reported no usage as no thinking at all.
+	next.ThinkingTokens += prev.ThinkingTokens
+	next.ThinkingMs += prev.ThinkingMs
+	next.ToolTurns += prev.ToolTurns
 	// The attempts are the same element's: one that names no session
 	// identity of its own — a refusal before any call, an attempt
 	// cancelled in backoff — keeps the one before it, so the spend folded
@@ -553,6 +637,12 @@ func chainLabel(chain []chainElement) string {
 func providerFallbackEligible(backendName string) bool {
 	return backendcaps.Offers(backendName, backendcaps.ProviderChain)
 }
+
+// WalksProviderChain reports whether dispatch walks a node's hint-only
+// `provider:` chain on backend, or trims it to its head
+// (collapseHintOnlyChain). A screen that rebuilds the elements dispatch
+// builds reads it, so it judges the steps dispatch sends and no other.
+func WalksProviderChain(backend string) bool { return providerFallbackEligible(backend) }
 
 // sessionResumeBackends are the backends that actually CONSUME
 // Task.SessionID to resume a conversation. Membership is a property of
@@ -724,6 +814,10 @@ type chainSpend struct {
 	// unreported counts the failed routes' calls whose usage the provider
 	// did not report: their tokens and cost above are a lower bound.
 	unreported int
+	// thinkingTokens and thinkingMs are the failed routes' thinking, which
+	// sums across routes like their tokens (foldSpend).
+	thinkingTokens int
+	thinkingMs     int
 	// slices itemises the spend above per abandoned attempt that spent,
 	// under the labels of the element that spent it — what the delegate
 	// event carrying the folded figure hands its consumers
@@ -763,6 +857,8 @@ func (s *chainSpend) add(r delegate.Result, on spendLabel) {
 	s.duration += r.Duration
 	s.costUSD += r.CostUSD
 	s.unreported += r.UnreportedCalls
+	s.thinkingTokens += r.ThinkingTokens
+	s.thinkingMs += r.ThinkingMs
 	if r.Tokens > 0 || r.CostUSD > 0 {
 		s.slices = append(s.slices, SpendSlice{
 			BackendName:    on.backend,
@@ -796,13 +892,15 @@ func (s *chainSpend) discountLastSlice(cost float64, tokens int) {
 // leaving the map at the last route's figure alone would under-report
 // the chain's true cost to max_cost_usd / org caps / donor ledgers.
 func (s chainSpend) applyTo(r delegate.Result) delegate.Result {
-	if s.tokens == 0 && s.duration == 0 && s.costUSD == 0 && s.unreported == 0 {
+	if s.tokens == 0 && s.duration == 0 && s.costUSD == 0 && s.unreported == 0 && s.thinkingTokens == 0 && s.thinkingMs == 0 {
 		return r
 	}
 	r.Tokens += s.tokens
 	r.CostUSD += s.costUSD
 	r.UnreportedCalls += s.unreported
 	r.Duration += s.duration
+	r.ThinkingTokens += s.thinkingTokens
+	r.ThinkingMs += s.thinkingMs
 	// An unallocated map records nothing, and the map is what the caps read
 	// — so the shape that loses the most is the one that had no output at
 	// all: a last element that could not even spawn, folding a whole
@@ -839,6 +937,38 @@ func (s chainSpend) applyTo(r delegate.Result) delegate.Result {
 type ErrChainExhausted struct {
 	Chain string  // the chain in its source form, for the message
 	Errs  []error // one per element, in walk order
+	// Routes names the route each Errs entry failed on, at the same index:
+	// whose credential a route's verdict is about travels with the verdict,
+	// so no reader guesses it from the walk. Shorter than Errs (nil on a
+	// chain built without it) where a route is unknown.
+	Routes []ChainRoute
+}
+
+// ChainRoute is the route one element of an exhausted chain ran on: the
+// backend, the model spec and the provider it served under
+// (servingProvider), the claude_code session label (Source,
+// delegate.Result.SessionFingerprint) and the credential keys its call
+// resolved (Credential, delegate.Result.Credential — ADR-161 decision 8). A
+// route skipped on a remembered cooldown made no call: it names the session
+// label and keys of the call that armed the cooldown, whose verdict it
+// carries (routeCooldown). The zero value of a field is unknown: a route that
+// failed to build ran nothing, and a backend whose credential arm has not
+// landed reports no keys.
+type ChainRoute struct {
+	Backend    string
+	Model      string
+	Provider   string
+	Source     string
+	Credential credroute.Spend
+}
+
+// Route is the route the i-th element of the walk failed on, the zero
+// ChainRoute when the chain does not name it.
+func (e *ErrChainExhausted) Route(i int) ChainRoute {
+	if i < 0 || i >= len(e.Routes) {
+		return ChainRoute{}
+	}
+	return e.Routes[i]
 }
 
 func (e *ErrChainExhausted) Error() string {
@@ -983,7 +1113,7 @@ func (e *ClawExecutor) newElementBuilder(
 		// is served from must resolve — judged HERE, at build time, so a
 		// refused element walks the chain like any other unresolvable one
 		// instead of failing the node after dispatch (gateway_routing.go).
-		if err := refuseGatewayCrossing(bn, task.ProviderHint, task.Model); err != nil {
+		if err := GatewayCrossingRefusal(bn, task.ProviderHint, task.Model); err != nil {
 			return "", nil, nil, fmt.Errorf("model: node %q: %w", nodeID, err)
 		}
 		if modelroute.Parse(task.Model).Gateway() {
@@ -1168,7 +1298,8 @@ func (e *ClawExecutor) dispatchChain(
 		err         error
 		spent       chainSpend
 		causes      []error
-		nextAllowed int // first index the walk may execute (skip filter)
+		routes      []ChainRoute // the route of each cause, same index
+		nextAllowed int          // first index the walk may execute (skip filter)
 		// lastCat is the most recent EXECUTE failure's classification. A
 		// later build error must route on it, not on Unclassified: a
 		// usage_window outage followed by an unbuildable rescue route
@@ -1265,6 +1396,7 @@ func (e *ClawExecutor) dispatchChain(
 			// not veto the elements after it.
 			err = buildErr
 			causes = append(causes, buildErr)
+			routes = append(routes, ChainRoute{Backend: backendName, Model: el.Model, Provider: el.Provider})
 			// A build spends nothing of its own. Zero the terminal
 			// result so a prior failed-execute that already sits in
 			// `spent` is not applied twice when the walk ends on a
@@ -1322,6 +1454,10 @@ func (e *ClawExecutor) dispatchChain(
 					// run-level durable retry or credential-pool donor rest.
 					if cd.Cause != nil {
 						causes = append(causes, cd.Cause)
+						routes = append(routes, ChainRoute{
+							Backend: backendName, Model: task.Model, Provider: servingProvider(backendName, task),
+							Source: cd.Source, Credential: cd.Credential,
+						})
 					}
 					// No call ran on this dispatch, hence there is no failed
 					// attempt to roll back. Keep the last-good durable slot for
@@ -1352,8 +1488,13 @@ func (e *ClawExecutor) dispatchChain(
 		// Set when THIS dispatch carried a session forward, so the carry
 		// can be undone: only a session we introduced is ours to drop.
 		carriedSession := false
+		// The anchor of this element's attempts, from the one kept beside
+		// the session, and never written to the CACHED task.
+		turnsAnchor := newToolTurnsAnchorCarry(ctx, task)
 		result, err = e.retryDelegateLoopChain(ctx, nodeID, backendName, sharesSession(task), accepts, func() (delegate.Result, error) {
-			return e.executeDelegate(ctx, backend, *task)
+			res, err := e.executeDelegate(ctx, backend, turnsAnchor.attempt(*task))
+			turnsAnchor.observe(res)
+			return res, err
 		}, "", func(prev delegate.Result) {
 			// An in-process retry stays in the SAME sandbox — the engine
 			// starts one per run, never per node (runtime: startSandbox is
@@ -1483,6 +1624,10 @@ func (e *ClawExecutor) dispatchChain(
 			}), nil
 		}
 		causes = append(causes, err)
+		routes = append(routes, ChainRoute{
+			Backend: backendName, Model: task.Model, Provider: servingProvider(backendName, task),
+			Source: result.SessionFingerprint, Credential: result.Credential,
+		})
 		noteSpend(backendName, task, result)
 
 		if ctx.Err() != nil {
@@ -1517,6 +1662,7 @@ func (e *ClawExecutor) dispatchChain(
 				cd = ac
 			}
 		}
+		cd.Source, cd.Credential = result.SessionFingerprint, result.Credential
 		e.routeCooldowns.record(key, cd, e.cooldownNow())
 		if !fallbackRemains {
 			break
@@ -1578,7 +1724,7 @@ func (e *ClawExecutor) dispatchChain(
 	// lending donor's ledger.
 	result = spent.applyTo(result)
 	if len(chain) > 1 {
-		return itemised(chainOutcome{Result: result, BackendName: lastBackend, Route: lastModel, Provider: lastProvider, Task: lastTask}), &ErrChainExhausted{Chain: chainLabel(chain), Errs: causes}
+		return itemised(chainOutcome{Result: result, BackendName: lastBackend, Route: lastModel, Provider: lastProvider, Task: lastTask}), &ErrChainExhausted{Chain: chainLabel(chain), Errs: causes, Routes: routes}
 	}
 	return itemised(chainOutcome{Result: result, BackendName: lastBackend, Route: lastModel, Provider: lastProvider, Task: lastTask}), err
 }
@@ -1749,7 +1895,11 @@ func (e *ClawExecutor) snapshotTaskSession(ctx context.Context, task *delegate.T
 
 // rollbackTaskSession restores the last-good state captured before a failed
 // route. A named persistent slot therefore keeps the user's conversation while
-// partial output from the failed provider is discarded.
+// partial output from the failed provider is discarded. The tool-step anchor
+// kept beside the session stays: the conversation goes back to the state the
+// node execution's first route started from — whose last completed tool turn
+// is that anchor — or, on the engine's re-run, to the state the dead
+// execution left, which the anchor still charges.
 func (e *ClawExecutor) rollbackTaskSession(ctx context.Context, snapshot taskSessionSnapshot) {
 	runID, sessions := runtimeContextFrom(ctx)
 	if runID == "" || sessions == nil || snapshot.key == "" {

@@ -6,7 +6,7 @@ This index describes the current repository state. Guides and references below a
 
 | Page | Purpose |
 |---|---|
-| [getting-started.md](getting-started.md) | One copy-paste prompt that has your AI agent install the CLI and skill, connect to iterion.cloud, and verify readiness to deploy. |
+| [getting-started.md](getting-started.md) | One copy-paste prompt that has your AI agent install the CLI and skill, connect to iterion.cloud, check the connection, then propose a first bot on one of your repositories. |
 | [current-state.md](current-state.md) | Living as-built overview: shipped surfaces, runtime/backend status, security defaults, cloud control plane, and known limits. |
 | [why-iterion.md](why-iterion.md) | Product rationale, workflow patterns, and the asymptote lens. |
 | [install.md](install.md) | Install through the CLI, studio, desktop, Docker, cloud, dispatcher, scheduler, or TypeScript SDK. |
@@ -28,6 +28,7 @@ For the architectural trade-off against prompt-only orchestration, read [why-not
 - [Feature matrix](comparisons/feature-matrix.md) — 21 features across 10 products, with sources and conditions.
 - [Iterion feature inventory](comparisons/feature-inventory.md) — 140 criteria across 16 categories.
 - [Methodology and sources](comparisons/methodology.md) — capability scope and proposed integrations.
+- [Live agents — OpenMausBot, mapped onto iterion](references/live-agents-openmausbot.md) — what an always-on personal-agent product does that a parked run does not, the gap, and what is not pursued. Read it before proposing a long-lived agent or a crew.
 
 ## Author `.bot` workflows
 
@@ -143,7 +144,7 @@ Start with the [Iterion Cloud overview](cloud-overview.md) for the event → que
 | [cloud-backup.md](cloud-backup.md) | Mongo/S3 backup and restore. |
 | [cloud-troubleshooting.md](cloud-troubleshooting.md) | Symptoms-first cloud troubleshooting. |
 | [cloud-public-exposure-checklist.md](cloud-public-exposure-checklist.md) | Pre-exposure security and reliability checklist. |
-| [sovereign-pools.md](sovereign-pools.md) | Sovereign runner pools: team→pool mapping, registry, per-pool topology, admission, server-surface refusals, and the admin surface. |
+| [sovereign-pools.md](sovereign-pools.md) | Sovereign runner pools: audited cutover and CLI, registry host projection, per-pool DLQ metrics, credential boundary and deployment residuals. |
 | [ci-performance-buildkit-operator.md](ci-performance-buildkit-operator.md) | BuildKit operator and CI-cache tuning. |
 
 ## Desktop

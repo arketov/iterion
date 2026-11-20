@@ -82,7 +82,7 @@ var guardNames = []string{
 	"ITERION_ORG_DEFAULT_MAX_CONCURRENT_RUNS", "ITERION_ORG_DEFAULT_LAUNCH_RATE_PER_MIN",
 	"ITERION_FORFAIT_CAP_PCT", "ITERION_BUDGET_EXIT_GRACE", "ITERION_PLAN_REVIEW",
 	"ITERION_RETRY_CIRCUIT_THRESHOLD", "ITERION_RETRY_CIRCUIT_COOLDOWN", "ITERION_ROUTE_COOLDOWN",
-	"ITERION_RETRY_PROBE_FLOOR", "ITERION_RETRY_PROBE_BUDGET",
+	"ITERION_RETRY_PROBE_FLOOR", "ITERION_RETRY_PROBE_BUDGET", "ITERION_RETRY_PROBE_BEFORE_WINDOW",
 	"ITERION_MODEL_SPECS", "ITERION_BOARD_LAUNCH_ATTEMPTS",
 	"ITERION_MEMORY_QUOTA_ORG_TOTAL", "ITERION_MEMORY_MAX_DOC",
 	// Bounds on what untrusted input may cost.
@@ -229,8 +229,8 @@ var classificationTables = map[string]string{
 }
 
 // engineEnvNames maps every ITERION_ name the engine spells to the files that
-// spell it: the string literals of its Go source and of the vendored claw it
-// links — a name, or the head of an assignment such as "ITERION_SHARD_INDEX=%d"
+// spell it: the string literals of its Go source, the claw runtime under
+// pkg/claw included — a name, or the head of an assignment such as "ITERION_SHARD_INDEX=%d"
 // — and every name written in the manifests and scripts it embeds under pkg
 // (plugin manifests, the pi extension). The classification tables themselves
 // are cut out first, wherever they live ([classificationTables]).
@@ -268,7 +268,7 @@ func engineEnvNames(t *testing.T) map[string][]string {
 		}
 	}
 	blanked := map[string]int{}
-	for _, dir := range []string{"../../pkg", "../../cmd", "../../internal", "../../vendor/github.com/SocialGouv/claw-code-go"} {
+	for _, dir := range []string{"../../pkg", "../../cmd", "../../internal"} {
 		walk(dir, []string{".go"}, func(path, src string) {
 			slash := filepath.ToSlash(path)
 			if prefix, classifies := classificationTables[slash]; classifies {
@@ -296,7 +296,7 @@ func engineEnvNames(t *testing.T) map[string][]string {
 	for anchor, tree := range map[string]string{
 		"ITERION_PERMISSION":  "pkg/",
 		"ITERION_SHARD_INDEX": "cmd/",
-		"ITERION_TOOL_INPUT":  "vendor/github.com/SocialGouv/claw-code-go/",
+		"ITERION_TOOL_INPUT":  "pkg/claw/",
 		"ITERION_RTK_BIN":     "pkg/plugin/builtin/",
 		"ITERION_PI_RUN_ID":   "pkg/backend/delegate/piext/asset/",
 	} {

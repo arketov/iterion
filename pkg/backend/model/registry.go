@@ -22,13 +22,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SocialGouv/claw-code-go/pkg/api"
-	anthropicprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/anthropic"
-	bedrockprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/bedrock"
-	foundryprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/foundry"
-	moonshotprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/moonshot"
-	openaiprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/openai"
-	vertexprovider "github.com/SocialGouv/claw-code-go/pkg/api/providers/vertex"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
+	anthropicprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/anthropic"
+	bedrockprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/bedrock"
+	foundryprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/foundry"
+	moonshotprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/moonshot"
+	openaiprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/openai"
+	vertexprovider "github.com/arketov/iterion/pkg/claw/pkg/api/providers/vertex"
 
 	"github.com/arketov/iterion/internal/envtrust"
 	"github.com/arketov/iterion/pkg/backend/compatgw"
@@ -1078,7 +1078,7 @@ func (r *Registry) resolveSpend(ctx context.Context, spec string) (api.APIClient
 	// a typed refusal when NOTHING can fund the route, so the fall-through
 	// can no longer build the unauthenticated client whose every call 401s
 	// (#687's shape) without naming z.ai.
-	if providerName == "anthropic" && HonoursProviderHintValue(delegate.BackendClaw, providerHintFromContext(ctx)) {
+	if providerName == "anthropic" && clawForcesAnthropicDirect(providerHintFromContext(ctx)) {
 		if !modelServedByZAI(modelID) {
 			return r.resolveAnthropicDirect(ctx, modelID)
 		}

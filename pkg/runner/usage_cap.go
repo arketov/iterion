@@ -751,23 +751,9 @@ func (r *Runner) usageCapPreflight(ctx context.Context, wf *ir.Workflow, msg *qu
 	// conditions on failed_resumable, and a run stopped before its first
 	// node has never been marked anything. Without this the retry silently
 	// fails to arm and the run is acked into nothing.
-	if r.cfg.Store != nil {
-		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), usageCapStoreTimeout)
-		defer scancel()
-		sctx = store.WithIdentity(sctx, msg.TenantID, msg.OwnerID)
-		if _, serr := r.cfg.Store.UpdateRunOutcome(sctx, msg.RunID, store.RunStatusFailedResumable,
-			d.Reason,
-			// Continuation deliberately unknown here: the arming
-			// decision happens later (armUsageWindowRetry), and three
-			// of its branches arm nothing — the document must not say
-			// retry_armed before a retry actually exists. Promotion to
-			// retry_armed lives with ScheduleRunRetry; demotion to
-			// final with AbandonRunRetry.
-			store.RunOutcomeMeta{Code: store.FailureUsageLimitBlocked},
-			[]store.RunStatus{store.RunStatusRunning, store.RunStatusQueued}); serr != nil && logger != nil {
-			logger.Warn("runner: usage-cap status flip for %s: %v", msg.RunID, serr)
-		}
-	}
+	r.recordPreEngineRefusal(ctx, msg, errors.New(d.Reason), preEngineVerdict{
+		Phase: "usage_cap", Code: store.FailureUsageLimitBlocked, Disposition: store.PreEngineUsagePark, Timeout: usageCapStoreTimeout,
+	})
 	return &delegate.ErrRateLimited{
 		Provider:    delegate.BackendClaudeCode,
 		Detail:      fmt.Sprintf("%s (not started)", d.Reason),
@@ -867,13 +853,19 @@ func ladderEscapes(wf *ir.Workflow, msg *queue.RunMessage, sandboxed bool) map[s
 	//   - a codex stage on a SANDBOXED run is refused by the screen
 	//     (fallback_apply.go) — the runner's own sandbox tiers are known
 	//     here, so the refusal is decided, not guessed;
-	//   - an unmappable model (StageModel's no-mapping pairs) is dropped
-	//     per node — checked against the node's own model.
+	//   - an unmappable model (StageModel's no-mapping pairs, and a node
+	//     routed to the team's gateway under the run's team_gateway content
+	//     boundary) is dropped per node — checked against the node's own
+	//     model and the boundary the message carries.
 	// RESIDUAL, said: the per-node predicates (ungated ask-rules, tools
 	// inversion, session continuity) are not re-judged here — a stage
 	// refused by one of them after its park was deleted converts the
 	// durable retry into a bare failure. Delivery-1 boundary.
 	ovs := modelOverridesFromMsg(msg.ModelOverrides)
+	// The screen's own reading of each node's route, over the vars the
+	// materializing screen reads (the message's): a `{{vars.model}}` node
+	// is judged by the route the run decides, never by its template text.
+	reading := ir.NewPolicyLadderReading(wf, msg.Vars)
 	for _, st := range stages {
 		if st.Backend == delegate.BackendClaudeCode {
 			continue // the anthropic wire itself: no escape
@@ -892,21 +884,18 @@ func ladderEscapes(wf *ir.Workflow, msg *queue.RunMessage, sandboxed bool) map[s
 			if !ok || nn.NodeKind() != ir.NodeAgent || len(nn.GetFallbacks()) > 0 {
 				continue
 			}
-			// The EFFECTIVE model — the override the launch stamped wins
+			// The EFFECTIVE route — the override the launch stamped wins
 			// over the declared field, exactly as the materializing
-			// screen's own nodeModel callback reads it. A node with no
+			// screen's own route callback reads it (LadderRoute), mapped
+			// through the screen's own per-node mapping. A node with no
 			// model of its own has NO ladder: the materializer drops its
 			// stages (StageModel maps nothing modelless), so it cannot
 			// escape off the capped wire — the park stands. A model that
 			// maps nothing likewise drops the stage (named there) and is
 			// no escape. (R27b623: the declared field alone disagreed
 			// with the materializer whenever an override decided.)
-			ov := ovs.ForNode(nn.NodeID(), nn.NodeKind())
-			nodeModel := nn.GetLLMFields().Model
-			if ov.Model != "" {
-				nodeModel = ov.Model
-			}
-			if _, mappable, _ := llmroute.StageModel(st.Backend, st.Provider, nodeModel, llmroute.ResolveClasses(msg.FallbackModelClasses)); !mappable {
+			nodeModel, nodeProvider := ovs.LadderRoute(nn)
+			if _, mappable, _ := reading.StageModel(st.Backend, st.Provider, nodeModel, nodeProvider, llmroute.ResolveClasses(msg.FallbackModelClasses), msg.ContentBoundary.TeamGateway()); !mappable {
 				continue
 			}
 			escapes[nn.NodeID()] = true
@@ -974,11 +963,11 @@ func preflightSupervisors(ctx context.Context, wf *ir.Workflow, msg *queue.RunMe
 		return nil
 	}
 	funded := map[string]supervise.Spec{}
-	for _, spec := range runview.FundedSupervisorSpecs(ctx, supervise.SpecsFromWorkflow(wf, vars, logger), msg.ContentBoundary, msg.RunnerPool, logger) {
+	for _, spec := range runview.FundedSupervisorSpecs(ctx, supervise.SpecsFromWorkflow(wf, vars, modelOverridesFromMsg(msg.ModelOverrides), logger), msg.ContentBoundary, msg.RunnerPool, logger) {
 		funded[spec.Name] = spec
 	}
 	var out []supervisorRoute
-	for _, site := range model.CallSites(model.RouteView{Workflow: wf, Vars: vars}, nil) {
+	for _, site := range model.CallSites(model.RouteView{Workflow: wf, Overrides: modelOverridesFromMsg(msg.ModelOverrides), Vars: vars}, nil) {
 		if site.Kind != model.SiteSupervisor {
 			continue
 		}

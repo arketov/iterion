@@ -242,6 +242,9 @@ func (s *Server) routes() {
 		s.registerGitHubWebhookRoute()
 		s.registerForgejoWebhookRoute()
 		s.registerGenericWebhookRoute()
+		if s.connectorIntakes != nil {
+			s.registerConnectorIngressRoute()
+		}
 	}
 
 	// Bot-secret bindings (policy wrapper over generic secrets).
@@ -434,11 +437,29 @@ func (s *Server) routes() {
 		// pull request is still open before it pushes or posts.
 		s.mux.ServeMux.HandleFunc("GET /api/v1/forge/pull-request", s.handleForgePullRequest)
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/delivery-preflight", s.handleForgeDeliveryPreflight)
+		// The workflow-dispatch gesture of the same grant, honoured only for
+		// a grant carrying publishCapDispatchWorkflow. Spelled literally (=
+		// forgeDispatchWorkflowPath): the REST inventory reads literal
+		// registrations only.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dispatch-workflow", s.handleForgeDispatchWorkflow)
 	}
 	// Event-driven trigger subscription CRUD backing the Triggers /
 	// Automations view. No-op without a TriggerStore.
 	if s.cfg.TriggerStore != nil {
 		s.registerTriggerRoutes()
+		// The connector intake's dead-letter view and replays: a re-judged
+		// pair reads its subscription from the trigger store.
+		if s.connectorIntakes != nil {
+			s.registerConnectorDeadLetterRoutes()
+		}
+		s.registerTeamTriggerRoutes()
+	}
+	// The catalog's icon route, and the source catalog read model: any
+	// deployment that resolves connector packages (the static catalog or
+	// the durable tiers) can serve both.
+	if s.connectorCatalog != nil || s.connectorPackages != nil {
+		s.registerConnectorIconRoutes()
+		s.registerSourcesRoutes()
 	}
 	// Cross-run stats aggregation backing /insights. No-op when the
 	// server runs without a run-store handle (cloud control plane).

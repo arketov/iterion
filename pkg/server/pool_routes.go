@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/credpool"
+	"github.com/arketov/iterion/pkg/identity"
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/google/uuid"
@@ -130,7 +133,12 @@ func poolEntryViewOf(p credpool.Pledge) poolEntryView {
 }
 
 type attachmentView struct {
-	ScopeID   string              `json:"scope_id"`
+	ScopeID string `json:"scope_id"`
+	// Attached says whether the level stores an attachment. A level with
+	// none answers attached=false (it inherits) rather than a 404, so a
+	// client tells "nothing attached here" from "no such feature on this
+	// server" — and offers the attach form for the first.
+	Attached  bool                `json:"attached"`
 	PoolID    string              `json:"pool_id"`
 	Enabled   bool                `json:"enabled"`
 	Strategy  credpool.Strategy   `json:"strategy"`
@@ -139,7 +147,7 @@ type attachmentView struct {
 }
 
 func attachmentViewOf(a credpool.Attachment) attachmentView {
-	return attachmentView{ScopeID: a.ScopeID, PoolID: a.PoolID, Enabled: a.Enabled,
+	return attachmentView{ScopeID: a.ScopeID, Attached: true, PoolID: a.PoolID, Enabled: a.Enabled,
 		Strategy: a.Strategy, Limits: a.Limits, UpdatedAt: &a.UpdatedAt}
 }
 
@@ -388,6 +396,19 @@ func (s *Server) handleDeletePool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// So must a binding-level block that draws it (a forge integration's
+	// webhook config, a schedule row): its record's launches would refuse
+	// the moment the pool vanished. An opt-out block names the pool without
+	// drawing it and does not stand in the way.
+	where, berr := s.enabledBindingNaming(r.Context(), pool.ID)
+	if berr != nil {
+		s.httpErrorFor(w, r, http.StatusInternalServerError, "list binding blocks: %v", berr)
+		return
+	}
+	if where != "" {
+		s.httpErrorFor(w, r, http.StatusConflict, "%s still binds this pool — clear its pool block first", where)
+		return
+	}
 	if err := s.credPoolPools.Delete(r.Context(), pool.ID); err != nil {
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "delete pool: %v", err)
 		return
@@ -472,11 +493,12 @@ func (s *Server) handlePutPoolEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lender := poolLenderKey(pool)
+	keyID := strings.TrimSpace(req.KeyID)
 	p := credpool.Pledge{
-		ID:         credpool.PledgeID(lender, src, req.Ref),
+		ID:         credpool.PledgeID(lender, src, req.Ref, keyID),
 		PoolID:     pool.ID,
 		UserID:     lender,
-		Credential: credpool.Credential{Source: src, Ref: req.Ref, KeyID: strings.TrimSpace(req.KeyID)},
+		Credential: credpool.Credential{Source: src, Ref: req.Ref, KeyID: keyID},
 		Enabled:    true, Health: credpool.HealthOK,
 		Backend: req.Backend, Model: req.Model,
 		// LendScope is DERIVED from the pool's owner scope, never taken
@@ -625,7 +647,7 @@ func (s *Server) handleImportPoolEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := credpool.Pledge{
-		ID:         credpool.PledgeID(lender, credpool.SourceOAuth, string(kind)),
+		ID:         credpool.OAuthPledgeID(lender, string(kind)),
 		PoolID:     pool.ID,
 		UserID:     lender,
 		Credential: credpool.Credential{Source: credpool.SourceOAuth, Ref: string(kind)},
@@ -652,11 +674,11 @@ func (s *Server) handleImportPoolEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleResetPoolEntry is the MANUAL reset (ADR-164 § resets): clears the
-// provider cooldown and forgets the stale readings the margin skip was
-// acting on. (reset_hold's held bits join here when its runtime half
-// lands — ADR-164 watch.) The provider's
-// own window may not have reset — the reset says "try it", and the next
-// refusal re-cooldowns honestly.
+// provider cooldown, forgets the stale readings the margin skip was acting
+// on, and lifts every reset_hold naming the entry (the runs holding it
+// re-rank at their next resume). The provider's own window may not have
+// reset — the reset says "try it", and the next refusal re-cooldowns
+// honestly.
 func (s *Server) handleResetPoolEntry(w http.ResponseWriter, r *http.Request) {
 	pool, _, ok := s.poolManageOrFail(w, r)
 	if !ok {
@@ -694,6 +716,12 @@ func (s *Server) handleResetPoolEntry(w http.ResponseWriter, r *http.Request) {
 		// skip was acting on are forgotten, whatever their freshness said.
 		if _, err := s.usageCaps.DeleteByFingerprint(r.Context(), s.credFingerprintOf(p)); err != nil {
 			s.httpErrorFor(w, r, http.StatusInternalServerError, "forget readings: %v", err)
+			return
+		}
+	}
+	if s.credPool != nil {
+		if _, err := s.credPool.ClearHolds(r.Context(), p.ID); err != nil {
+			s.httpErrorFor(w, r, http.StatusInternalServerError, "lift holds: %v", err)
 			return
 		}
 	}
@@ -759,8 +787,13 @@ func (s *Server) getPoolAttachment(w http.ResponseWriter, r *http.Request, scope
 		return
 	}
 	a, err := s.credPoolAttachments.Get(r.Context(), scopeID)
+	if errors.Is(err, credpool.ErrNotFound) {
+		// Nothing attached at this level: it inherits.
+		s.writeJSONFor(w, r, attachmentView{ScopeID: scopeID})
+		return
+	}
 	if err != nil {
-		s.httpErrorFor(w, r, http.StatusNotFound, "no attachment at this level (inherit)")
+		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "pool attachment read failed: %v", err)
 		return
 	}
 	s.writeJSONFor(w, r, attachmentViewOf(a))
@@ -813,14 +846,6 @@ func (s *Server) putPoolAttachment(w http.ResponseWriter, r *http.Request, scope
 		s.httpErrorFor(w, r, http.StatusBadRequest, "%s", err)
 		return
 	}
-	// reset_hold's RUNTIME half (held-bit on switch, the resume's
-	// held-entry re-acquisition) is not landed yet — accepting true would
-	// silently never hold. Warn-not-fake: the write refuses until the
-	// machinery exists (ADR-164 watch).
-	if a.Strategy.ResetHold {
-		s.httpErrorFor(w, r, http.StatusBadRequest, "reset_hold is not honored yet — its runtime half (held-entry resume) lands in a follow-up; drop the flag for now")
-		return
-	}
 	// A cap-less attachment is allowed: the preview and the launch warn
 	// where the draw happens; the save stays quiet (the operator set it
 	// deliberately).
@@ -841,7 +866,14 @@ func (s *Server) putPoolAttachment(w http.ResponseWriter, r *http.Request, scope
 		}
 	}
 	s.auditAttachmentWrite(r, scopeID, auditName, a)
-	updated, _ := s.credPoolAttachments.Get(r.Context(), scopeID)
+	// The view answers what the store holds (its CAS stamp included); a
+	// failed read-back answers the write's outcome honestly instead of an
+	// empty view claiming an attachment.
+	updated, err := s.credPoolAttachments.Get(r.Context(), scopeID)
+	if err != nil {
+		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "the attachment was written but could not be read back: %v — reload it", err)
+		return
+	}
 	s.writeJSONFor(w, r, attachmentViewOf(updated))
 }
 
@@ -1030,4 +1062,42 @@ func (s *Server) auditAttachmentWrite(r *http.Request, scopeID, action string, a
 	default:
 		s.auditTenant(r, scopeID, action, "pool_attachment", a.PoolID, nil)
 	}
+}
+
+// enabledBindingNaming names the first binding-level record (a webhook
+// config, a schedule row) whose ENABLED pool block draws the pool, or ""
+// when none does. Every team is walked: a pool's consent can span teams.
+func (s *Server) enabledBindingNaming(ctx context.Context, poolID string) (string, error) {
+	if s.authStore() == nil || (s.webhookConfigs == nil && s.scheduledBots == nil) {
+		return "", nil
+	}
+	teams, err := identity.AllTeams(ctx, s.authStore())
+	if err != nil {
+		return "", fmt.Errorf("list teams: %w", err)
+	}
+	for _, tm := range teams {
+		if s.webhookConfigs != nil {
+			cfgs, err := s.webhookConfigs.ListByTenant(ctx, tm.ID)
+			if err != nil {
+				return "", fmt.Errorf("list team %s's webhook configs: %w", tm.ID, err)
+			}
+			for _, c := range cfgs {
+				if c.Pool != nil && c.Pool.Enabled && c.Pool.PoolID == poolID {
+					return fmt.Sprintf("webhook config %s (team %s)", c.ID, tm.ID), nil
+				}
+			}
+		}
+		if s.scheduledBots != nil {
+			rows, err := s.scheduledBots.ListByTenant(ctx, tm.ID)
+			if err != nil {
+				return "", fmt.Errorf("list team %s's schedules: %w", tm.ID, err)
+			}
+			for _, sb := range rows {
+				if sb.Pool != nil && sb.Pool.Enabled && sb.Pool.PoolID == poolID {
+					return fmt.Sprintf("schedule %s (team %s)", sb.ID, tm.ID), nil
+				}
+			}
+		}
+	}
+	return "", nil
 }

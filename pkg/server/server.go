@@ -33,6 +33,8 @@ import (
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/configshare"
 	"github.com/arketov/iterion/pkg/connection"
+	"github.com/arketov/iterion/pkg/connector/intake"
+	"github.com/arketov/iterion/pkg/connector/poller"
 	"github.com/arketov/iterion/pkg/credpool"
 	"github.com/arketov/iterion/pkg/credusage"
 	"github.com/arketov/iterion/pkg/errtrack"
@@ -253,7 +255,13 @@ type Server struct {
 	syncDebounce      time.Duration
 	webhookDeliveries webhooks.DeliveryStore
 	webhookCounter    webhooks.Counter
-	orgUsage          orgusage.Counter
+	// connectorIntakes is the connector ingress lane's durable intake; nil
+	// leaves POST /api/webhooks/c/{id} unregistered.
+	connectorIntakes intake.Store
+	// connectorPollers is the pollers' durable state (ADR-168 §7); nil runs
+	// no poller and refuses a subscription to a polled trigger.
+	connectorPollers poller.Store
+	orgUsage         orgusage.Counter
 	// credUsage is the per-CREDENTIAL monthly ledger the runner feeds; nil
 	// leaves the /credentials/usage views unregistered.
 	credUsage           credusage.Counter
@@ -438,6 +446,21 @@ type Server struct {
 	// lookback window by (test seam — a test cannot wait an hour to reach the
 	// last pass over a run). nil → time.Now().UTC().
 	gateClock func() time.Time
+	// retryClock overrides the wall clock the retry sweeper decides by — the
+	// instant of its passes and every decision inside them: the window hold,
+	// who pays for a resume, the re-arm's backoff (test seam — a test walks a
+	// usage-window wait across the days its wall stands). nil →
+	// time.Now().UTC().
+	retryClock func() time.Time
+	// ingressClock overrides the wall clock the connector ingress lane reads
+	// a delivery's replay window and stamps its intake by (test seam — a
+	// vendor's documented request is signed at its own instant). nil →
+	// time.Now().UTC().
+	ingressClock func() time.Time
+	// ingressWriteLimit overrides ingressWriteTimeout (test seam — a test
+	// cannot wait ten seconds for a write to hit its deadline). Zero → the
+	// constant.
+	ingressWriteLimit time.Duration
 	// gateSweepTick overrides the merge-gate sweep cadence (test seam — an
 	// election test cannot wait a minute per pass). Zero → the configured one.
 	gateSweepTick time.Duration
@@ -469,10 +492,12 @@ type Server struct {
 	// token + loop-guard + reply-in-thread detection + allowlist/role authz
 	// — test seam, the real gate calls the GitLab API). nil →
 	// realWebhookNoteGate. Returns (authorized, replyInThread, threadContext,
-	// reason, err): replyInThread marks a plain reply in a Revi thread (no
-	// /revi command); threadContext is the discussion transcript the converse
-	// bot receives as {{vars.thread_context}} ("" when not fetched).
-	webhookNoteGate func(ctx context.Context, cfg webhooks.Config, p gitlab.ParsedNote, botID string) (authorized, replyInThread bool, threadContext, reason string, err error)
+	// reason, anchor, err): replyInThread marks a plain reply in a Revi
+	// thread (no /revi command); threadContext is the discussion transcript
+	// the converse bot receives as {{vars.thread_context}} ("" when not
+	// fetched); anchor is the thread ROOT's diff position (the discussion
+	// fetch already had it), which the converse bot focuses its diff read on.
+	webhookNoteGate func(ctx context.Context, cfg webhooks.Config, p gitlab.ParsedNote, botID string) (authorized, replyInThread bool, threadContext, reason string, anchor webhooks.ThreadAnchor, err error)
 	// webhookCommandGate overrides the generic slash-command replier gate
 	// (forge token + loop-guard + allowlist/role authz, honouring the route's
 	// per-command MinReplierRole — test seam). nil → realWebhookCommandGate.
@@ -497,6 +522,12 @@ type Server struct {
 	// PR-surface command comment (the issue_comment payload carries no head
 	// branch — test seam). nil → realWebhookPRForgePRResolver.
 	webhookPRForgePRResolver func(ctx context.Context, cfg webhooks.Config, provider webhooks.Provider, p prforge.ParsedNote, route webhooks.CommandRoute) (forge.PullRef, error)
+	// webhookForkGestureAPI overrides the fork review gesture's forge
+	// client resolution (ADR-162 U6) — ONE client serving the commenter
+	// gate, the pull-request admission read and the Q1 note, so tests
+	// replay a REAL GitHub delivery against a fake forge at exactly the
+	// seam the production path crosses. nil → realWebhookForkGestureAPI.
+	webhookForkGestureAPI func(ctx context.Context, cfg webhooks.Config, provider webhooks.Provider, p prforge.ParsedNote, botID string) (prforgeReplierAPI, string)
 	// webhookPRForgeReviewReplyGate overrides the review-thread reply gate
 	// (forge token + thread fetch + bot-in-thread + replier authz — test
 	// seam). Returns (authorized, threadContext, reason, err). nil →
@@ -982,6 +1013,8 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		webhookConfigs:       cfg.WebhookConfigs,
 		webhookDeliveries:    cfg.WebhookDeliveries,
 		webhookCounter:       cfg.WebhookCounter,
+		connectorIntakes:     cfg.ConnectorIntakes,
+		connectorPollers:     cfg.ConnectorPollers,
 		webhookDeferred:      cfg.WebhookDeferred,
 		syncDebounce:         webhookSyncDebounceFromEnv(),
 		orgUsage:             cfg.OrgUsage,
@@ -1254,6 +1287,11 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		// Repo-targeted runs merge in a server-side clone; the service
 		// needs the forge credential lookup to clone and push.
 		opts = append(opts, runview.WithForgeTokenResolver(s.forgeTokenForRun))
+		// A fork drops a key pin whose key no longer exists — the credential
+		// sweep's rule, on the frame the fork copies (runview.Fork).
+		if s.apiKeys != nil {
+			opts = append(opts, runview.WithForkKeyPinCheck(s.keyPinRowExists))
+		}
 		// D12 pre-stamp cohort: the conflict resolver refuses an
 		// unstamped run whose tenant is NOW pool-mapped — the current
 		// mapping is the only signal left for runs that predate the

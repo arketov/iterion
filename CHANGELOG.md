@@ -3,6 +3,1380 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.20.0](https://github.com/SocialGouv/iterion/compare/v7.19.2...v7.20.0) (2026-11-20)
+
+### Features
+
+* **connector:** list filters, a connection's scheme kind, and polled setup notes ([#3396](https://github.com/SocialGouv/iterion/issues/3396)) ([#3411](https://github.com/SocialGouv/iterion/issues/3411)) ([7e2c709](https://github.com/SocialGouv/iterion/commit/7e2c70967c3632cbbd0018df26aabd0e23796dd4))
+
+    <details><summary>why</summary>
+
+    Three follow-ups of the event-source catalogue.
+
+    </details>
+
+## [7.19.2](https://github.com/SocialGouv/iterion/compare/v7.19.1...v7.19.2) (2026-11-19)
+
+### Bug Fixes
+
+* **connector:** a polled revision is launched once per subscription, whatever poller carried it ([#3396](https://github.com/SocialGouv/iterion/issues/3396)) ([#3407](https://github.com/SocialGouv/iterion/issues/3407)) ([f0230e1](https://github.com/SocialGouv/iterion/commit/f0230e14f0a1a6b247ead541b7e99aeec5f717a0))
+
+    <details><summary>why</summary>
+
+    A subscription moved to another query joins another poller. When that poller already exists and lags, it can accept a revision the old poller already delivered, and the subscription was paired with it and launched again: two runs of the bot for one item revision.
+
+    </details>
+
+## [7.19.1](https://github.com/SocialGouv/iterion/compare/v7.19.0...v7.19.1) (2026-11-19)
+
+### Bug Fixes
+
+* **studio:** a gateway route shows its model's vendor logo, not OpenAI's ([#3409](https://github.com/SocialGouv/iterion/issues/3409)) ([b34ea4f](https://github.com/SocialGouv/iterion/commit/b34ea4fd4ceb045ebb71264af2c120cb9bb2a2d3))
+
+    <details><summary>why</summary>
+
+    detectProvider matched keywords against the whole model spec, so a gateway route such as "openai_compatible/scaleway/deepseek-v4.1-flash" hit "openai" before "deepseek" and the node carried the OpenAI logo. The protocol's name says nothing about the vendor: detection now ignores it wherever the spec carries it (a route's first segment, an env default the run graph passes unresolved, the name of the variable holding the route), on the single function every logo site calls (run graph, editor…
+
+    </details>
+
+## [7.19.0](https://github.com/SocialGouv/iterion/compare/v7.18.3...v7.19.0) (2026-11-19)
+
+### Features
+
+* **connector:** a poll declares its answer's order, so a page-bound scan reads on ([#3396](https://github.com/SocialGouv/iterion/issues/3396)) ([#3406](https://github.com/SocialGouv/iterion/issues/3406)) ([8e5a2d9](https://github.com/SocialGouv/iterion/commit/8e5a2d96b4080be7cb562fe262bc02af413c2aeb))
+
+    <details><summary>why</summary>
+
+    A polled scan longer than its operation's page bound never completed: an incomplete scan never moved the checkpoint, so the poller re-read the same pages on every tick, and a first scan that large never primed. An opaque cursor took the last item's token and so assumed an oldest-first answer, which nothing checked.
+
+    </details>
+
+## [7.18.3](https://github.com/SocialGouv/iterion/compare/v7.18.2...v7.18.3) (2026-11-19)
+
+### Bug Fixes
+
+* **ci:** remove PID publication and chart scratch races ([#3403](https://github.com/SocialGouv/iterion/issues/3403)) ([5d4bc65](https://github.com/SocialGouv/iterion/commit/5d4bc652cc00b2fbb2395a46f3635a0732a1ea29)), closes [#3263](https://github.com/SocialGouv/iterion/issues/3263) [#3210](https://github.com/SocialGouv/iterion/issues/3210)
+
+    <details><summary>why</summary>
+
+    Wait for a valid positive fixture PID instead of treating file creation as publication. Keep rendered chart copies in TMPDIR (or /tmp) so repository sweeps cannot walk a tree another test is about to remove.
+
+    </details>
+
+## [7.18.2](https://github.com/SocialGouv/iterion/compare/v7.18.1...v7.18.2) (2026-11-19)
+
+### Bug Fixes
+
+* **scripthost:** the memory bound is room above the child's own segment, not a total it had spent before starting ([#3383](https://github.com/SocialGouv/iterion/issues/3383)) ([#3398](https://github.com/SocialGouv/iterion/issues/3398)) ([7e756a4](https://github.com/SocialGouv/iterion/commit/7e756a4d411640f439c37677203562207f3022b2)), references [#3394](https://github.com/SocialGouv/iterion/issues/3394) [#3394](https://github.com/SocialGouv/iterion/issues/3394)
+
+    <details><summary>why</summary>
+
+    Limits.Memory was applied as an absolute RLIMIT_DATA. The shipped script host holds ~86 MiB of data segment before the interpreter exists: the Go 1.26 runtime maps a 64 MiB heap arena read-write, and ~9 MiB of it is resident. So at the 64 MiB floor the child started ABOVE its own bound, and every mapping the runtime then needed was refused. Measured on a CGO_ENABLED=0 -trimpath build: a script pushing 10 000 strings died of a SIGSEGV in the GC (runtime.(*spanQueue).tryDrain) 5 runs out of 5,…
+
+    </details>
+
+## [7.18.1](https://github.com/SocialGouv/iterion/compare/v7.18.0...v7.18.1) (2026-11-19)
+
+### Bug Fixes
+
+* **connector:** a loop guard and a handshake condition are read as conditions ([#3360](https://github.com/SocialGouv/iterion/issues/3360)) ([#3399](https://github.com/SocialGouv/iterion/issues/3399)) ([5abb0b9](https://github.com/SocialGouv/iterion/commit/5abb0b98d43fac5edc1a6c05c025644f8c4baecf))
+
+    <details><summary>why</summary>
+
+    The ingress lane dropped a delivery only when `ignore` rendered the boolean true, and answered a handshake only when `handshake.when` did. The natural guard `payload.event.bot_id` renders the id, so it never dropped anything: a package shipped with it passed validation and its own sample, and looped.
+
+    </details>
+* **lease:** a campaign stopped while its acquire is in flight serves no term ([#3400](https://github.com/SocialGouv/iterion/issues/3400)) ([#3401](https://github.com/SocialGouv/iterion/issues/3401)) ([5b24e32](https://github.com/SocialGouv/iterion/commit/5b24e327caf6259304eac3d8a3e2d7ee41902ff4)), references [#3397](https://github.com/SocialGouv/iterion/issues/3397)
+
+    <details><summary>why</summary>
+
+    A store's answer can arrive after its caller's stop: the write landed while the context was still live. Run and TryRun then went straight to serveTerm, and fn started on a context already cancelled. A net whose loop acts before it reads its context did one pass on a replica that was stopping.
+
+    </details>
+
+## [7.18.0](https://github.com/SocialGouv/iterion/compare/v7.17.0...v7.18.0) (2026-11-19)
+
+### Features
+
+* **scripthost:** the child denies itself socket creation — the network wall is seccomp, not Landlock ([#3371](https://github.com/SocialGouv/iterion/issues/3371)) ([#3374](https://github.com/SocialGouv/iterion/issues/3374)) ([7988f9f](https://github.com/SocialGouv/iterion/commit/7988f9fa8fb224b70fff18e84f52a872f29eeab7)), references [#3299](https://github.com/SocialGouv/iterion/issues/3299) [#3376](https://github.com/SocialGouv/iterion/issues/3376)
+
+    <details><summary>why</summary>
+
+    Landlock has exactly two network rights, BIND_TCP and CONNECT_TCP, from ABI 4. Measured with the real Confine (host, docker, and kind/containerd under RuntimeDefault with the chart's securityContext): a confined child sent UDP on every kernel, set up io_uring where the runtime allowed it, and on the production nodes (kernel 6.1, ABI 2, #3299) opened TCP as well. codemode-confinement.md already recorded the UDP residual as "not this slice"; the production kernel made it the whole network.
+
+    </details>
+* **studio:** the editor shows a bot's sources on its start node, and the docs say what shipped (L6, [#3275](https://github.com/SocialGouv/iterion/issues/3275)) ([#3397](https://github.com/SocialGouv/iterion/issues/3397)) ([bfb3fc6](https://github.com/SocialGouv/iterion/commit/bfb3fc67cde248cd3c03fce83bdcab2f64f0a426)), references [#3269](https://github.com/SocialGouv/iterion/issues/3269)
+
+    <details><summary>why</summary>
+
+    The last lot of the event-sources epic (#3269).
+
+    </details>
+
+## [7.17.0](https://github.com/SocialGouv/iterion/compare/v7.16.0...v7.17.0) (2026-11-19)
+
+### Features
+
+* **connectors:** pollers run — a fenced store, an elected tick, rss and Jira JQL (L4-2, [#3274](https://github.com/SocialGouv/iterion/issues/3274)) ([#3395](https://github.com/SocialGouv/iterion/issues/3395)) ([1322bf7](https://github.com/SocialGouv/iterion/commit/1322bf713fbc32a55ff587701b18a67c529f0def))
+
+    <details><summary>why</summary>
+
+    A trigger with `delivery: poll` is now read (ADR-168 §7, L4-2).
+
+    </details>
+
+## [7.16.0](https://github.com/SocialGouv/iterion/compare/v7.15.0...v7.16.0) (2026-11-19)
+
+### Features
+
+* **connectors:** a trigger can be polled — the poll format, a bounded feed decoder, and one routing lookup (L4-1, [#3274](https://github.com/SocialGouv/iterion/issues/3274)) ([#3369](https://github.com/SocialGouv/iterion/issues/3369)) ([db06c67](https://github.com/SocialGouv/iterion/commit/db06c67c5928c0698728373093768575452df91e)), references [#3269](https://github.com/SocialGouv/iterion/issues/3269)
+
+    <details><summary>why</summary>
+
+    L4-1 of #3269 (#3274). A trigger gains `delivery: poll` and a `poll:` block: one read operation of the same package, its params built from the operator's query and the last checkpoint, where the items are, what an item's identity and revision are, a timestamp or opaque cursor, and an interval. Everything is judged at load, one refusal per guard: the operation is a read (a poller repeats it), every parameter it requires is built or written by its pagination, params read only `query` and…
+
+    </details>
+
+### Bug Fixes
+
+* **ops:** migrate-ids runs in two phases around the roll ([#2699](https://github.com/SocialGouv/iterion/issues/2699)) ([#3375](https://github.com/SocialGouv/iterion/issues/3375)) ([09e7002](https://github.com/SocialGouv/iterion/commit/09e700275f84d598d5ff3a959eb5a740ecb8c8a3))
+
+    <details><summary>why</summary>
+
+    The catalogue serves one review-pr version to every integration, so the roll that ships 0.10.0 moves all of them at once, and a routing block spelled for either vocabulary is inert under the other. A one-shot migrate-ids is wrong on both sides of the roll: before it, the 0.9.x runs lose their cells; after it, the 17 gateway integrations fall off their Pliage gateway onto the deployment's env pins until the script has run.
+
+    </details>
+* **webhooks:** a re-applied trigger label launches again once the previous run is terminal ([#3373](https://github.com/SocialGouv/iterion/issues/3373)) ([#3389](https://github.com/SocialGouv/iterion/issues/3389)) ([e4bdfc5](https://github.com/SocialGouv/iterion/commit/e4bdfc52eafd4a27908785a84fe973647eb83adc)), references [#n](https://github.com/SocialGouv/iterion/issues/n)
+
+    <details><summary>why</summary>
+
+    An issue label (and GitHub's zero-touch open) is a request a person can make again, but both dedupe keys were claimed once for good: the direct lane's `gh|issue|…|label` / `gl|issue|…|label` idempotency key and the board lane's `cmd:issue:<n>` card label, which answered `carded` for any card in any column. An issue served once could never be served again by the same label.
+
+    </details>
+
+## [7.15.0](https://github.com/SocialGouv/iterion/compare/v7.14.0...v7.15.0) (2026-11-18)
+
+### Features
+
+* **review:** the catalogue names roles, not vendors ([#3251](https://github.com/SocialGouv/iterion/issues/3251)) ([#3366](https://github.com/SocialGouv/iterion/issues/3366)) ([8fbe675](https://github.com/SocialGouv/iterion/commit/8fbe675a3b23bd0d39d48e25d418c5cd0363aaea)), references [converge#glm](https://github.com/converge/issues/glm) [#2699](https://github.com/SocialGouv/iterion/issues/2699)
+
+    <details><summary>why</summary>
+
+    Mechanical rename of review-pr's reviewer nodes and their telemetry fields: reviewer_claude -> reviewer_alternate, reviewer_gpt -> reviewer (and the glance variants). The mono_family guards, the converge twins and the review_mode enum are untouched - they are the next slice.
+
+    </details>
+
+## [7.14.0](https://github.com/SocialGouv/iterion/compare/v7.13.1...v7.14.0) (2026-11-18)
+
+### Features
+
+* **bench,scripthost:** the posture bench runs where the deployment runs, and the parent bounds what RLIMIT_DATA does not ([#3299](https://github.com/SocialGouv/iterion/issues/3299)) ([#3363](https://github.com/SocialGouv/iterion/issues/3363)) ([ae7adb4](https://github.com/SocialGouv/iterion/commit/ae7adb4c3dd37bb006ff289bc6d67a7b813d0b69))
+
+    <details><summary>why</summary>
+
+    The kind arm proves the SCRIPT, not the deployment's runtime: a default seccomp profile is a property of a containerd BUILD, and the production node ships its own. Re-running that arm there is impossible as written — it hands the bench binary to the node through `extraMounts` and the pod reads it from a `hostPath`, and a production node accepts neither.
+
+    </details>
+
+## [7.13.1](https://github.com/SocialGouv/iterion/compare/v7.13.0...v7.13.1) (2026-11-18)
+
+### Bug Fixes
+
+* **server:** the team api-keys page lists the team's keys only ([#3368](https://github.com/SocialGouv/iterion/issues/3368)) ([ede1f4c](https://github.com/SocialGouv/iterion/commit/ede1f4cb27b59ef6dfc9506a6e5fa81586b03ff0))
+
+    <details><summary>why</summary>
+
+    GET /api/teams/{id}/api-keys called ListByTeam with the caller's user id, which matches scope_user in {"", caller}: every caller saw their own personal keys mixed into the team's list. An operator reading a team's credentials page then believed the team held keys it never had (two personal Anthropic plan keys appeared under a team that runs on its own gateway keys only). A user-scoped key is a personal credential, managed at /api/me/api-keys, and no machine lane can spend one…
+
+    </details>
+
+## [7.13.0](https://github.com/SocialGouv/iterion/compare/v7.12.0...v7.13.0) (2026-11-18)
+
+### Features
+
+* **connectors:** seven push sources for the catalogue (L3, [#3273](https://github.com/SocialGouv/iterion/issues/3273)) ([#3358](https://github.com/SocialGouv/iterion/issues/3358)) ([c7f6254](https://github.com/SocialGouv/iterion/commit/c7f6254003837d39f87c36e34220d4389f92252a)), references [#3360](https://github.com/SocialGouv/iterion/issues/3360)
+
+    <details><summary>why</summary>
+
+    The catalogue lists only packages that declare triggers AND an ingress, and no shipped package declared one — so every source card was a built-in, none a connector.
+
+    </details>
+
+## [7.12.0](https://github.com/SocialGouv/iterion/compare/v7.11.1...v7.12.0) (2026-11-18)
+
+### Features
+
+* **credpool:** an api_key pledge is identified by the key it lends — two keys of one lender can share a pool ([#3367](https://github.com/SocialGouv/iterion/issues/3367)) ([3395451](https://github.com/SocialGouv/iterion/commit/33954512d6d62c8d1c5f37b151e6a0b9a7a7c12e))
+
+    <details><summary>why</summary>
+
+    A pledge's identity is (lender, source, ref), so a donor lending two keys of one provider writes the second over the first: half the month's credits are lost and the broker has nothing to fail over to.
+
+    </details>
+
+## [7.11.1](https://github.com/SocialGouv/iterion/compare/v7.11.0...v7.11.1) (2026-11-18)
+
+### Bug Fixes
+
+* **test:** anchor the ingress ack test clock to the wall, not a fixed date ([#3365](https://github.com/SocialGouv/iterion/issues/3365)) ([c4d15dc](https://github.com/SocialGouv/iterion/commit/c4d15dc32d9b40ad7caa3487db38f13767cf8b98))
+
+    <details><summary>why</summary>
+
+    The test pinned at=2026-11-15T10:00Z with a 72h retention, so the intake store — which prunes rows whose expiry passed, judged against its own clock — dropped the row as soon as real time crossed at+72h. The suite went red on its own at 10:00Z today, on an untouched tree.
+
+    </details>
+
+## [7.11.0](https://github.com/SocialGouv/iterion/compare/v7.10.0...v7.11.0) (2026-11-17)
+
+### Features
+
+* **studio:** the launch form gets the codemode form — mode select and the seven bounds ([#3346](https://github.com/SocialGouv/iterion/issues/3346)) ([#3354](https://github.com/SocialGouv/iterion/issues/3354)) ([70fca57](https://github.com/SocialGouv/iterion/commit/70fca5798875afc2f822c5de4fd4457836b77fb7)), references [#3345](https://github.com/SocialGouv/iterion/issues/3345) [#3333](https://github.com/SocialGouv/iterion/issues/3333)
+
+    <details><summary>why</summary>
+
+    CM-5f, the twin of CM-5e (#3345, merged f5de93fb2). The launch rung exists on the wire and in the CLI; this gives the operator the surface the studio launch dialog owes: a mode select and, behind one disclosure, the seven bounds the run may raise.
+
+    </details>
+
+## [7.10.0](https://github.com/SocialGouv/iterion/compare/v7.9.0...v7.10.0) (2026-11-17)
+
+### Features
+
+* **revi:** review-pr inherits no ambient MCP and reads a byte-stable prompt; converge merges on claw ([#3283](https://github.com/SocialGouv/iterion/issues/3283)) ([#3352](https://github.com/SocialGouv/iterion/issues/3352)) ([6f9ea42](https://github.com/SocialGouv/iterion/commit/6f9ea423ae95ba722ff87ab082d910d3e48b4320))
+
+    <details><summary>why</summary>
+
+    S6: review-pr 0.9.25's four reviewer slots carry mcp: inherit: false — the ambient schemas rode every tooled node, ~20k tokens a request, $0.19-0.44 a run, zero mcp_* calls (2026-11-13 sample). review_system and emit_system carry no template: the resolved base sha, workspace, changed-file count, anomaly list, tier and severity floor moved into the user message (a REVIEW SCOPE block on both reviewer lanes, the git commands spelled in; emit_user already carried the merge's values). Two runs of…
+
+    </details>
+
+## [7.9.0](https://github.com/SocialGouv/iterion/compare/v7.8.0...v7.9.0) (2026-11-17)
+
+### Features
+
+* **credpool:** a pinned review family is a credential want ([#3356](https://github.com/SocialGouv/iterion/issues/3356)) ([299c4d2](https://github.com/SocialGouv/iterion/commit/299c4d2dea21bc4a9b0e308edc218c545a112bff))
+
+    <details><summary>why</summary>
+
+    An operator's mono_family pin names a family the run cannot start without. Until now the credential walk derived its wants from the routes alone, so a bot whose routes spend claude and whose integration pins mono_family=gpt never asked the pool for a gpt credential. The moment any tier before the platform one granted, the platform skip removed the only gpt source and the launch refused as an unservable review family — measured on SocialGouv/iterion: attaching a forfait pool that holds both…
+
+    </details>
+
+## [7.8.0](https://github.com/SocialGouv/iterion/compare/v7.7.0...v7.8.0) (2026-11-17)
+
+### Features
+
+* **sources:** the catalog read model, sanitized logos, and the studio catalog with its plug wizard (L2, [#3272](https://github.com/SocialGouv/iterion/issues/3272)) ([#3348](https://github.com/SocialGouv/iterion/issues/3348)) ([96b8f17](https://github.com/SocialGouv/iterion/commit/96b8f175ff88ce7c6e21c4c09594ab74a93d0ad2))
+
+    <details><summary>why</summary>
+
+    The catalog (#3272) needs something to show: a category for the pills, an accent for the entries that ship no mark, and an icon. All three are connector.yaml fields, judged at load:
+
+    </details>
+
+## [7.7.0](https://github.com/SocialGouv/iterion/compare/v7.6.0...v7.7.0) (2026-11-17)
+
+### Features
+
+* **codemode:** the launch gets a rung above the DSL — run-level mode and bounds override ([#3345](https://github.com/SocialGouv/iterion/issues/3345)) ([#3347](https://github.com/SocialGouv/iterion/issues/3347)) ([f5de93f](https://github.com/SocialGouv/iterion/commit/f5de93fb2716a0dac52ef457af69d8a35da90a36)), references [#3301](https://github.com/SocialGouv/iterion/issues/3301)
+
+    <details><summary>why</summary>
+
+    The CM-17 measurement (ADR-165, 11-16 amendment) recorded the failure shape that makes a launch rung necessary: a run stops at "the script has spent its budget of 64 tool calls ... ask the operator to raise the bound" — and the operator had nothing to raise. The authored `codemode:` block (#3301) is static per `.bot`; this change gives the LAUNCH the strongest rung of both ladders, wired end to end on the ambient_context override's own seams (CLI, launch API, queue, resume, detached, remote,…
+
+    </details>
+
+## [7.6.0](https://github.com/SocialGouv/iterion/compare/v7.5.0...v7.6.0) (2026-11-17)
+
+### Features
+
+* **revi:** converse precomputes the diff scope; the loop reads at a 20-step bound from a byte-stable prompt ([#3283](https://github.com/SocialGouv/iterion/issues/3283)) ([#3344](https://github.com/SocialGouv/iterion/issues/3344)) ([6fe5be8](https://github.com/SocialGouv/iterion/commit/6fe5be84dae7c23045c8c4e2a5b29e77f3d83eb5)), references [#3342](https://github.com/SocialGouv/iterion/issues/3342)
+
+    <details><summary>why</summary>
+
+    S3: converse_system carries zero {{vars.*}} (path/base/tier/threshold moved to the user message, reordered scope -> thread -> question -> path) and the claw ambient header spells AGENTS.md workspace-RELATIVE — every claw node's cross-run cache now survives past the header. Proof on the ASSEMBLED request: two claw tasks for two checkouts, system + FULL tool defs compared byte for byte, first divergent byte reported, on the wire too; bounded in the README (host secret temp paths, sub-dir Ancestor…
+
+    </details>
+
+## [7.5.0](https://github.com/SocialGouv/iterion/compare/v7.4.0...v7.5.0) (2026-11-16)
+
+### Features
+
+* **connectors:** subscriptions bound to connector packages — the matcher, the submitter, the routes (L1d, [#3271](https://github.com/SocialGouv/iterion/issues/3271)) ([#3334](https://github.com/SocialGouv/iterion/issues/3334)) ([85b0312](https://github.com/SocialGouv/iterion/commit/85b0312e191765e7feb7c36e21857f4531e555fb)), closes [#3305](https://github.com/SocialGouv/iterion/issues/3305), references [#3305](https://github.com/SocialGouv/iterion/issues/3305) [#3136](https://github.com/SocialGouv/iterion/issues/3136) [#3274](https://github.com/SocialGouv/iterion/issues/3274) [#3296](https://github.com/SocialGouv/iterion/issues/3296) [#3296](https://github.com/SocialGouv/iterion/issues/3296) [#3136](https://github.com/SocialGouv/iterion/issues/3136) [#1931](https://github.com/SocialGouv/iterion/issues/1931)
+
+    <details><summary>why</summary>
+
+    The L1c closing re-read's below-high product findings, ticketed by the loop's rule, fixed with a witness each: - a timed-out intake write is re-read under a bound of its own (the write's deadline was the one that failed it), so a row proven absent gives its quota unit back; Server.ingressWriteLimit is the test seam; - intake.MongoStore.Accept returns `created` along with a read-back error, and the lane gives the unit back when the row it then finds is a concurrent twin's; - the legacy Forgejo…
+
+    </details>
+
+## [7.4.0](https://github.com/SocialGouv/iterion/compare/v7.3.5...v7.4.0) (2026-11-16)
+
+### Features
+
+* **revi:** converse inherits no ambient MCP; the effort lives in the PLIAGE routing cells and the report tells what ran ([#3283](https://github.com/SocialGouv/iterion/issues/3283)) ([#3339](https://github.com/SocialGouv/iterion/issues/3339)) ([3e3251c](https://github.com/SocialGouv/iterion/commit/3e3251cdd3ed802dd9dd9908a9ab00f16d8791ac)), references [#3338](https://github.com/SocialGouv/iterion/issues/3338) [#3259](https://github.com/SocialGouv/iterion/issues/3259) [#3328](https://github.com/SocialGouv/iterion/issues/3328) [#3290](https://github.com/SocialGouv/iterion/issues/3290) [#3281](https://github.com/SocialGouv/iterion/issues/3281)
+
+    <details><summary>why</summary>
+
+    S1: revi-converse 0.1.10's converse_agent inherits no ambient MCP (the 31 tool schemas per request M1 measured drop to the node's own); claude_code keeps --strict-mcp-config for the node, codex is typed-refused when its own configuration lists an enabled server (the pinned SDK cannot disable them, measured on codex-cli 0.156.1) and a fallback route takes over.
+
+    </details>
+
+## [7.3.5](https://github.com/SocialGouv/iterion/compare/v7.3.4...v7.3.5) (2026-11-16)
+
+### Bug Fixes
+
+* **scripthost:** a memory bound under the measured working floor is raised and reported ([#3290](https://github.com/SocialGouv/iterion/issues/3290)) ([32fb118](https://github.com/SocialGouv/iterion/commit/32fb1188e2a06744ddf85f61197b70e59557073a)), references [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    #3290's defect: `Limits.Clamp` capped Memory at the ceiling and filled an unset value from the default, but enforced NO minimum — so a `.bot` writing `codemode: memory: 32 MiB` got a child that died at once (SIGSEGV on the shipped image, measured in the ticket), and the run carried no usable cause.
+
+    </details>
+
+## [7.3.4](https://github.com/SocialGouv/iterion/compare/v7.3.3...v7.3.4) (2026-11-16)
+
+### Bug Fixes
+
+* **preview:** the launch picker screens declared capabilities on the run-level route ([#3259](https://github.com/SocialGouv/iterion/issues/3259)) ([14a9bbc](https://github.com/SocialGouv/iterion/commit/14a9bbc083060f531c2888523a7539a0c46f1651)), references [#3153](https://github.com/SocialGouv/iterion/issues/3153) [#3333](https://github.com/SocialGouv/iterion/issues/3333)
+
+    <details><summary>why</summary>
+
+    The launch preview's picker promised "cannot drift from runtime admission" and drifted on two declared capabilities, in the same place, for the same reason: the per-candidate loop never asked the route the run actually takes.
+
+    </details>
+
+## [7.3.3](https://github.com/SocialGouv/iterion/compare/v7.3.2...v7.3.3) (2026-11-16)
+
+### Bug Fixes
+
+* **bots:** Vetty set aside a mis-transcribed commit id instead of holding red ([#3328](https://github.com/SocialGouv/iterion/issues/3328)) ([07f2efd](https://github.com/SocialGouv/iterion/commit/07f2efd3692890ef4e67fa70645da01ae4748f75)), references [buildkit-operator#65](https://github.com/buildkit-operator/issues/65)
+
+    <details><summary>why</summary>
+
+    Live on buildkit-operator#65 (run 01a1e07f): the commit agent dropped two hex digits of the pushed sha (40 hex became 38) and commit_probe refused every id that does not resolve to the workspace head, so a push git itself certified came back hold_lost_alignment. The synchronize relaunch caught it; a PR without that relaunch stays red until a manual /vetty.
+
+    </details>
+
+## [7.3.2](https://github.com/SocialGouv/iterion/compare/v7.3.1...v7.3.2) (2026-11-16)
+
+### Bug Fixes
+
+* **scripthost:** a broken tool channel is host_died whatever the catch, and the frame bounds trust the clamp ([#3316](https://github.com/SocialGouv/iterion/issues/3316)) ([5201ca5](https://github.com/SocialGouv/iterion/commit/5201ca5fecf7a1ce8e1b4e4c746b325c63a30a02)), references [#3153](https://github.com/SocialGouv/iterion/issues/3153) [#3301](https://github.com/SocialGouv/iterion/issues/3301) [#3327](https://github.com/SocialGouv/iterion/issues/3327) [#3327](https://github.com/SocialGouv/iterion/issues/3327)
+
+    <details><summary>why</summary>
+
+    TWO findings from #3301's third adversarial round, both pre-existing, both measured before this change.
+
+    </details>
+
+## [7.3.1](https://github.com/SocialGouv/iterion/compare/v7.3.0...v7.3.1) (2026-11-16)
+
+### Bug Fixes
+
+* **claw:** one tool-step bound per node execution — retries, nudge, replay and engine re-runs share it; thinking summed across attempts ([#3283](https://github.com/SocialGouv/iterion/issues/3283)) ([#3325](https://github.com/SocialGouv/iterion/issues/3325)) ([129e042](https://github.com/SocialGouv/iterion/commit/129e0426e8ac286d4e479e11901c049881eed011))
+
+    <details><summary>why</summary>
+
+    A claw node's tool_max_steps bound holds for the whole node execution: the claw retryLoop, the nudge, the executor's in-place retries, the schema re-ask, the engine's recovery re-runs and sandboxed crossings all draw from one budget, charged the completed tool turns its replay holds after an identity anchor; a resume after a human pause gets the whole bound back (operator decision); a recovery pause ends the execution. foldSpend / chainSpend sum thinking across attempts and routes instead of…
+
+    </details>
+
+## [7.3.0](https://github.com/SocialGouv/iterion/compare/v7.2.0...v7.3.0) (2026-11-16)
+
+### Features
+
+* **dsl:** the codemode bounds get an author surface — a block of seven, resolved field by field ([#3301](https://github.com/SocialGouv/iterion/issues/3301)) ([dc5b6c3](https://github.com/SocialGouv/iterion/commit/dc5b6c38fb92fbf108363ef545f165e72ee791ad)), references [#3300](https://github.com/SocialGouv/iterion/issues/3300) [#3311](https://github.com/SocialGouv/iterion/issues/3311) [#3153](https://github.com/SocialGouv/iterion/issues/3153) [#3311](https://github.com/SocialGouv/iterion/issues/3311) [#3316](https://github.com/SocialGouv/iterion/issues/3316) [#3316](https://github.com/SocialGouv/iterion/issues/3316)
+
+    <details><summary>why</summary>
+
+    ADR-165 law 4 promised every bound an operator override and a platform ceiling. The ceiling shipped with CM-5c (`scripthost.Ceiling`, clamped in the parent); the override did not, and `installCodemode`'s own doc comment said so in as many words — "There is no DSL surface for these yet, which is why the zero value is what installCodemode passes". This is that surface.
+
+    </details>
+
+## [7.2.0](https://github.com/SocialGouv/iterion/compare/v7.1.0...v7.2.0) (2026-11-15)
+
+### Features
+
+* **revi:** publish_mode=off evaluation mode — the run does everything and writes nothing to the forge ([#3283](https://github.com/SocialGouv/iterion/issues/3283)) ([#3315](https://github.com/SocialGouv/iterion/issues/3315)) ([1a09459](https://github.com/SocialGouv/iterion/commit/1a094590cd6b7d7ef022a206e7f72167d31ec0e2)), references [#3281](https://github.com/SocialGouv/iterion/issues/3281) [#3313](https://github.com/SocialGouv/iterion/issues/3313) [#3310](https://github.com/SocialGouv/iterion/issues/3310)
+
+    <details><summary>why</summary>
+
+    A hidden launch var `publish_mode` ("" | "off") on revi-converse 0.1.9 and review-pr 0.9.23: with `off` the run does all its work and writes nothing to the forge, so #3283 can measure cost on real product PRs. Health gates read evaluation mode as such, never "OK", and still report every real failure as degraded. The server honours it (no gate claim, no reconcile/notice, no publish grant, never the fixer's prior_review); both manifests floor on ">= next". Only operators and bots holding…
+
+    </details>
+
+### Bug Fixes
+
+* **bots:** Vetty builds its verify baseline in a repository that ignores the mirror ([#3314](https://github.com/SocialGouv/iterion/issues/3314)) ([b650753](https://github.com/SocialGouv/iterion/commit/b650753df79a852244f67db528c975903ee4de97)), references [buildkit-operator#65](https://github.com/buildkit-operator/issues/65) [#1558](https://github.com/SocialGouv/iterion/issues/1558)
+
+    <details><summary>why</summary>
+
+    2.12.1 shipped (v7.1.0) and `/vetty` on buildkit-operator#65 ran it: run 01a1dfbb-046c audited safe, `align` regenerated the two CRDs, and verify_run printed
+
+    </details>
+
+## [7.1.0](https://github.com/SocialGouv/iterion/compare/v7.0.0...v7.1.0) (2026-11-15)
+
+### Features
+
+* **connectors:** the connector ingress lane — a delivery verified as its package declares, pinned, and stored before its ack (L1c, [#3271](https://github.com/SocialGouv/iterion/issues/3271)) ([#3307](https://github.com/SocialGouv/iterion/issues/3307)) ([79f5c72](https://github.com/SocialGouv/iterion/commit/79f5c723ae4c05c0e15547d65be8ffa41262fd59)), references [#3298](https://github.com/SocialGouv/iterion/issues/3298) [#3305](https://github.com/SocialGouv/iterion/issues/3305) [#3298](https://github.com/SocialGouv/iterion/issues/3298) [#3305](https://github.com/SocialGouv/iterion/issues/3305)
+
+    <details><summary>why</summary>
+
+    POST /api/webhooks/c/{id} reads a delivery for a connector package's ingress (ADR-168 §3, §4, §8.1). The package's `ingress:` block says how: pkg/connector/ingress verifies the declared scheme (HMAC-SHA256/SHA1 over a signed template, token, bearer, basic; header, body or query) over the raw bytes before anything else reads them, checks the replay window (s or ms, header or body) and the authenticated installation, refuses a body with a repeated key, then reads the event over the SANITIZED…
+
+    </details>
+
+### Bug Fixes
+
+* **bots:** Vetty verifies the aligned tree, not HEAD — a regenerated alignment can pass the drift gate ([#3302](https://github.com/SocialGouv/iterion/issues/3302)) ([4287e3f](https://github.com/SocialGouv/iterion/commit/4287e3f3575a03bb907759fbfaeef4933f58f338)), references [buildkit-operator#65](https://github.com/buildkit-operator/issues/65) [#65](https://github.com/SocialGouv/iterion/issues/65)
+
+    <details><summary>why</summary>
+
+    Vetty verifies before it commits: `commit` runs only on a green verify, so verify.sh met HEAD plus the alignment still uncommitted. The drift gate the verify-build skill makes it mirror from CI (git diff --exit-code, a test -z on git status --porcelain) compared against HEAD and read that alignment as drift. buildkit-operator#65 bumps the controller-gen pin (controller-tools v0.21.0 → v0.23.0); align regenerated the two CRD copies with the repo's own `task manifests`, and run 01a1db2f-794a held…
+
+    </details>
+
+## [7.0.0](https://github.com/SocialGouv/iterion/compare/v6.3.0...v7.0.0) (2026-11-15)
+
+### ⚠ BREAKING CHANGES
+
+* **scripts:** a data reference ({{input.*}}, {{vars.*}},
+  {{outputs.*}}, {{run.*}}, {{artifacts.*}}, {{attachments.*}},
+  {{loop.*}}, default form) in a sh/bash script: no longer writes its
+  value into the script's text; it renders a read of an environment
+  variable the engine sets (${N+"$N"}), so data never becomes script
+  text. Inside single quotes, a $'…' string, a quoted heredoc's body or a
+  comment the script now receives that read as text where v6.2.0 wrote
+  the value's JSON literal — `curl -d '{"t": {{input.x}}}'` and `jq -n
+  '{{input.obj}}'` run with the wrong data and still succeed (C343 warns
+  at authoring time); build such payloads in an unquoted `cat <<EOF`
+  heredoc, which still receives the JSON literal, or with `jq -n --arg`.
+  A list is now one JSON value, not one word per element (`for f in
+  {{input.files}}` iterates once; use `jq -r '.[]'`). A value still runs
+  where the shell itself runs or evaluates a variable's value — a command
+  word (C345), another shell's code (C346), bash's arithmetic, compound-
+  array and variable-name positions (C344); these warnings are best
+  effort and no value is refused for its position.
+* **scripts:** a data reference ({{input.*}}, {{vars.*}},
+  {{outputs.*}}, {{run.*}}, {{artifacts.*}}, {{attachments.*}},
+  {{loop.*}}, default form) in a sh/bash script: no longer writes its
+  value into the script's text; it renders a read of an environment
+  variable the engine sets. Inside single quotes, a $'…' string, a quoted
+  heredoc's body or a comment the script now receives that read as text
+  where v6.2.0 wrote the value's JSON literal — e.g. `curl -d '{"t":
+  {{input.x}}}'` and `jq -n '{{input.obj}}'` now run with the wrong data
+  and still succeed; C343 warns at authoring time. Build payloads in an
+  unquoted `cat <<EOF` heredoc (which still receives the JSON literal) or
+  with `jq -n --arg`. A list is now one JSON value, not one word per
+  element (`for f in {{input.files}}` iterates once; use `jq -r '.[]'`).
+  A value that is not an integer (not an identifier) where bash evaluates
+  it as arithmetic (a variable name) is refused at run time (C344).
+
+### Bug Fixes
+
+* **scripts:** data in a sh/bash script rides the environment and is never script text ([#3291](https://github.com/SocialGouv/iterion/issues/3291)) ([#3300](https://github.com/SocialGouv/iterion/issues/3300)) ([94295a7](https://github.com/SocialGouv/iterion/commit/94295a7e292e26f33b07517466b4ec07526d72fb)), references [#3283](https://github.com/SocialGouv/iterion/issues/3283) [#3268](https://github.com/SocialGouv/iterion/issues/3268) [#3268](https://github.com/SocialGouv/iterion/issues/3268) [#3268](https://github.com/SocialGouv/iterion/issues/3268) [#1](https://github.com/SocialGouv/iterion/issues/1)
+
+    <details><summary>why</summary>
+
+    #3291 item 1 (operator priority: before #3283). renderScript rendered every {{input|outputs|vars}} value as a double-quoted JSON literal in every language; in a sh/bash script the shell expanded $(…), `…`, $VAR and ${…} inside it, so data (a model's output, a webhook var) ran commands and — after #3268 — could read a secret's value from the interpreter environment ($(env), bash ${!prefix@} then ${!x}).
+
+    </details>
+
+## [6.3.0](https://github.com/SocialGouv/iterion/compare/v6.2.0...v6.3.0) (2026-11-15)
+
+### Features
+
+* **connectors:** intake and pair stores, the pair machine, and an idempotent submission by key (L1b, [#3271](https://github.com/SocialGouv/iterion/issues/3271)) ([#3294](https://github.com/SocialGouv/iterion/issues/3294)) ([ca11375](https://github.com/SocialGouv/iterion/commit/ca113757300dae48ba3fafe534d8fc511419ab76)), references [#3269](https://github.com/SocialGouv/iterion/issues/3269)
+
+    <details><summary>why</summary>
+
+    L1b of #3271 (ADR-168 §6, §8). What a connector source owes once it answered a vendor, durable on every twin, and the launch property the pair machine needs from the run service.
+
+    </details>
+
+## [6.2.0](https://github.com/SocialGouv/iterion/compare/v6.1.1...v6.2.0) (2026-11-14)
+
+### Features
+
+* **store:** the run-admission ledger holds capacity subjects — ADR-167, [#3254](https://github.com/SocialGouv/iterion/issues/3254) T1 ([#3265](https://github.com/SocialGouv/iterion/issues/3265)) ([a235776](https://github.com/SocialGouv/iterion/commit/a235776b8f25e8184f2d4d1c7c9da9639bde8591))
+
+    <details><summary>why</summary>
+
+    Slice T1 of #3254 (no behaviour change: nothing stamps or reserves a subject yet). A burst of 22 Revi reviews on one LiteLLM gateway on 2026-11-13 slowed every call 50 s → 4-7 min and killed three runs on their 3 h budget; ADR-167 bounds the alive runs of a shared gateway through the existing cred-slot ledger, admitted before start (no pod, no budget) and held through the runner's redelivery.
+
+    </details>
+
+## [6.1.1](https://github.com/SocialGouv/iterion/compare/v6.1.0...v6.1.1) (2026-11-14)
+
+### Bug Fixes
+
+* **secretguard:** a secret placeholder that arrives through data is text in every authored body ([#3268](https://github.com/SocialGouv/iterion/issues/3268)) ([#3292](https://github.com/SocialGouv/iterion/issues/3292)) ([67fa2f9](https://github.com/SocialGouv/iterion/commit/67fa2f9f9670f804fe014bcdc097c7aaf4796283)), closes [#3291](https://github.com/SocialGouv/iterion/issues/3291)
+
+    <details><summary>why</summary>
+
+    #3268, operator decision (2026-11-14, option 1). A tool node's command:, postcondition: and script: were materialised by scanning the RESOLVED body — the author's text plus every interpolated value — so a placeholder carried in data (a model's answer, a diff, a webhook var) was swapped for its secret's value whenever the secret was granted the agent sink, which no `sinks:` (the ADR-146 default) grants. Proven critical on revi-converse: an answer quoting __ITERION_SECRET_forge_token__ was posted…
+
+    </details>
+
+## [6.1.0](https://github.com/SocialGouv/iterion/compare/v6.0.3...v6.1.0) (2026-11-14)
+
+### Features
+
+* **connectors:** triggers.yaml declares how a delivery is read — ingress, outputs, filters, loop guard, sample ([#3282](https://github.com/SocialGouv/iterion/issues/3282)) ([15b0a36](https://github.com/SocialGouv/iterion/commit/15b0a36ab0e7f530283ae82d020bf683cc876b4f)), references [#3271](https://github.com/SocialGouv/iterion/issues/3271) [#3271](https://github.com/SocialGouv/iterion/issues/3271) [#3269](https://github.com/SocialGouv/iterion/issues/3269) [#3277](https://github.com/SocialGouv/iterion/issues/3277)
+
+    <details><summary>why</summary>
+
+    L1a of #3271 (ADR-168 §3–§5, §9). The format half of the event-source catalog: decoders and validation only, no lane reads a field yet, and no shipped package uses one (the migration's release A rule).
+
+    </details>
+
+### Bug Fixes
+
+* **claw:** the env derivations see a reader handed on as a value, and decide claw's credential-guard names ([#3256](https://github.com/SocialGouv/iterion/issues/3256)) ([4a88b32](https://github.com/SocialGouv/iterion/commit/4a88b32f91c0e2cb6f36936fd254e7d3c450fcfb))
+
+    <details><summary>why</summary>
+
+    pkg/backend/model derives the env names claw's provider and tool packages read, so each is decided for a sandboxed node. The walk only knew a read form called with a literal: claw's credential read guard (pkg/claw/internal/tools/sensitive.go) reads through `env`, a parameter defaulted to os.Getenv, under names held in loops — and seven of its nine names were in neither the derivation nor the classification.
+
+    </details>
+* **git:** the git caller guards see a git named by a value — a lookup's result, a constant — not only the literal ([#3255](https://github.com/SocialGouv/iterion/issues/3255)) ([816ac37](https://github.com/SocialGouv/iterion/commit/816ac375049bbe00c3441c4c7df4446c0f557f8e))
+
+    <details><summary>why</summary>
+
+    pkg/git's three caller sweeps (TestEveryGitCallerSanitizesEnv, TestEveryGitCallerRunsNoRepositoryHook, TestEveryTestGitCallerDisablesAutoMaintenance) matched a git subprocess by the literal "git" only. The PATH seam asks callers to spawn the path envtrust.LookPath returned, so the sites that follow it were invisible: dropping NoRunHooks or SanitizeEnv from claw's runGit or /diff left every guard green (measured in the MG-4 review, round 2).
+
+    </details>
+* **test:** every test binary linking a live pricing tier isolates it from TestMain ([#3257](https://github.com/SocialGouv/iterion/issues/3257)) ([53fb9ac](https://github.com/SocialGouv/iterion/commit/53fb9ac21fad98cc0f564df1051f550f2691a057))
+
+    <details><summary>why</summary>
+
+    Test binaries that link claw's model registry (pkg/claw/internal/apikit) or the models.dev aggregator (pkg/backend/modelspecs) read the host's cache and refresh it from the network unless isolated, so a verdict that reads a price or a context window depended on the host and on openrouter.ai / models.dev. MG-4 isolated claw's own 25 packages; iterion's side was not covered: 60 packages link a live tier, and three isolated it.
+
+    </details>
+* **testfs:** write a test executable under ForkLock, so a parallel fork cannot make its exec fail ETXTBSY ([#3258](https://github.com/SocialGouv/iterion/issues/3258)) ([6db51aa](https://github.com/SocialGouv/iterion/commit/6db51aaa1b22d69e457c5df89c707bff3d716a48))
+
+    <details><summary>why</summary>
+
+    internal/ciguard's TestImageStagingCannotMixWorkflowRuns writes a fake `docker` and execs it while sibling parallel tests fork. A fork that lands between the open and the close of the write copies the descriptor into its child, which holds it until its own exec; the kernel refuses to exec a file anyone holds for writing ("bad interpreter: Text file busy", 1 red in 7 runs on 2026-11-13).
+
+    </details>
+
+## [6.0.3](https://github.com/SocialGouv/iterion/compare/v6.0.2...v6.0.3) (2026-11-14)
+
+### Bug Fixes
+
+* **webhooks:** verify an HMAC-signed delivery before charging its admission ([#3278](https://github.com/SocialGouv/iterion/issues/3278)) ([f621951](https://github.com/SocialGouv/iterion/commit/f62195157875c65bc309bc53f57bcc04bd67ebc8)), closes [#3276](https://github.com/SocialGouv/iterion/issues/3276)
+
+    <details><summary>why</summary>
+
+    On an hmac-mode webhook (GitHub, Forgejo, the generic webhook in hmac mode) the middleware skipped authentication and charged the hook's rate bucket and the tenant's durable monthly counter before the provider handler verified the signature. A request with no valid signature still spent both, so anyone holding a hook's URL could exhaust them and get the tenant's genuine deliveries answered 429.
+
+    </details>
+
+## [6.0.2](https://github.com/SocialGouv/iterion/compare/v6.0.1...v6.0.2) (2026-11-14)
+
+### Bug Fixes
+
+* **revi-converse:** the agent drafts, a deterministic node posts the reply in its thread — and never the forge token ([#3279](https://github.com/SocialGouv/iterion/issues/3279)) ([1c153b7](https://github.com/SocialGouv/iterion/commit/1c153b78770ef5b33d943c7137fa12eac79b3709)), references [#3268](https://github.com/SocialGouv/iterion/issues/3268)
+
+    <details><summary>why</summary>
+
+    v6.0.1 raised converse_agent's tool loop to 60 steps but kept the run's 10-minute budget. On the team gateway's deepseek a step takes ~10-15 s, so a question that needed ~50 steps died on its budget before it posted (VAO !48, run 01a1d92e, 2026-11-14: 55 LLM steps, BUDGET_EXCEEDED at 606 s, nothing on the merge request). max_duration is now 30m — the step bound at 30 s a step. revi-converse 0.1.8; reading golden and bot map re-pinned.
+
+    </details>
+
+## [6.0.1](https://github.com/SocialGouv/iterion/compare/v6.0.0...v6.0.1) (2026-11-14)
+
+### Bug Fixes
+
+* **revi:** /revi <question> answers on claw, and review-pr's publish banner reads what the review carries ([#3266](https://github.com/SocialGouv/iterion/issues/3266)) ([e9a8786](https://github.com/SocialGouv/iterion/commit/e9a8786f6a0eae72eb716241edc712a33f85bb7b)), references [#2005](https://github.com/SocialGouv/iterion/issues/2005) [#4360](https://github.com/SocialGouv/iterion/issues/4360) [converse_agent#glm](https://github.com/converse_agent/issues/glm) [#5149](https://github.com/SocialGouv/iterion/issues/5149) [#5157](https://github.com/SocialGouv/iterion/issues/5157) [#7593](https://github.com/SocialGouv/iterion/issues/7593)
+
+    <details><summary>why</summary>
+
+    The team gateway routing cells (#2005) move converse_agent off claude_code onto claw. Its node declared no `tools:` list, which a CLI backend reads as the full native toolset and claw as NO tool: on every product, `/revi <question>` read no diff, posted nothing and answered "placeholder", and converse_health reported the run healthy (run 01a1d4f8 on DomiFa #4360).
+
+    </details>
+
+## [6.0.0](https://github.com/SocialGouv/iterion/compare/v5.32.3...v6.0.0) (2026-11-13)
+
+### ⚠ BREAKING CHANGES
+
+* **codemode:** `codemode: on` on a backend whose registry cell is
+  typed-refused is now a compile error (C339) and a typed refusal at dispatch.
+  It compiled with a warning (C338) in v5.32.0 and v5.32.1. Re-route the node to
+  a backend that serves codemode, or declare `codemode: off`.
+
+### Features
+
+* **codemode:** the capability cell, the registered tool, and the typed refusal ([#3262](https://github.com/SocialGouv/iterion/issues/3262)) ([1f1f253](https://github.com/SocialGouv/iterion/commit/1f1f253400ccd8286d10db0d8616e8ed3c1464a2)), closes [#3249](https://github.com/SocialGouv/iterion/issues/3249) [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    Yesterday's slice (`bfb031129`) landed `codemode:` inert and said so: C338 warned that no build served the attribute, and promised that the slice registering the tool would delete that emission. This is that slice. A `codemode: on` node on claw is now handed one extra tool whose input is a PROGRAM, run in a child process that holds no credential and whose only capability is calling that node's own tools, back through that node's own dispatcher.
+
+    </details>
+
+## [5.32.3](https://github.com/SocialGouv/iterion/compare/v5.32.2...v5.32.3) (2026-11-13)
+
+### Bug Fixes
+
+* **scripthost:** stop the test binary leaking a 130 MB iterion build per run ([#3261](https://github.com/SocialGouv/iterion/issues/3261)) ([ca2a40e](https://github.com/SocialGouv/iterion/commit/ca2a40ef9518653005bbc8ccd8ea4759405e2147)), closes [#3252](https://github.com/SocialGouv/iterion/issues/3252)
+
+    <details><summary>why</summary>
+
+    The pkg/scripthost tests built the iterion CLI (CGO_ENABLED=0 and 1) into os.MkdirTemp("", "scripthost-artifact-") and never removed it: 130-210 MB per build, up to two per package run, in the TMPDIR every session on a machine shares (181 directories, ~23 GB in 48 h on the operator's machine).
+
+    </details>
+
+## [5.32.2](https://github.com/SocialGouv/iterion/compare/v5.32.1...v5.32.2) (2026-11-13)
+
+### Bug Fixes
+
+* **claw:** hold pkg/claw to iterion's gates — lint, hookless sanitized git, the PATH seam, isolated tests (MG-4 3/3) ([9f97074](https://github.com/SocialGouv/iterion/commit/9f97074e8fb2161fee9354575428be967a7967ec)), references [#2988](https://github.com/SocialGouv/iterion/issues/2988) [#1686](https://github.com/SocialGouv/iterion/issues/1686) [#3256](https://github.com/SocialGouv/iterion/issues/3256) [#3247](https://github.com/SocialGouv/iterion/issues/3247) [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    pkg/claw is first-party code now: every gate reads it, with no exemption. What each gate found, and what changed:
+
+    </details>
+
+## [5.32.1](https://github.com/SocialGouv/iterion/compare/v5.32.0...v5.32.1) (2026-11-13)
+
+### Bug Fixes
+
+* **ci:** isolate image staging manifests by workflow run ([349b482](https://github.com/SocialGouv/iterion/commit/349b482a8c83581fddee32561c957ff5d5884e6a)), closes [#3198](https://github.com/SocialGouv/iterion/issues/3198)
+
+    <details><summary>why</summary>
+
+    Main and release builds of the same SHA can carry different OCI labels and inputs. Their shared per-architecture staging tags allowed one workflow to publish another workflow's manifest. Include run_id in both architecture producers and both publication paths. Keep run_attempt out so a failed-job retry can reuse the successful architecture from its previous attempt.
+
+    </details>
+
+## [5.32.0](https://github.com/SocialGouv/iterion/compare/v5.31.0...v5.32.0) (2026-11-13)
+
+### Features
+
+* **dsl:** the `codemode:` attribute — carried to the IR, and a diagnostic that says nothing serves it ([#3201](https://github.com/SocialGouv/iterion/issues/3201)) ([bfb0311](https://github.com/SocialGouv/iterion/commit/bfb03112929ab502b5af756174af9a1fa174d85c)), references [#3195](https://github.com/SocialGouv/iterion/issues/3195)
+
+    <details><summary>why</summary>
+
+    The three pieces of codemode are in the tree — the dispatcher door (`d13f6391e`), the confined script host (`a917c371b`), the tool binding (`586476127`) — and no model can reach them. This is the first of the slices that change that: the attribute, and nothing else.
+
+    </details>
+
+## [5.31.0](https://github.com/SocialGouv/iterion/compare/v5.30.0...v5.31.0) (2026-11-13)
+
+### Features
+
+* **pricefeed,server,compatgw:** model capabilities ride the price feed — declared source, platform scope, accepted efforts per field (ADR-166) ([#3197](https://github.com/SocialGouv/iterion/issues/3197)) ([f9ad69a](https://github.com/SocialGouv/iterion/commit/f9ad69a973f08d6013c91a783c06acdbd00e0c1b))
+
+    <details><summary>why</summary>
+
+    A gateway model's capabilities — accepted reasoning efforts, window, output cap, prices — get a database seat by extending ADR-163's price feeds (ADR-166), so every product can run on the default runners and the dedicated runner pools can retire.
+
+    </details>
+
+## [5.30.0](https://github.com/SocialGouv/iterion/compare/v5.29.3...v5.30.0) (2026-11-13)
+
+### Features
+
+* **clawfold:** the tool that folds claw-code-go into pkg/claw — a computed membership, slices under a cap, a proof per file (MG-3) ([#3202](https://github.com/SocialGouv/iterion/issues/3202)) ([e6a3df1](https://github.com/SocialGouv/iterion/commit/e6a3df16f4ac4802481d238e727844bb1c570874)), references [#3153](https://github.com/SocialGouv/iterion/issues/3153) [#3190](https://github.com/SocialGouv/iterion/issues/3190) [#3156](https://github.com/SocialGouv/iterion/issues/3156) [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    MG-3 of #3153 writes the tool, not the fold: nothing moves in the tree. `internal/clawfold` behind `scripts/clawfold` (stdlib only) computes, applies and proves the fold, so MG-4's ~140 k lines are reviewed through a hash per file instead of trusted. Doc: docs/agents/backends/clawfold.md.
+
+    </details>
+
+## [5.29.3](https://github.com/SocialGouv/iterion/compare/v5.29.2...v5.29.3) (2026-11-13)
+
+### Bug Fixes
+
+* **bots:** a resumed campaign lot is judged where it starts; the steward's reserve and finalize's write time hold at their walls ([2ba14be](https://github.com/SocialGouv/iterion/commit/2ba14be35b50368cfad29eaead1182fc313cf282)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    A campaign whose lot fails is checkpointed at run_lot, and its resume re-runs run_lot with a fresh child, never lot_room: a lot started at 39h of the 48h wall ran past 90% and the campaign ended with no handoff. run_lot now passes the child the campaign's clock (run.elapsed_seconds, run.max_duration_seconds, lot_room_s), rendered at each start, and modernize's new entry, campaign_room, applies lot_room's predicate to it: with no room the child ends at once, no lot taken, and the campaign hands…
+
+    </details>
+* **bots:** campaign declares its clone credential; modernize's lot wall holds its gate and its agent may cross to claw ([ea4dec6](https://github.com/SocialGouv/iterion/commit/ea4dec603a2c541799e2e1b0a91af8c0737967c6)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Ports the two deltas the iterion.cloud platform overrides carried into the catalogue, each re-checked against HEAD before porting (#3181).
+
+    </details>
+* **bots:** campaign says why it ran no lot and reaches its handoff before its wall; modernize's wall claims say what 12h holds ([3acbcbb](https://github.com/SocialGouv/iterion/commit/3acbcbb6c5905e6765674e6f1178f99606e74f89)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Round 3 of #3181: the reserves the operator kept after the round.
+
+    </details>
+* **bots:** campaign starts a lot only where one can finish; the lot's cost share is what the guard funds ([48ee64f](https://github.com/SocialGouv/iterion/commit/48ee64f21189aec389694e3a393e8267a84457c4)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Review round 2 of #3181.
+
+    </details>
+* **bots:** campaign's wall reader passes the purged-extension guard ([d01c0a3](https://github.com/SocialGouv/iterion/commit/d01c0a3618fdb364428740d2a9b07a7edecb4097)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    The Python AST reader that bounds campaign's tool-node walls took a for loop's iterable as `st.iter`, which pkg/cli's TestNoIterExtensionAnywhere reads as the purged `.iter` workflow extension: `task check` was red on bots/campaign_walls_test.go:155. The reader takes the node's "iter" field through getattr, and says why.
+
+    </details>
+* **bots:** carry plan-contract's gate sizing to its family source and re-pin the shared skills ([8d9039d](https://github.com/SocialGouv/iterion/commit/8d9039dcca69cd38cffd0afa8f6c77be26bad665)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Final pass of #3181. `task check` went red on skills:check (internal/skillshare): the lane edited bots/modernize/skills/plan-contract.md, a mirror of bots/assessment/skills/plan-contract.md, and regenerated both iterion-bot-catalog.md copies (campaign's new lot_room_s var), without re-pinning bots/testdata/shared_skills.txt.
+
+    </details>
+* **bots:** judge campaign's forge_token by the launch's own rule; say what modernize's wall, cap and claw route hold ([2dad28f](https://github.com/SocialGouv/iterion/commit/2dad28fb9a82167cd1a333acad6bcc2e737c2295)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Review round 1 of #3181.
+
+    </details>
+* **runview:** name the stored secret an inline value shadows; say where a subbot child's credentials come from ([bd4216e](https://github.com/SocialGouv/iterion/commit/bd4216e76b986903344520fa0bfe7d5bd98ef0ea)), references [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#3181](https://github.com/SocialGouv/iterion/issues/3181) [#1399](https://github.com/SocialGouv/iterion/issues/1399)
+
+    <details><summary>why</summary>
+
+    Round 3 of #3181, its low findings on the round-2 parity fix.
+
+    </details>
+
+## [5.29.2](https://github.com/SocialGouv/iterion/compare/v5.29.1...v5.29.2) (2026-11-12)
+
+### Bug Fixes
+
+* **sandbox:** qualify sealed environment capsules under gVisor ([6e8fcca](https://github.com/SocialGouv/iterion/commit/6e8fcca45a87999f41b67577588b29a0da14d3c1)), closes [#3194](https://github.com/SocialGouv/iterion/issues/3194)
+
+    <details><summary>why</summary>
+
+    On gVisor, a native environment memfd reports one link, so the previous zero-link check refused Kubernetes execution before reading the invocation (`capsule: shape`, exit 125). Seal the captured environment against writes, growth and shrinkage, then verify the required seal bits instead of the runtime-specific link count. Extra restrictions such as kernel-provided NOEXEC remain accepted.
+
+    </details>
+
+## [5.29.1](https://github.com/SocialGouv/iterion/compare/v5.29.0...v5.29.1) (2026-11-12)
+
+### Bug Fixes
+
+* **ci:** three rows that misread their own job, and two runners that could not refuse ([#3192](https://github.com/SocialGouv/iterion/issues/3192)) ([422131d](https://github.com/SocialGouv/iterion/commit/422131dd83bdcf16da18b14961d04e8d3b08c1d0))
+
+    <details><summary>why</summary>
+
+    Three rows of `.github/ci-gate-map.yaml` described a different job than the one they name, and the two runners that read that map could not tell "this machine cannot judge" from "the tree is broken".
+
+    </details>
+
+## [5.29.0](https://github.com/SocialGouv/iterion/compare/v5.28.0...v5.29.0) (2026-11-12)
+
+### Features
+
+* **sandbox:** keep per-exec environment values off argv ([#3189](https://github.com/SocialGouv/iterion/issues/3189)) ([38a6205](https://github.com/SocialGouv/iterion/commit/38a62053191fdf7ed14d37158e4ab3d9eca11805)), closes [#2923](https://github.com/SocialGouv/iterion/issues/2923) [#2945](https://github.com/SocialGouv/iterion/issues/2945) [#2979](https://github.com/SocialGouv/iterion/issues/2979) [#3191](https://github.com/SocialGouv/iterion/issues/3191)
+
+    <details><summary>why</summary>
+
+    Docker container creation exposed the egress-proxy credential in argv, and Kubernetes exec exposed workload environment values even when an SDK reserved stdin. Container creation now passes proxy values through the host environment with name-only flags. Kubernetes exec uses a versioned native transport that preserves caller stdin and keeps workload overrides separate from the operator’s kubectl configuration.
+
+    </details>
+
+## [5.28.0](https://github.com/SocialGouv/iterion/compare/v5.27.0...v5.28.0) (2026-11-12)
+
+### Features
+
+* **ci:** task ci:gate — the lane's definition, and the gate that says it is not met yet ([#3188](https://github.com/SocialGouv/iterion/issues/3188)) ([64eb2d5](https://github.com/SocialGouv/iterion/commit/64eb2d5d8e3c6d4e657b3cdae47a83c9379ff3ad)), references [#3187](https://github.com/SocialGouv/iterion/issues/3187)
+
+    <details><summary>why</summary>
+
+    The second half of #3156's option 1, over the two members #3187 wrote. The operator direct-landing lane's first blocking proof now has a definition in this tree instead of a name in a sentence.
+
+    </details>
+
+## [5.27.0](https://github.com/SocialGouv/iterion/compare/v5.26.0...v5.27.0) (2026-11-12)
+
+### Features
+
+* **ci:** the two required checks that had no local member — vendor-check and mongo-conformance ([#3187](https://github.com/SocialGouv/iterion/issues/3187)) ([b39103e](https://github.com/SocialGouv/iterion/commit/b39103ebce0b3ecf5abde6981a86d75ca330fcaa)), references [#3156](https://github.com/SocialGouv/iterion/issues/3156)
+
+    <details><summary>why</summary>
+
+    #3156 by its option 1, the one the doctrine sets itself: `docs/agents/workflow/review-and-merge.md` says the operator direct-landing lane is CLOSED until "the full required-check set a workflow job can express" runs locally, as `task ci:gate`. Measured before this change, that sentence could not become true: of the six ruleset-required contexts, TWO had no local member at all — `grep -n 'mod tidy\|mod verify\|mod vendor' Taskfile.yml` returned nothing, and the single `mongo` in the whole…
+
+    </details>
+
+## [5.26.0](https://github.com/SocialGouv/iterion/compare/v5.25.0...v5.26.0) (2026-11-12)
+
+### Features
+
+* **codemode:** the tool binding — a script reaches the node's own tools, and a nested call IS a direct call ([#3186](https://github.com/SocialGouv/iterion/issues/3186)) ([5864761](https://github.com/SocialGouv/iterion/commit/5864761272d39bca0b3bbaeef985992d28c76098)), references [#3182](https://github.com/SocialGouv/iterion/issues/3182) [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    CM-1b of the codemode epic (#3182, under #3153), on CM-1a's confined host (`a917c371b`) and CM-2's dispatcher door (`d13f6391e`). A script now calls the tools its node already declares: the child writes a call on descriptor 4, the parent dispatches it through `d.dispatch` and writes the result back on 3, and one JSON document still comes back at the end.
+
+    </details>
+
+## [5.25.0](https://github.com/SocialGouv/iterion/compare/v5.24.0...v5.25.0) (2026-11-12)
+
+### Features
+
+* **codemode:** the script host — a credential-less child under kernel bounds, with no tool binding ([#3179](https://github.com/SocialGouv/iterion/issues/3179)) ([a917c37](https://github.com/SocialGouv/iterion/commit/a917c371b3d8e8d8abc62a27401c10448dc35799)), references [#3175](https://github.com/SocialGouv/iterion/issues/3175) [#3153](https://github.com/SocialGouv/iterion/issues/3153)
+
+    <details><summary>why</summary>
+
+    CM-1a of the codemode epic (#3175, under #3153), following CM-2's dispatcher door (`d13f6391e`). `pkg/scripthost` plus the hidden `iterion __script-host`: a caller hands it JavaScript, it runs in a child process with an EMPTY environment under kernel bounds, and one JSON document comes back.
+
+    </details>
+
+## [5.24.0](https://github.com/SocialGouv/iterion/compare/v5.23.0...v5.24.0) (2026-11-12)
+
+### Features
+
+* **cloud:** guard pool cutovers and persist pre-engine refusals ([cda3bc8](https://github.com/SocialGouv/iterion/commit/cda3bc8adf054dfedead657b0a0e9fca56a3bce4)), closes [#3050](https://github.com/SocialGouv/iterion/issues/3050) [#2925](https://github.com/SocialGouv/iterion/issues/2925) [#2960](https://github.com/SocialGouv/iterion/issues/2960) [#2961](https://github.com/SocialGouv/iterion/issues/2961) [#2962](https://github.com/SocialGouv/iterion/issues/2962) [#2963](https://github.com/SocialGouv/iterion/issues/2963) [#2964](https://github.com/SocialGouv/iterion/issues/2964) [#3183](https://github.com/SocialGouv/iterion/issues/3183), references [#3021](https://github.com/SocialGouv/iterion/issues/3021) [#2967](https://github.com/SocialGouv/iterion/issues/2967) [#3052](https://github.com/SocialGouv/iterion/issues/3052)
+
+    <details><summary>why</summary>
+
+    Pool remapping now refuses teams with live or unclassifiable runs, and every pre-engine refusal uses one publication-fenced filesystem/Mongo recorder. Retry diagnostics preserve queued resume state; a final refusal becomes durable evidence for lifecycle readers. The pool registry, CLI administration, immutable per-pool DLQ metrics and rendered pool key-material checks complete this delivery.
+
+    </details>
+
+## [5.23.0](https://github.com/SocialGouv/iterion/compare/v5.22.0...v5.23.0) (2026-11-11)
+
+### Features
+
+* **llmroute,runview,server:** routing cells reach every slot — node[#route](https://github.com/SocialGouv/iterion/issues/route) and supervisor selectors, a decided walk, the claw gateway hint ([#2005](https://github.com/SocialGouv/iterion/issues/2005)) ([#3176](https://github.com/SocialGouv/iterion/issues/3176)) ([ca54d88](https://github.com/SocialGouv/iterion/commit/ca54d88ef4433f3e648c26c674294e5d11d75811))
+
+    <details><summary>why</summary>
+
+    Revi (and any bot) routes every LLM slot of a run — nodes, named fallbacks: routes, supervisors — onto a team's own OpenAI-compatible gateway key through the DB routing cascade alone (ADR-129 cells, ADR-132 D21 selectors): the activation half of #2005.
+
+    </details>
+
+## [5.22.0](https://github.com/SocialGouv/iterion/compare/v5.21.2...v5.22.0) (2026-11-11)
+
+### Features
+
+* **bots:** Vetty carries its gate across a pure rebase, with no LLM call ([318729b](https://github.com/SocialGouv/iterion/commit/318729b5d442ff978b931b20ee887ad86619ef5c)), references [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    A rebase of a gated dependency PR bought a full LLM audit, and an audit in flight when the rebase landed was refused at publish for the moved head. Nothing tied an earlier verdict to the identical change on a new head.
+
+    </details>
+* **bots:** Vetty merges an UNSTABLE pull request whose required checks pass ([fe7cc7e](https://github.com/SocialGouv/iterion/commit/fe7cc7ecd8a20824333145977fbaadcd7f4701c7)), references [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    GitHub refuses enablePullRequestAutoMerge on an UNSTABLE pull request (every required check passing, another one failing or running) as it refuses a CLEAN one: nothing required is left to wait for. arm_automerge re-raised every refusal but "clean status", so a green, gated pull request with a flaky optional check sat unarmed until a human acted.
+
+    </details>
+
+### Bug Fixes
+
+* **bots:** Vetty proves the alignment push from the remote, not from the agent's report ([b792df0](https://github.com/SocialGouv/iterion/commit/b792df0fce541af7be16a0758f507a4900525b4e)), references [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    commit_probe rejected an empty or non-hex REPORT before it read git, so a push the commit agent left unreported was pinned to the head the run had just moved away from, and the server refused it as "head moved" onto the run's own push.
+
+    </details>
+* **bots:** Vetty repins and stamps only what the forge and the gate history vouch for ([ed4ebb7](https://github.com/SocialGouv/iterion/commit/ed4ebb7739043e82fb56916d7c40bdb9867da35c)), references [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Round-1 review fix pass of lane I2 (Vetty 2.12.0).
+
+    </details>
+* **bots:** Vetty reuses only an unedited history it wrote, onto a head a required check builds ([861897a](https://github.com/SocialGouv/iterion/commit/861897af6f083ce09813a8bb00425cd5fa7c3e0e)), references [#1](https://github.com/SocialGouv/iterion/issues/1) [#1](https://github.com/SocialGouv/iterion/issues/1) [#1](https://github.com/SocialGouv/iterion/issues/1) [#2](https://github.com/SocialGouv/iterion/issues/2) [#2](https://github.com/SocialGouv/iterion/issues/2) [#3](https://github.com/SocialGouv/iterion/issues/3) [#4](https://github.com/SocialGouv/iterion/issues/4) [#5](https://github.com/SocialGouv/iterion/issues/5) [#5](https://github.com/SocialGouv/iterion/issues/5) [#6](https://github.com/SocialGouv/iterion/issues/6) [#6](https://github.com/SocialGouv/iterion/issues/6) [#6](https://github.com/SocialGouv/iterion/issues/6) [#7](https://github.com/SocialGouv/iterion/issues/7) [#7](https://github.com/SocialGouv/iterion/issues/7) [#7](https://github.com/SocialGouv/iterion/issues/7) [#8](https://github.com/SocialGouv/iterion/issues/8) [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Targeted fix of the two HIGHs round 3 left open, at their class, then a test of the guarantee in place of a fourth round.
+
+    </details>
+* **bots:** Vetty's change identity names every path, and every reuse obeys one veto and one switch ([36da019](https://github.com/SocialGouv/iterion/commit/36da019b26369fdaf8c0da6d3f135ad20f0b42a6)), references [#3128](https://github.com/SocialGouv/iterion/issues/3128) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Round-2 review fix pass of lane I2 (Vetty 2.12.0).
+
+    </details>
+
+## [5.21.2](https://github.com/SocialGouv/iterion/compare/v5.21.1...v5.21.2) (2026-11-11)
+
+### Bug Fixes
+
+* **tool:** every registry listing is deterministic, at the one place the map is ranged ([#3172](https://github.com/SocialGouv/iterion/issues/3172)) ([9a95342](https://github.com/SocialGouv/iterion/commit/9a953426c260cfd028ced70ee489a59fce280c89)), references [#3171](https://github.com/SocialGouv/iterion/issues/3171) [#3171](https://github.com/SocialGouv/iterion/issues/3171) [#3171](https://github.com/SocialGouv/iterion/issues/3171) [#3153](https://github.com/SocialGouv/iterion/issues/3153) [docs/merge-policy.md#a-parked-gate-decided-2026-11-10](https://github.com/docs/merge-policy.md/issues/a-parked-gate-decided-2026-11-10)
+
+    <details><summary>why</summary>
+
+    `Registry.List`, `ListByOrigin` and `ListByServer` each ranged the registry's map and returned the result as it came. `List`'s own doc said "The order is not guaranteed", which understated it: Go randomises map iteration per iteration, so a listing disagreed with ITSELF across two calls on an unchanged registry.
+
+    </details>
+
+## [5.21.1](https://github.com/SocialGouv/iterion/compare/v5.21.0...v5.21.1) (2026-11-11)
+
+### Bug Fixes
+
+* **model:** a third-party MCP wildcard splices its tools in a stable order ([#3171](https://github.com/SocialGouv/iterion/issues/3171)) ([45004a4](https://github.com/SocialGouv/iterion/commit/45004a44f36e3127422c828ba7a2671e019bf3ed)), closes [#3132](https://github.com/SocialGouv/iterion/issues/3132), references [docs/merge-policy.md#a-parked-gate-decided-2026-11-10](https://github.com/docs/merge-policy.md/issues/a-parked-gate-decided-2026-11-10)
+
+    <details><summary>why</summary>
+
+    A node holding an `mcp.<server>.*` wildcard had a tools prefix whose order changed **between calls on an unchanged tree**. That silently gave back part of the prompt-cache win measured in #3132.
+
+    </details>
+
+## [5.21.0](https://github.com/SocialGouv/iterion/compare/v5.20.0...v5.21.0) (2026-11-11)
+
+### Features
+
+* **retrypolicy:** one usage window every automatic re-launcher reads ([0486575](https://github.com/SocialGouv/iterion/commit/04865752e48ff27e5c4c333e90f0e00b60ebd8ff)), references [bko#82](https://github.com/bko/issues/82) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    bko#82 parked at 03:58Z on z.ai's weekly [1310] wall: the pull-request notice promised a resume at 17:25Z on 14/11, and the sweeper's pull-forward probe relaunched the run at 04:14, 04:58 and 05:59Z, each attempt USAGE_LIMIT_BLOCKED, each a pod and ten of the run's active minutes.
+
+    </details>
+* **server:** probe a usage window once per credential, release its runs on the answer ([4b001f6](https://github.com/SocialGouv/iterion/commit/4b001f635a75f334a2212295a306506809b2464f)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The operator's decision on the pull-forward probe before a dated wall (2026-11-10): keep the hourly probe, paid once per credential window instead of once per parked run. Off-by-default probing before the window is replaced.
+
+    </details>
+
+### Bug Fixes
+
+* **runner,credpool,model,runtime:** a chain verdict is the credential's its route spent ([886f8df](https://github.com/SocialGouv/iterion/commit/886f8dfa7f0f47da1a08f27620c9a71e9632aa65)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Since the chain's route verdicts reached pool health, a dead credential on ANY route of an exhausted chain counted against every lease of the attempt: the runner never recorded whose credential a verdict was about, so it guessed. A chain [the donor's lent subscription -> a five-hour window, the team's z.ai key -> dead] parked on the window, and the healthy donor was counted an auth failure instead of rested on its window — evicted after two runs, and granted straight into its wall in between.…
+
+    </details>
+* **runner,model:** a skipped route's verdict is the credential its refusal met ([4251b15](https://github.com/SocialGouv/iterion/commit/4251b1588fe819161d3bdf673621c14bd2d9022a)), references [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    A route skipped on a remembered cooldown made no call, so its chain route named no credential keys, and the runner placed its verdict on the plan's prediction or on nobody. Worse, the environment rule ran before the plan: a keyless gateway route was placed on nobody even where the plan names the lent gateway key that funds it (ADR-131 §5). With any other verdict of the attempt placed, that lease took ConditionOK and its auth-failure count was cleared: a dead lent key stayed in rotation, and a…
+
+    </details>
+* **runner:** a chain parks on its first-reopening route, a dead donor stays dead ([169792c](https://github.com/SocialGouv/iterion/commit/169792c4eaa00d8bc46c7dd6e32dbf88ea890848)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Review round 1 on the runner's reading of a usage park (#3127, #3032):
+
+    </details>
+* **runtime:** a subbot's work stays on the parent's max_duration ([afa1cee](https://github.com/SocialGouv/iterion/commit/afa1cee111b501401e25c5059c6b2e1271b62de5)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The refund on a usage-window stop handed back the whole span since the last booking (review round 1). Executor-less nodes never book, and a failed subbot returns no output, so a subbot whose child worked fifty minutes and then met the wall — or succeeded before the next node met it — left those minutes off the parent's duration cap, cycle after cycle (4h10m of child work under a 120m cap carried as 10m).
+
+    </details>
+* **runtime:** a usage window on any route decides an exhausted chain ([fe44228](https://github.com/SocialGouv/iterion/commit/fe44228686aaaf6ea61b6c46d98b741839dc5935)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    An exhausted fallback chain that met a provider usage window on one route and a dead credential on another was classified AUTH_FAILED: errors.As over ErrChainExhausted.Unwrap() []error found the first ErrAuthFailed of the set wherever it sat, so the run paused for a human on what was a five-hour wait (ten Vetty runs on 2026-11-03, about fifteen hours each).
+
+    </details>
+* **runtime:** a usage window parks the run whichever backend refused it ([9ed58fb](https://github.com/SocialGouv/iterion/commit/9ed58fb1f4d075176aacd2bf56e798850c5a7c29)), references [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Backend parity on the usage window (#3032, review round 1). The chain reading and the single-route classification keyed on a typed *delegate.ErrRateLimited{Kind: usage_window}, which only claude_code, pi and the operator's cap raised:
+
+    </details>
+* **runtime:** minutes that only met a usage window leave max_duration ([5efa7de](https://github.com/SocialGouv/iterion/commit/5efa7deecb31fcb26f0601091015a69af37a31d1)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The wait between attempts was never counted, but every resume of a parked run re-met the wall at zero tokens and still spent ~10 active minutes: Revi Egapro 01a1c307 died on "budget hard limit reached: duration at 90%" after twelve such attempts, days before its window reopened.
+
+    </details>
+* **server,runner,store:** a window's canary got through when its runner says so ([8193d67](https://github.com/SocialGouv/iterion/commit/8193d672821406b9eb2d7aa8801371b8b3c4ff11)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The credential window released every wait parked on it once its canary "got through", and read that off the canary's status and the age of its pull: running more than an hour after the pull, finished, or at a human gate. A canary queued an hour before its pod started, served on another credential, or held behind a credential's cap runs past the marker's TTL without having asked the wall anything; read as got-through, it sent every wait of the window into a wall nothing showed fell, the #3127…
+
+    </details>
+* **server,store:** a run released on its window's answer is no probe's guess ([711c384](https://github.com/SocialGouv/iterion/commit/711c384ecc91a0527855d42eb746e90681208069)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    A release was a probe pull, so every reader of the probe marker read it as a speculative probe. A transient refusal of a released run's resume (a mass release is what trips the tenant's concurrency cap or launch rate) went down the probe's stand-down and was put back on the provider's announced instant, days away, although its window's canary had just got past the wall; the answer that released it could not release it again. A released resume deferred past the marker's TTL (the shared circuit)…
+
+    </details>
+* **server,store:** the credential window is the wall's, the window never outlives its arming ([a915c1f](https://github.com/SocialGouv/iterion/commit/a915c1fc907d658b43a685b186c451d72c0faeac)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Review round 1 on the usage window every re-launcher reads and on the credential probe (#3127):
+
+    </details>
+* **server:** a released resume that failed for good stands down to its date ([ed767c4](https://github.com/SocialGouv/iterion/commit/ed767c44e9212441a26c2f708b42b709b2a4b18a)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032)
+
+    <details><summary>why</summary>
+
+    A run released on its credential window's answer whose resume failed was re-armed on the ordinary 15-minute backoff whatever the cause (backOffReleasedRetry). For a refusal that clears on its own — the admission gate's deferral, a stored bot that did not resolve for a store blip — that is the point: a mass release trips the tenant's cap, which frees in minutes. For any other cause it is a loop until the provider's announced instant: a bot redeployed under the run fails its resume identically…
+
+    </details>
+* **server:** a review parked on a usage window is not dead to the gate ([6b28930](https://github.com/SocialGouv/iterion/commit/6b28930d12cc9fbfdff9cabf2aa304ff338ccdbc)), references [#49](https://github.com/SocialGouv/iterion/issues/49) [#68](https://github.com/SocialGouv/iterion/issues/68) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    At 15:14Z on 2026-11-10 the gate reconciler relaunched buildkit-operator #49 and #68 ("review_died") while their runs were parked on z.ai's [1310] wall: the engine writes failed_resumable / USAGE_LIMIT_BLOCKED before the runner's post-engine steps arm the retry, and a sweep tick in that gap saw no armed retry. Two runs per head then cycled into the same wall, and the head's one relaunch was spent on a quota.
+
+    </details>
+* **server:** one reading of a review that will resume, bounded in time ([0cf4b5e](https://github.com/SocialGouv/iterion/commit/0cf4b5e9a6445b22bb48de073b89ddc257b702de)), references [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3127](https://github.com/SocialGouv/iterion/issues/3127) [#3032](https://github.com/SocialGouv/iterion/issues/3032) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Review round 1 on the gate's "is this run dead" question (#3127):
+
+    </details>
+
+## [5.20.0](https://github.com/SocialGouv/iterion/compare/v5.19.0...v5.20.0) (2026-11-10)
+
+### Features
+
+* **cloudpublisher,model,llmroute:** the walk spends a team's own gateway key — PR-C' of [#2005](https://github.com/SocialGouv/iterion/issues/2005) (ADR-131) ([#3165](https://github.com/SocialGouv/iterion/issues/3165)) ([b545c96](https://github.com/SocialGouv/iterion/commit/b545c96e2cf5fb5207cf8a7f474b9c2e90c123bb))
+
+    <details><summary>why</summary>
+
+    A team that registered its own openai_compatible gateway key (e.g. a PLIAGE LiteLLM key per product) now has it SPENT by its runs: the credential walk seals the key with its canonical base URL for a run that may ride a gateway route (an attributed decided route on any runner; an undecided ${DIAL} route only on a dedicated runner pool), stamps the run's ContentBoundary (team_gateway / own_keys) with AmbientLLMRefused on the same fact, refuses vendor crossings on gateway nodes under team_gateway,…
+
+    </details>
+
+## [5.19.0](https://github.com/SocialGouv/iterion/compare/v5.18.0...v5.19.0) (2026-11-10)
+
+### Features
+
+* **chart:** a runner pool resolves the kubernetes sandbox on its own flag ([669d09a](https://github.com/SocialGouv/iterion/commit/669d09a8df1fc81562dd93f07c11f6a3eb52f535)), closes [#2965](https://github.com/SocialGouv/iterion/issues/2965), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 Q3 runs fork runs on a dedicated pool that resolves a kubernetes sandbox for every run, and rejects option B — runner.sandbox.enabled for the whole release, which would move every trusted `sandbox:` bot into sibling pods. runnerPools[].sandbox.enabled is that flag for one pool: unset, the pool follows runner.sandbox.enabled (iterion.poolSandbox, a boolean only); set, the pool renders the sandbox's downward-API env and, where it differs from the release-wide flag, its own literals over…
+
+    </details>
+* **server,cloudpublisher:** a fork run its team's own keys cannot fund is refused before metering ([7e27f81](https://github.com/SocialGouv/iterion/commit/7e27f81587a226fad946e5916a9993b2a24c58be)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#3126](https://github.com/SocialGouv/iterion/issues/3126) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    The operator's decision on the fork-run funding question (#3125): keep ADR-154 D13 for the fork lane's pool — a pool-stamped fork run is sealed no shared tier (no org key, no contributor pool, no platform key) and spends only its team's own BYOK API key or gateway key — and refuse, typed and BEFORE the org's counter or the outside author's bound moves, a fork run those keys cannot fund, judged by the one producer the credential preview and the publisher's walk already read.
+
+    </details>
+* **webhooks,cloudpublisher:** a fork run executes on the pool its fork-lane config names ([6a6df25](https://github.com/SocialGouv/iterion/commit/6a6df254433900fc2de022268a89a31dabea6c74)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 Q3 and decision 10: a fork run executes only through the publisher, on a runner whose sandbox resolves active — in the cloud, the dedicated pool the fork-lane config names, behind ADR-154's pool boundary.
+
+    </details>
+
+### Bug Fixes
+
+* **chart:** an opted-out pool mounts no token, an opted-in pool owns the sandbox default, and a misspelled pool sandbox flag is refused ([024b704](https://github.com/SocialGouv/iterion/commit/024b7047e6c590bfb995109f67c1996250ac519a)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Review round 1 of ADR-162 U7 part 1 (#3125).
+
+    </details>
+* **chart:** the pool sandbox interim binds its grants to a named ServiceAccount, never the namespace's default ([a4d4310](https://github.com/SocialGouv/iterion/commit/a4d43103ff7a6399f36c1e5e988a498d88e4f31c)), references [#2965](https://github.com/SocialGouv/iterion/issues/2965) [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    The refusal and docs/cloud-deployment.md said the interim (serviceAccount.create=false, then bind the sandbox driver's grants by hand) hands those grants to every pod of the release that mounts the account. With serviceAccount.name left empty, iterion.serviceAccountName resolves to the namespace's `default` ServiceAccount, so the grants (secrets get/list/create/delete, pods/exec, networkpolicies delete) would reach every pod of the namespace that names no account of its own, not just the…
+
+    </details>
+* **cloudpublisher:** a fork run's routing policy lands no forfait rung ([9746b93](https://github.com/SocialGouv/iterion/commit/9746b93d4a263e6e11c9070fd693faab97bd13a2)), references [draft#run-fallback](https://github.com/draft/issues/run-fallback) [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    The resolved default routing policy, which every production launch carries, heads its pair order with claude_code:claude_forfait and codex:chatgpt_forfait and arms every trigger. A team with a connected forfait therefore had a forfait rung composed onto every eligible node of its fork runs. The rung carries no provider hint (a forfait slot has none) and, on claude_code, a bare model, so the walk could not attribute it: the untrusted arm refused the run fork_run_unfunded on…
+
+    </details>
+* **cloudpublisher:** a fork-lane pool provisioning or draining stays transient ([d4b3851](https://github.com/SocialGouv/iterion/commit/d4b3851593ecc36e4f62b8c6cfc162b1c0e4027d)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    routesForTrust read every decided registry refusal of an untrusted run's pool as the permanent ErrForkLanePool, the registry's lifecycle states included. A fork run parked on a usage window while the operator briefly drained or re-provisioned the lane's pool was therefore abandoned by the retry sweeper (denyForkLanePoolRefused is not transient), and the webhook's durable retry exhausted on the 422, while a trusted run on the same pool was re-armed. The refusal's own remedy (activate the pool)…
+
+    </details>
+* **cloudpublisher:** a fork-lane pool the registry does not route is refused as permanent ([817e668](https://github.com/SocialGouv/iterion/commit/817e66880c8bbdd4aa7d18ed964f98b8d1844826)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    A fork-lane pool the registry did not know, or that was not active, made the funding judge return an untyped error, which the gate mapped to fork_funding_unreadable — a 503 classed as transient. The pool name is checked only for grammar at creation and is immutable afterwards, so a misspelled or never-registered fork_lane_pool was answered as a retryable store blip on every gesture, durable retry and resume, and the retry kept re-arming.
+
+    </details>
+* **cloudpublisher:** the fork refusal's remedy says how far a routing override reaches ([e28246e](https://github.com/SocialGouv/iterion/commit/e28246e5eff00eaceef567fe6a1704182a8f5dc7)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    The deferred and unattributed remedies told every site that "the integration's routing overrides pin a node's provider, model and backend". An override reaches a node's own route alone (ForNode). It does not reach a sub-bot node, a supervisor, an authored `fallbacks:` route, an interaction or direct generation, or a run-level fallback stage, so for those sites the refusal named a lever that cannot lift it: the operator adds the override and the next gesture is refused the same way.
+
+    </details>
+* **model,cloudpublisher,server:** a fork run whose route the pool's runner decides, or that rides the gateway, is refused before metering ([ee7f702](https://github.com/SocialGouv/iterion/commit/ee7f70215721fa7f0a030d6c0886ac6def6fcea3)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#2005](https://github.com/SocialGouv/iterion/issues/2005) [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Review round 1 of ADR-162 U7 part 1 (#3125).
+
+    </details>
+* **model,cloudpublisher:** a fork run whose route names no provider, or reads a wire default its team holds no slot of, is refused before metering ([abc4397](https://github.com/SocialGouv/iterion/commit/abc4397f7a4a4bf0f462067be795195b12272004)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Under the untrusted posture a route the walk could not attribute to a provider was never judged once the team held any vendor key: a claude_code node with no model or a bare one, `provider: auto`, an unknown hint, a subbot (its child bot is never read), a supervisor with no model. The unattributable fallback fired only when the team held nothing at all. The gate's funding judge then admitted and metered the gesture, the publisher sealed a bundle, and the runner refused the route ambient: a fork…
+
+    </details>
+* **model,cloudpublisher:** a wire-default route an allowlist leaves slotless refuses the fork run ([2b9d20d](https://github.com/SocialGouv/iterion/commit/2b9d20d8d761fc04557abc2e80630a3e1a6b61b1)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Under a providers allowlist that admits no anthropic-wire provider, endRoute dropped every slot of a surviving route's wire-default read, so the route never appeared in WireDefaultSites and the per-site judge never saw it. A claude_code route hinted off the wire (or a backend-less route the runner may put on claude_code) still walks the wire's default on the runner, finds no slot it may spend, and is refused ambient: the fork gesture was metered first and refused for funding after.
+
+    </details>
+* **runner,cloudpublisher:** an untrusted run is ambient-refused even when no bundle is sealed ([bc1dfbe](https://github.com/SocialGouv/iterion/commit/bc1dfbe3b3f0a9722566e4ec83a7a2377775a63d)), references [#1670](https://github.com/SocialGouv/iterion/issues/1670) [#3126](https://github.com/SocialGouv/iterion/issues/3126) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 decision 7: an untrusted run spends only the credentials sealed for it; every fallback to the pod's environment — the deployment's vendor keys, a pool's gateway — answers a typed refusal. The refusal rode only the sealed bundle (RunBundle.AmbientLLMRefused), and resolveAndSealCredentials returns BEFORE sealing when the walk holds no LLM credential and no generic secret. An untrusted run is never handed a generic secret (#1670), so every untrusted run no tier funds shipped no bundle, no…
+
+    </details>
+* **server:** the team pool mapping refuses a pool another team's fork lane runs on ([55cf1bb](https://github.com/SocialGouv/iterion/commit/55cf1bbb29c764153f8a3fdc641c2f50276763d1)), references [#3125](https://github.com/SocialGouv/iterion/issues/3125) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    The fork lane's pool rule (forkLanePoolRefusal) runs at the launch and at every resume, but the only writer of the team→pool mapping never looked at fork-lane configs. A pool an unmapped team's fork lane names could be mapped as another team's sovereign pool, and that lane's queued, running or redelivered untrusted runs then executed on the new holder's pods: the runner admits a stamped run on its pool alone. ADR-154's one-team-per-pool boundary, which this handler's D13 check exists to hold,…
+
+    </details>
+
+## [5.18.0](https://github.com/SocialGouv/iterion/compare/v5.17.2...v5.18.0) (2026-11-10)
+
+### Features
+
+* **studio,docs,cli:** a compact cloud setup prompt, featured on iterion.cloud only ([#3157](https://github.com/SocialGouv/iterion/issues/3157)) ([f438b96](https://github.com/SocialGouv/iterion/commit/f438b96d5892e6cd005cc2be3e68ab7c4813fae0)), references [#3149](https://github.com/SocialGouv/iterion/issues/3149) [#1429](https://github.com/SocialGouv/iterion/issues/1429)
+
+    <details><summary>why</summary>
+
+    feat(studio,docs,cli): a compact cloud setup prompt, featured on iterion.cloud only
+
+    </details>
+
+## [5.17.2](https://github.com/SocialGouv/iterion/compare/v5.17.1...v5.17.2) (2026-11-10)
+
+### Bug Fixes
+
+* **claw:** close the system prefix with a cache breakpoint ([#3132](https://github.com/SocialGouv/iterion/issues/3132)) ([7ecff9d](https://github.com/SocialGouv/iterion/commit/7ecff9d0b24a5f0332308ad21ff08f73df088b92)), references [docs/merge-policy.md#a-parked-gate-decided-2026-11-10](https://github.com/docs/merge-policy.md/issues/a-parked-gate-decided-2026-11-10)
+
+    <details><summary>why</summary>
+
+    The prompt cache covers a prefix up to and including a marked block, so a system block appended after the last `cache_control` marker is re-billed at full input price on every tool turn. The claw backend marks block [0] (posture + the node's task) and then appends the ambient-context corpus with no marker; the memory blocks re-mark the tail, but only where a node declares `memory:`. On a claw node without it that corpus was never cached — and `ambient.Workspace` is both the zero value and the…
+
+    </details>
+
+## [5.17.1](https://github.com/SocialGouv/iterion/compare/v5.17.0...v5.17.1) (2026-11-10)
+
+### Bug Fixes
+
+* **credpool,server,studio:** key pools follow-ups (2) — settle on the lease found, the attempt id in the run message, the studio attaches a pool (ADR-164) ([#3152](https://github.com/SocialGouv/iterion/issues/3152)) ([2d173a5](https://github.com/SocialGouv/iterion/commit/2d173a555a153039983169b344c5b1c09d154e78)), closes [#3147](https://github.com/SocialGouv/iterion/issues/3147) [3122/#3123](https://github.com/SocialGouv/iterion/issues/3123), references [#3151](https://github.com/SocialGouv/iterion/issues/3151)
+
+    <details><summary>why</summary>
+
+    Local adversarial loop (Revi paused on quota until 14/11): 2 reviewers, then 1, then the closing H-10 — no high or critical; every guard mutation-checked; CI all green (mongo-conformance, race, test, studio). Admin lane, operator's decision.
+
+    </details>
+
+## [5.17.0](https://github.com/SocialGouv/iterion/compare/v5.16.0...v5.17.0) (2026-11-10)
+
+### Features
+
+* **bots:** workflow-kick — dispatch one workflow of the repository on a schedule ([a72be5d](https://github.com/SocialGouv/iterion/commit/a72be5d260d78b66fc8a9bb5846a2133d60160ad)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Kicky is one deterministic tool node, no LLM: it POSTs {run_id, repo, workflow} to the dispatch endpoint its grant names, reports what the server answered with its run link, and ends WORKFLOW_NOT_DISPATCHED with the server's typed code otherwise (NO_DISPATCH_GRANT when no grant was bound, NO_WORKFLOW when the schedule names none). The bearer reaches the program through its environment, never its command line; redirects are refused. repo defaults to the checkout's origin.
+
+    </details>
+* **forge:** a workflow-dispatch capability and its GitHub client ([7cc005e](https://github.com/SocialGouv/iterion/commit/7cc005e03b2019e8a738b79f64115b4a1c6de8e6)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    forge.WorkflowDispatcher dispatches one workflow file of a repository (workflow_dispatch) — the external trigger for a forge cron that does not fire reliably. The GitHub AdminClient implements it: an empty ref is the repository's default branch, read from the forge; no inputs are sent. A refusal the forge answered (404 unknown workflow, 422 unknown ref or no workflow_dispatch trigger, a withheld grant) wraps forge.ErrWorkflowNotDispatched; a transport failure does not, since the forge may have…
+
+    </details>
+* **server,bundle,store:** the actions scope mints a dispatch capability the publish surface serves ([8588745](https://github.com/SocialGouv/iterion/commit/8588745af610e3c68c88140b0f0f6723ca9317b7)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    A bot opts in per manifest: forge.token_scopes actions: write mints dispatch_workflow into its run's publish grant, like approvals/merge/ reviewers mint the merge-gate gestures; a bot that does not declare it never holds the capability, and the connection's managed token (RuntimePermissionsFor) is unchanged — no run, fork lanes included, ever carries the Actions permission (operator decision, 10/11).
+
+    </details>
+
+### Bug Fixes
+
+* **bots:** workflow-kick ends NO_WORKFLOW when its schedule names none ([b47555a](https://github.com/SocialGouv/iterion/commit/b47555aa7ec448fefb26198a45eb8480a22766ce)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    `workflow: string` had no default, so an unset var reached the command as the literal {{vars.workflow}}, passed the NO_WORKFLOW guard and was POSTed. It defaults to "" now, and the guard runs before the grant check: the server mints no grant for a schedule naming no workflow, so the actionable code comes first. A 5xx answer (reduced to its error_code at the server's boundary) reports its code and says the reason is in the server log.
+
+    </details>
+* **bots:** workflow-kick floors on the uncut release ([4e7d471](https://github.com/SocialGouv/iterion/commit/4e7d4712c4535b5393516cd54d25e783ae109258)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The manifest floored on ">= 5.16.0", a release already cut without the dispatch capability: a v5.16.0 server would refuse the bundle on its strict decode ("unknown scope actions") instead of the version refusal the floor exists to give. The floor is now ">= next", which the cut's release-floors hook rewrites to the release that ships the lane.
+
+    </details>
+* **server,forge,bundle:** close the dispatch lane's round-2 findings ([27491aa](https://github.com/SocialGouv/iterion/commit/27491aa4f969105c113bada1c329e546649f1e92)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Mutations, each red on its own assertion, then restored byte-identical: installationGrants answering from the stored grant alone; the security minter reading conn.GrantedPermissions alone; the dispatch pre-mint check removed; runOwnsGrant narrowed to !run.Trust.Trusted(); revokeUnlaunchedGrant(minted) muted; dispatchUnconfirmed respelled and swapped for dispatchRefusedCredential at its use; dispatchUnavailable respelled; the GitHub 5xx branch removed (client and server witnesses); the default…
+
+    </details>
+* **server:** a schedule grant is bound to no pull request ([7fb81dd](https://github.com/SocialGouv/iterion/commit/7fb81dd0da50d53c188394107a5e3f6724146157)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    The grant a repo-bound schedule mints for the workflow dispatch carried, like every publish grant, the implicit power to post a review and the merge-gate commit status on any pull request of its repository: a schedule run could have painted revi/review green on any head.
+
+    </details>
+* **server:** bind the dispatch grant to its schedule's workflow, its launched bundle and one claim ([a8159eb](https://github.com/SocialGouv/iterion/commit/a8159eb4b7c85aefbcd9092cea60d9516777b74b)), references [#3130](https://github.com/SocialGouv/iterion/issues/3130) [#1585](https://github.com/SocialGouv/iterion/issues/1585)
+
+    <details><summary>why</summary>
+
+    Review round 1 of the workflow-dispatch lane. The schedule grant now:
+
+    </details>
+
+## [5.16.0](https://github.com/SocialGouv/iterion/compare/v5.15.1...v5.16.0) (2026-11-10)
+
+### Features
+
+* **credpool,forge,server:** key pools follow-ups — the forge-integration pool: block, reset_hold's runtime half, the sovereign preview reason (ADR-164) ([#3123](https://github.com/SocialGouv/iterion/issues/3123)) ([9e98941](https://github.com/SocialGouv/iterion/commit/9e98941090d702e53fbe36b8577db7334554e1bd)), closes [#3122](https://github.com/SocialGouv/iterion/issues/3122) [#2000](https://github.com/SocialGouv/iterion/issues/2000) [#3117](https://github.com/SocialGouv/iterion/issues/3117)
+
+    <details><summary>why</summary>
+
+    Landed through the admin lane (Revi unavailable: its z.ai key's weekly quota is exhausted): a six-round local adversarial loop (opus, effort max) — rounds 4-6 without a high on the product, round 4 by randomized guarantee tests on the real broker (~29,600 grants, 0 data race), every fix proven by a mutant red on its own assertion; `task check` green; every CI check green on 3f4770b7a. The closing round's remaining medium/lows are filed as follow-ups.
+
+    </details>
+* **forge:** PullRef carries the fork review lane's admission fields ([d9f95e2](https://github.com/SocialGouv/iterion/commit/d9f95e2bf98e506909ef6d41ab72c56e27c615c1)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 U6, decision 3: the admission reads three fields off the pull request the forge API answers — the author's NUMERIC user id (the per-contributor bound's key, never the login, which is renameable), the BASE repository's clone URL (the one repository a fork launch names: the base's own refs/pull/<n>/head resolves the fork's commit inside the base's object database), and the base's visibility (a private base is refused before the bound is metered — an untrusted clone holds no forge token,…
+
+    </details>
+* **server,queue:** the fork review lane's per-contributor bound — metered twice, failing closed ([1e375d5](https://github.com/SocialGouv/iterion/commit/1e375d54ce0ffdd0deb0d7aa19c2614d0507af08)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 U6, decision 5 (amending ADR-033) + Q4: an untrusted launch is metered on the org's budget AND on orgusage.ForkAuthorSubject — the pull request author's numeric forge id — with runs and dollars per month held on the org beside its quota, a platform default of 20 runs / $20 in the settings ladder, and an explicit `unbounded` escape hatch (a negative org field, or the literal on the env var).
+
+    </details>
+* **server:** the fork review gesture — the lane admits one commit of a public fork ([a9d3e2a](https://github.com/SocialGouv/iterion/commit/a9d3e2a1ef21ca75ba4ae163e4a139726e952751)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 U6, decisions 1-5 + Q1/Q2: the fork review lane's whole comment lane. ForkLane becomes settable at creation (POST /api/teams/{id}/webhooks), github-only with a typed per-provider refusal naming the witness each provider lacks, and IMMUTABLE on PATCH — flipping the kind would re-read parked debounce targets as the other kind and re-interpret the per-author budget's rows. The gesture routes BEFORE the ordinary command machinery (including the /revi approve intercept) on the lane's own…
+
+    </details>
+
+### Bug Fixes
+
+* **chart:** the fork-author bound's knobs reach the server through orgDefaults ([4e29c8d](https://github.com/SocialGouv/iterion/commit/4e29c8db55e4fbdfebd4e70ba5bd931bec90fc2b)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-3 review (low): the chart README maps config.orgDefaults.* to ITERION_ORG_DEFAULT_*, but the configmap templated only the four older knobs, so an operator's orgDefaults.forkAuthorCostCapUsd (or `unbounded`) was dropped in silence and the server shipped 20 runs / $20 — an explicit choice replaced without a word (philosophy rule 1).
+
+    </details>
+* **cmd:** the fork-author bound's env knobs take a positive cap or `unbounded`, nothing else ([fc4e5a9](https://github.com/SocialGouv/iterion/commit/fc4e5a99b9128375caf227ec169542b70fb3065c)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-2 review, findings 3 (the env half) and 4. boundEnvInt and boundEnvFloat read "0" as a valid value, and 0 is no cap: a second, implicit spelling of `unbounded` — the very reading the neighbouring ITERION_ORG_DEFAULT_* knobs give 0, so an operator setting it by analogy shipped every outside contributor unbounded. A negative or unparseable value was silently replaced by the default.
+
+    </details>
+* **forge,webhooks:** an unidentified GitHub author stays unidentified; GitLab ids refute an equal path ([7d5bed7](https://github.com/SocialGouv/iterion/commit/7d5bed7fbe1f4324d6aed7d7d382247c0a0beff6)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-2 review, findings 11 and 6.
+
+    </details>
+* **orgusage,cmd,server:** a fork-author dollar cap the counter cannot enforce is refused ([ace00f9](https://github.com/SocialGouv/iterion/commit/ace00f9c5a5f875110f7038c804b9f84f7f310d9)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-3 review (two lows, one class): AllowRun applies a cost cap only when maxCostMillis > 0, and CostToMillis turns some POSITIVE dollar caps into "no cap": a value below half a millidollar rounds to 0, and +Inf or a value past int64 millidollars (1e300) converts to an implementation-defined int64, negative on amd64. ITERION_ORG_DEFAULT_FORK_AUTHOR_COST_CAP_USD accepted 0.0004 and 1e-9 (and only its IsInf arm, unwitnessed, kept inf out), and PATCH /api/admin/orgs accepted 0.0004 and 1e300 —…
+
+    </details>
+* **queue:** an untrusted message older than the fork author subject parks ([3df6985](https://github.com/SocialGouv/iterion/commit/3df69858530cf4acd4e3a06dd7c70a5c836cd891)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-3 review (low): the v29 note justified MinSchemaVersion=27 by "no v28 message is a fork run", which holds for launches only. Mid server rollout a v28 replica republishes a fork run a v29 replica created — its resume, the retry sweeper's, a launch naming it as parent — replaying trust=fork with no fork_author_subject (v28 has no field for it). A v29 runner accepts v27–v29, so it ran the message with the author's dollar bound unenforced and recordOrgSpend's second charge skipped.
+
+    </details>
+* **runview,server:** a launch built from a fork run is judged and published as the fork run ([bc80e58](https://github.com/SocialGouv/iterion/commit/bc80e585e9e2597cc0bcdb37b99e1920d85eb35c)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-3 review, two MEDIUM findings of one class — the trust the gate judged differed from the trust of the run it admitted, the launch-side twin of round 1's resume HIGH. POST /api/runs gated a request naming a fork run (parent_run_id, or a delegation's source_run_id) with launchSubject{BotID: …}, whose zero Trust reads as trusted; only then did Service.Launch's inheritSourceTrust lower the spec to trust=fork and copy the parent's ForkAuthorSubject. The run was published untrusted past every…
+
+    </details>
+* **runview,server:** every resume of an untrusted run crosses one admission choke point ([82a0cb2](https://github.com/SocialGouv/iterion/commit/82a0cb2888b7e043425062ad27d478c7f0c2a82e))
+
+    <details><summary>why</summary>
+
+    Round-2 review, three HIGH findings of one class: a fork run re-entering the engine past ADR-162 decision 5's bound.
+
+    </details>
+* **server:** a fork run's manual resume re-enters the bound it launched under ([63d233b](https://github.com/SocialGouv/iterion/commit/63d233bc6397b15166c8dbc23c42f82805e520a6)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    handleResumeRun (runs API) and its WS answer twin rebuilt their admission subject as {ExistingRun, BotID, Repo}, dropping the run document's Trust and ForkAuthorSubject: a fork run's resume was admitted as a trusted subject, so no ADR-033 fail-closed arm applied and gateMonthlyCaps metered the org counter while the per-contributor twin of ADR-162 decision 5 never moved. The retry sweeper carried both fields -- the surfaces disagreed.
+
+    </details>
+* **server:** every launch from a webhook config crosses one provenance precondition ([3a555da](https://github.com/SocialGouv/iterion/commit/3a555dacdc8758c81c0e30f48464740910e62b85)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-2 review, finding 17: a fork-lane config kept a TRUSTED launch entry that never met the lane-disjointness gate. An `issues: labeled` delivery (or a zero-touch open) composes a same-repo target and hands it to dispatchInvocation; on a board-mode route with a cloud coordinator the board branch wrote a Ready card the dispatcher later launches, returning before the launch tail, and that branch only checked the untrusted direction. Without a coordinator it wrote a tracking card before the tail…
+
+    </details>
+* **server:** the ordinary GitLab MR lane fails closed on a head neither project names ([cc6c01d](https://github.com/SocialGouv/iterion/commit/cc6c01df15e3be5e958fc9637c01ab1be1d4aea2)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    ADR-162 decision 1's GitLab row: the MR auto lane used to stamp "trusted" on whatever the payload failed to prove — a fork was filtered only when the payload PROVED it, and a payload naming neither the source nor the target project rode through as a trusted launch on the forge's silence, weaker than the GitHub site next door (forkGuardRefusal fails closed on a withheld or unnamed head).
+
+    </details>
+* **store,runview:** one carrier for a fork run's trust and author subject; Mongo holds it write-once ([30306b4](https://github.com/SocialGouv/iterion/commit/30306b493015f31bfb06be42c55ea351366d78f6)), references [#3120](https://github.com/SocialGouv/iterion/issues/3120) [#874](https://github.com/SocialGouv/iterion/issues/874)
+
+    <details><summary>why</summary>
+
+    Round-2 review, findings 2/15 and 5/16.
+
+    </details>
+
 ## [5.15.1](https://github.com/SocialGouv/iterion/compare/v5.15.0...v5.15.1) (2026-11-09)
 
 ### Bug Fixes

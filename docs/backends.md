@@ -732,7 +732,7 @@ that drives it, and how hard it is asked to think.
   on *inherit* to keep the DSL default.
 - **CLI** — repeatable `--model` / `--backend` / `--effort-for`, each a
   `selector=value` (or a bare `value` for every LLM node). A selector matches
-  by exact node id (`reviewer_claude`), id glob (`reviewer_*`, `fix_*`), or
+  by exact node id (`reviewer_alternate`), id glob (`reviewer_*`, `fix_*`), or
   node kind (`agent`|`judge`). Most specific match wins; resolution is
   per-field so the three compose:
 
@@ -748,7 +748,12 @@ that drives it, and how hard it is asked to think.
 - **HTTP** — `POST /api/runs` accepts `model_overrides: [{selector, model,
   backend, effort}]`. An `effort` outside
   `none|low|medium|high|xhigh|max|ultracode` is a 400 at admission, since the value
-  reaches the provider verbatim.
+  reaches the provider verbatim. The selector carries no bot part (a
+  `<bot>/` prefix is a 400): a `<node>#<route>` row pins backend, model and
+  one provider hint, a `supervisor:<name>` row a model only, and `effort` on
+  a route, a `,` chain, a stray `,`, a `hint:model` step or a `${…}`/`{{…}}`
+  template in a route's `provider`, or `backend`/`provider` on a supervisor
+  is a 400.
 
 The **effort** override outranks both the node's static `reasoning_effort:`
 and a dynamic `_reasoning_effort` edge mapping, matching how model and backend
@@ -756,9 +761,9 @@ already sit at the top of the chain. A bot that escalates effort per branch is
 therefore flattened by a run-wide `*` override — which is what asking for one
 means. See [ADR-090](adr/090-model-registry-and-operator-model-choice.md).
 
-This composes with the mono/dual `--review-mode` topology (ADR-052): the
-review mode chooses *which family* runs (one or two), the override chooses
-*which model/backend* each running node uses. A run launched through the studio / HTTP
+This composes with the `--review-mode` topology (ADR-052, amended by
+ADR-169): the review mode chooses *how many* reviewers run (one or two), the
+override chooses *which model/backend* each running node uses. A run launched through the studio / HTTP
 API re-applies its launch-time model/backend rules on resume (they are read
 back off the run document) — on every launch surface, `iterion run` included,
 so the flags do not have to be repeated on `iterion resume`. `--compress` remains
@@ -1342,7 +1347,10 @@ crossing on a tools-less node is **dropped with a warning**, never
 silently taken — and what makes it visible to the three pre-run
 analyses (sandbox bind-mount, parallel-branch admission, the
 `fan_out_each` guard). Without that, a flag could reach exactly the
-crossings the compiler refuses in the `.bot`.
+crossings the compiler refuses in the `.bot`. A routing cell that re-pins
+an authored route's `backend` (`<bot>/<node>#<route>`, below) meets the
+compiler's crossing refusals (C176, C135) through the same predicates, and
+is refused at launch.
 
 The screen reads a node's backend the way the run itself will: a
 `${VAR:-default}` dial by the launching process's environment, and a
@@ -1502,13 +1510,302 @@ when a call's usage never arrives — as for any unpriced route.
 > `sessionboard.ErrGatewayBoardNeedsPin`, the twin of the supervisors'
 > gate.)
 
+**A team's own gateway key** ([ADR-131](adr/131-tenant-gateway-credential.md))
+proves `openai_compatible/…` specs in the cloud model catalog
+(`GET /api/models`, credential source `OPENAI_COMPATIBLE_API_KEY`) through
+**claw only** — pi and claude_code never light up on it — and recommends no
+model: the id is the gateway's own naming. A key restricted to bots or
+repositories proves nothing there ([models.md](models.md)).
+
+In the cloud, that key funds the team's gateway routes (ADR-131 §5). When a
+credential tier the launch consults — the team's own, then the org's, an
+attached pool's gateway entry and the platform's unless the team is sovereign
+or pool-mapped — holds a gateway key serving the launch's bot and repository, the credential walk seals it with its
+base URL and endpoint-aware fingerprint, and the run's literal
+`openai_compatible/…` routes spend it, never the runner's environment; a capped
+key still decides it, the run then parks on it. A key the run's frozen pair order
+holds out, or whose sealed secret does not open, decides nothing: the routes ride
+the runner's gateway, and the launch names the key and why. With no such key, a run whose
+every route rides the gateway is env-funded as before. An env-templated route
+(`${DIAL:-…}`) is never attributed to the key — what the runner expands it to
+is not the publisher's word. Under a dedicated runner pool, whose pod carries
+the operator's gateway dials, the key is sealed for such a route all the same
+and claw's dispatch prefers it to the pod's gateway; on the default runner it
+is not, nor for a route the walk cannot decide. A run whose every route is a
+decided vendor route never carries the key either (it would pin the gateway
+host on the run's proxy for nothing), and a gateway key is never the run's default credential:
+the legacy pool and the fallback door still serve the vendor routes of a team
+that holds only its gateway key. Under `llm_fallback=none` a gateway
+route nothing of the team's own funds is refused by name, a pool-stamped run
+excepted. The routing pair `claw+openai_compatible_key` is a seal-whitelist
+entry of the pair order, never a fallback rung; a run frozen before the entry
+existed replays its order as stored and says once what it held out. The
+legacy pool and the fallback door never lend a gateway key.
+
+A run whose gateway routes that key funds is stamped `team_gateway` at launch
+(`content_boundary` on the run document, frozen and replayed by every resume
+and fork; ADR-131 §4): a gateway route the walk attributes to the key, and the
+key sealed — a mixed run, vendor keys beside it, included. Every other launch
+the walk resolves is stamped `own_keys`. Under `team_gateway` the run's sealed
+bundle refuses every fallback to the pod's environment (`AmbientLLMRefused`,
+auxiliaries included), the server-side helpers and the supervisors refuse the
+run's auxiliary specs, and the routing ladder lands no crossing on a node routed
+to the gateway — `claw+openai_key` or codex would carry that node's content to
+a vendor credential — nor asks a donor for one; the run's vendor-routed nodes
+keep theirs. Since no environment fallback serves it, a `team_gateway` run
+whose route nothing in its bundle funds is refused by name at launch (and at
+resume), with or without `ITERION_CLOUD_REQUIRE_LLM_CREDENTIAL`.
+
+The team's default gateway model is a routing decision, not a field of the
+key: an override cell on selector `*` pinning
+`openai_compatible/<provider>/<model>`, the gateway's id verbatim (ADR-122):
+
+```json
+{"selector": "*", "model": "openai_compatible/scaleway/glm-5.3"}
+```
+
+It belongs in the routing record whose launches the key funds, and no wider
+one:
+
+- a key with no `bots` or `repos` audience: the team's routing policy
+  (`GET`/`PUT /api/teams/{id}/routing-policy`), which every launch of every
+  bot of the team folds;
+- a key restricted to repositories: the `routing` block of each repository
+  integration it serves (`GET /api/teams/{id}/forge/repo-bots`,
+  `PATCH /api/teams/{id}/forge/repo-bots/{integration_id}`; a block the
+  PATCH carries parks for the org's approval where the org requires one);
+  a key restricted to bots: an integration that enables only those bots.
+
+On the team's policy, a restricted key's cell would also route launches the
+key cannot fund onto the gateway — the team's other repositories or bots,
+and for a repository restriction the scheduled, board and pipeline lanes,
+which name no repository (ADR-131 §3) — and under `llm_fallback=none` such a
+launch is refused (§5). Until PR-R stamps the scheduled lane with its
+integration's repository, an integration's own schedules cannot spend a
+repository-restricted key either.
+
+The cell re-targets the `model:` of every LLM node the record reaches — not
+its `backend:` or `provider:`. A node whose backend resolves to claw (named,
+or picked by auto-detection) and that carries no vendor `provider:` hint
+runs the gateway on claw. Any other — pinned to a CLI backend by its own
+`backend:` or the workflow's `default_backend:`, or carrying a vendor hint —
+is refused the gateway model (the parity rule above) and walks to its own
+fallbacks: the gateway never serves it. A cell pinning `backend: claw` as
+well moves a node whose only obstacle is its CLI backend, and claw keeps
+only the tools the node declares. A node with both a CLI backend and a
+vendor hint — review-pr's claude slots and revi-converse's agent run
+`claude_code` with `provider: anthropic` by default — moves only under a
+cell that also pins the provider: a model cell never clears a hint, but a
+`provider` cell REPLACES the node's whole `provider:` chain, dial included,
+and beside `backend: claw` it may be `anthropic` or `openai_compatible`.
+Claw acts on those two values and on no other — `anthropic` at its
+force-Anthropic-direct switch, `openai_compatible` at the gateway crossing
+check, which serves the gateway model the hint names and refuses any other
+model loudly — so any other value beside claw is refused (at write when one
+cell holds both, at launch when two do), and `openai_compatible` beside a
+model that is not `openai_compatible/…` is refused at write when the cell
+writes that model — its `model`, or a node chain step's own
+`openai_compatible:<model>`. A stored record that holds one is still read at
+launch (`llmroute.ValidateStored`), and so is the platform record's stored
+block by a platform-credentials PUT that does not replace it, so the record's
+other fields stay editable: the launch judges the element per node,
+below, so it refuses only a launch whose dispatch builds it (a claw chain's
+tail is built only when the run's provider allowlist drops the steps ahead
+of it).
+A `claude_code` route is still refused a gateway model at dispatch, whatever
+the cells say. The launch rebuilds every element dispatch builds from the
+folded cells — each node's provider steps dispatch sends (the run's provider
+allowlist drops a step first, then a backend that does not walk a hint-only
+chain sends the head left: claw, and an unnamed one, which the runner
+resolves to claw for a chain that needs the gateway) and each `fallbacks:`
+route the allowlist keeps, the model from a step, a cell or the bot — and
+judges it with dispatch's own gateway rule (`GatewayCrossingRefusal`): a
+gateway route on a literal non-claw backend (the node's own `backend: claude_code` included), a vendor
+hint beside a gateway model, the gateway hint beside a model that is not a
+gateway route. When a cell or a launch row wrote one of the fields that
+refusal reads, the launch refuses it, naming each field and where it came from — a
+launch row by its selector, a cell by the selector its level wrote (bot part
+included) and that level (`written at level "team"`; an integration's cell
+reads `written at level "webhook" (the integration's routing block)`, the
+label its provenance carries) — and, where the field
+to change is one the bot wrote, what the cell can pin instead: `"backend":
+"claw"` beside a backend that cannot serve the gateway, `"provider":
+"openai_compatible"` (with `"backend": "claw"` where the backend cannot serve
+it) beside a vendor hint the bot wrote next to the cell's gateway model — in
+a cell on the route (`<bot>/<node>#<route>`) when the hint is a route's own
+and the model came from a node cell; the integration's write screen warns
+instead. A field a slot dial decides is
+the runner's: the launch reads the dial's default and warns — unless
+dispatch refuses the element whatever a model dial expands to, a gateway
+route and any other model alike (the gateway hint a cell pins on a literal
+`claude_code` node), which the launch refuses. A crossing the
+bot writes alone stays C186's and dispatch's, unless the launch is what
+builds the step: a cell's backend that walks the provider chain the bot's own
+backend collapses to its head, or the allowlist dropping the steps ahead of
+it — the launch refuses it then, naming what built it. The cell that moves such a node onto the gateway is
+therefore `{"backend": "claw", "provider": "openai_compatible", "model":
+"openai_compatible/<provider>/<model>"}` on that node: it fixes every field
+the launch walk reads, so the walk DECIDES the route from the cell — the
+node's own `${…}` dials are read nowhere, the route counts among the run's
+decided primaries, and the credential walk attributes it to the team's key
+(sealed, `team_gateway` stamped). A cell that leaves the provider to a
+node's dial leaves the route to the environment that expands it. The fold
+decides per selector and field
+([ADR-129](adr/129-per-integration-typed-routing-overrides.md)): among the
+cells that reach one site, the node target's specificity decides first, then
+the bot part (below), then the level — an integration's cell wins over the
+team's on the same selector, and on two node selectors as specific (`*iew`
+and `rev*` on `review`) too — then, at one level, a cell over its every-bot
+spelling (`x` over `*/x`, below), then the selector first in byte order. A
+bot's manifest writes no cell: its `routing:` block carries no `overrides`
+(`bundle.RoutingSpec`; a manifest naming the key fails to decode), and its
+`locks: [overrides]` vetoes every cell an integration, a schedule, a trigger
+or the launch's own `llm_routing` writes, leaving each site to the team's,
+org's and platform's cells. A launch's own row
+wins a cell on the same selector, and a launch `*` row overrides its fields
+in every node cell; a cell on a more specific node selector than a launch
+row other than `*` still wins the fields both pin (a `reviewer_alternate` cell
+beats a `reviewer_*` launch row).
+
+A cell reaches more than a node's own route
+([ADR-132](adr/132-a-run-reads-no-environment.md) §2, D21):
+
+```
+selector := [ <bot> "/" ] <target>
+<target> := "*" | agent | judge | router | <node id> | <node glob>
+          | <node id> "#" <route>       one `fallbacks:` route of that node
+          | "supervisor:" <name>        one declared supervisor
+```
+
+- `<bot>` is the bot the cell is for — its bot id (a catalogue bot's name,
+  `review-pr`; a team or platform bot's slug, `review-pr-pool`), the
+  manifest name of the bundle the launch serves (`review-pr`, which a team
+  fork keeps), or a glob over either. The match is exact: case and `-`/`_`
+  count. A node cell may omit it (it then reaches the same-named node of
+  every bot the record reaches); a route-scoped or supervisor cell MUST carry
+  it, since node ids and supervisor names collide across bots — `*/…` spells
+  "every bot" on purpose: `*/x` and `x` are one selector, and both reach a
+  launch that names no bot — a block written with both on one field is
+  refused at write as one that pins it twice, a launch's own `llm_routing`
+  included (it meets the write gate at the request). The launch resolves it: a cell
+  for another bot drops, a cell for this bot folds as its bare target. On
+  one target the
+  more specific bot part wins — no bot part and `*/` < a glob < the manifest
+  name < the bot id — and at the same bot part the nearer level's cell
+  (platform < org < team < integration, schedule or trigger < run; a bot's
+  manifest writes none, above); two globs of one level reaching the bot tie,
+  and the one first in byte order wins (`*-pool/x` over `review-*/x`),
+  whatever another level writes on either. A stored team, org, platform or
+  integration record holding `x` and `*/x` on one field — written when `*/x`
+  was a node glob no id matched — is read at launch
+  (`llmroute.ValidateStored`), and `x`, the cell that routed the site then,
+  keeps the field at that level in either listing order. A subbot child is a run of its own bot, the bot a
+  top-level launch of its bundle would be: its slug — the bundle's
+  directory, the name a catalogue or a snapshot collection files it under — and its manifest name, on every lane. It folds
+  the snapshot its root run froze at launch again for that bot, so a cell for
+  the parent's bot does not reach it and a cell for the child's does; the
+  root run's own launch rows fold on top, bot-free, for every child of the
+  tree as at the root (an `act` row reaches the child's `act`). The parent's
+  folded rows never reach a child. The snapshot's bot level is the root (the
+  launched) bot's manifest `routing:` block — a child's own manifest block is
+  not read. A child's document records the root's snapshot and launch rows,
+  so a child resumed on its own replays the root's providers allowlist and
+  its own children fold what the root froze. A root document that predates
+  the raw launch rows hands its children its folded rows when its snapshot
+  froze no override cell; when it froze cells the run log warns the rows no
+  cell explains, and no child folds them. The launch's credential walk
+  reads no subbot child's site: a cell that moves a child's node onto the
+  gateway is honoured at the child's dispatch, but seals the team's gateway
+  key only when a route the walk reads uses it too, or on a runner pool —
+  elsewhere the child's gateway call rides the runner's environment gateway,
+  and the cloud runner warns on the parent's run log, naming the pinned
+  sites. Teaching the walk a child's sites is a follow-up.
+- `<node id>#<route>` names an authored `fallbacks:` route by the key the
+  walk records it under: its name (`reviewer_alternate#glm`), or its index when
+  the author named none (`converge#0`). It pins `backend`, `model` and
+  `provider`, which replace the route's own; `effort` is refused (a route
+  runs at its node's). Its `provider` is one literal hint: dispatch sends a
+  route's provider whole, so a `,` chain (the node's `fallbacks:` list is the
+  route chain), a stray `,` (`zai,` reaches dispatch as `zai,`, a hint no
+  harness knows) or a `hint:model` step (write the model in `model`) is
+  refused, at write and in a launch's own row, and so is a template in a
+  launch's own row (the runner would send its expansion whole). A pinned `backend` meets the compiler's route
+  refusals — C176's permission gate, claw⇄CLI tools inversion and session
+  continuity, and C135's unresolvable tools — against the node's backend as
+  dispatch reads it, the node cell's first: refused at launch, warned at the
+  integration's write screen. A node backend a slot dial decides is the
+  runner's: the launch reads the arms that read the node's backend (tools
+  inversion, session continuity) on the dial's default and warns, and the
+  executor build refuses on the dispatching process's own reading; the gate
+  and C135 read the route's backend alone and refuse at launch whatever the
+  dial says. A tools-inversion or session refusal names the remedy a cell
+  can write: move the node with the route, a cell on the node pinning the
+  same backend. A launch's `--fallback` stage and a policy
+  rung are not authored routes and are never reached.
+- `supervisor:<name>` pins a supervisor's `model` — nothing else, a
+  supervisor declares nothing else — on every lane, an in-process resume
+  included (its supervisors read the rows the resumed executor dispatches
+  with). Note that a `team_gateway` run starts no supervisor at all
+  (`runview.FundedSupervisorSpecs`), pinned or not.
+- A launch's `*` row shadows node cells only, never a route or supervisor
+  cell. A launch's own rows carry no bot part: a `<bot>/` prefix is refused,
+  and so is a field the row's class does not carry (`effort` on a route,
+  anything but `model` on a supervisor).
+- A cell naming its bot by id or manifest name whose target matches nothing
+  in that bot — no LLM node, no tool's rung-4 recovery agent
+  `<tool>__recover`, no route, no supervisor — is warned, at the
+  integration's write screen and once per name at launch. The integration's
+  write screen also warns for a cell whose bot part reaches none of its
+  enabled bots by id or manifest name, naming them: no enabled bot's own
+  launch folds it — a typo, or a bot not enabled on the integration —
+  unless a subbot child of an enabled bot runs as that bot, a reach the
+  warning names only for the enabled bots whose workflow declares a subbot
+  node or that the screen could not resolve or compile.
+
+Moving every site of the shipped Revi pair onto a team's gateway is then,
+on the forge integration (or the team's policy):
+
+```json
+{"overrides": [
+  {"selector": "review-pr/converge",              "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/reviewer",               "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/reviewer_glance",        "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/reviewer_alternate",     "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/reviewer_alternate#glm", "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/supervisor:pacer",       "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "review-pr/supervisor:pacer_gpt",   "model": "openai_compatible/scaleway/deepseek-v4.1-flash"},
+  {"selector": "revi-converse/converse_agent#glm", "backend": "claw", "provider": "openai_compatible", "model": "openai_compatible/scaleway/deepseek-v4.1-flash"}
+]}
+```
+
+— witnessed on the shipped bots by
+`TestReviShippedBots_EveryCellDecidesItsRouteOnTheTeamGateway` (the walk
+names the gateway alone, every primary decided) and
+`TestReviShippedBots_TheTeamGatewayKeySealsAndStampsTheBoundary` (the key
+sealed, `team_gateway` stamped) and
+`TestReviShippedBots_TheActivationBlockPassesTheLaunchScreens` (every launch
+screen admits it, the write screen warns nothing), `pkg/server/cloudpublisher`.
+
+Both writes REPLACE the record's whole routing policy (`null` clears it), so
+operator tooling reads, edits and writes back: GET the record; pin the model
+on a `*` cell of `overrides` — replacing the `*` model pin when there is one
+(a second is refused), appending the cell otherwise — and keep every other
+field and cell; then write the whole policy back. The team route takes
+`expected_updated_at`, the `updated_at` the GET returned (the zero time
+`0001-01-01T00:00:00Z` when it returned no policy), and answers a write that
+raced another with a 409: re-read and retry. The integration route carries
+no such stamp.
+
 ### What a gateway model costs and how big it is (ADR-122)
 
 The catalog resolves a gateway id with whole-entry precedence — fields are
-never merged across sources, and an answer carries its provenance:
+never merged across sources (a feed entry that prices an id without its
+window or output cap answers without them, over the operator table's),
+and an answer carries its provenance:
 
-1. The run's **price feed** (ADR-163), when the server folded one: a
-   fresh feed entry answers for the ids it carries, provenance
+1. The run's **price feed** (ADR-163, ADR-166), when the server folded
+   one: an answering feed entry (a fetched feed's while fresh, a
+   declaration's always) answers for the ids it carries, provenance
    `"source":"feed:<name>"` with the feed's `refreshed_at` beside it.
    Freshness is judged at the FOLD — the table that travels answers for
    the run's whole invocation. See
@@ -1540,7 +1837,10 @@ never merged across sources, and an answer carries its provenance:
    exact after lower-casing — no other prefix, suffix, vendor or
    cross-provider-consensus fallback exists. The operator table above stays
    exact too: key it by the id the gateway serves (`scaleway/glm-5.2`), or
-   its entry is passed over for the catalog's.
+   its entry is passed over for the catalog's. This name is a runner-side
+   fallback: its database seat is a platform feed of type `scaleway`
+   (ADR-166), which keys each entry both `scaleway/<id>` and `<id>` and
+   answers at rung 1.
 4. Otherwise unknown, said out loud: the node's `_gateway_spec` records
    `"source":"unknown"`, the estimator prices nothing, and compaction keeps
    the unknown-model floor.
@@ -1554,64 +1854,199 @@ closes that: **auto-synced operator pricing in the database, riding the
 run to the runner** — the operator table stays the floor.
 
 - **Where it lives.** A feed is server-side, database-backed state at
-  the org/team level (`price_feeds`, one document per scope; the sync
-  state in `price_feed_state`, one per feed). Runners never fetch
-  prices: at every launch and resume the server folds the effective
-  table — the org's and the team's fresh entries, the team answering
-  over the org per id, first feed of a scope's list winning within it —
-  and seals it in the run bundle (`RunBundle.GatewayPriceFeed`, bytes:
-  an older runner decodes the bundle unchanged). The runner plants it
+  the platform, org and team levels (`price_feeds`, one document per
+  scope — `platform`, `org:<id>`, `team:<id>`; the sync state in
+  `price_feed_state`, one per fetched feed). Runners never fetch prices:
+  at every launch and resume the server folds the effective table —
+  the platform's, the org's and the team's answering entries, the more
+  specific level answering per id, first feed of a level's list winning
+  within it — and seals it in the run bundle
+  (`RunBundle.GatewayPriceFeed`, bytes: an older runner decodes the
+  bundle unchanged). The runner plants it
   on the run's environment (`ITERION_GATEWAY_PRICE_FEED`, a
   host-written name a project `.env` cannot plant), where the catalog
   reads it between the host IPC record and the operator table; the
   sandbox crossing forwards it beside the record. No runner egress, no
   per-runner freshness drift, multi-replica safe by construction.
-- **Freshness is the fold's judgment.** The server judges each entry at
-  fold time (inside its window: `2 × interval`); the table that travels
+- **Freshness is the fold's judgment.** The server judges each fetched
+  entry at fold time (inside its window: `2 × interval`; a declaration
+  has no window); the table that travels
   answers for the run's whole invocation — the stamp at dispatch and
   every later meter read one answer, whatever the wall clock does
   mid-run. A resumed run is folded anew.
-- **Refresh.** One elected replica refreshes each enabled feed on its
-  own `interval` (bounded `timeout`, short backoff on failure). A feed
+- **Refresh.** One elected replica refreshes each enabled fetched feed
+  on its own `interval` (bounded `timeout`, short backoff on failure). A feed
   that has not refreshed successfully inside its window is **stale** —
   a first-class state, warned once on the transition (and again after
   every recovery), stepping down to the operator floor. Never a
-  refusal: a launch with no readable feed state proceeds on the floor.
-- **Precedence.** Fresh feed over operator table (for the ids it
-  carries), team over org. An entry without the price pair does not
-  travel — it can never shadow a priced operator or catalog entry with
-  an unpriced one. When a fresh feed and the operator table disagree,
-  the sync says so: one line per drifting id per refresh, naming both
-  values.
+  refusal: a launch whose feed has no state yet, or a stale one,
+  proceeds on the floor. A level the fold cannot READ is another
+  matter (ADR-166 §4): its config document, or an enabled fetched
+  feed's state, that the database does not answer within the level's
+  own 2 s deadline leaves an answer the server does not know, and the
+  launch or resume folding it is refused, retryably — `503`,
+  `error_code: PRICE_FEED_UNREAD`, `retryable: true`, the refusal
+  naming the level and the server log the cause. A declaration and a
+  disabled feed read no state.
+  A state records the source type it was written for: a feed retyped
+  under its name reads its predecessor's state as no state — not its
+  answer, not the entries a failing refresh keeps, not its status — and
+  is due at once.
+- **Precedence.** An answering feed over the operator table (for the
+  ids it carries), team over org over platform. A price entry answers
+  whole from one feed — prices, window, output cap, cache price and
+  flags, never merged across feeds or levels: a feed that prices an id
+  another feed declares restates the window, output cap and cache price,
+  or the run loses them, and the fold warns, naming both feeds, the ids
+  and the fields. The publisher folds at every launch and resume, so
+  its log says each fold warning once per fold input on a replica — a
+  configuration write or a feed's refresh says it again — and the
+  effective view shows every warning at every read. A fetched entry without the price pair does not
+  travel as a price entry — it can never shadow a priced operator or
+  catalog entry with an unpriced one; a declared one answers unpriced
+  only where nothing prices the id (below). When a fresh
+  feed and the operator table disagree on price, the sync says so: one
+  line per drifting id per refresh, naming both values. A fetched
+  price that is not a finite number — a `litellm` per-token cost
+  scaled past what a number holds — fails its refresh, naming the id
+  and the field; one a state already holds is left out of the fold,
+  named, the rest of the table answering.
 - **Sources** are adapters behind one seam — a new operator tariff
   shape is configuration or a small script, never an engine `if`:
   `modelsdev` (the aggregator's shape, `provider` qualifier, optional
-  `url`), `scaleway` (that adapter with its qualifier pinned), `litellm`
-  (a proxy's `model_info` listing, per-token costs scaled to per-mtok),
-  and `exec` — a command printing the operator-table JSON on stdout
-  (no shell; `args` splits on spaces; stdout bounded; a descendant
-  holding the pipe cannot stall the sweep). The HTTP fetches dial
+  `url`), `scaleway` (that adapter with its qualifier pinned; every
+  entry keyed both `scaleway/<id>` and `<id>`), `litellm` (a proxy's
+  `model_info` listing, per-token costs scaled to per-mtok), `exec` — a
+  command printing the feed-entry JSON on stdout (the operator-table
+  shape plus `reasoning_efforts`; no shell; `args` splits on spaces;
+  stdout bounded; a descendant holding the pipe cannot stall the
+  sweep; an entry keyed by an id empty once trimmed fails the refresh) — and `declared`, below. The HTTP fetches dial
   through the same public-unicast guard as the gateway's own client —
   `ITERION_LLM_ENDPOINT_ALLOW_PRIVATE=1`, the operator's export, is the
   one hatch. An `exec` feed is the PLATFORM operator's capability:
   super-admin configures it, and it executes only on a deployment that
   exports `ITERION_PRICE_FEED_EXEC=1` — a tenant admin cannot buy
   server-side command execution with a feed list.
+- **Declarations (ADR-166).** A feed of type `declared` is the
+  operator's own table, stored in its config: `params.entries` holds
+  the feed-entry JSON per gateway id — the operator-table fields plus
+  `reasoning_efforts`. It is never fetched and never stale: the fold
+  reads it from the config at every launch and resume, its entries
+  carry the config's `updated_at`, and the view reports it `declared`
+  with `declared_at` and its entry count (`interval`/`timeout` are
+  validated as for any feed and otherwise unused). A manual sync of a
+  declaration judges it, reports it `declared` with its drift, and
+  writes no state. A declared entry answers whole, as the
+  operator-table row it copies did: priced, or stating a window, an
+  output cap, a cache price or a flag without the price pair — which it
+  answers unpriced, the answer a pool's `OPENAI_COMPATIBLE_MODELS` row
+  gave. A declared row without the price pair never hides a price: a
+  priced entry beside it (a later feed of its level) or below it (a
+  less specific level) — on the runner, a priced operator-table or
+  catalog-provider row — answers whole instead, the row's fields step
+  aside with a warning naming both feeds, and its efforts still answer.
+  An entry stating only `reasoning_efforts` answers its efforts
+  alone; an entry stating nothing and an empty document are refused on
+  write. A stored declaration that breaks a write rule steps
+  down with a warning naming the feed, and its view reads `failing`.
+  A tenant admin declares at their own level; only `exec` is the
+  platform operator's.
+- **The platform level.** The deployment's own list is the
+  `platform` document, read and written by super-admins only
+  (`GET`/`PUT /api/admin/price-feeds`, `POST /api/admin/price-feeds/sync`,
+  CAS on `expected_updated_at`, audited `platform.price_feeds.updated`).
+  It folds below every org and team, so one list serves every product
+  that shares a gateway; an org purge leaves it in place.
 - **Manual sync.** `iterion remote price-feeds sync [feed] --team … |
-  --org …` forces one feed or every enabled one, answering what changed
-  per id (old → new). `list`, `set --file`, and `delete` manage the
-  list; `interval`/`timeout` are seconds. The view redacts token-shaped
-  source params (the list is member-readable; a litellm bearer is not).
+  --org … | --platform` forces one feed or every enabled one,
+  answering what changed per id (old → new). `list`, `set --file`,
+  `delete` and `declare` manage the list; `interval`/`timeout` are
+  seconds. The view redacts token-shaped source params (the list is
+  member-readable; a litellm bearer is not) and names them in
+  `redacted_params`: a list read and written back restates them. Every
+  scope's write refuses a list holding the marker `(redacted)` as a
+  param's value — a 400 naming the feed and the params — and `declare`
+  refuses a read answered by a release older than declared feeds, whose
+  view renders the redaction without naming it, and writes nothing.
+- **The effective view.** `GET /api/teams/{id}/price-feeds/effective`
+  (`iterion remote price-feeds effective [--model ID …]`), readable by
+  any team member, answers the table a run launched now for the team
+  seals — the publisher's own fold, at one instant; with `--model`, the
+  table a run naming those gateway ids seals — and, per id, the
+  answering entry and efforts with their feed and level (the ones the
+  fold took: two feeds of one name at two levels are told apart), every
+  feed that states the id, and the fold's warnings. A listing (no `--model`)
+  whose folded table exceeds the run channel's byte budget is sealed
+  whole by no run: the view answers `over_budget` (its size and the
+  budget) and no table, each id answering as a run naming it reads it,
+  because each run seals its own narrowing: the prices of the gateway
+  ids it names, then of the ids with accepted efforts and of the declared
+  ids as the budget allows, and every id's efforts while they fit.
+  `entry_named_only` / `efforts_named_only` mark an id's entry or efforts
+  that a run naming no gateway id (its model an env dial) does not seal. A
+  level the view cannot read reads `unread` — a run launched now is
+  refused until it reads — without the database's error, which the
+  server log carries. A member reads what every run of
+  the team carries — the folded table is sealed into the run's bundle
+  and crosses into its sandbox — plus each feed of each level that
+  states an id, the shadowed ones a team feed restates; never a feed's
+  params. The runner's env tables are not in it: `runner_env_fallback`
+  says they are not visible from the server.
 - **Provenance.** A feed-priced node's `_gateway_spec` carries
   `"source":"feed:<name>"` and `refreshed_at` — the record that answers
   which table priced the run also answers how fresh its word was. The
   meter prices through the same environment the dispatch resolved from
-  — the node's bill, the org's monthly cap and the credential ledger
-  read one table.
+  — the node's bill, the usage-progress samples a supervisor's
+  `cost_gt` monitor reads, the org's monthly cap and the credential
+  ledger read one table.
 - **Local runs** (`iterion run`, the local studio) have no feed: the
   operator table is the floor, exactly as before.
 
-Accepted reasoning efforts use a separate, optional variable:
+**Accepted reasoning efforts (ADR-166).** A gateway model accepts only
+some `reasoning_effort` values — `scaleway/deepseek-v4.1-flash` answers
+`medium` with HTTP 400 — so the runner maps the requested effort onto
+the model's accepted list before the request leaves. The list answers
+from the first of:
+
+1. **the run's feed table** — the `efforts` map the server folded beside
+   the price entries, keyed by the normalized id, provenance
+   `feed:<name>`. Efforts fold field by field: within a level the first
+   answering feed (a fetched one while fresh, a declaration always) that
+   lists an id's efforts wins them, priced or not; across levels, team over org over platform, per id. A feed that
+   prices an id never erases another feed's effort list, and an
+   efforts-only declaration never hides a price;
+2. **`OPENAI_COMPATIBLE_REASONING_EFFORTS`** — the runner's env table,
+   by exact wire id, provenance `env:OPENAI_COMPATIBLE_REASONING_EFFORTS`;
+3. nothing — the requested effort passes unchanged.
+
+The database seat is a feed entry's `reasoning_efforts` — a
+declaration's, or an `exec` feed's stdout. No `modelsdev`, `scaleway`,
+`litellm` or snapshot source lists efforts. A declaration states them
+alone or beside the price pair:
+
+```sh
+cat > pliage.json <<'EOF'
+{"scaleway/deepseek-v4.1-flash": {"reasoning_efforts": ["low", "high", "xhigh", "max"]},
+ "glm-5.3": {"context_window": 256000, "max_output_tokens": 16384,
+             "input_usd_per_mtok": 2.01, "output_usd_per_mtok": 6.15}}
+EOF
+iterion remote price-feeds declare pliage --platform --file pliage.json --dry-run
+iterion remote price-feeds declare pliage --platform --file pliage.json
+iterion remote price-feeds effective --team <team> --model scaleway/deepseek-v4.1-flash
+```
+
+`declare --models-file M --efforts-file E` takes a runner pool's two env
+tables as written. Each id's efforts land beside its prices (the two
+tables' spellings of an id match case-insensitively), and an id that
+only `E` names is declared by its efforts alone. A feed's list is
+strict: an empty list, a repeated level or a level outside the
+vocabulary refuses the write, naming the id. A feed's id is too: one
+that is empty once trimmed refuses a declaration's write and an `exec`
+feed's refresh. A run-table entry that the
+runner's vocabulary refuses (a newer server's level, a damaged value)
+warns `REASONING_EFFORTS_INVALID` and steps down to the env table.
+
+The env table stays the runner-side fallback:
 
 ```sh
 export OPENAI_COMPATIBLE_REASONING_EFFORTS='{"scaleway/deepseek-v4.1-flash":["low","high","xhigh","max"],"scaleway/glm-5.3":["low","high","max"]}'
@@ -1619,21 +2054,57 @@ export OPENAI_COMPATIBLE_REASONING_EFFORTS='{"scaleway/deepseek-v4.1-flash":["lo
 
 Keys are the exact gateway wire IDs. Values are trimmed and lowercased; accepted
 names are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Integers
-1–100 are accepted as JSON numbers or strings. An invalid entry is ignored with
+1–100 are accepted as JSON numbers or strings — one vocabulary for the env
+table and the feed. In the env table, an invalid entry is ignored with
 `REASONING_EFFORTS_INVALID`, leaving the other entries and the pricing table
 usable; malformed JSON ignores only the effort mapping. An absent or empty list
 preserves existing behavior. This variable is independent of the strictly
 decoded `OPENAI_COMPATIBLE_MODELS`: old runners ignore it, so **no deployment
-order is required**. Do not add `reasoning_efforts` to the pricing table.
-There is no models.dev/snapshot effort mapping.
+order is required**. Do not add `reasoning_efforts` to the env pricing table,
+whose decoder refuses it; the feed-entry format is the one that carries it.
 
 The mapping applies to delegation, the human/interaction LLM stand-in and the
-cut-turn effort reduction, using the invocation's environment. It crosses the
-sandbox separately from the catalog. Named levels select the nearest accepted
+cut-turn effort reduction, using the invocation's environment. A sandboxed
+node's crossing writes the host's merged answer under
+`OPENAI_COMPATIBLE_REASONING_EFFORTS`: the env table's valid entries,
+overlaid by the run table's efforts under the normalized id, every env
+spelling of it and the node's own wire spelling — so a sandbox image older
+than the run table maps by the list the host maps by — or the explicit empty
+when neither table states anything. Named levels select the nearest accepted
 named level (ties prefer higher: `medium` → `high` above); integers compare with
 integers. When only the other representation is listed, its first value wins
 without guessing a numeric equivalent for a name. Executor adjustments emit
-`reasoning_effort_adjusted` and a warning with requested/applied values.
+`reasoning_effort_adjusted` — `requested`, `applied`, `source` (the table
+that listed the efforts) and `reason` — and a warning. The requested effort
+itself is the node's `reasoning_effort:`, an edge mapping, the launch
+override or a routing cell's `effort`; accepted efforts are a fact of the
+gateway, seated at the platform, org and team levels only. The node's output
+records what the call sent: `_reasoning_effort_applied` is the level the first
+model request carried — the claw backend reports it from its requests, after
+the model's accepted set and the client's own rule (an Anthropic Messages
+client sends no effort for a model outside its matrix; bedrock and vertex
+send none), claude_code reports the level its CLI sends for the model,
+read from the id the spawn hands the CLI — slot prefixes stripped, alias
+and snapshot date resolved (`claude-opus-5-5-20260101` is opus 5.5): none
+for the measured no-effort ids (the haiku line, sonnet-4-5,
+claude-3-5-sonnet), a clamp onto the model's accepted set otherwise
+(sonnet-4-6 sends high for xhigh; sonnet-4-7 forwards every level), a
+Claude id with neither an accepted set nor a measurement as handed (what
+the CLI would send is not known), and "" when the call never reached the
+model — one that fails mid-stream may already have carried a request the
+record cannot name — and for the other backends it is the level the
+executor handed them. `_reasoning_effort_source` says who decided it: `cell` (a routing-policy
+cell), `launch` (the launch's own row), `override` (either, when the executor
+was not told which rows the launch carried), `node`, `dial:<VAR>` (an operator
+set the node's `${VAR:-default}`), `edge`, the list's source when the mapping
+replaced the level, or `backend` when the backend sent another level, none or
+its default. `_reasoning_effort_requested` is the level asked for, written only
+when the mapping or the backend replaced it, and `_reasoning_effort_lowered`
+the lower level of a later request — a claw re-ask after a cut turn or its
+recovery pass — whose answer the output is. A report prints the effort the run
+used rather than a dial (`bots/review-pr`'s run table). Gateway routes
+run on `claw` alone (C186 above): a CLI backend refuses a gateway route at
+dispatch, so it never reaches this mapping.
 
 `PROVIDER_REQUEST_INVALID` requires a typed provider HTTP 400 whose **message**
 names an operator request parameter: `reasoning_effort must be …`, `max_tokens`
@@ -1935,6 +2406,48 @@ retryable:
   (the inflated default only applies when neither is set). Each retry logs
   `network connectivity issue — delegate retry k/n … (backoff …)`.
 
+On `claw`, `tool_max_steps` bounds one node execution — from its first
+attempt until the node completes or the run pauses on it — and every tool
+loop is charged the completed tool turns its conversation already holds. A
+resume after an operator pause (an `ask_user` question, a permission
+decision) gets the whole bound again, charged only the turns after the
+pause; a node a recovery pause parks (a failure the recovery recipes hand to
+the operator) re-executes, once acknowledged, from what it started from — no
+conversation, or the slot its session persists in — with the whole bound,
+whichever process resumes it. The backend's own stream retries, the tool-use
+nudge, the executor's in-place retries and the engine's recovery re-runs each
+replay the conversation the dead attempt left: the session store holds it,
+for a node whose session persists in a slot too — the engine restores the
+slot before every dispatch, but never over the conversation of an execution
+still running — and a sandboxed runner captures each tool turn as it
+completes, so one that dies mid-loop has already left its turns on the host.
+Each of those captures is the whole conversation so far, so the bytes a node
+sends over the runner's channel grow with the square of its tool turns.
+Each loop is handed the bound minus the completed tool turns its replay
+holds after the last one of the conversation the node execution started
+from; the summary a compaction leaves names the turns it folded, so those
+count too, even where a provider reuses a call id from one response to the
+next, and a session persisted for a later node execution drops those names.
+A stream cut before a turn completes spends nothing. A retry that replays
+none of the dead attempt's turns gets the whole bound back, so it answers
+from turns it can see. A task that carries its own history — a resumed or a
+re-asked conversation — replays that history alone: a retry of it replays
+none of the dead attempt's turns and gets the whole bound again. Inside a
+fan-out branch the executor keeps no session for the node (a branch runs
+without the run's identity), so a retry there replays nothing and gets the
+whole bound again. A retry whose replay already holds the whole bound makes
+no loop request: a node with an output schema goes straight to the
+schema-forced recovery pass, those turns in view, and one without ends as
+its loop ends at the bound, with the text of the last turn. A loop whose
+replay holds a turn of this execution answered with a tool's result is not
+forced to call a tool first; a turn answered with an error lifts nothing. A
+route change in the fallback chain restarts from the last-good conversation,
+with the whole bound. A sandbox runner older than its launcher reads no
+anchor, so each of its crossings runs under the whole bound; the launcher
+logs the skew. `claude_code` maps the bound to `--max-turns`, which the CLI
+counts per query: a retry that resumes the session, and the formatting pass,
+each run under the whole bound again.
+
 Only after a provider exhausts this budget does the run fall through to the
 next entry in the `provider:` chain (above).
 
@@ -2003,8 +2516,9 @@ ask_user/board servers. The operator's personal user-scope servers
 undeclared tools reaching the agent, an `npx`/server boot per node visit
 (a CPU spike per iteration on loop-heavy bots), and personal API keys on the
 subprocess argv. `ITERION_CLAUDE_CODE_STRICT_MCP=0` is the escape hatch that
-restores host-config inheritance. Settings remain inherited independently
-(`--setting-sources`, above).
+restores host-config inheritance; it does not reach a node whose `mcp:` block
+says `inherit: false`, which keeps `--strict-mcp-config`. Settings remain
+inherited independently (`--setting-sources`, above).
 
 **Unnamed servers degrade per-server, on every backend.** A server whose
 tools the node does not name that fails to boot costs its OWN tools, never
@@ -2648,12 +3162,25 @@ forwarding is claw-only.
 
 | Provider | Detection |
 |---|---|
-| `anthropic` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` |
+| `anthropic` | `ANTHROPIC_API_KEY`, while `ANTHROPIC_BASE_URL` does not name z.ai (a bearer does **not** count — see below) |
+| `zai` | `ZAI_API_KEY`, **or** `ANTHROPIC_AUTH_TOKEN` against an `ANTHROPIC_BASE_URL` that names z.ai |
+| `moonshot` | `MOONSHOT_API_KEY` |
 | `openai` | `OPENAI_API_KEY`, **or** Codex CLI signed in via "Sign in with ChatGPT" (see `OpenAI via ChatGPT forfait` below) |
 | `xai` | `XAI_API_KEY` (xAI Grok — OpenAI-compatible chat completions at `api.x.ai`) |
 | `foundry` (Azure) | `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` |
 | `bedrock` | `AWS_REGION` or `AWS_DEFAULT_REGION` (full chain handled by AWS SDK) |
 | `vertex` | `GOOGLE_CLOUD_PROJECT` |
+
+**A bearer does not make the `anthropic` row available.**
+`ANTHROPIC_AUTH_TOKEN` counts for the `zai` row, and only against a z.ai base
+URL: `anthropicAvailable` is `ANTHROPIC_API_KEY != "" && !hasZAIBaseURL`
+([detect.go](../pkg/backend/detect/detect.go)). So a host whose only Anthropic
+credential is a subscription reports `anthropic` **unavailable** — and, when no
+OTHER row is available either (no ChatGPT sign-in, no AWS region, no GCP
+project, no z.ai façade), `claw` with it, since claw's availability is the OR
+of its provider rows. Claw's own registry walk would nonetheless spend that
+login, unless `ITERION_FORBID_SUBSCRIPTION_OAUTH=1` refuses it. A node PINNED
+to `claw` still runs on it; what the probe withholds is auto-selection.
 
 When `model:` on the agent is also empty, the runtime substitutes a
 sensible default for the first available provider (the detector's
@@ -2726,7 +3253,7 @@ unknown name there is dead config, not a failure — and it never touches
 qualified MCP references (`mcp.<server>.<tool>`, the `mcp__server__tool`
 alias form, wildcards), which are resolved when the server connects. One
 host-side check does read them: `iterion validate` and `POST /api/validate`
-warn (`C337`) when such a reference names a server that no `mcp_server`
+warn (`C351`) when such a reference names a server that no `mcp_server`
 block, project `.mcp.json` entry or enabled plugin declares.
 
 What it lets through, and why. iterion's own board and watch tools are

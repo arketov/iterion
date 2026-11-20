@@ -146,6 +146,7 @@ dispatcher routes on it), never the persona.
 | Nexie | `whats-next` | steer |
 | Willy | `whole-improve-loop` | harden |
 | Wikky | `wiki-gen` | document |
+| Kicky | `workflow-kick` | operate |
 
 ## Bot reference
 
@@ -365,7 +366,7 @@ instead.
   board.
 - **Triggers**: revi-converse, ask, converse
 - **Tags**: code-review, conversational, read-only
-- **Vars**: `base_ref` (string), `converse_question` (string), `discussion_id` (string), `pr_url` (string), `replier` (string), `thread_context` (string), `trigger_note` (string), `workspace_dir` (string)
+- **Vars**: `base_ref` (string), `converse_question` (string), `discussion_id` (string), `forge_base_url` (string), `pr_url` (string), `publish_mode` (string), `replier` (string), `thread_anchor_commit` (string), `thread_anchor_line` (string), `thread_anchor_old_line` (string), `thread_anchor_old_path` (string), `thread_anchor_path` (string), `thread_anchor_side` (string), `thread_context` (string), `trigger_note` (string), `workspace_dir` (string)
 - **Path**: `bots/revi-converse/main.bot`
 
 ### `review-pr` — Revi
@@ -397,7 +398,7 @@ the demand — per-ticket verdicts in the review, gaps as
   tracker ticket(s) it references.
 - **Triggers**: review-pr, pr-review, review
 - **Tags**: code-review, read-only
-- **Vars**: `base_ref` (string), `fixer_hint` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_findings` (int), `mono_family` (string), `post_to_board` (string), `pr_review_mode` (string), `pr_url` (string), `prior_pushback` (string), `report_path` (string), `review_mode` (string), `review_tier` (string), `scope_notes` (string), `severity_threshold` (string), `source_branch` (string), `ticket_context` (string), `ticket_refs` (string), `tracker_api_base` (string), `tracker_user` (string), `workspace_dir` (string)
+- **Vars**: `base_ref` (string), `fixer_hint` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_findings` (int), `mono_family` (string), `post_to_board` (string), `pr_review_mode` (string), `pr_url` (string), `prior_pushback` (string), `publish_mode` (string), `report_path` (string), `review_mode` (string), `review_tier` (string), `scope_notes` (string), `severity_threshold` (string), `source_branch` (string), `ticket_context` (string), `ticket_refs` (string), `tracker_api_base` (string), `tracker_user` (string), `workspace_dir` (string)
 - **Path**: `bots/review-pr/main.bot`
 
 ### `rgaa-audit` — Acci
@@ -628,8 +629,8 @@ breaking change (a JS/TS lib API, Helm chart values, a Go module,
 commit); (4) commits the alignment back onto the PR branch and posts
 a complete review comment with the verdict and evidence; and (5)
 escalates to a human when a structuring architectural decision is
-required. It never merges past a check: unless auto-merge arming is
-explicitly enabled, the merge stays a human call.
+required. It never merges past a required check: unless auto-merge
+arming is explicitly enabled, the merge stays a human call.
 
 Stack-agnostic by construction: the per-ecosystem scanner and
 build/test knowledge lives in the skills (package-managers,
@@ -646,7 +647,7 @@ audit ran and the build is green before anything is committed.
   review-pr), and not for proactively opening update PRs (that is
   Renovacy / secured-renovacy).
 - **Tags**: deps, security, ships-code
-- **Vars**: `arm_automerge` (bool), `automerge_method` (string), `base_ref` (string), `forge_delivery_preflight_url` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `max_fix_iterations` (int), `post_to_board` (bool), `pr_author` (string), `pr_url` (string), `respect_human_arming` (bool), `scope_notes` (string), `scratch_dir` (string), `verify_timeout_s` (int), `workspace_dir` (string)
+- **Vars**: `arm_automerge` (bool), `automerge_method` (string), `automerge_on_unstable` (string), `automerge_settle_s` (int), `base_ref` (string), `carry_max_age_h` (int), `continuity` (bool), `forge_delivery_preflight_url` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `max_fix_iterations` (int), `post_to_board` (bool), `pr_author` (string), `pr_url` (string), `respect_human_arming` (bool), `scope_notes` (string), `scratch_dir` (string), `verify_timeout_s` (int), `workspace_dir` (string)
 - **Path**: `bots/dep-update-guard/main.bot`
 
 ### `e2e-coverage` — Endy
@@ -793,7 +794,7 @@ redefine what judges it, because a golden master dies by re-baselining. The
   decision recorded in the contract, and the lot DAG in particular encodes
   compatibility knowledge that cannot be re-derived from the tree.
 - **Tags**: ships-code, upgrade
-- **Vars**: `extend` (bool), `max_passes` (int), `only_lot` (string), `plan_path` (string), `reanchor` (bool), `source_issue_ref` (string), `workspace_dir` (string)
+- **Vars**: `campaign_elapsed_s` (float), `campaign_lot_room_s` (int), `campaign_wall_s` (float), `extend` (bool), `max_passes` (int), `only_lot` (string), `plan_path` (string), `reanchor` (bool), `source_issue_ref` (string), `workspace_dir` (string)
 - **Path**: `bots/modernize/main.bot`
 
 ### `secured-renovacy` — Renovacy
@@ -1310,6 +1311,38 @@ the run, a source silent for too long is announced on the sinks.
 - **Vars**: `allow_private_sources` (bool), `config_path` (string), `dry_run` (bool), `fetch_timeout_secs` (int), `inventory_path` (string), `kev_max_age_days` (int), `max_alerts_per_run` (int), `max_version_lookups` (int), `max_version_seconds` (int), `mode` (string), `observe_window_days` (int), `scratch_dir` (string), `source_stale_hours` (int), `state_commit` (bool), `state_dir` (string), `workspace_dir` (string)
 - **Path**: `bots/vuln-watch/main.bot`
 
+### `workflow-kick` — Kicky
+
+Dispatches one GitHub Actions workflow of the target repository on a
+schedule — the external trigger for a workflow whose own `schedule:`
+cron GitHub fires late or not at all. One deterministic tool node, zero
+LLM: it asks the iterion server to dispatch the named workflow file
+(`workflow_dispatch`) on the repository's default branch and reports
+what the forge answered, with a link to its run.
+
+The bot holds no forge credential for this: its manifest declares the
+`actions` scope, which mints the dispatch capability into the run's
+publish grant, and the server dispatches with a GitHub App installation
+token minted for that one call ({actions: write, metadata: read},
+narrowed to the one repository). The grant is minted at the schedule
+tick only, bound to the workflow the schedule row names, and dispatches
+it once. Refused, typed, before any forge call: another workflow or
+repository than the grant's, a file name that is not a plain
+`*.yml`/`*.yaml`, an untrusted or ended run, a non-GitHub-App connection,
+and a second dispatch on the same grant.
+
+- **Use when**:
+  Enable on a repository integration whose CI workflow must run on a
+  dependable cadence — typically a self-hosted Renovate (`renovate.yml`)
+  whose security updates must reach a pull request within the hour.
+  Requires the workflow to declare `workflow_dispatch`, and the GitHub App
+  behind the connection to hold `Actions: Read and write` (an org owner
+  approves it). Set the schedule's `workflow` var to the file name. It
+  edits nothing and posts nothing; it only starts the workflow.
+- **Tags**: scheduled, deps, tooling
+- **Vars**: `forge_dispatch_url` (string), `forge_publish_token` (string), `repo` (string), `workflow` (string)
+- **Path**: `bots/workflow-kick/main.bot`
+
 ### Steer — judge the direction, converse
 
 ### `adr-rechallenge` — ReArchi
@@ -1381,8 +1414,10 @@ added or reshaped in the plan) fall under a configured governance:
 accepted in flight and listed at the head of the final handoff (default),
 or paused for human approval every time. Other escalations either pause
 the run (interactive) or accumulate into the handoff (default) — and the
-campaign always ends on a committed handoff plus a human review node,
-with blocked lots requalified against the final tree.
+campaign ends on a committed handoff plus a human review node, with
+blocked lots requalified against the final tree. A lot whose child fails
+fails the campaign at that lot, resumable; its resume runs a lot only
+where one can still finish, and hands off otherwise.
 
 - **Use when**:
   Use to carry a WHOLE programme unattended once its two prerequisites
@@ -1397,7 +1432,7 @@ with blocked lots requalified against the final tree.
   is a human decision recorded in the contract, and this bot's whole
   authority over it is measuring whether it advances.
 - **Tags**: programme
-- **Vars**: `escalation` (string), `governance` (string), `lot_max_passes` (int), `max_lots` (int), `plan_path` (string), `stagnation_stop` (int), `workspace_dir` (string)
+- **Vars**: `escalation` (string), `governance` (string), `lot_max_passes` (int), `lot_room_s` (int), `max_lots` (int), `plan_path` (string), `stagnation_stop` (int), `workspace_dir` (string)
 - **Path**: `bots/campaign/main.bot`
 
 ### `copilot` — Copi

@@ -7,9 +7,89 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/backend/delegate"
+	"github.com/arketov/iterion/pkg/dispatcher/tracker"
+	"github.com/arketov/iterion/pkg/retrypolicy"
 	"github.com/arketov/iterion/pkg/runtime"
 	"github.com/arketov/iterion/pkg/store"
 )
+
+// usageWindowFallbackWait is how long a usage-window stop waits when the
+// provider's answer carries no reset instant (same scale as the `iterion run`
+// auto-resume fallback in pkg/cli/auto_resume.go).
+const usageWindowFallbackWait = 15 * time.Minute
+
+// usageWindowWake answers "when should a run stopped by the provider's quota
+// window be retried". ok is false when the error is not a usage-window stop,
+// or the shared retry policy turned the wait off (ITERION_RETRY_USAGE_WINDOW).
+//
+// Evidence order is structure → code → text, like the cloud runner's
+// usageWindowEvidence (pkg/runner/usage_retry.go). The wake instant is the
+// reset plus a minute of margin, never earlier than a minute from now and
+// never later than the policy's max wait.
+func usageWindowWake(err error, now time.Time, pol retrypolicy.Policy) (wake time.Time, ok bool) {
+	if err == nil || !pol.Enabled() {
+		return time.Time{}, false
+	}
+	var reset time.Time
+	var rl *delegate.ErrRateLimited
+	switch {
+	case errors.As(err, &rl) && rl.Kind == delegate.RateLimitKindUsageWindow:
+		reset = rl.ResetAt
+	case runtimeFailureCode(err) == store.FailureUsageLimitBlocked:
+	case delegate.UsageWindowInFlattenedError(err.Error()):
+	default:
+		return time.Time{}, false
+	}
+	if reset.IsZero() {
+		if at, parsed := delegate.ParseResetHint(err.Error(), now); parsed {
+			reset = at
+		} else {
+			reset = now.Add(usageWindowFallbackWait)
+		}
+	}
+	wake = reset.Add(time.Minute)
+	if floor := now.Add(time.Minute); wake.Before(floor) {
+		wake = floor
+	}
+	if ceil := now.Add(pol.MaxWaitDuration()); wake.After(ceil) {
+		wake = ceil
+	}
+	return wake, true
+}
+
+// scheduleUsageWait parks an issue whose run the provider's quota window
+// stopped: a retry entry due at wake, WITHOUT spending an attempt (the entry
+// keeps prev.Attempt; scheduleRetry would add one). The entry holds the claim
+// (isClaimed) until it fires, and carries the resume pointer so the next
+// dispatch continues from the checkpoint. Must be called from the actor.
+func (c *Dispatcher) scheduleUsageWait(issueID string, prev *runningEntry, runErr error, wake time.Time) {
+	attempt := prev.Attempt
+	if cur, ok := c.state.retries[issueID]; ok {
+		if cur.Attempt > attempt {
+			attempt = cur.Attempt
+		}
+		if cur.Timer != nil {
+			cur.Timer.Stop()
+		}
+	}
+	timer := time.AfterFunc(time.Until(wake), func() {
+		select {
+		case c.cmds <- cmdRetryDue{issueID: issueID}:
+		case <-c.stop:
+		}
+	})
+	c.state.retries[issueID] = &retryEntry{
+		IssueID:    issueID,
+		Identifier: prev.Identifier,
+		Attempt:    attempt,
+		DueAt:      wake,
+		LastError:  runErr.Error(),
+		Timer:      timer,
+		PrevRunID:  c.resumableRunID(prev.RunID),
+	}
+	c.logger.Info("dispatcher: %s parked on the provider usage window until %s (run=%s) — attempt not charged", prev.Identifier, wake.Format(time.RFC3339), prev.RunID)
+}
 
 // sandboxBackoffSchedule overrides the default exponential backoff
 // when the failure is a sandbox-setup error (devcontainer postCreate
@@ -244,6 +324,48 @@ func (c *Dispatcher) resumableRunID(runID string) string {
 	// decision. The ticket stays held (lastRunForbidsFresh) until they
 	// resume it or clear last_run.
 	return ""
+}
+
+// claimedFromState returns the column a dispatcher run's card was first claimed
+// from (store.RunSource.ClaimedFromState), or "" for an empty id, a missing or
+// unreadable run, a non-dispatcher run, or a run created before the field
+// existed. Local disk I/O on the actor, like resumableRunID.
+func (c *Dispatcher) claimedFromState(runID string) string {
+	if runID == "" || c.storeDir == "" {
+		return ""
+	}
+	s, err := c.openRunStore()
+	if err != nil {
+		return ""
+	}
+	r, err := c.loadRunForDecision(s, runID, "slot column")
+	if err != nil || r.Source == nil || r.Source.Kind != store.RunSourceKindDispatcher {
+		return ""
+	}
+	return r.Source.ClaimedFromState
+}
+
+// slotStateFor names the column whose per-state slot iss would hold if it were
+// dispatched now. That is the card's own column, except for a card sitting in
+// the running column that resumes a run: the resumed run keeps the slot of the
+// column it was first claimed from, so max_concurrent_by_state survives a
+// studio restart that returned the card to running_state. Mirrors the
+// resume-target choice of resolveRunID. Actor goroutine only.
+func (c *Dispatcher) slotStateFor(cfg *Config, iss tracker.Issue) string {
+	if len(cfg.Agent.MaxConcurrentByState) == 0 || cfg.Agent.RunningState == "" ||
+		iss.WorkflowState != cfg.Agent.RunningState {
+		return iss.WorkflowState
+	}
+	resumeID := ""
+	if cur, present := c.state.retries[iss.ID]; present {
+		resumeID = cur.PrevRunID
+	} else {
+		resumeID = c.resumableRunID(c.lastRunID(iss.ID))
+	}
+	if col := c.claimedFromState(resumeID); col != "" {
+		return col
+	}
+	return iss.WorkflowState
 }
 
 // promoteIfOrphaned re-examines a running run whose owner may be

@@ -682,12 +682,17 @@ func (p *PlatformCredentials) Allows(orgID, teamID string) bool {
 // nobody. That state is reachable by accident (enable enforcement, forget
 // the lists) and its symptom is every tenant-less run failing at its first
 // LLM call — a fleet-wide outage expressed as a config typo.
+//
+// The routing block is read as a launch reads a stored layer
+// (llmroute.ValidateStored): a record the launch folds blocks no edit of
+// the record's other fields. The write rule (llmroute.Validate) runs where a
+// request supplies the block — the server's routing decoder.
 func (p PlatformCredentials) Validate() error {
 	if p.FacadeDefault != nil && !FacadePolicy(*p.FacadeDefault).valid() {
 		return fmt.Errorf("platformcfg: facade_default %q — want auto, tier, never or always", *p.FacadeDefault)
 	}
 	if p.Routing != nil {
-		if err := llmroute.Validate(*p.Routing); err != nil {
+		if err := llmroute.ValidateStored(*p.Routing); err != nil {
 			return err
 		}
 	}
@@ -734,6 +739,11 @@ type RunnerPool struct {
 	// claim: wiring a reader reddens it, and the fix is to say here, and in
 	// docs/sovereign-pools.md, what the reader does.
 	ProvidersServed []string `bson:"providers_served,omitempty" json:"providers_served,omitempty"`
+	// GatewayBaseURL and ForgeHosts are static cluster-policy projections.
+	// They never replace a run's frozen content boundary or sealed URLs.
+	GatewayBaseURL string   `bson:"gateway_base_url,omitempty" json:"gateway_base_url,omitempty"`
+	ForgeHosts     []string `bson:"forge_hosts,omitempty" json:"forge_hosts,omitempty"`
+
 	// Note is free text for the operator (which team, which gateway).
 	Note string `bson:"note,omitempty" json:"note,omitempty"`
 	// State is the lifecycle. Entries are created provisioning and route
@@ -789,6 +799,9 @@ func (r *RunnerPools) Validate() error {
 			return fmt.Errorf("runner pool %q appears twice", p.Name)
 		}
 		seen[p.Name] = true
+		if err := p.ValidateHosts(); err != nil {
+			return fmt.Errorf("runner pool %q: %w", p.Name, err)
+		}
 		switch p.State {
 		case "", RunnerPoolProvisioning, RunnerPoolActive, RunnerPoolDraining, RunnerPoolDisabled:
 		default:

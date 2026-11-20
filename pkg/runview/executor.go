@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	clawtools "github.com/SocialGouv/claw-code-go/pkg/api/tools"
-	"github.com/SocialGouv/claw-code-go/pkg/permissions"
+	clawtools "github.com/arketov/iterion/pkg/claw/pkg/api/tools"
+	"github.com/arketov/iterion/pkg/claw/pkg/permissions"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/mcp"
@@ -164,6 +164,11 @@ type ExecutorSpec struct {
 	// explicitly and win over the node's DSL backend:/model:, so a run can
 	// re-target the bot per node-group without editing the .bot. Empty = no-op.
 	ModelOverrides model.ModelOverrides
+	// LaunchModelOverrides are the launch's own rows among ModelOverrides,
+	// before the routing policy's cells folded in — what lets the executor
+	// say which of the two asked for a node's effort. nil when the path does
+	// not know them; a non-nil empty value says the launch carried none.
+	LaunchModelOverrides *model.ModelOverrides
 	// PolicyLadder is the adaptive-routing policy's computed ladder
 	// (ADR-121 §1): the held (harness, credential) pairs in policy order,
 	// applied through ir.ApplyPolicyLadder's screen right after
@@ -171,6 +176,12 @@ type ExecutorSpec struct {
 	// node's own model at materialization. Cloud only: a local launch
 	// seals no channels, so no ladder exists to apply.
 	PolicyLadder []ir.PolicyLadderStage
+	// ContentBoundary is the run's frozen content boundary (ADR-131 §4,
+	// queue.RunMessage.ContentBoundary): under team_gateway the ladder's
+	// screen lands no stage on a node routed to the team's gateway — a
+	// crossing would carry that node's content to a vendor credential. Nil
+	// (a local launch, a run stamped before the producer) screens as before.
+	ContentBoundary *store.RunContentBoundary
 	// LLMRouteTriggers is the run's RESOLVED adaptive-routing trigger set
 	// (ADR-121, the launch-frozen snapshot) — threaded to the executor so
 	// the route cooldown ledger arms the categories the policy names
@@ -277,6 +288,17 @@ type ExecutorSpec struct {
 	// ambient.ResolveSourced (ADR-119).
 	AmbientContext string
 
+	// Codemode is the run-level codemode override ("", "on", "off"),
+	// highest-priority rung of ir.ResolveCodemode (ADR-165): it wins over
+	// node and workflow DSL in both directions, and there is deliberately no
+	// environment rung. CodemodeBounds is the launch's field-by-field bounds
+	// raise (the seven scripthost.Limits numbers; a zero field means the
+	// launch did not choose). Both travel on the queue message (schema v33) —
+	// a stale runner ignoring an explicit off would run the capability the
+	// operator asked away: the knob failing open.
+	Codemode       string
+	CodemodeBounds *ir.CodemodeBounds
+
 	// UsageGuard enforces the operator's subscription usage cap
 	// (pkg/usagecap) for this run. The cloud runner injects one backed by
 	// the shared Mongo store, so every pod sees what the others learned;
@@ -345,9 +367,6 @@ type ExecutorSpec struct {
 // state directory. Used by both the CLI and the HTTP service so the
 // two transports stay aligned on tool policies, MCP auth, and
 // executor lifecycle.
-// declaredSecretNames returns the names of the workflow's declared
-// `secrets:` block — the only names a `{{secrets.X}}` reference can legally
-// use (compile-checked). Nil-safe.
 // StampLocalCredentials resolves the workflow's declared `secrets:` names
 // from the local sealed store and returns a context carrying them — the
 // in-process equivalent of the cloud runner's injectCredentials. Returns
@@ -374,9 +393,12 @@ func StampLocalCredentials(
 	if _, already := secrets.CredentialsFromContext(ctx); already {
 		return ctx, nil
 	}
-	creds, err := secrets.ResolveLocalCredentials(ctx, localSecrets, sealer, declaredSecretNames(wf), logger)
+	creds, err := secrets.ResolveLocalCredentials(ctx, localSecrets, sealer, storedSecretNames(wf), logger)
 	if err != nil {
 		return nil, fmt.Errorf("runview: resolve local secrets: %w", err)
+	}
+	if err := warnShadowedStoreEntries(ctx, wf, localSecrets, logger); err != nil {
+		return nil, err
 	}
 	// Required-secret launch gate (parity with the cloud publisher): a
 	// non-`optional` declared secret with no inline value MUST resolve to
@@ -394,15 +416,61 @@ func StampLocalCredentials(
 	return secrets.WithCredentials(ctx, creds), nil
 }
 
-func declaredSecretNames(wf *ir.Workflow) []string {
+// storedSecretNames returns the declared secret names the local store
+// fills: those declared without an inline `value:`, which the run resolves
+// from its own expression. The cloud publisher asks its store for the same
+// names (genericSecretNamesForWorkflow), so a declaration resolves to the
+// same source on either launch path. Nil-safe.
+func storedSecretNames(wf *ir.Workflow) []string {
 	if wf == nil || len(wf.Secrets) == 0 {
 		return nil
 	}
 	names := make([]string, 0, len(wf.Secrets))
-	for name := range wf.Secrets {
+	for name, s := range wf.Secrets {
+		if s.HasInlineValue() {
+			continue
+		}
 		names = append(names, name)
 	}
 	return names
+}
+
+// warnShadowedStoreEntries names each local store entry an inline-valued
+// declaration shadows. The run resolves such a secret from its own `value:`
+// expression, on this launch path as on the cloud's, so the entry is not read
+// — its value, nor the host scope `iterion secret set --hosts` gave it, which
+// the secret guard would otherwise have narrowed the value's egress to. An
+// operator who set that scope learns it is inert here, rather than finding it
+// dropped. A store that cannot be listed fails the launch, as the resolution
+// above does.
+func warnShadowedStoreEntries(ctx context.Context, wf *ir.Workflow, store secrets.GenericSecretStore, logger *iterlog.Logger) error {
+	if wf == nil || logger == nil {
+		return nil
+	}
+	inline := map[string]bool{}
+	for name, s := range wf.Secrets {
+		if s.HasInlineValue() {
+			inline[name] = true
+		}
+	}
+	if len(inline) == 0 {
+		return nil
+	}
+	stored, err := store.ListByTeam(ctx, secrets.LocalScopeTeam, "")
+	if err != nil {
+		return fmt.Errorf("runview: list local secrets: %w", err)
+	}
+	for _, rec := range stored {
+		if !inline[rec.Name] {
+			continue
+		}
+		if len(rec.AllowedHosts) > 0 {
+			logger.Warn("secret %q is declared with an inline value, so the run resolves it from that expression: the local store's entry of the same name is not read, nor its host scope %v — the secret guard does not narrow the value's egress to those hosts. Declare `hosts:` on the secret to scope it, or drop its `value:` to read the stored one", rec.Name, rec.AllowedHosts)
+			continue
+		}
+		logger.Warn("secret %q is declared with an inline value, so the run resolves it from that expression: the local store's entry of the same name is not read. Drop the declaration's `value:` to read the stored one", rec.Name)
+	}
+	return nil
 }
 
 // requiredSecretNames returns the declared secret names that MUST resolve to a
@@ -417,7 +485,7 @@ func requiredSecretNames(wf *ir.Workflow) []string {
 	}
 	names := make([]string, 0, len(wf.Secrets))
 	for name, s := range wf.Secrets {
-		if s == nil || s.Optional || strings.TrimSpace(s.Value) != "" {
+		if s == nil || s.Optional || s.HasInlineValue() {
 			continue
 		}
 		names = append(names, name)
@@ -435,7 +503,11 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 	if spec.RunID == "" {
 		return nil, fmt.Errorf("runview: run ID is required")
 	}
-	if err := ValidateModelOverridePermissions(spec.Workflow, spec.ModelOverrides, spec.Permission); err != nil {
+	// The screens read the node's backend the way this executor dispatches
+	// it: a run-level backend replaces the workflow's default
+	// (model.WithDefaultBackend below).
+	runWF := withRunDefaultBackend(spec.Workflow, spec.Backend)
+	if err := ValidateModelOverridePermissions(runWF, spec.ModelOverrides, spec.Permission); err != nil {
 		return nil, err
 	}
 	// Every plane builds its executor here — the CLI, the launch API, a
@@ -536,7 +608,7 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 		flooredWorkflow(spec), spec.SandboxOverride, spec.SandboxDefault,
 		runtime.EngineRepoRoot(spec.sandboxProbeRoot()), spec.SandboxDrivers)
 	overrides := spec.ModelOverrides
-	fallbackRefusals := ir.ApplyRunFallback(spec.Workflow, spec.RunFallback, sandboxedHere, spec.Vars, func(n ir.LLMNode) string {
+	fallbackRefusals := ir.ApplyRunFallback(runWF, spec.RunFallback, sandboxedHere, spec.Vars, func(n ir.LLMNode) string {
 		ov := overrides.ForNode(n.NodeID(), n.NodeKind())
 		return ov.Backend
 	})
@@ -548,19 +620,13 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 	// node's own model, and the stage's On carries the resolved policy's
 	// trigger set — the chain's default set would stop the auth-typed
 	// failure the launch-time selection exists to fall through.
-	policyRefusals := ir.ApplyPolicyLadder(spec.Workflow, spec.PolicyLadder, sandboxedHere, spec.Vars, func(n ir.LLMNode) string {
-		ov := overrides.ForNode(n.NodeID(), n.NodeKind())
-		if ov.Model != "" {
-			return ir.ExpandEnvWithDefault(ov.Model)
-		}
-		return ir.ExpandEnvWithDefault(n.GetLLMFields().Model)
-	}, func(n ir.LLMNode) string {
+	policyRefusals := ir.ApplyPolicyLadder(runWF, spec.PolicyLadder, sandboxedHere, spec.Vars, overrides.LadderRoute, func(n ir.LLMNode) string {
 		// The dispatch reads the override backend FIRST — the screen reads
 		// the same, or a cross-backend crossing crosses a session-bearing
 		// node unscreened (the review's F2).
 		ov := overrides.ForNode(n.NodeID(), n.NodeKind())
 		return ov.Backend
-	}, llmroute.ResolveClasses(spec.LLMRouteClasses))
+	}, llmroute.ResolveClasses(spec.LLMRouteClasses), spec.ContentBoundary.TeamGateway())
 	for _, refusal := range policyRefusals {
 		spec.Logger.Warn("policy ladder stage not applied — %s", refusal)
 	}
@@ -708,6 +774,10 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 		model.WithRetryPolicy(retryPolicy),
 		model.WithLLMRouteTriggers(spec.LLMRouteTriggers),
 		model.WithAllowedProviders(spec.LLMProviders),
+		// The ladder screen above read the spec's vars; dispatch reads the
+		// vars the engine pushes (a resume restores the launch's after this
+		// build), so the boundary holds a gateway-routed node at dispatch too.
+		model.WithContentBoundary(spec.ContentBoundary),
 		model.WithEventHooks(hooks),
 		model.WithToolRegistry(toolReg),
 		model.WithClawReadScope(readScope),
@@ -719,6 +789,8 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 		model.WithCompressOverride(spec.Compress),
 		model.WithAutoMemoryOverride(spec.AutoMemory),
 		model.WithAmbientContextOverride(spec.AmbientContext),
+		model.WithCodemodeOverride(spec.Codemode),
+		model.WithCodemodeBoundsOverride(spec.CodemodeBounds),
 		// The auto-memory mirror persists through the SAME store as the
 		// `memory:` block, so a cloud runner's Mongo store is what carries
 		// MEMORY.md past the pod's ephemeral disk. nil keeps the local
@@ -764,6 +836,9 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 	if !spec.ModelOverrides.Empty() {
 		opts = append(opts, model.WithModelOverrides(spec.ModelOverrides))
 	}
+	if spec.LaunchModelOverrides != nil {
+		opts = append(opts, model.WithLaunchModelOverrides(*spec.LaunchModelOverrides))
+	}
 
 	if spec.BotID != "" {
 		opts = append(opts, model.WithBotID(spec.BotID))
@@ -782,7 +857,7 @@ func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {
 	}
 
 	checker := buildToolChecker(spec.Workflow)
-	classifier, classErr := newLLMClassifierFromEnv(spec.Ctx, reg, spec.Logger)
+	classifier, classErr := newLLMClassifierFromEnv(spec.Ctx, reg, spec.Logger, spec.ContentBoundary)
 	if classErr != nil {
 		return nil, fmt.Errorf("runview: build LLM classifier: %w", classErr)
 	}
@@ -1525,13 +1600,25 @@ func buildToolChecker(wf *ir.Workflow) tool.ToolChecker {
 	return tool.BuildChecker(wf.ToolPolicy, nodeOverrides, nil)
 }
 
+// ErrClassifierBoundaryRefused is the build-time refusal of a vendor LLM
+// classifier on a run held to its team's gateway (ADR-131 §4): the
+// classifier reads every tool call's arguments, the gateway nodes' included.
+var ErrClassifierBoundaryRefused = errors.New("runview: the run's content boundary (team_gateway) refuses a vendor LLM classifier")
+
 // newLLMClassifierFromEnv builds an LLMClassifier when the
 // ITERION_LLM_CLASSIFIER_MODEL env var is set (e.g.
 // "anthropic/claude-haiku-4-5"). The classifier is chained over the
 // default RuleClassifier and uses a 30-minute TTL cache.
 //
 // Returns (nil, nil) when the env var is empty.
-func newLLMClassifierFromEnv(ctx context.Context, reg *model.Registry, logger *iterlog.Logger) (permissions.Classifier, error) {
+//
+// Under the run's team_gateway content boundary a spec that is not a route
+// to the gateway is refused here, before any resolution, and the run fails
+// at executor build — the answer a gateway-only run already got from the
+// ambient refusal, now given to a mixed run too, whose bundle holds the
+// team's vendor key the spec would otherwise resolve on. A gateway spec
+// stays admitted: the run's sealed pair serves it.
+func newLLMClassifierFromEnv(ctx context.Context, reg *model.Registry, logger *iterlog.Logger, boundary *store.RunContentBoundary) (permissions.Classifier, error) {
 	// Four production surfaces construct an ExecutorSpec with a nil Ctx
 	// (the studio launch and resume, both CLI paths): the classifier
 	// resolves under the run's credentials when there are any, under a
@@ -1543,6 +1630,9 @@ func newLLMClassifierFromEnv(ctx context.Context, reg *model.Registry, logger *i
 	spec := strings.TrimSpace(ir.LookupEnv("ITERION_LLM_CLASSIFIER_MODEL"))
 	if spec == "" {
 		return nil, nil
+	}
+	if boundary.TeamGateway() && !llmroute.GatewayRoute(spec) {
+		return nil, fmt.Errorf("%w: ITERION_LLM_CLASSIFIER_MODEL %q is not a route to the team's gateway %q, and the classifier reads every tool call's arguments — set it to an openai_compatible/<model> spec the gateway serves, or unset it", ErrClassifierBoundaryRefused, spec, boundary.GatewayHost)
 	}
 	// ResolveWithContext, never Resolve: an ambient-refused run funds its
 	// LLM routes from the sealed credentials only, so the classifier's

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SocialGouv/claw-code-go/pkg/api"
-	clawrt "github.com/SocialGouv/claw-code-go/pkg/runtime"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
+	clawrt "github.com/arketov/iterion/pkg/claw/pkg/runtime"
 
 	"github.com/arketov/iterion/internal/envtrust"
 	"github.com/arketov/iterion/pkg/backend/compatgw"
@@ -35,7 +35,7 @@ func clearGatewayEnv(t *testing.T) {
 
 // TestRefuseGatewayCrossing_RefusesACrossingInBothDirections is the witness
 // for gateway_routing.go's parity rule, over its five behaviours. Mutation
-// that must redden it: make refuseGatewayCrossing return nil unconditionally
+// that must redden it: make GatewayCrossingRefusal return nil unconditionally
 // — every wantErr row then fails on its own assertion, and every nil row is
 // the guard against the opposite mutation (refuse everything).
 func TestRefuseGatewayCrossing_RefusesACrossingInBothDirections(t *testing.T) {
@@ -98,15 +98,15 @@ func TestRefuseGatewayCrossing_RefusesACrossingInBothDirections(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := refuseGatewayCrossing(tc.backend, tc.hint, tc.model)
+			err := GatewayCrossingRefusal(tc.backend, tc.hint, tc.model)
 			if !tc.wantErr {
 				if err != nil {
-					t.Fatalf("refuseGatewayCrossing(%q, %q, %q) = %v, want nil", tc.backend, tc.hint, tc.model, err)
+					t.Fatalf("GatewayCrossingRefusal(%q, %q, %q) = %v, want nil", tc.backend, tc.hint, tc.model, err)
 				}
 				return
 			}
 			if err == nil {
-				t.Fatalf("refuseGatewayCrossing(%q, %q, %q) = nil, want a refusal", tc.backend, tc.hint, tc.model)
+				t.Fatalf("GatewayCrossingRefusal(%q, %q, %q) = nil, want a refusal", tc.backend, tc.hint, tc.model)
 			}
 			for _, frag := range tc.wantNamed {
 				if !strings.Contains(err.Error(), frag) {
@@ -122,7 +122,7 @@ func TestRefuseGatewayCrossing_RefusesACrossingInBothDirections(t *testing.T) {
 // seam dispatchChain's walk routes on. Mutations that must redden it:
 //   - delete the builder's checkGatewayEnv call → the env-less element
 //     builds cleanly and the first subtest's "want an error" fails;
-//   - delete the builder's refuseGatewayCrossing call → the crossing
+//   - delete the builder's GatewayCrossingRefusal call → the crossing
 //     element builds cleanly and the second subtest's "another wire"
 //     fragment goes missing.
 func TestElementBuilder_RefusedGatewayElementIsABuildError(t *testing.T) {
@@ -150,7 +150,7 @@ func TestElementBuilder_RefusedGatewayElementIsABuildError(t *testing.T) {
 			})
 		_, _, _, err := build(context.Background(), 0, chainElement{Provider: "anthropic", Model: "openai_compatible/m"}, "")
 		if err == nil {
-			t.Fatal("a gateway element carrying a vendor hint built cleanly — the builder's refuseGatewayCrossing is gone")
+			t.Fatal("a gateway element carrying a vendor hint built cleanly — the builder's GatewayCrossingRefusal is gone")
 		}
 		if !strings.Contains(err.Error(), "another wire") || !strings.Contains(err.Error(), "anthropic") {
 			t.Errorf("build error %q does not say the hint names another wire", err)
@@ -772,22 +772,51 @@ func TestCheckGatewaySource_RunPairServesAndTheEnvIsNeverRead(t *testing.T) {
 // address rule at the seam, liftable by the operator's escape hatch, the
 // same treatment the env pair gets.
 func TestCheckGatewaySource_RunHeldPrivateURLRefusedAndLifted(t *testing.T) {
-	privatePair := secrets.WithCredentials(context.Background(), secrets.Credentials{
+	// The shared (CGNAT) space and the non-public IPv6 transition
+	// addresses ride the private classes' rule: refused under strict, lifted
+	// by the same hatch.
+	for _, base := range []string{
+		"https://10.0.0.7:8443",
+		"https://100.64.0.1:8443",
+		"https://[64:ff9b::7f00:1]:8443",
+		"https://[64:ff9b:1::a00:7]:8443",
+		"https://[2002:7f00:1::]:8443",
+	} {
+		privatePair := secrets.WithCredentials(context.Background(), secrets.Credentials{
+			AmbientRefused: true,
+			APIKeys:        map[secrets.Provider]string{secrets.ProviderOpenAICompatible: "sk-run-gw"},
+			APIBaseURLs:    map[secrets.Provider]string{secrets.ProviderOpenAICompatible: base},
+		})
+		t.Setenv("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "")
+		if err := checkGatewaySource(privatePair, "openai_compatible/m", true); err == nil ||
+			!strings.Contains(err.Error(), "public address") {
+			t.Errorf("%s: err = %v, want the private-address refusal for a run-held URL", base, err)
+		}
+		// The operator's escape hatch lowers the strict the CALLER computes
+		// (strict = !ITERION_LLM_ENDPOINT_ALLOW_PRIVATE, the same expression
+		// the env pair's dispatch uses): with it set, the private gateway is
+		// served and nothing names an env variable.
+		t.Setenv("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1")
+		if err := checkGatewaySource(privatePair, "openai_compatible/m", false); err != nil {
+			t.Errorf("%s: the escape hatch must lift the private-address rule for a run-held URL: %v", base, err)
+		}
+	}
+	// An IPv4-compatible address is refused at every strictness, as the dial
+	// refuses it: no hatch lifts it, so its refusal names none.
+	compatible := secrets.WithCredentials(context.Background(), secrets.Credentials{
 		AmbientRefused: true,
 		APIKeys:        map[secrets.Provider]string{secrets.ProviderOpenAICompatible: "sk-run-gw"},
-		APIBaseURLs:    map[secrets.Provider]string{secrets.ProviderOpenAICompatible: "https://10.0.0.7:8443"},
+		APIBaseURLs:    map[secrets.Provider]string{secrets.ProviderOpenAICompatible: "https://[::127.0.0.1]:8443"},
 	})
-	if err := checkGatewaySource(privatePair, "openai_compatible/m", true); err == nil ||
-		!strings.Contains(err.Error(), "public address") {
-		t.Fatalf("err = %v, want the private-address refusal for a run-held URL", err)
-	}
-	// The operator's escape hatch lowers the strict the CALLER computes
-	// (strict = !ITERION_LLM_ENDPOINT_ALLOW_PRIVATE, the same expression
-	// the env pair's dispatch uses): with it set, the private gateway is
-	// served and nothing names an env variable.
-	t.Setenv("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1")
-	if err := checkGatewaySource(privatePair, "openai_compatible/m", false); err != nil {
-		t.Fatalf("the escape hatch must lift the private-address rule for a run-held URL: %v", err)
+	for _, c := range []struct {
+		hatch  string
+		strict bool
+	}{{"", true}, {"1", false}} {
+		t.Setenv("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", c.hatch)
+		if err := checkGatewaySource(compatible, "openai_compatible/m", c.strict); err == nil ||
+			strings.Contains(err.Error(), "ITERION_LLM_ENDPOINT_ALLOW_PRIVATE") {
+			t.Errorf("strict=%v: a run-held IPv4-compatible loopback = %v; want a refusal that names no escape hatch", c.strict, err)
+		}
 	}
 }
 
@@ -850,4 +879,33 @@ func TestForwardableProviderEnv_GatewayPairBeatsTheEnvGateway(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestGatewayCrossingRefusal_NamesTheFieldsItsArmRead pins the fact the
+// refusal carries for a launch screen: which fields of the element the
+// refusing arm read. The two-wire and route-to-nowhere arms read the hint
+// and the model; the backend arm reads the backend and whichever of the
+// hint and the model named the gateway.
+func TestGatewayCrossingRefusal_NamesTheFieldsItsArmRead(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		backend, hint, model string
+		want                 GatewayCrossingError
+	}{
+		{"vendor hint beside a gateway model", "claw", "anthropic", "openai_compatible/m", GatewayCrossingError{Hint: true, Model: true}},
+		{"gateway hint beside a vendor model", "claw", "openai_compatible", "anthropic/claude-x", GatewayCrossingError{Hint: true, Model: true}},
+		{"gateway model off claw, no hint", "claude_code", "", "openai_compatible/m", GatewayCrossingError{Backend: true, Model: true}},
+		{"gateway model and hint off claw", "claude_code", "openai_compatible", "openai_compatible/m", GatewayCrossingError{Backend: true, Hint: true, Model: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gce *GatewayCrossingError
+			if err := GatewayCrossingRefusal(tc.backend, tc.hint, tc.model); !errors.As(err, &gce) {
+				t.Fatalf("GatewayCrossingRefusal = %v, want a *GatewayCrossingError", err)
+			}
+			if gce.Backend != tc.want.Backend || gce.Hint != tc.want.Hint || gce.Model != tc.want.Model {
+				t.Errorf("read backend=%v hint=%v model=%v, want backend=%v hint=%v model=%v",
+					gce.Backend, gce.Hint, gce.Model, tc.want.Backend, tc.want.Hint, tc.want.Model)
+			}
+		})
+	}
 }

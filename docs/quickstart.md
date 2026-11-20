@@ -4,8 +4,8 @@ For developers who already live in AI coding tools. Zero to a real agent
 workflow — running, watched, and landed — in a few minutes.
 
 Already on iterion.cloud, or want your agent to do the setup? [Get started
-in one prompt](getting-started.md) installs, connects, and verifies the
-cloud path for you.
+in one prompt](getting-started.md) installs, connects, and checks the
+cloud path for you, then offers a first bot on your repository.
 
 ## 1. Install
 
@@ -53,7 +53,7 @@ Iterion **auto-detects** whatever you already have signed in — Claude Code
 OAuth (the subscription "forfait"), `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and
 more (see [backends](backends.md)). With one available, point a catalogue bot at a
 repo. For example, a read-only review of your current branch (one model family
-by default; add `--var review_mode=dual` for cross-family confirmation):
+by default; add `--var review_mode=paired` for cross-family confirmation):
 
 ```bash
 cd /path/to/your/repo
@@ -115,7 +115,7 @@ iterion validate my.bot --explain   # per claude_code node: which built-in tools
 - **`validate`** compiles the program. A bundle folder, a `.botz` or a lone
   `.bot` are all accepted; for a bundle it also cross-checks `manifest.yaml`
   against the workflow (`dispatch_vars` keys that name no var, and so on).
-  Findings carry a code (`C128`, `C200`, `C337`, `C338`); the
+  Findings carry a code (`C128`, `C200`, `C351`, `C352`); the
   [catalogue](references/diagnostics.md) says what each means.
 - **`validate --exec`** is the dry run: the program is run twice under a
   simulation (every condition true, then false) with no model, no shell and no
@@ -215,7 +215,7 @@ Read the row, not just the last column:
   `anthropic/claude-sonnet-9-9` lands here — and **still reads usable**,
   because *usable* only says a credential for that provider is present, never
   that the provider has such a model. The run fails at its first call —
-  unless `iterion validate` caught it first: it warns (`C338`) about a literal
+  unless `iterion validate` caught it first: it warns (`C352`) about a literal
   `anthropic/` or `openai/` id the registry does not list.
 - **Unusable:** `no`, with the reason printed under the table (usually the
   credential that is missing).

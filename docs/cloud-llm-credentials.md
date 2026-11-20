@@ -223,6 +223,26 @@ operator owns ([oauth-forfait.md](oauth-forfait.md#what-a-forfait-is-and-is-not)
   because the runner may still fund it from its env. Turn it on when the
   runner deployment carries no ambient LLM env — then a credential-less
   run can never start, and refusing it early is free information.
+- **An untrusted (fork-lane) run is always refused when its team's own
+  API keys do not fund it** — its vendor keys, and its `openai_compatible`
+  gateway key on the literal gateway routes it serves — knob or not: it runs
+  on its lane's pool, so no shared tier is sealed into it (D13); the runner
+  refuses its env and a forfait cannot cross its sandbox (ADR-162 decision
+  7). The rule is the `llm_fallback: none` one — strict per attributed
+  provider, a literal gateway route the team's sealed gateway key funds
+  judged as the `openai_compatible` provider — with the forfaits not counted
+  and three route classes refused: a route riding the runner's
+  `openai_compatible` gateway, which no gateway key of the team's own funds
+  (the env-funded program included), and, whatever the team holds, a route
+  the pool's runner decides itself (an `${…}` dial it
+  expands with its own environment, a late run var), and a route the walk
+  cannot attribute to a provider (`ProviderResolution.UnattributedSites`);
+  and a route that may spend the anthropic wire's default credential is
+  funded only by a team key among the wire slots it may read
+  (`ProviderResolution.WireDefaultSites`). The launch gate asks
+  it before metering (`fork_run_unfunded`,
+  [webhooks.md](webhooks.md#fork-lane-funding)), the publisher at publish,
+  and the credential preview prints it.
 
 ## Ingestion gate — what a `400` on provisioning means
 
@@ -265,10 +285,24 @@ two gateways is two identities. Any key may carry a `repos` audience (`owner/rep
 it is checked in the credential walk before a webhook pin, and a launch that names no
 repository cannot spend a restricted key. Every tier may hold a gateway key — team,
 personal, org (shared through the org audience) and platform — and `llm_fallback=none`
-keeps a sovereign team on its own for every route the walk resolves. Until the walk
-learns the provider (#2005 PR-C'), a gateway key is storable but never sealed into a
-run: a gateway route is still served from the deployment's environment, `none`
-included; a webhook pin on such a key is refused at write; the pool never lends one.
+keeps a sovereign team on its own for every route the walk resolves. The walk spends
+the key (ADR-131 §5): when a tier the launch consults holds a gateway key serving the
+launch's bot and repository, the run's literal `openai_compatible/…` routes are funded
+by it — the walk seals the pair — and the run is no longer env-funded; with no such key
+a run whose every route rides the gateway is served from the deployment's environment
+as before. An env-templated route (`${DIAL:-…}`) is never attributed to the key; under a
+dedicated runner pool the key is sealed for it all the same and claw's dispatch prefers
+it to the pod's gateway, while a default-runner run with routes the walk cannot decide
+never carries it.
+Under `none` a gateway route nothing of the team's own funds is refused by name, a
+pool-stamped run excepted. A webhook pin on a gateway key is exclusive (ADR-131 §6):
+admitted at write like any key of the team, it fills the gateway slot of every run
+that may ride a gateway route, or the launch (or resume) is refused by name — the key
+deleted, withheld by an audience, invisible to the launch's identity, undecryptable or
+held out by a frozen list (`cloudpublisher.GatewayPinRefusedError`) — never served by
+the team's other gateway key, a shared tier or the pod's environment; a run that
+rides no gateway route leaves the pin idle. The legacy pool and the fallback door
+never lend one.
 Moving a key's `base_url` is a rotation — the secret is re-sent and sealed under the
 new URL — so a mutator who never held the secret cannot redirect it. In the sealed run
 bundle the key is ONE credential with its URL: `RunBundle.APIBaseURLs` beside
@@ -278,8 +312,28 @@ half short; the publisher writes its key maps through one chokepoint
 (`APIKeyFingerprints`, which the runner stamps rather than recomputing — a gateway
 key's identity folds its URL in) always travel with the key. The runner reads the pair
 (`Credentials.GatewayCredentialForRoute`) and honours `AmbientLLMRefused` — the run's
-LLM routes spend these credentials only — from #2005 PR-B'2; the walk sets them from
-PR-C'.
+LLM routes spend these credentials only. The walk stamps the run's content boundary
+at launch (`Run.ContentBoundary`, carried on the queue message; ADR-131 §4):
+`team_gateway` — with the id of the key row that filled the gateway slot and the host
+its URL dials — when it attributes a gateway route to the key and seals it, a mixed
+run included; `own_keys` for every other launch it resolves, naming the key and host
+too when the launch sealed one for a route it could not decide. A resume reads that
+record: a `team_gateway` run keeps its gateway routes attributed (a slot it cannot fill
+is refused by name), and a run whose launch sealed no gateway key seals none — its
+gateway routes ride the deployment's environment as at launch. The bundle's
+`AmbientLLMRefused` is armed on the same decision (and on every untrusted run,
+ADR-162); a resume replays the frozen stamp, never re-deriving it, and seals the flag
+even when its walk finds nothing. Under `team_gateway` the routing ladder and the
+fallback door take no vendor crossing for a node routed to the gateway.
+An UNTRUSTED run (ADR-162 decision 7) is refused the pod's environment whether
+or not a bundle arrives: the publisher stamps every bundle it seals for one, and an
+untrusted run can still reach a runner with none (a publisher that seals nothing, a run
+that calls no model), so the runner derives the same
+refusal from the queue message's trust — `store.RunTrust.AmbientLLMRefused`, the one
+predicate both sides read (#3126). A fork run whose model routes its team's own keys
+cannot fund — a gateway route among them unless the team's own gateway key funds it —
+is refused before that: at the launch gate before it is metered, and at publish
+([webhooks.md](webhooks.md#fork-lane-funding)).
 
 A refusal answers `400` with the reason, and leaves a trace an operator can
 find after the fact: a `Warn` in the server log and an audit event naming the
@@ -553,10 +607,13 @@ Four things worth knowing before building one:
   it looks: the provider RETIRES the refresh token it is handed, so a refresh
   aimed at the wrong record spends a live credential's token and leaves the
   dying one exactly as dying.
-- **Only the primary can be lent to the credential pool.** A pledge is keyed
-  on (owner, source, kind) with no rank, so `pool lend` offers rank 0. Lending
-  a specific fallback is not wired — see
-  [docs/credential-pool.md](credential-pool.md).
+- **Only the primary of a chain can be lent to the credential pool — for a
+  subscription.** An `oauth` pledge is keyed on (owner, source, kind) with no
+  rank, so `pool lend` offers rank 0; lending a specific fallback is not
+  wired. A metered `api_key` is the other case: it is identified by the key
+  itself (`key_id`), so two personal keys of one provider — two Anthropic
+  keys, say — can both be lent, as two pledges the broker fails over between.
+  See [docs/credential-pool.md](credential-pool.md).
 
 ## Preview the effective fallback order
 
@@ -990,7 +1047,14 @@ to that same policy:
 
 - **`overrides`** — per-node routing cells. One entry is
   `{selector, backend, model, provider, effort}`, the selector an exact node
-  id, an id glob, a kind keyword (`agent`, `judge`, `router`) or `*`. Values
+  id, an id glob, a kind keyword (`agent`, `judge`, `router`) or `*` — or,
+  since ADR-132 D21, a node's `fallbacks:` route (`<node>#<route>`) or a
+  supervisor (`supervisor:<name>`), each optionally prefixed by the bot it is
+  for — its bot id or manifest name, or a glob over either (`review-pr/…`;
+  required on the route and supervisor forms; `*/` reaches every launch, one
+  naming no bot included; a launch's own model_overrides carry no prefix) — the
+  grammar and its guards in
+  [backends.md](backends.md#the-openai-compatible-gateway-openai_compatible). Values
   are **literals**: `llmroute.Validate` refuses a cell containing `{{` or
   `${`, naming the field — a pin the launch pre-flights cannot read is a pin
   the tenancy gate cannot certify. `effort` re-targets the node's reasoning
@@ -1035,7 +1099,7 @@ and no refusal.
 **They fold differently, and the rule is each field's own.** `overrides`
 folds **entry-wise per (selector, field) cell** — a team pinning
 `judge → backend: claw` and an integration pinning
-`reviewer_gpt → model: <gateway id>` both hold, each cell's provenance keyed
+`reviewer → model: <gateway id>` both hold, each cell's provenance keyed
 `overrides.<selector>.<field>`. `providers` is one list and **replaces** like
 `pair_order`, first setter wins (ADR-129 §2).
 
@@ -1046,7 +1110,11 @@ entries — the cloud lane (`Service.Launch`), the in-process lane
 (`startInProcess`, which serves a local launch and the scheduler's start of a
 previously-queued root) and the credential preview (`PreviewCredentials`) —
 and **before** the permission screen: a cell folded in after it would reach
-past a guard the launcher's own override cannot. The DETACHED local runner
+past a guard the launcher's own override cannot. That screen reads node and
+route cells alike — a route cell's `backend` meets the compiler's route
+refusals (C176, C135) there — and the fold also judges every (backend,
+hint, model) element the cells compose with dispatch's gateway rule
+([backends.md](backends.md#the-openai-compatible-gateway-openai_compatible)). The DETACHED local runner
 (`ITERION_RUNS_DETACHED=1`), driven by `iterion run`, has no counterpart: it
 folds nothing, screens nothing and stamps no folded list, and says so for the
 override CELLS only — the launch's `model_overrides` and the
@@ -1062,7 +1130,10 @@ the run document for a local resume to replay), and this lane sends none —
 the local-parity limit ADR-129 §8 states. The folded
 list is what the run document stamps, what the queue message carries, what
 every pre-flight reads and what a resume replays instead of re-folding
-(`TestResume_ReplaysTheFoldedRowsNotThePolicy`), so no reader re-derives a pin
+(`TestResume_ReplaysTheFoldedRowsNotThePolicy`) — an in-process resume's
+supervisors and session board included, which read the rows the resumed
+executor dispatches with (`TestResume_SupervisorsReadTheRunsFoldedRows`,
+`TestResume_SessionBoardWatchesTheGatewayRoute`) — so no reader re-derives a pin
 from a record that has moved since.
 Precedence, end to end:
 
@@ -1071,8 +1142,29 @@ Precedence, end to end:
 
 The launch wins that line at the two shapes ONE flat list can express: the
 SAME selector (the launch's rows sit after the policy's, and the later rule
-wins a tie), and a `*` row, which shadows every policy cell on that field
-outright. The residual the fold's own comment names: a policy cell on a MORE
+wins a tie), and a `*` row, which shadows every policy NODE cell on that
+field outright (a route or supervisor cell is reached by no node row, so no
+`*` row shadows it). The bot dimension resolves in the same fold, keyed on
+the launch's bot id and the manifest name of the bundle it serves: a cell
+for another bot drops, one for this bot folds as its bare target; on one
+target the more specific bot part wins (no bot part and `*/` < a glob < the
+manifest name < the bot id), then the nearer level, read from the cell's
+provenance (`llmroute.SourceRank`). A subbot child folds its root run's
+frozen snapshot again for its own bot — its bundle's slug and manifest name
+(`runview.SubbotChildBotIdentity`) — through the same body and screens
+(`runview.FoldForSubbotChild`, on the cloud runner and in-process alike): a
+cell for the parent's bot does not reach the child, one for the child's
+does, the parent's folded rows never travel, and the root's own launch rows
+(`store.Run.LaunchModelOverrides`, the raw rows before any cell) fold on top,
+bot-free, so a `team_gateway` launch's `*` row keeps the child on the
+gateway (`TestSubbotChildFoldsTheRoutingPolicyForItsOwnBot`,
+`TestSubbotChildFoldsTheRootRunsLaunchRows`,
+`TestSubbotChildUnderATeamGatewayLaunchRowStaysOnTheGateway`). The walk reads
+no subbot child's site: a cell that moves only a child's node onto the
+gateway seals the team's gateway key when a route the walk reads uses it, or
+on a runner pool; elsewhere that call rides the runner's environment
+gateway, and the runner warns naming the pinned sites
+(`TestSubbotChildGatewayPinWithoutASealedGatewayKeyIsWarned`). The residual the fold's own comment names: a policy cell on a MORE
 SPECIFIC selector than any launch row pinning the same field still wins that
 field on specificity inside the folded list — carrying the layer across the
 wire would take ranks on the wire twins — so a launcher states a field-wide

@@ -14,16 +14,19 @@ import (
 
 	"github.com/arketov/iterion/pkg/backend/ambient"
 	"github.com/arketov/iterion/pkg/backend/detect"
+	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/connection"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/dsl/workflowfile"
 	gitlib "github.com/arketov/iterion/pkg/git"
+	"github.com/arketov/iterion/pkg/llmroute"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/platformcfg"
 	"github.com/arketov/iterion/pkg/reviewtopology"
 	"github.com/arketov/iterion/pkg/routing"
 	"github.com/arketov/iterion/pkg/runtime"
+	"github.com/arketov/iterion/pkg/scripthost"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/supervise"
 )
@@ -48,6 +51,10 @@ type LaunchResult struct {
 	Status store.RunStatus
 	// FailureCode names why a parked launch waits; empty otherwise.
 	FailureCode store.FailureCode
+	// AlreadySubmitted reports an idempotent submission whose run had
+	// already been handed on: this call published and started nothing, and
+	// Status is the run's status as read.
+	AlreadySubmitted bool
 }
 
 // LaunchSubmission is what a LaunchPublisher's SubmitLaunch landed: the
@@ -66,6 +73,11 @@ type LaunchSubmission struct {
 	// moment of submission; zero when the lookup failed or the run was not
 	// queued.
 	QueuePosition int
+	// AlreadySubmitted reports a keyed submission the publisher found
+	// already handed on at its own read (a runner claimed the run between
+	// the service's read and the publisher's): nothing was persisted or
+	// published.
+	AlreadySubmitted bool
 }
 
 // LaunchPublisher routes Launch / Resume / Cancel to the cloud
@@ -159,6 +171,73 @@ func validateRoutingPolicyForLaunch(p *store.RoutingPolicy, wf *ir.Workflow) err
 // launch reaches anything that acts on the id.
 var ErrRunIDTaken = errors.New("runview: run id already exists")
 
+// ErrInProcessCannotDescribe reports a launch the in-process path refuses
+// because it carries a fact only the cloud publisher persists onto the run
+// document — an untrusted trust, a pinned commit, a fork author's metering
+// subject. Every arm of that refusal wraps it, so a caller (and a witness)
+// tells it from a launch that failed later on its own merits.
+var ErrInProcessCannotDescribe = errors.New("runview: refusing a launch the in-process path cannot describe")
+
+// answerSubmission derives a keyed submission's run id onto spec and judges
+// the run that id already names (submission.go). It returns a result when the
+// run was handed on, and nil to let the launch proceed: on no run, and on a
+// queued cloud run whose submission the publisher completes. A store that
+// cannot answer is an error, never "no run" — read as absence, it would launch
+// a second run beside one it could not see.
+// AnswerSubmission answers a keyed launch from the run its key already
+// derived, when that run was handed on (ClassifySubmission): the caller
+// returns that run instead of spending a launch gate on it again. nil, nil
+// means the key's launch is still owed. spec.RunID is set to the key's run id.
+func (s *Service) AnswerSubmission(parent context.Context, spec *LaunchSpec) (*LaunchResult, error) {
+	if spec.SubmissionKey == "" {
+		return nil, errors.New("runview: AnswerSubmission needs a submission key")
+	}
+	return s.answerSubmission(parent, spec)
+}
+
+func (s *Service) answerSubmission(parent context.Context, spec *LaunchSpec) (*LaunchResult, error) {
+	tenantID, _ := store.TenantFromContext(parent)
+	runID := SubmissionRunID(tenantID, spec.SubmissionKey)
+	if spec.RunID != "" && spec.RunID != runID {
+		return nil, fmt.Errorf("runview: run id %q is not the one submission key %q derives (%q): a keyed launch takes its id from its key", spec.RunID, spec.SubmissionKey, runID)
+	}
+	spec.RunID = runID
+	// Team-blind like the taken-id lookup: the id must be judged against the
+	// run that holds it in ANY team, which a tenant-scoped read cannot see.
+	r, err := s.store.LoadRun(store.TeamBlind(context.WithoutCancel(parent)), runID)
+	switch {
+	case errors.Is(err, store.ErrRunNotFound):
+		return nil, nil
+	case errors.Is(err, store.ErrRunDeleted):
+		return nil, SubmissionDeleted(runID, err)
+	case err != nil:
+		return nil, fmt.Errorf("runview: read submission run %s: %w", runID, err)
+	}
+	verdict, err := ClassifySubmission(r, tenantID, s.publisher != nil)
+	if err != nil {
+		return nil, err
+	}
+	if verdict != SubmissionAcknowledged {
+		return nil, nil
+	}
+	// Nothing started here, so there is nothing to wait for.
+	closed := make(chan struct{})
+	close(closed)
+	return &LaunchResult{RunID: runID, Done: closed, Status: r.Status, FailureCode: r.FailureCode, AlreadySubmitted: true}, nil
+}
+
+// endCreatedRun ends the run THIS launch created when the launch fails before
+// its engine started (store.FailRunAtLaunch): the row would otherwise read
+// running with nothing behind it until a restart reconciles it — and an
+// idempotent re-submission of its key would take it for a run that was handed
+// on. The run was persisted, so the error stays a RunPersistedError.
+func (s *Service) endCreatedRun(ctx context.Context, runID string, err error) error {
+	if ferr := store.FailRunAtLaunch(ctx, s.store, runID, err.Error()); ferr != nil {
+		err = errors.Join(err, fmt.Errorf("end the run it created: %w", ferr))
+	}
+	return &RunPersistedError{RunID: runID, Err: err}
+}
+
 // Launch starts a workflow asynchronously and returns once the run
 // handle has been registered with the manager (i.e. Cancel will work
 // from the moment Launch returns nil error).
@@ -179,6 +258,19 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 		// so the compile floor alone would leave a queued run behind.
 		return nil, bundle.AuthorDocumentError(spec.FilePath)
 	}
+	// An idempotent submission answers from the run its key already names
+	// BEFORE anything judges the request again: a run that was handed on is
+	// the truth whatever a later re-check would say, and an at-least-once
+	// caller re-submitting it must hear "submitted", never a refusal that
+	// would send it retrying a launch that happened.
+	if spec.SubmissionKey != "" {
+		res, err := s.answerSubmission(parent, &spec)
+		if err != nil || res != nil {
+			return res, err
+		}
+	} else if IsSubmissionRunID(spec.RunID) {
+		return nil, fmt.Errorf("%w: %q", ErrRunIDReserved, spec.RunID)
+	}
 	// A run launched FROM another works on what that run produced, so it is
 	// never more trusted than it (inheritSourceTrust) — settled before the
 	// in-process refusal below reads the trust, and before anything is
@@ -192,9 +284,20 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 	// enforcement site downstream (the publish grant, the credential resolve,
 	// a resume, a forked child) reads the marker off that document. Refuse
 	// rather than carry a fact this path cannot keep: silently downgrading an
-	// untrusted launch to a trusted run is worse than not launching it.
-	if (!spec.Trust.Trusted() || spec.RepoSHAExpected != "") && s.publisher == nil {
-		return nil, fmt.Errorf("runview: refusing a launch the in-process path cannot describe (trust=%q, pinned_commit=%v): it persists neither marker, so the run would read as trusted and unpinned", string(spec.Trust), spec.RepoSHAExpected != "")
+	// untrusted launch to a trusted run is worse than not launching it. The
+	// fork author's metering subject rides the same refusal: a launch that
+	// names one is a fork gesture's, and dropping it here would un-meter the
+	// author's dollars on every later re-entry.
+	if (!spec.Trust.Trusted() || spec.RepoSHAExpected != "" || spec.ForkAuthorSubject != "") && s.publisher == nil {
+		return nil, fmt.Errorf("%w (trust=%q, pinned_commit=%v, fork_author=%v): it persists none of the three, so the run would read as trusted, unpinned and unmetered", ErrInProcessCannotDescribe, string(spec.Trust), spec.RepoSHAExpected != "", spec.ForkAuthorSubject != "")
+	}
+	// The trust is settled: the launch is published under it only on an
+	// admission that judged it (ADR-162 decision 5). The one choke point every
+	// launch surface crosses, so a surface whose gate judged the request
+	// rather than the run — a launch naming a fork run as its source — cannot
+	// publish an untrusted run past the author's bound.
+	if err := CheckLaunchAdmitted(spec); err != nil {
+		return nil, err
 	}
 	if spec.BranchName != "" {
 		if err := gitlib.ValidateBranchName(spec.BranchName); err != nil {
@@ -218,6 +321,14 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 	if err := ambient.Validate(spec.AmbientContext); err != nil {
 		return nil, fmt.Errorf("ambient_context: %w", err)
 	}
+	// Same pre-flight as the launch's other string overrides: a typo would
+	// read as "inherit" in-process while every other surface refuses it.
+	if !ir.ValidCodemode(spec.Codemode) {
+		return nil, fmt.Errorf("codemode: %q is not a codemode value (on|off, empty inherits the DSL)", spec.Codemode)
+	}
+	// A keyed submission's id was derived and its run judged by
+	// answerSubmission — no run, or a queued cloud run this launch
+	// completes — so only an id a caller chose is looked up here.
 	runID := spec.RunID
 	if runID == "" {
 		generated, err := store.GenerateRunID()
@@ -225,14 +336,16 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 			return nil, fmt.Errorf("mint run id: %w", err)
 		}
 		runID = generated
-	} else if _, err := s.store.LoadRun(store.TeamBlind(context.WithoutCancel(parent)), runID); err == nil || errors.Is(err, store.ErrRunDeleted) {
-		// The id names a run in ANY team: refuse it before the launch
-		// reaches anything that acts on the id — the credential pool
-		// supersedes a run id's leases, and its lease query knows no
-		// team. The lookup is team-blind on purpose: a plain detached
-		// context would keep the caller's tenant stamp, and the query
-		// would only see the caller's own team.
-		return nil, fmt.Errorf("%w: %q", ErrRunIDTaken, runID)
+	} else if spec.SubmissionKey == "" {
+		if _, err := s.store.LoadRun(store.TeamBlind(context.WithoutCancel(parent)), runID); err == nil || errors.Is(err, store.ErrRunDeleted) {
+			// The id names a run in ANY team: refuse it before the launch
+			// reaches anything that acts on the id — the credential pool
+			// supersedes a run id's leases, and its lease query knows no
+			// team. The lookup is team-blind on purpose: a plain detached
+			// context would keep the caller's tenant stamp, and the query
+			// would only see the caller's own team.
+			return nil, fmt.Errorf("%w: %q", ErrRunIDTaken, runID)
+		}
 	}
 
 	// Cloud-mode: hand off to the runner pool via the queue. The
@@ -265,9 +378,11 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 		// for every launch-shaped entry, so the order exists in exactly
 		// one place: a cell folded in after the screen would reach past a
 		// guard the launcher's own override cannot.
-		if err := foldAndScreen(wf, &spec); err != nil {
+		warnings, err := foldAndScreenLaunch(wf, &spec, "")
+		if err != nil {
 			return nil, err
 		}
+		logZeroMatchOnce(s.logger, warnings)
 		if err := validateRoutingPolicyForLaunch(spec.RoutingPolicy, wf); err != nil {
 			return nil, err
 		}
@@ -293,7 +408,7 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 		// event stream the runner pod populates.
 		closed := make(chan struct{})
 		close(closed)
-		return &LaunchResult{RunID: runID, Done: closed, QueuePosition: sub.QueuePosition, Status: sub.Status, FailureCode: sub.FailureCode}, nil
+		return &LaunchResult{RunID: runID, Done: closed, QueuePosition: sub.QueuePosition, Status: sub.Status, FailureCode: sub.FailureCode, AlreadySubmitted: sub.AlreadySubmitted}, nil
 	}
 
 	// Usage cap, local path: a cap that stops runs mid-flight but lets new
@@ -351,22 +466,99 @@ func (s *Service) Launch(parent context.Context, spec LaunchSpec) (*LaunchResult
 // sub-bot's parent: an unknown provenance never resolves to trusted, and a
 // launch naming a run its tenant cannot read describes nothing the product
 // produces.
+//
+// An untrusted source hands its fork author's metering subject over with its
+// trust (store.InheritTrustAndAuthor's rule, on a spec): the new run is that
+// author's spend, and an untrusted run with no subject is refused on every
+// gated resume. Two sources naming two different authors are refused — one
+// run meters one author's bound, and picking either is a guess.
+//
+// It hands its runner pool over too (ADR-162 Q3): the new run executes the
+// fork's code, so it runs where the fork lane put the source — the pool the
+// publisher stamps on the launch (LaunchSpec.ForkLanePool). Two untrusted
+// sources on two pools, or a launch already naming another pool, are refused:
+// one run executes on one pool.
 func (s *Service) inheritSourceTrust(ctx context.Context, spec *LaunchSpec) error {
-	sources := []struct{ role, id string }{{"parent_run_id", spec.ParentRunID}}
+	delegationSource := ""
 	if spec.Delegation != nil {
-		sources = append(sources, struct{ role, id string }{"delegation source run", spec.Delegation.SourceRunID})
+		delegationSource = spec.Delegation.SourceRunID
 	}
-	for _, src := range sources {
+	inherited, pool, err := s.launchSourceFacts(ctx, spec.ParentRunID, delegationSource)
+	if err != nil {
+		return err
+	}
+	spec.Trust = spec.Trust.Lowest(inherited.Trust)
+	if pool != "" {
+		if spec.ForkLanePool != "" && spec.ForkLanePool != pool {
+			return fmt.Errorf("runview: the launch's untrusted source runs execute on runner pool %q, and the launch already names %q — one run executes on one pool", pool, spec.ForkLanePool)
+		}
+		spec.ForkLanePool = pool
+	}
+	if inherited.ForkAuthorSubject == "" {
+		return nil
+	}
+	if spec.ForkAuthorSubject != "" && spec.ForkAuthorSubject != inherited.ForkAuthorSubject {
+		return fmt.Errorf("runview: the launch's source runs are metered on fork author %q, and the launch already names %q — one run meters one author's bound", inherited.ForkAuthorSubject, spec.ForkAuthorSubject)
+	}
+	spec.ForkAuthorSubject = inherited.ForkAuthorSubject
+	return nil
+}
+
+// LaunchSourceAdmission is what a launch built FROM other runs inherits from
+// them — its parent (parent_run_id) and the run a delegation repairs: the
+// lowest of their trusts and, from an untrusted one, the fork author subject
+// it meters. It is inheritSourceTrust's reading, offered to the launch
+// surface so its admission gate judges the trust the run will be published
+// under BEFORE Launch publishes it (CheckLaunchAdmitted holds the two to the
+// same answer). The zero value — trusted, no author — when the launch names
+// no source.
+//
+// A source that cannot be read is refused, typed
+// (store.ErrChildParentUnreadable), and two untrusted sources metering two
+// different authors are refused as well.
+func (s *Service) LaunchSourceAdmission(ctx context.Context, parentRunID, delegationSourceRunID string) (GateAdmission, error) {
+	adm, _, err := s.launchSourceFacts(ctx, parentRunID, delegationSourceRunID)
+	return adm, err
+}
+
+// launchSourceFacts is LaunchSourceAdmission's reading plus the runner pool
+// an untrusted source was stamped with — the facts a launch built from other
+// runs inherits, read off their documents once. The pool is "" when no
+// untrusted source carries one; two untrusted sources on two pools are
+// refused.
+func (s *Service) launchSourceFacts(ctx context.Context, parentRunID, delegationSourceRunID string) (GateAdmission, string, error) {
+	var out GateAdmission
+	pool := ""
+	for _, src := range []struct{ role, id string }{
+		{"parent_run_id", parentRunID},
+		{"delegation source run", delegationSourceRunID},
+	} {
 		if strings.TrimSpace(src.id) == "" {
 			continue
 		}
 		r, err := s.store.LoadRun(ctx, src.id)
 		if err != nil {
-			return fmt.Errorf("runview: %w: the launch's %s %q: %w", store.ErrChildParentUnreadable, src.role, src.id, err)
+			return GateAdmission{}, "", fmt.Errorf("runview: %w: the launch's %s %q: %w", store.ErrChildParentUnreadable, src.role, src.id, err)
 		}
-		spec.Trust = spec.Trust.Lowest(r.Trust)
+		out.Trust = out.Trust.Lowest(r.Trust)
+		if r.Trust.Trusted() {
+			continue
+		}
+		if r.RunnerPool != "" {
+			if pool != "" && pool != r.RunnerPool {
+				return GateAdmission{}, "", fmt.Errorf("runview: the launch's %s %q executes on runner pool %q, and its other source on %q — one run executes on one pool", src.role, src.id, r.RunnerPool, pool)
+			}
+			pool = r.RunnerPool
+		}
+		if r.ForkAuthorSubject == "" {
+			continue
+		}
+		if out.ForkAuthorSubject != "" && out.ForkAuthorSubject != r.ForkAuthorSubject {
+			return GateAdmission{}, "", fmt.Errorf("runview: the launch's %s %q is metered on fork author %q, and its other source on %q — one run meters one author's bound", src.role, src.id, r.ForkAuthorSubject, out.ForkAuthorSubject)
+		}
+		out.ForkAuthorSubject = r.ForkAuthorSubject
 	}
-	return nil
+	return out, pool, nil
 }
 
 // hookEventObservers builds ExecutorSpec.EventObservers for every
@@ -383,27 +575,138 @@ func (s *Service) hookEventObservers(extra []func(store.Event)) []func(store.Eve
 
 // foldAndScreen folds the resolved routing policy's override cells under
 // the launch's own rows, refuses the (backend, provider) pair the
-// per-field composition can assemble from two entries (#2637), refuses a
-// routing field the launch's vars cannot decide on the card lanes'
-// shape (#2665), and runs the permission screen on the FOLDED list —
+// per-field composition can assemble from two entries (#2637) and the
+// element dispatch refuses as a gateway crossing (gatewayCrossingFindings),
+// refuses a routing field the launch's vars cannot decide on the card
+// lanes' shape (#2665), and runs the permission and route crossing screen
+// (screenModelOverridePermissions, ValidateModelOverridePermissions' launch
+// reading) on the FOLDED list —
 // one body for every launch-shaped entry (cloud, local, preview), so the
 // fold-before-screen order exists in exactly one place: a cell folded in
 // after the screen would reach past a guard the launcher's own override
 // cannot, and an entry that skipped the fold would show the operator a
 // preview of a launch shape that is not the launch's.
-func foldAndScreen(wf *ir.Workflow, spec *LaunchSpec) error {
-	sourced := foldSourcedOverrides(spec.ModelOverrides, spec.LLMRoutePolicy)
+//
+// The launch's own rows are judged by the selector grammar first
+// (llmroute.ValidateLaunchRow): a row with a bot dimension, or pinning a
+// field its class does not carry, refuses the launch rather than folding
+// into a pin nothing honours. The rows the fold read stay on the spec as
+// LaunchModelOverrides — the raw rows a launch stamps on its document for
+// the subbot children of its tree.
+//
+// runBackend is the launch's run-level backend when this process
+// dispatches the run under it (startInProcess: BuildExecutor hands it to
+// model.WithDefaultBackend, which replaces the workflow's
+// `default_backend:`), "" on a lane whose runner reads the .bot's default
+// (the cloud runner never reads LaunchSpec.Backend): the screens judge the
+// workflow as that dispatch reads it (withRunDefaultBackend).
+//
+// The warnings are the gateway crossings a slot dial decides at the
+// runner, the route crossings read on a node backend dial's default, then
+// the policy cells written for the launch's bot by name that
+// reach nothing in it (ADR-132 §2's zero-match warning): the launch paths
+// log each once per process (logZeroMatchOnce), the preview shows them
+// every time. A launch of its own rows adds the rows that reach nothing
+// (foldAndScreenLaunch); a subbot child folds its root's rows through this
+// body alone.
+func foldAndScreen(wf *ir.Workflow, spec *LaunchSpec, runBackend string) ([]string, error) {
+	wf = withRunDefaultBackend(wf, runBackend)
+	for _, r := range spec.ModelOverrides {
+		if err := llmroute.ValidateLaunchRow(r.Selector, r.Backend, r.Provider, r.Effort); err != nil {
+			return nil, fmt.Errorf("runview: model_overrides: %w", err)
+		}
+	}
+	bot := launchBotIdentity(spec)
+	spec.LaunchModelOverrides = slices.Clone(spec.ModelOverrides)
+	sourced := foldSourcedOverrides(spec.ModelOverrides, spec.LLMRoutePolicy, bot)
 	spec.ModelOverrides = plainModelOverrideEntries(sourced)
-	if findings := composedPairFindings(wf, sourced); len(findings) > 0 {
-		f := findings[0]
-		return fmt.Errorf("runview: model overrides for %s %q: %w", f.kind, f.id, f.err)
+	// A finding a slot dial decides at the runner warns; the first decided
+	// one refuses.
+	var warnings []string
+	for _, f := range composedPairFindings(wf, sourced, runBackend, bot, spec.LLMRoutePolicy) {
+		if f.undecided {
+			warnings = append(warnings, "the launch's override cells "+f.sentence())
+			continue
+		}
+		return nil, fmt.Errorf("runview: model overrides for %s: %w", f.subject(), f.err)
 	}
 	if spec.RefuseUndecidedRoutingFields {
 		if err := refuseUndecidedRoutingFields(wf, spec); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return ValidateModelOverridePermissions(wf, toModelOverrides(spec.ModelOverrides), spec.Permission)
+	screenWarnings, err := screenModelOverridePermissions(wf, toModelOverrides(spec.ModelOverrides), spec.Permission)
+	if err != nil {
+		return nil, err
+	}
+	warnings = append(warnings, screenWarnings...)
+	warnings = append(warnings, codemodeLaunchWarnings(wf, spec.Codemode, spec.CodemodeBounds)...)
+	return append(warnings, zeroMatchWarnings(wf, spec.LLMRoutePolicy, bot)...), nil
+}
+
+// codemodeLaunchWarnings is the launch-time half of the two compile
+// diagnostics the authored surface already carries: C348 (bounds beside an
+// off) and C347 (bounds above the ceiling). The launch rung can produce both
+// shapes, the launch is where the operator is looking, and both warn rather
+// than refuse — philosophy 1 — because the runtime still enforces the truth:
+// an off installs no tool, and Clamp serves the ceiling with an OnClamp
+// report.
+// firstNonEmpty is the resume's re-state-over-replay rule for the codemode
+// MODE: what the caller expressed, else what the doc carries.
+func firstNonEmpty(restated, replayed string) string {
+	if restated != "" {
+		return restated
+	}
+	return replayed
+}
+
+// firstNonNullBounds is firstNonEmpty for the bounds raise: the re-stating
+// pointer wins, the doc's persisted pointer fills the silence.
+func firstNonNullBounds(restated, replayed *ir.CodemodeBounds) *ir.CodemodeBounds {
+	if restated != nil {
+		return restated
+	}
+	return replayed
+}
+
+func codemodeLaunchWarnings(wf *ir.Workflow, codemode string, bounds *ir.CodemodeBounds) []string {
+	var out []string
+	// The EFFECTIVE mode decides both warnings, resolved through the same
+	// resolver the dispatch reads so the spellings cannot drift ("OFF",
+	// " off " warn exactly like "off"): the launch's choice where it made
+	// one, else the authored ladder over the whole workflow. Bounds are
+	// inert when no program can ever run — whether the off came from the
+	// launch or from the author — and a ceiling warning about bounds no
+	// child will ever carry is noise, so it stays behind the same gate.
+	effectiveOn := false
+	switch norm := ir.ResolveCodemode(codemode, "", ""); norm.Source {
+	case ir.CodemodeFromRun:
+		effectiveOn = norm.On
+	default:
+		effectiveOn = ir.CodemodeOnSomewhere(wf)
+	}
+	if ir.CodemodeBoundsSet(bounds) && !effectiveOn {
+		out = append(out, "codemode: the launch set bounds but no program runs — the mode is off (launch or authored), so the bounds are inert (C348 is the compile-time twin)")
+	}
+	if over := ir.CodemodeBoundsAboveCeiling(bounds); len(over) > 0 && effectiveOn {
+		out = append(out, fmt.Sprintf("codemode: the launch's bounds exceed the platform ceiling (%s) — where a program runs, it runs at the ceiling and the clamp report says so (C347 is the compile-time twin)", strings.Join(over, "; ")))
+	}
+	return out
+}
+
+// foldAndScreenLaunch is foldAndScreen for a launch of its own rows — the
+// cloud and in-process launches and the preview — warning, after its
+// warnings, on each row that reaches nothing in wf
+// (unreachedLaunchRowWarnings). A subbot child folds its root's rows
+// through foldAndScreen alone: a root row names the root's sites as well as
+// a child's, so one that pins nothing in a child is no typo.
+func foldAndScreenLaunch(wf *ir.Workflow, spec *LaunchSpec, runBackend string) ([]string, error) {
+	rows := slices.Clone(spec.ModelOverrides)
+	warnings, err := foldAndScreen(wf, spec, runBackend)
+	if err != nil {
+		return nil, err
+	}
+	return append(warnings, unreachedLaunchRowWarnings(wf, rows, launchBotIdentity(spec))...), nil
 }
 
 // startInProcess compiles + builds + spawns a run in this process. It is
@@ -447,9 +750,11 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 	// the SAME shared body (foldAndScreen): the permission screen below
 	// must see the policy's cells, and the folded list is what
 	// BuildExecutor executes with and the run doc stamps.
-	if err := foldAndScreen(wf, &spec); err != nil {
+	foldWarnings, err := foldAndScreenLaunch(wf, &spec, spec.Backend)
+	if err != nil {
 		return nil, err
 	}
+	logZeroMatchOnce(s.logger, foldWarnings)
 	// The tenant's providers lock holds on this lane too (#2665 item 7):
 	// the publisher's gate, read before it seals, is read here before the
 	// executor is built.
@@ -509,8 +814,10 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 		// MCP servers beside the launcher for a run that sandboxes.
 		BotSourceTier:  spec.BotSourceTier,
 		ModelOverrides: toModelOverrides(spec.ModelOverrides),
-		RunFallback:    toRunFallback(spec.Fallback),
-		LLMProviders:   spec.LLMRoutePolicy.ProviderAllowlist(),
+		// The fold above kept the launch's own rows apart (foldAndScreen).
+		LaunchModelOverrides: knownLaunchOverrides(toModelOverrides(spec.LaunchModelOverrides)),
+		RunFallback:          toRunFallback(spec.Fallback),
+		LLMProviders:         spec.LLMRoutePolicy.ProviderAllowlist(),
 		// Resolved, not taken raw: spec.BotID is empty whenever the caller
 		// launched by path (the studio's own file picker), and the executor
 		// would then fall back to the workflow name — while a RESUME of that
@@ -522,6 +829,8 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 		Compress:        spec.Compress,
 		AutoMemory:      spec.AutoMemory,
 		AmbientContext:  spec.AmbientContext,
+		Codemode:        spec.Codemode,
+		CodemodeBounds:  spec.CodemodeBounds,
 		Permission:      spec.Permission,
 		LocalSecrets:    s.localSecrets,
 		LocalSealer:     s.localSealer,
@@ -597,15 +906,12 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 		}
 	}
 
-	// Resolve the credential-derived topology vars (review_mode +
-	// mono_family, plan_review, llm_families; no-op unless the workflow
-	// declares the matching var). Mirrors the CLI so studio/API/dispatcher
-	// launches auto-detect providers too. The spec override (studio toggle)
-	// wins over a --var review_mode; both win over auto.
-	if inj, err := reviewtopology.InjectAll(wf, inputs, reviewtopology.InventoryFromReport(detect.Detect(parent)), spec.ReviewMode); err != nil {
-		s.dropRunLog(runID)
-		return nil, fmt.Errorf("refusing to launch: %w", err)
-	} else if inj.Summary() != "" {
+	// Resolve the credential-derived topology vars (review_mode,
+	// plan_review, llm_families; no-op unless the workflow declares the
+	// matching var). Mirrors the CLI so studio/API/dispatcher launches
+	// resolve the same way. The spec override (studio toggle) wins over a
+	// --var review_mode; both win over auto.
+	if inj := reviewtopology.InjectAll(wf, inputs, reviewtopology.InventoryFromReport(detect.Detect(parent)), spec.ReviewMode); inj.Summary() != "" {
 		runLogger.Info("%s", inj.Summary())
 	}
 
@@ -642,7 +948,7 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 		spec.AttachmentPromote, spec.Preset, RunModelOverrides(spec.ModelOverrides),
 		spec.ParentRunID,
 		precreateInputs,
-		launchExtras{workDir: workDir, dailyCap: spec.DailyCap, source: spec.SourceRef, routingPolicy: spec.RoutingPolicy, routePolicy: spec.LLMRoutePolicy, poolAttachment: spec.PoolAttachment, onOutcome: spec.OnOutcome, observers: spec.ExtraObservers, loopBudgetGuard: spec.LoopBudgetGuard, supervisors: spec.Supervisors, budgetAsk: spec.Budget, executionContext: ctxContract, permission: spec.Permission, worktreeBaseCommit: spec.WorktreeBaseCommit, requireWorktree: spec.RequireWorktree, botOrigin: spec.BotOrigin, delegation: spec.Delegation, budgetOverrides: rawBudget, compiled: cs, botSourceTier: spec.BotSourceTier},
+		launchExtras{workDir: workDir, dailyCap: spec.DailyCap, source: spec.SourceRef, routingPolicy: spec.RoutingPolicy, routePolicy: spec.LLMRoutePolicy, launchRows: RunModelOverrides(spec.LaunchModelOverrides), poolAttachment: spec.PoolAttachment, onOutcome: spec.OnOutcome, observers: spec.ExtraObservers, loopBudgetGuard: spec.LoopBudgetGuard, supervisors: spec.Supervisors, budgetAsk: spec.Budget, executionContext: ctxContract, permission: spec.Permission, codemode: spec.Codemode, codemodeBounds: spec.CodemodeBounds, worktreeBaseCommit: spec.WorktreeBaseCommit, requireWorktree: spec.RequireWorktree, botOrigin: spec.BotOrigin, delegation: spec.Delegation, budgetOverrides: rawBudget, compiled: cs, botSourceTier: spec.BotSourceTier},
 		s.store,
 		func(ctx, _ context.Context, eng *runtime.Engine) error {
 			return eng.Run(ctx, runID, inputs)
@@ -706,6 +1012,11 @@ func (s *Service) PreflightResume(parent context.Context, spec ResumeSpec) error
 	}
 	r, err := s.store.LoadRun(parent, spec.RunID)
 	if err != nil {
+		return err
+	}
+	// Resume's own choke point, answered here too: the preflight exists so
+	// a resume Resume would refuse never consumes what the caller staged.
+	if err := CheckResumeAdmitted(r, spec.Admitted); err != nil {
 		return err
 	}
 	if err := validateResumable(r, spec.Answers, spec.Automatic); err != nil {
@@ -775,6 +1086,11 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 	if err := ambient.Validate(spec.AmbientContext); err != nil {
 		return nil, fmt.Errorf("ambient_context: %w", err)
 	}
+	// The launch's pre-flight, restated: a typo on resume would read as
+	// "inherit" in-process while the CLI refuses it at parse time.
+	if !ir.ValidCodemode(spec.Codemode) {
+		return nil, fmt.Errorf("codemode: %q is not a codemode value (on|off, empty inherits the DSL)", spec.Codemode)
+	}
 	// E3 (part of #652 review round 1): validate the resume budget
 	// ask synchronously — a malformed max_duration ("4 hours") would
 	// otherwise ride RunMessage.Budget through the cloud queue, fail
@@ -801,6 +1117,14 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 	// missing tenant_id in ctx (which Background carries).
 	r, err := s.store.LoadRun(parent, spec.RunID)
 	if err != nil {
+		return nil, err
+	}
+	// The one choke point every resume surface crosses, judged on the
+	// document this resume re-enters before anything is reconciled, compiled,
+	// spawned or published: an untrusted run resumes only on an admission
+	// that metered its own bound. The cloud publisher repeats the comparison
+	// against the document it republishes from.
+	if err := CheckResumeAdmitted(r, spec.Admitted); err != nil {
 		return nil, err
 	}
 	if r.Status == store.RunStatusRunning {
@@ -859,6 +1183,15 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 	// source/status change between this point and execution still fails closed.
 	spec.BundleDir = resumeBundleDir(r, spec)
 	wf, cs, resumeBundle, err := compileForLaunch(spec.FilePath, spec.Source, spec.BundleDir, spec.BundleEntry, s.effectiveWorkDir(r.WorkDir), r.Trust)
+	if err == nil {
+		// The launch's codemode warnings, restated — judged on the EFFECTIVE
+		// values (the re-state coalesced over the doc's replay, exactly what
+		// the executor will carry): bounds beside an off warn inert,
+		// above-ceiling bounds warn the ceiling, silence otherwise.
+		for _, w := range codemodeLaunchWarnings(wf, firstNonEmpty(spec.Codemode, r.CodemodeOverride), firstNonNullBounds(spec.CodemodeBounds, r.CodemodeBoundsOverride)) {
+			s.logger.Warn("runview: resume %s: %s", spec.RunID, w)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -936,20 +1269,6 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 		return &LaunchResult{RunID: spec.RunID, Done: closed}, nil
 	}
 
-	// The review family this run froze at launch, judged against THIS host's
-	// credentials — the same reading its launch took (InjectAll above, from
-	// detect.Detect), applied at the one other moment that can still refuse.
-	// Read-only: the run's inputs stay the launch's, byte for byte.
-	//
-	// Below the cloud branch on purpose. A queued run's credentials are the
-	// ones its bundle sealed, not this server's environment, so SubmitResume
-	// judges its own there; certifying a cloud resume against a host
-	// detection report would certify the wrong set entirely. And above every
-	// local write below, so a refused resume persists nothing.
-	if err := reviewtopology.RefuseFrozenPin(wf, r.Inputs, reviewtopology.InventoryFromReport(detect.Detect(parent))); err != nil {
-		return nil, fmt.Errorf("refusing to resume: %w", err)
-	}
-
 	// Local paths (detached subprocess, in-process): a raised cap is
 	// persisted here twice over, the way SubmitResume does it on the
 	// cloud path — the MERGED ask as the replay source (so the next
@@ -986,7 +1305,7 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 		// re-resolves the gate from the workflow — usually `off` — and an
 		// operator's launch-time "deny" quietly stops applying at the
 		// first resume.
-		return s.resumeDetached(parent, spec, r.PermissionOverride)
+		return s.resumeDetached(parent, spec, r.PermissionOverride, r)
 	}
 
 	_, runLogger := s.prepareRunLog(spec.RunID)
@@ -1011,6 +1330,16 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 	// executor carries it (startInProcess).
 	executorSpec.Ctx = context.WithoutCancel(parent)
 	executorSpec.AmbientContext = spec.AmbientContext
+	// A re-stating resume wins over the run doc's replay (resumeExecutorSpec
+	// already filled the replayed values); an empty re-state keeps the
+	// replayed launch decision — the fail-open direction the replay exists
+	// to close.
+	if spec.Codemode != "" {
+		executorSpec.Codemode = spec.Codemode
+	}
+	if spec.CodemodeBounds != nil {
+		executorSpec.CodemodeBounds = spec.CodemodeBounds
+	}
 	executorSpec.Connectors, executorSpec.ConnectorClient = connectors, connectorClient
 	executor, err := BuildExecutor(executorSpec)
 	if err != nil {
@@ -1067,6 +1396,17 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 			budgetOverrides:         RunBudgetOverrides(rawBudget),
 			compiled:                cs,
 			extraSkills:             r.ExtraSkills, extraSkillsOrigin: "resume", permission: r.PermissionOverride,
+			// The codemode launch choice replays from the run doc, and a
+			// ResumeSpec that re-states wins — COALESCED HERE, not at the
+			// executor merge below, for a reason tour 2 proved by
+			// execution: the value this struct carries is what the engine
+			// stamps back onto the doc. Carrying the doc's value alone made
+			// a re-state one-shot — live for the resume that asked, gone
+			// from the doc, and the NEXT silent resume replayed the launch's
+			// original decision, re-arming a capability the operator had
+			// killed at that first resume.
+			codemode:       firstNonEmpty(spec.Codemode, r.CodemodeOverride),
+			codemodeBounds: firstNonNullBounds(spec.CodemodeBounds, r.CodemodeBoundsOverride),
 			// The launch's sandbox choices, replayed off the record so
 			// the studio's in-process resume respects `--sandbox none`
 			// the same way the CLI resume now does (#1435).
@@ -1283,7 +1623,14 @@ func (s *Service) resumeExecutorSpec(wf *ir.Workflow, r *store.Run, runLogger *i
 	if r != nil {
 		spec.RunID = r.ID
 		spec.ModelOverrides = ModelOverridesFromRun(r.ModelOverrides)
+		spec.LaunchModelOverrides = knownLaunchOverrides(LaunchOverridesOfRun(r))
 		spec.Permission = r.PermissionOverride
+		// The codemode launch choice replays from the run doc — the doc is
+		// the only carrier a resume surface that cannot re-state an
+		// override (the studio's answers, the retry sweeper) has. A
+		// re-stating caller overwrites both below.
+		spec.Codemode = r.CodemodeOverride
+		spec.CodemodeBounds = r.CodemodeBoundsOverride
 		spec.LLMProviders = r.LLMRoutePolicy.ProviderAllowlist()
 	}
 	return spec
@@ -1340,7 +1687,7 @@ func (s *Service) spawnRun(
 	launchBundle *bundle.Bundle,
 	fin finalizationOpts,
 	cb callbackOpts,
-	executor runtime.NodeExecutor,
+	executor *model.ClawExecutor,
 	runLogger *iterlog.Logger,
 	timeout time.Duration,
 	force bool,
@@ -1430,7 +1777,7 @@ func (s *Service) spawnRun(
 			s.dropRunLog(runID)
 			err := fmt.Errorf("runview: create run: %w", createErr)
 			if startedRun {
-				return nil, &RunPersistedError{RunID: runID, Err: err}
+				return nil, s.endCreatedRun(sctx, runID, err)
 			}
 			return nil, err
 		}
@@ -1454,7 +1801,7 @@ func (s *Service) spawnRun(
 			s.dropRunLog(runID)
 			err := fmt.Errorf("runview: persist routing policy: %w", stampErr)
 			if startedRun {
-				return nil, &RunPersistedError{RunID: runID, Err: err}
+				return nil, s.endCreatedRun(sctx, runID, err)
 			}
 			return nil, err
 		}
@@ -1479,7 +1826,7 @@ func (s *Service) spawnRun(
 			s.dropRunLog(runID)
 			err := fmt.Errorf("runview: persist pool attachment: %w", stampErr)
 			if startedRun {
-				return nil, &RunPersistedError{RunID: runID, Err: err}
+				return nil, s.endCreatedRun(sctx, runID, err)
 			}
 			return nil, err
 		}
@@ -1515,7 +1862,7 @@ func (s *Service) spawnRun(
 			// nothing started — and the question a meter asks is whether
 			// this call started work, never whether a document exists.
 			if startedRun {
-				return nil, &RunPersistedError{RunID: runID, Err: err}
+				return nil, s.endCreatedRun(sctx, runID, err)
 			}
 			return nil, err
 		}
@@ -1572,6 +1919,11 @@ func (s *Service) spawnRun(
 	// Empty on resume, leaving the original launch's value intact.
 	if len(modelOverrides) > 0 {
 		opts = append(opts, runtime.WithModelOverrides(modelOverrides))
+	}
+	// The launch's raw rows, for the subbot children of the run's tree
+	// (FoldForSubbotChild). Empty on resume, leaving the launch's intact.
+	if len(ex.launchRows) > 0 {
+		opts = append(opts, runtime.WithLaunchModelOverrides(ex.launchRows))
 	}
 	if ex.routingPolicy != nil {
 		opts = append(opts, runtime.WithRoutingPolicy(ex.routingPolicy))
@@ -1655,13 +2007,17 @@ func (s *Service) spawnRun(
 		if run, err := s.store.LoadRun(sctx, runID); err == nil && run.Inputs != nil {
 			spawnVars = run.Inputs
 		}
-		stopSupervisors := s.startDeclaredSupervisors(ctx, runID, wf, eng.ResolveVars(spawnVars), runLogger, ex.supervisors)
+		// The supervisors and the session board below read the overrides
+		// the executor dispatches with — on a resume, the run document's
+		// folded rows (resumeExecutorSpec) — never modelOverrides, the
+		// launch-only stamp that is nil on a resume.
+		stopSupervisors := s.startDeclaredSupervisors(ctx, runID, wf, eng.ResolveVars(spawnVars), executor.ModelOverrides(), runLogger, ex.supervisors)
 		defer stopSupervisors()
 
 		// Spawn the Session-board curation coordinator (opt-in via
 		// ITERION_SESSION_BOARD). No-op when disabled — the deterministic
 		// task-list board (Phase 1) runs in the studio regardless.
-		stopBoard := s.startSessionBoard(ctx, runID, runName, supervise.WorkflowNamesGateway(wf), runLogger)
+		stopBoard := s.startSessionBoard(ctx, runID, runName, supervise.WorkflowNamesGateway(wf, executor.ModelOverrides()), runLogger)
 		defer stopBoard()
 
 		bodyErr := body(ctx, sctx, eng)
@@ -1781,6 +2137,10 @@ type launchExtras struct {
 	// run document (#2665 item 7), for a local resume to replay. Nil on a
 	// resume, whose document carries it already.
 	routePolicy *store.RunLLMRoutePolicy
+	// launchRows mirrors LaunchSpec.LaunchModelOverrides on a LAUNCH: the
+	// launch's raw rows the engine stamps on the run document. Nil on a
+	// resume, whose document carries them already.
+	launchRows []store.RunModelOverride
 	// onOutcome mirrors LaunchSpec.OnOutcome: fired once in the run
 	// goroutine with the terminal body error before Done closes, so a
 	// blocking caller reads the same typed error engine.Run returned.
@@ -1820,6 +2180,13 @@ type launchExtras struct {
 	// permission is the strongest-precedence run-level gate choice. It is
 	// supplied on launch and replayed from the run document on resume.
 	permission string
+	// codemode is the strongest-precedence run-level codemode choice
+	// (ADR-165), supplied on launch and replayed from the run document on
+	// resume — the run doc stamp (engine_run.go) is what makes the replay
+	// possible for the surfaces that cannot re-state an override (the
+	// studio's answers, the retry sweeper).
+	codemode       string
+	codemodeBounds *scripthost.Limits
 	// sandboxOverride, sandboxDefaultImage, sandboxHostStateOverride are
 	// the launch-time --sandbox / --sandbox-default-image /
 	// --sandbox-host-state choices, persisted on the run at launch
@@ -1901,6 +2268,9 @@ func (s *Service) engineOptions(runLogger *iterlog.Logger, hash, filePath, runNa
 	}
 	if ex.permission != "" {
 		opts = append(opts, runtime.WithPermissionOverride(ex.permission))
+	}
+	if ex.codemode != "" || ex.codemodeBounds != nil {
+		opts = append(opts, runtime.WithCodemodeOverride(ex.codemode, ex.codemodeBounds))
 	}
 	if ex.budgetOverrides != nil {
 		opts = append(opts, runtime.WithBudgetOverrides(ex.budgetOverrides))
@@ -2154,4 +2524,20 @@ func resumeBundleDir(r *store.Run, spec ResumeSpec) string {
 		return r.BundlePath
 	}
 	return ""
+}
+
+// withRunDefaultBackend is wf as a dispatch under a run-level backend reads
+// it: runBackend replaces the workflow's `default_backend:` — it does not
+// chain to it, so a run-level `auto` falls through to the environment and
+// detection, as model.WithDefaultBackend does — and a node's own
+// `backend:` keeps priority. wf itself when runBackend is empty. A shallow
+// copy: the node map is shared, so a route a screen materialises
+// (ApplyRunFallback, ApplyPolicyLadder) lands on the nodes the engine runs.
+func withRunDefaultBackend(wf *ir.Workflow, runBackend string) *ir.Workflow {
+	if wf == nil || strings.TrimSpace(runBackend) == "" {
+		return wf
+	}
+	run := *wf
+	run.DefaultBackend = runBackend
+	return &run
 }

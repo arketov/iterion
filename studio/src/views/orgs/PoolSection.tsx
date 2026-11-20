@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Table, THead, Th, TBody, Tr, Td } from "@/components/ui/Table";
 import { errorMessage } from "@/lib/errorHints";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, shortKeyID } from "@/lib/format";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Spinner } from "@/components/ui/Spinner";
 import {
@@ -48,7 +48,9 @@ export default function PoolSection({
     queryKey: [`${scope}-pool-attachment`, id],
     queryFn: () => getAttachment(id),
   });
-  const view = query.data ?? null;
+  // null: the server lacks the feature. attached=false: nothing is attached
+  // at this level (it inherits) — the attach form's case.
+  const view = query.data && query.data.attached !== false ? query.data : null;
 
   const poolIDAttached = view?.pool_id ?? "";
   const entriesQuery = useQuery({
@@ -204,6 +206,11 @@ function PoolEntries({ entries }: { entries: KeyPoolEntry[] }) {
           <Tr key={e.id}>
             <Td className="font-mono">
               {e.source}/{e.ref}
+              {e.key_id && (
+                <span className="text-fg-muted ml-2 text-xs" title={e.key_id}>
+                  {shortKeyID(e.key_id)}
+                </span>
+              )}
             </Td>
             <Td>{e.model || "—"}</Td>
             <Td>{e.priority}</Td>

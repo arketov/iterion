@@ -151,7 +151,8 @@ else's blockers).
 `awaiting_input` holds a dispatched card whose run paused for input
 (a `human` node, or an operator soft-pause): the dispatcher parks the
 card there — non-eligible, claim retained — and a per-tick sweep moves
-it on once the run reaches a terminal status (see the "Paused runs"
+it on as soon as the run is answered and working again (back to
+`in_progress`) and files it once the run reaches a terminal status (see the "Paused runs"
 section in [docs/dispatcher.md](dispatcher.md)). Boards persisted by an
 older iterion are **schema-upgraded automatically** on store open
 (filesystem) or on read (Mongo): missing `inbox` is prepended, missing
@@ -578,8 +579,11 @@ generic inputs list.
 
 **Upsert.** Planners re-run without flooding the board: `POST …/tasks` with
 `upsert: true` and `bot_args.input_path` updates the existing card matching
-`(bot, input_path)` (title / blockers / bot_args). Does **not** reset state
-when the ticket is already `in_progress` / `done` / `awaiting_input`.
+`(bot, input_path)` (title / blockers / bot_args). A `parent_id` (or `spawned_from`) in the request
+is applied to the matched card like on create (`Issue.ParentID` plus the
+`spawned_from` stamp); a re-run that names no parent keeps the stored one.
+Does **not** reset state when the ticket is already `in_progress` / `done` /
+`awaiting_input`.
 
 **Multi-engine access.** Board mutations do not require Claude-specific MCP
 tools. The canonical fallbacks work across Claude Code, claw, pi, Kimi, Grok,
@@ -625,7 +629,7 @@ loop (or the explicit "Launch now"). A board launch requires a git worktree:
 in a non-git folder, or a repository with no commits, it fails at setup instead
 of running in place in the project folder, and its run is labelled with the
 source `pipeline_board`. See
-[ADR-167](adr/167-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
+[ADR-172](adr/172-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
 
 Task ingestion reuses native issues in this slice. A task appears before launch
 only when its `Issue.Bot` names a bot; once a run exists, manual/API/scheduled

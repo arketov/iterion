@@ -1,6 +1,10 @@
 package bundle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -698,6 +702,24 @@ const (
 	ForgeScopeReviewers = "reviewers" // add reviewers (PullReviewerSetter)
 )
 
+// ForgeScopeActions is the scope a bot declares to dispatch one of the
+// repository's own CI workflows (forge.WorkflowDispatcher) — the external
+// trigger a forge cron that does not fire reliably needs. Write-or-nothing,
+// like the merge-gate scopes: declaring it at write mints the dispatch
+// capability into the run's publish grant, and the dispatch itself crosses
+// the deterministic publish surface with a token minted server-side for that
+// one call. It never widens the run's own forge token: a bot that does not
+// declare it never holds the capability, and no run token carries the
+// forge's Actions permission.
+const ForgeScopeActions = "actions"
+
+// DispatchWorkflowVar is the launch var naming the workflow file a bot
+// declaring ForgeScopeActions dispatches. The server binds the dispatch grant
+// to its value on the schedule row, which only an operator writes (the
+// schedule create and PATCH routes, team admin): a manifest that declares the
+// scope never supplies it (validateDispatchWorkflowDefault).
+const DispatchWorkflowVar = "workflow"
+
 var (
 	knownForgeScopeKeys = map[string]bool{
 		"pull_requests":     true,
@@ -708,6 +730,7 @@ var (
 		ForgeScopeApprovals: true, // MR approvals (the merge gate's approve)
 		ForgeScopeMerge:     true, // auto-merge arming (the merge gate's arm)
 		ForgeScopeReviewers: true, // reviewer requests (escalation)
+		ForgeScopeActions:   true, // dispatch a repository workflow
 	}
 	knownForgeScopeLevels = map[string]bool{
 		"read":  true,
@@ -715,6 +738,18 @@ var (
 		"admin": true,
 	}
 )
+
+// knownForgeScopeNames lists the accepted scope keys, sorted for a stable
+// message — derived from knownForgeScopeKeys like knownForgeEventNames, so the
+// refusal names every scope validation accepts.
+func knownForgeScopeNames() []string {
+	names := make([]string, 0, len(knownForgeScopeKeys))
+	for name := range knownForgeScopeKeys {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
 
 // ForgeRequirements is the `forge:` block of a bundle manifest. All
 // fields are optional; a bundle with no forge: block has Forge == nil.
@@ -725,12 +760,12 @@ type ForgeRequirements struct {
 
 	// TokenScopes is a normalized permission map (key -> "read" |
 	// "write" | "admin"); keys ∈ {pull_requests, repository, issues,
-	// webhooks, statuses, approvals, merge, reviewers}. The provisioner
-	// always needs webhook-admin regardless of this map — declaring it is
-	// informational, except the merge-gate scopes (statuses, approvals,
-	// merge, reviewers), which mint the matching capabilities into the
-	// bots' publish grants. Unioned across co-enabled bots to size the
-	// requested OAuth scope.
+	// webhooks, statuses, approvals, merge, reviewers, actions}. The
+	// provisioner always needs webhook-admin regardless of this map —
+	// declaring it is informational, except the merge-gate scopes
+	// (statuses, approvals, merge, reviewers) and actions, which mint the
+	// matching capabilities into the bots' publish grants. Unioned across
+	// co-enabled bots to size the requested OAuth scope.
 	TokenScopes map[string]string `yaml:"token_scopes,omitempty"`
 
 	// Secret is the workflow-secret name the bundle's main.bot
@@ -829,6 +864,10 @@ const (
 	// requires the resident in-process scheduler (host crontab floors at 1m).
 	// The bot's own supervisor: block, if any, attaches per launched run.
 	InvocationKindKeepalive InvocationKind = "keepalive"
+	// InvocationKindConnector fires on an event a connector package declares
+	// (ADR-168 §6): the manifest suggests the trigger, an operator binds it
+	// to a connection.
+	InvocationKindConnector InvocationKind = "connector"
 )
 
 var knownInvocationKinds = map[InvocationKind]bool{
@@ -837,6 +876,7 @@ var knownInvocationKinds = map[InvocationKind]bool{
 	InvocationKindSchedule:  true,
 	InvocationKindBoard:     true,
 	InvocationKindKeepalive: true,
+	InvocationKindConnector: true,
 }
 
 // KeepaliveMinInterval is the floor on a keepalive invocation's interval: a
@@ -856,12 +896,89 @@ type ExecutionMode string
 const (
 	ExecutionDirect ExecutionMode = "direct"
 	ExecutionBoard  ExecutionMode = "board"
+	// ExecutionDeliver hands the event to the bot's parked run (ADR-168 §6,
+	// #3136). Accepted by the parser so every builder can refuse it typed;
+	// nothing honours it until #3136 ships.
+	ExecutionDeliver ExecutionMode = "deliver"
 )
 
 var knownExecutionModes = map[ExecutionMode]bool{
-	"":              true,
-	ExecutionDirect: true,
-	ExecutionBoard:  true,
+	"":               true,
+	ExecutionDirect:  true,
+	ExecutionBoard:   true,
+	ExecutionDeliver: true,
+}
+
+// ErrUnsupported is the class of a kind and mode no builder or dispatcher can
+// honour: refused, typed, before any subscription is built or run launched —
+// never defaulted to a launch.
+var ErrUnsupported = errors.New("unsupported")
+
+// UnsupportedError names the refused kind and mode and the site that refused.
+type UnsupportedError struct {
+	Kind   InvocationKind
+	Mode   ExecutionMode
+	Site   string
+	Reason string
+}
+
+func (e *UnsupportedError) Error() string {
+	return fmt.Sprintf("unsupported: %s refuses kind %q in mode %q — %s", e.Site, e.Kind, e.Mode, e.Reason)
+}
+
+func (e *UnsupportedError) Is(target error) bool { return target == ErrUnsupported }
+
+// ResolveMode is the one reading of a declared mode every builder and
+// dispatcher shares: "" and direct launch, board materialises a card, and
+// deliver — or anything else — is refused typed, never defaulted to a launch.
+func ResolveMode(kind InvocationKind, mode ExecutionMode, site string) (ExecutionMode, error) {
+	switch mode {
+	case "", ExecutionDirect:
+		return ExecutionDirect, nil
+	case ExecutionBoard:
+		if kind == InvocationKindConnector {
+			return "", &UnsupportedError{Kind: kind, Mode: mode, Site: site, Reason: "the board effect promotes an existing native card; turning an external event into a card is a contract of its own (ADR-168 §6)"}
+		}
+		return ExecutionBoard, nil
+	case ExecutionDeliver:
+		return "", &UnsupportedError{Kind: kind, Mode: mode, Site: site, Reason: "delivering to a parked run ships with #3136"}
+	}
+	return "", &UnsupportedError{Kind: kind, Mode: mode, Site: site, Reason: "not a known execution mode"}
+}
+
+// InvocationKey is the identity of invocations[index] within its bot's
+// manifest, intrinsic to what the invocation says: the package trigger id
+// for a connector invocation, the normalized cron for a schedule, the
+// canonical interval for a keepalive, a digest of the board block. ""
+// derives no subscription (the builders refuse it).
+func InvocationKey(invs []Invocation, index int) string {
+	inv := invs[index]
+	switch inv.Kind {
+	case InvocationKindConnector:
+		if inv.Connector != nil {
+			return inv.Connector.Trigger
+		}
+	case InvocationKindSchedule:
+		if inv.Schedule != nil {
+			if cron := strings.Join(strings.Fields(inv.Schedule.SuggestedCron), " "); cron != "" {
+				return cron
+			}
+		}
+	case InvocationKindKeepalive:
+		if inv.Keepalive != nil {
+			if d, err := time.ParseDuration(strings.TrimSpace(inv.Keepalive.Interval)); err == nil {
+				return d.String()
+			}
+		}
+	case InvocationKindBoard:
+		if inv.Board != nil {
+			if raw, err := json.Marshal(canonicalBoard(inv.Board)); err == nil {
+				sum := sha256.Sum256(raw)
+				return hex.EncodeToString(sum[:])[:16]
+			}
+		}
+	}
+	return ""
 }
 
 // Invocation declares one way this bot can be triggered, plus the execution
@@ -891,15 +1008,14 @@ type Invocation struct {
 	Schedule  *InvocationSchedule  `yaml:"schedule,omitempty" json:"schedule,omitempty"`
 	Board     *InvocationBoard     `yaml:"board,omitempty" json:"board,omitempty"`
 	Keepalive *InvocationKeepalive `yaml:"keepalive,omitempty" json:"keepalive,omitempty"`
+	Connector *InvocationConnector `yaml:"connector,omitempty" json:"connector,omitempty"`
 }
 
-// EffectiveMode returns the execution mode, defaulting an empty value to
-// ExecutionDirect (the safe, PR-bound behaviour).
-func (i Invocation) EffectiveMode() ExecutionMode {
-	if i.Mode == ExecutionBoard {
-		return ExecutionBoard
-	}
-	return ExecutionDirect
+// EffectiveMode returns the execution mode, an empty value being
+// ExecutionDirect; a mode no path honours is a typed ErrUnsupported
+// (ResolveMode), never a launch.
+func (i Invocation) EffectiveMode() (ExecutionMode, error) {
+	return ResolveMode(i.Kind, i.Mode, "invocation")
 }
 
 // InvocationForge is the payload of a kind=forge invocation.
@@ -955,6 +1071,25 @@ type InvocationSchedule struct {
 }
 
 // InvocationKeepalive is the payload of a kind=keepalive invocation.
+// InvocationConnector is the payload of a kind=connector invocation
+// (ADR-168 §6): the trigger a connector package declares, the filter values
+// the bot suggests, and its var map — a bot var to an expression over
+// `event`. The manifest suggests; an operator binds it to a connection.
+type InvocationConnector struct {
+	// Trigger is the package trigger id, `<connector>.<resource>.<verb>`.
+	Trigger string `yaml:"trigger" json:"trigger"`
+	// Filters are suggested values per filter id the trigger declares.
+	Filters map[string][]string `yaml:"filters,omitempty" json:"filters,omitempty"`
+	// Vars maps a bot var to an expression over the event.
+	Vars map[string]string `yaml:"vars,omitempty" json:"vars,omitempty"`
+}
+
+var (
+	connectorTriggerRe = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_-]*)+$`)
+	connectorFilterRe  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	connectorVarRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
 type InvocationKeepalive struct {
 	// Interval is how often to relaunch the bot (Go duration, e.g. "30s",
 	// "5m"). Required, must be >= KeepaliveMinInterval. Sub-minute values
@@ -1024,12 +1159,16 @@ var (
 // are a provisioning-time concern (pkg/forge), not a manifest one.
 func validateInvocations(invs []Invocation) error {
 	seenCmd := map[string]bool{}
+	seenKey := map[string]bool{}
 	for idx, inv := range invs {
 		if !knownInvocationKinds[inv.Kind] {
-			return fmt.Errorf("invocations[%d]: unknown kind %q (known: forge, command, schedule, board, keepalive)", idx, inv.Kind)
+			return fmt.Errorf("invocations[%d]: unknown kind %q (known: forge, command, schedule, board, keepalive, connector)", idx, inv.Kind)
 		}
 		if !knownExecutionModes[inv.Mode] {
-			return fmt.Errorf("invocations[%d]: invalid mode %q (want direct or board)", idx, inv.Mode)
+			return fmt.Errorf("invocations[%d]: invalid mode %q (want direct, board or deliver)", idx, inv.Mode)
+		}
+		if inv.Connector != nil && inv.Kind != InvocationKindConnector {
+			return fmt.Errorf("invocations[%d]: only kind=connector takes a connector: block", idx)
 		}
 		switch inv.Kind {
 		case InvocationKindForge:
@@ -1118,6 +1257,89 @@ func validateInvocations(invs []Invocation) error {
 			if inv.Forge != nil || inv.Command != nil || inv.Schedule != nil || inv.Board != nil {
 				return fmt.Errorf("invocations[%d]: kind=keepalive must not set a forge:/command:/schedule:/board: block", idx)
 			}
+		case InvocationKindConnector:
+			if err := validateConnectorInvocation(inv); err != nil {
+				return fmt.Errorf("invocations[%d]: %w", idx, err)
+			}
+		}
+		// Two invocations of one kind sharing an identity derive the same
+		// subscription: one row cannot answer for both.
+		if key := InvocationKey(invs, idx); key != "" {
+			if seenKey[string(inv.Kind)+"\x00"+key] {
+				return fmt.Errorf("invocations[%d]: a second %s invocation derives the same subscription (%s %q) — two of one kind must differ", idx, inv.Kind, keyField(inv.Kind), key)
+			}
+			seenKey[string(inv.Kind)+"\x00"+key] = true
+		}
+	}
+	return nil
+}
+
+// canonicalBoard copies b with its lists sorted: the matcher reads them
+// insensible to order (any-of on kinds and states, all-of on labels), so a
+// cosmetic reorder of the manifest must not change the invocation's
+// identity.
+func canonicalBoard(b *InvocationBoard) *InvocationBoard {
+	c := *b
+	c.On = sortedCopy(b.On)
+	c.ToStates = sortedCopy(b.ToStates)
+	c.AllLabels = sortedCopy(b.AllLabels)
+	return &c
+}
+
+func sortedCopy(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
+}
+
+// keyField names what an invocation key is made of, for the duplicate
+// refusal.
+func keyField(kind InvocationKind) string {
+	switch kind {
+	case InvocationKindConnector:
+		return "trigger"
+	case InvocationKindSchedule:
+		return "cron"
+	case InvocationKindKeepalive:
+		return "interval"
+	}
+	return "board block"
+}
+
+// validateConnectorInvocation checks a kind=connector invocation's shape. What
+// its trigger, filters and expressions mean is the package's to say, checked
+// when an operator binds it to a connection.
+func validateConnectorInvocation(inv Invocation) error {
+	c := inv.Connector
+	if c == nil {
+		return fmt.Errorf("kind=connector requires a connector: block")
+	}
+	if inv.Forge != nil || inv.Command != nil || inv.Schedule != nil || inv.Board != nil || inv.Keepalive != nil {
+		return fmt.Errorf("kind=connector must not set a forge:/command:/schedule:/board:/keepalive: block")
+	}
+	if inv.ArgsVar != "" {
+		return fmt.Errorf("kind=connector takes no args_var: its vars map names what each var reads")
+	}
+	if !connectorTriggerRe.MatchString(c.Trigger) {
+		return fmt.Errorf("connector.trigger %q is not a <connector>.<resource>.<verb> trigger id", c.Trigger)
+	}
+	for id, values := range c.Filters {
+		if !connectorFilterRe.MatchString(id) {
+			return fmt.Errorf("connector.filters: %q is not a filter id", id)
+		}
+		if len(values) == 0 {
+			return fmt.Errorf("connector.filters.%s: no value", id)
+		}
+	}
+	for name, from := range c.Vars {
+		if !connectorVarRe.MatchString(name) {
+			return fmt.Errorf("connector.vars: %q is not a var name", name)
+		}
+		if strings.TrimSpace(from) == "" {
+			return fmt.Errorf("connector.vars.%s: empty expression", name)
 		}
 	}
 	return nil
@@ -1233,6 +1455,9 @@ func decodeManifest(body []byte, srcLabel string) (*Manifest, error) {
 		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
 	}
 	if err := validateInvocations(m.Invocations); err != nil {
+		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
+	}
+	if err := validateDispatchWorkflowDefault(&m); err != nil {
 		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
 	}
 	if err := validateChatSurface(m.Chat); err != nil {
@@ -1523,7 +1748,7 @@ func validateForgeRequirements(f *ForgeRequirements) error {
 	}
 	for key, level := range f.TokenScopes {
 		if !knownForgeScopeKeys[key] {
-			return fmt.Errorf("forge.token_scopes: unknown scope %q (known: pull_requests, repository, issues, webhooks, statuses)", key)
+			return fmt.Errorf("forge.token_scopes: unknown scope %q (known: %s)", key, strings.Join(knownForgeScopeNames(), ", "))
 		}
 		if !knownForgeScopeLevels[level] {
 			return fmt.Errorf("forge.token_scopes[%s]: invalid level %q (want read, write, or admin)", key, level)
@@ -1534,6 +1759,36 @@ func validateForgeRequirements(f *ForgeRequirements) error {
 		case "", AuthorScopeShared, AuthorScopeExclusive:
 		default:
 			return fmt.Errorf("forge.webhook.author_scope: unknown value %q (known: %s, %s)", scope, AuthorScopeShared, AuthorScopeExclusive)
+		}
+	}
+	return nil
+}
+
+// validateDispatchWorkflowDefault refuses an invocation default_vars naming
+// DispatchWorkflowVar in a manifest that declares the actions scope.
+// Provisioning stamps a schedule invocation's default_vars onto the schedule
+// row, and a bot row is written by roles below the team admin who owns the
+// schedule — so a default there would let the bot's author, not the
+// operator, choose the workflow every tick dispatches. A keepalive's
+// default_vars are refused alike: the same author, the same row.
+func validateDispatchWorkflowDefault(m *Manifest) error {
+	if m.Forge == nil {
+		return nil
+	}
+	if _, declared := m.Forge.TokenScopes[ForgeScopeActions]; !declared {
+		return nil
+	}
+	for idx, inv := range m.Invocations {
+		var defaults map[string]string
+		switch {
+		case inv.Schedule != nil:
+			defaults = inv.Schedule.DefaultVars
+		case inv.Keepalive != nil:
+			defaults = inv.Keepalive.DefaultVars
+		}
+		if _, ok := defaults[DispatchWorkflowVar]; ok {
+			return fmt.Errorf("invocations[%d]: default_vars names %q, the workflow the %s scope dispatches — an operator names it on the schedule row; a manifest never supplies it",
+				idx, DispatchWorkflowVar, ForgeScopeActions)
 		}
 	}
 	return nil

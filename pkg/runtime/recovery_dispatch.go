@@ -63,6 +63,11 @@ func (e *Engine) handleNodeFailure(ctx context.Context, rs *runState, nodeID str
 	}
 	if execErr != nil {
 		emitData["error"] = execErr.Error()
+		// The chain's message names its LAST route only; the verdict of
+		// every route is the evidence behind the one code above.
+		if routes := ChainRouteVerdicts(execErr); routes != nil {
+			emitData["chain_routes"] = routes
+		}
 	}
 	if err := e.emit(rs.ctx, rs.runID, store.EventNodeRecovery, nodeID, emitData); err != nil {
 		// Best-effort — recovery proceeds even when the event store is
@@ -182,7 +187,19 @@ func (e *Engine) pauseForRecovery(rs *runState, nodeID string, code ErrorCode, r
 	if err := e.doPause(rs, nodeID, questions, eventExtra, info); err != nil {
 		return err
 	}
+	// The acknowledged node re-executes from scratch: the executor drops what
+	// the dead execution left — its session and its tool-step budget — as a
+	// cold resume, whose executor holds neither, already does.
+	if ender, ok := e.executor.(nodeExecutionEnder); ok {
+		ender.EndNodeExecution(rs.runID, nodeID)
+	}
 	return ErrRunPaused
+}
+
+// nodeExecutionEnder is the optional interface ClawExecutor implements so a
+// recovery pause ends the paused node execution, warm resume or cold.
+type nodeExecutionEnder interface {
+	EndNodeExecution(runID, nodeID string)
 }
 
 // runtimeErrorFields extracts the structured fields of a *RuntimeError

@@ -58,12 +58,26 @@ const runNotResumableErrorCode = "run_not_resumable"
 const scratchNotPortableErrorCode = "scratch_not_portable"
 
 // credentialAtCapacityErrorCode tells a client that the resume was refused
-// because a key the run sealed is full of other runs
-// (cloudpublisher.ErrCredentialAtCapacity): nothing was published, the run
-// was put back as it was, and the same request succeeds once a slot frees.
-// Every operator surface that resumes a run answers it
-// (writeCredentialAtCapacityError, and the WS answer's error code).
+// because a key the run sealed is full of other runs, or a pool entry the run
+// needs exists but is busy now (cloudpublisher.ErrCredentialAtCapacity):
+// nothing was published, the run was put back as it was, and the same request
+// succeeds once a slot frees. Every operator surface that resumes a run
+// answers it (writeCredentialAtCapacityError, and the WS answer's error code),
+// and so does a launch refused on a busy pool entry.
 const credentialAtCapacityErrorCode = "credential_at_capacity"
+
+// resumeNotAdmittedErrorCode tells a client that the run service refused a
+// resume whose admission does not match the run (runview.ErrResumeNotAdmitted):
+// an untrusted run resumed by a surface that crossed no admission gate, or a
+// run document that moved under the gate. Nothing was claimed or published;
+// the remedy is the gated resume (POST /api/runs/{id}/resume, the WS answer).
+const resumeNotAdmittedErrorCode = "resume_not_admitted"
+
+// launchNotAdmittedErrorCode is its launch twin (runview.ErrLaunchNotAdmitted):
+// a run the launch names as its parent or delegation source changed trust
+// between the gate's read and the run service's. Nothing was published; the
+// remedy is to retry the launch, which the gate judges afresh.
+const launchNotAdmittedErrorCode = "launch_not_admitted"
 
 // --- Request / response shapes ---
 
@@ -146,6 +160,20 @@ type launchRunRequest struct {
 	// "workspace" | "operator" | "all", ADR-119). Empty inherits the
 	// workflow/node ambient_context: DSL then ITERION_AMBIENT_CONTEXT.
 	AmbientContext string `json:"ambient_context,omitempty"`
+	// Codemode is the run-level codemode override ("on"|"off"; ADR-165).
+	// Empty inherits the workflow/node codemode: DSL — deliberately no
+	// environment rung (ADR-132 §1). It wins over the authored rungs in BOTH
+	// directions; a backend that serves no codemode tool refuses at
+	// dispatch, and the cost preview screens that before the run.
+	Codemode string `json:"codemode,omitempty"`
+	// CodemodeBounds raises codemode bounds for the run, field by field —
+	// the HTTP twin of the CLI --codemode-* flags, in the DSL's orthography:
+	// durations as strings ("60s"), sizes and counts as raw integers. A zero
+	// or absent field means the launch did not choose, and the authored
+	// value stands. Every value still passes scripthost.Clamp at spawn (the
+	// ceiling, the memory floor, the OnClamp report), so a request can be
+	// warned but never bypass a bound by asking.
+	CodemodeBounds *runview.CodemodeBoundsRequest `json:"codemode_bounds,omitempty"`
 	// LoopBudgetGuard is the run-level override for the loop back-edge
 	// affordability guard ("on"|"off"). Empty inherits the workflow
 	// loop_budget_guard: DSL then ITERION_LOOP_BUDGET_GUARD. See docs/dsl.md.
@@ -158,9 +186,10 @@ type launchRunRequest struct {
 	// ("off"|"ask"|"deny"). Empty inherits the workflow/node permission:
 	// DSL then ITERION_PERMISSION. See docs/permissions.md.
 	Permission string `json:"permission,omitempty"`
-	// ReviewMode is the run-level mono/dual review-topology override
-	// ("auto"|"mono"|"dual") for bi-model review-loop bots. Empty/"auto"
-	// resolves from detected providers at launch. See pkg/reviewtopology.
+	// ReviewMode is the run-level review-topology override
+	// ("auto"|"single"|"paired") for review-loop bots. Empty/"auto" resolves
+	// to single; the retired "mono"/"dual" spellings still read as
+	// single/paired. See pkg/reviewtopology.
 	ReviewMode string `json:"review_mode,omitempty"`
 	// ModelOverrides are launch-time per-node/-group backend+model overrides
 	// (studio Launch dropdowns). Each targets nodes by selector (node id, id
@@ -172,7 +201,8 @@ type launchRunRequest struct {
 	// (ADR-121, pkg/llmroute): the launcher's own opinion, folded as the
 	// HEAD layer — the seat whose explicit lock may reopen strict (the
 	// ADR's "only the launcher, for their own run, through an explicit
-	// lock"). Optional; validated with the rest of the chain.
+	// lock"). Optional; it meets the write gate at the request
+	// (validateRequestRouting), then folds with the rest of the chain.
 	LLMRouting *llmroute.Policy `json:"llm_routing,omitempty"`
 	// RoutingPolicy is the launch-frozen outcome contract: what
 	// "success" and "blocked" mean for this run (bot-DSL expressions
@@ -371,9 +401,34 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		span.SetStatus(codes.Error, "invalid run source")
 		return
 	}
+	// The launch's own routing block is one the request supplies: it meets
+	// the write gate here, on the caller's payload alone, before admission
+	// meters a slot — the launch reads every layer, this one included, with
+	// the stored rule only (resolveRunLLMRoutePolicy).
+	if err := validateRequestRouting("llm_routing", req.LLMRouting); err != nil {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "%v", err)
+		span.SetStatus(codes.Error, "invalid llm_routing")
+		return
+	}
 	if req.FilePath == "" && req.Source == "" && req.BotID == "" {
 		s.httpErrorFor(w, r, http.StatusBadRequest, "file_path, source or bot_id is required")
 		span.SetStatus(codes.Error, "missing file_path/source/bot_id")
+		return
+	}
+	// The launch's codemode override, validated where the other string
+	// overrides are: a typo is a 400, never a silent inherit downstream of
+	// a surface that did not check. The bounds' duration strings parse here
+	// for the same reason the budget's max_duration does (a bad value must
+	// be a 400, not a run that reads it as nothing).
+	if !ir.ValidCodemode(req.Codemode) {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "codemode: %q is not a codemode value (on|off, empty inherits the DSL)", req.Codemode)
+		span.SetStatus(codes.Error, "invalid codemode")
+		return
+	}
+	codemodeBounds, err := req.CodemodeBounds.ToBounds()
+	if err != nil {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "%v", err)
+		span.SetStatus(codes.Error, "invalid codemode_bounds")
 		return
 	}
 	if req.Source != "" && strings.TrimSpace(req.BotID) != "" {
@@ -435,7 +490,35 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 			inferredAdmission = true
 		}
 	}
-	adm, d := s.gateLaunch(r.Context(), launchSubject{BotID: launchBotLabel})
+	// A launch built FROM other runs — a REST child or a cloud shard naming
+	// parent_run_id, a delegation naming source_run_id — runs under the lowest
+	// of their trusts and meters their fork author (Service.Launch's
+	// inheritSourceTrust). The gate judges THAT subject, read off the same
+	// documents through the same rule, so the run it admits is the run Launch
+	// publishes: a launch naming a fork run is the author's spend, refused on
+	// the super-admin and local-mode arms and metered on the author's bound
+	// like the gesture that created the fork run (ADR-162 decision 5). The run
+	// service compares the two (runview.CheckLaunchAdmitted) and refuses a
+	// launch whose admission names another trust or author.
+	//
+	// These are the only store reads ahead of the suspend check, and only a
+	// request naming a source pays them — the order a resume takes, whose
+	// subject comes from a run document too. A source that cannot be read
+	// refuses the launch here with the answer the run service gave it before.
+	var sourceAdm runview.GateAdmission
+	if s.runs != nil {
+		var serr error
+		if sourceAdm, serr = s.runs.LaunchSourceAdmission(r.Context(), req.ParentRunID, strings.TrimSpace(req.SourceRunID)); serr != nil {
+			s.httpErrorFor(w, r, http.StatusBadRequest, "launch: %v", serr)
+			span.SetStatus(codes.Error, "launch source unreadable")
+			return
+		}
+	}
+	subjectFor := func(bot string) launchSubject {
+		return launchSubject{BotID: bot}.withStoredTrust(sourceAdm.Trust, sourceAdm.ForkAuthorSubject)
+	}
+	gateSubj := subjectFor(launchBotLabel)
+	adm, d := s.gateLaunch(r.Context(), gateSubj)
 	if d != nil {
 		s.writeLaunchDenial(w, r, d)
 		span.SetStatus(codes.Error, "launch denied")
@@ -539,7 +622,8 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 	if inferredAdmission && launchLB != nil && botID != launchBotLabel {
 		adm.rollback(s.logger)
 		adm = nil
-		adm, d = s.gateLaunch(r.Context(), launchSubject{BotID: botID})
+		gateSubj = subjectFor(botID)
+		adm, d = s.gateLaunch(r.Context(), gateSubj)
 		if d != nil {
 			s.writeLaunchDenial(w, r, d)
 			span.SetStatus(codes.Error, "launch denied")
@@ -829,6 +913,8 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		Compress:           req.Compress,
 		AutoMemory:         req.AutoMemory,
 		AmbientContext:     req.AmbientContext,
+		Codemode:           req.Codemode,
+		CodemodeBounds:     codemodeBounds,
 		LoopBudgetGuard:    req.LoopBudgetGuard,
 		Supervisors:        req.Supervisors,
 		Permission:         req.Permission,
@@ -859,6 +945,10 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		WorkDir:            delegationTarget.WorkDir,
 		WorktreeBaseCommit: delegationTarget.WorktreeBaseCommit,
 		Delegation:         delegation,
+		// What the gate above judged — the trust the source runs hand this
+		// launch, and the author subject it charged — for the run service to
+		// hold against the trust it publishes under (CheckLaunchAdmitted).
+		Admitted: gateAdmitted(gateSubj, adm),
 	}
 	if origin, originErr := inferRunBotOrigin(&store.Run{FilePath: absPath}); originErr == nil {
 		spec.BotOrigin = origin
@@ -924,6 +1014,14 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 			span.SetStatus(codes.Error, "run id taken")
 			return
 		}
+		if errors.Is(err, runview.ErrLaunchNotAdmitted) {
+			// A source run's trust moved between the gate's read and the run
+			// service's: nothing was published, and the same launch is judged
+			// afresh on retry.
+			s.httpErrorCode(w, r, http.StatusConflict, launchNotAdmittedErrorCode, "%s", err.Error())
+			span.SetStatus(codes.Error, "launch not admitted")
+			return
+		}
 		if errors.Is(err, bundle.ErrAuthorDocument) {
 			s.httpErrorCode(w, r, http.StatusBadRequest, "author_document", "%v", err)
 			span.SetStatus(codes.Error, "author document")
@@ -931,7 +1029,11 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.writeQueueOutageError(w, r, "launch", err) {
 			span.RecordError(err)
-			span.SetStatus(codes.Error, "queue unavailable")
+			span.SetStatus(codes.Error, "retryable outage")
+			return
+		}
+		if s.writeCredentialAtCapacityError(w, r, "launch", err) {
+			span.SetStatus(codes.Error, "credential at capacity")
 			return
 		}
 		if s.writeNoLLMCredentialError(w, r, "launch", err) {
@@ -1001,10 +1103,14 @@ func (s *Server) handleResumeRun(w http.ResponseWriter, r *http.Request) {
 	)
 	// Nil in a degraded/local wiring — and the gate must still answer there,
 	// so an unreadable run costs the subject, never the admission.
+	// resumeLaunchSubject is the seam that carries the run's TRUST and, on
+	// a fork run, the author subject the launch metered (decision 5): an
+	// untrusted resume is metered on both counters again, and every arm of
+	// the gate that would admit it unmetered refuses instead.
 	if s.runs != nil {
 		gateMeta, gateMetaErr = s.runs.LoadRunCtx(r.Context(), id)
 		if gateMetaErr == nil && gateMeta != nil {
-			subj = launchSubject{ExistingRun: true, BotID: gateMeta.BotID, Repo: gateMeta.ProjectPath}
+			subj = s.resumeLaunchSubject(gateMeta)
 		}
 	}
 	adm, d := s.gateLaunch(r.Context(), subj)
@@ -1124,6 +1230,7 @@ func (s *Server) handleResumeRun(w http.ResponseWriter, r *http.Request) {
 			Answers:           answers,
 			Force:             req.Force,
 			AcceptScratchLoss: req.AcceptScratchLoss,
+			Admitted:          gateAdmitted(subj, adm),
 		}
 		if resumeLB != nil {
 			resumeLB.stampResumeBundle(&pfSpec)
@@ -1157,6 +1264,10 @@ func (s *Server) handleResumeRun(w http.ResponseWriter, r *http.Request) {
 		AcceptScratchLoss: req.AcceptScratchLoss,
 		Timeout:           timeout,
 		Budget:            budget,
+		// What the gate above judged on the run it read: the run service
+		// refuses the resume when the document it re-enters names another
+		// trust or another fork author subject.
+		Admitted: gateAdmitted(subj, adm),
 	}
 	hostInputs, historyErr := s.assistantChatHostInputs(ctx, runMeta)
 	if historyErr != nil {
@@ -1216,7 +1327,7 @@ func (s *Server) writeResumeError(w http.ResponseWriter, r *http.Request, err er
 	if s.writeNoLLMCredentialError(w, r, "resume", err) {
 		return
 	}
-	if s.writeCredentialAtCapacityError(w, r, err) {
+	if s.writeCredentialAtCapacityError(w, r, "resume", err) {
 		return
 	}
 	status, code := http.StatusBadRequest, ""
@@ -1232,6 +1343,8 @@ func (s *Server) writeResumeError(w http.ResponseWriter, r *http.Request, err er
 		code = artifactContractIncompatibleErrorCode
 	case errors.Is(err, runview.ErrRunNotResumable):
 		status, code = http.StatusConflict, runNotResumableErrorCode
+	case errors.Is(err, runview.ErrResumeNotAdmitted):
+		status, code = http.StatusConflict, resumeNotAdmittedErrorCode
 	}
 	body := map[string]any{"error": fmt.Sprintf("resume: %v", err)}
 	if code != "" {
@@ -1242,21 +1355,23 @@ func (s *Server) writeResumeError(w http.ResponseWriter, r *http.Request, err er
 }
 
 // writeCredentialAtCapacityError answers a resume the cloud publisher
-// refused because a key the run sealed is full of other runs
-// (cloudpublisher.ErrCredentialAtCapacity): 429 with
-// credentialAtCapacityErrorCode — the resume was refused before publishing
-// and the run put back as it was, a parked run keeping its armed retry,
-// which the sweeper asks again; any other is the caller's to resume once a
-// slot frees. The answer the launch gate gives a concurrency cap, with the
-// same remedy (wait, or free a slot). Shared by every HTTP surface that
+// refused because a key the run sealed is full of other runs, or a pool entry
+// it needs exists but is busy now (cloudpublisher.ErrCredentialAtCapacity):
+// 429 with credentialAtCapacityErrorCode — the resume was refused before
+// publishing and the run put back as it was, a parked run keeping its armed
+// retry, which the sweeper asks again; any other is the caller's to resume
+// once a slot frees. The answer the launch gate gives a concurrency cap, with
+// the same remedy (wait, or free a slot). Shared by every HTTP surface that
 // resumes a run — resume, answer-human, an async answer's auto-resume, a
-// host event — so none answers the refusal as a server failure.
-func (s *Server) writeCredentialAtCapacityError(w http.ResponseWriter, r *http.Request, err error) bool {
+// host event — so none answers the refusal as a server failure, and by the
+// launch, which a busy pool entry refuses the same way. operation prefixes
+// the error ("resume", "launch").
+func (s *Server) writeCredentialAtCapacityError(w http.ResponseWriter, r *http.Request, operation string, err error) bool {
 	if !errors.Is(err, cloudpublisher.ErrCredentialAtCapacity) {
 		return false
 	}
 	s.writeJSONError(w, r, http.StatusTooManyRequests, map[string]any{
-		"error":      fmt.Sprintf("resume: %v", err),
+		"error":      fmt.Sprintf("%s: %v", operation, err),
 		"error_code": credentialAtCapacityErrorCode,
 	})
 	return true
@@ -1278,19 +1393,31 @@ func (s *Server) writeNoLLMCredentialError(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
-// writeQueueOutageError is shared by launch and both resume error sites
-// (upload preflight and publication). errors.As deliberately handles the
-// wrapping and errors.Join shapes produced when queue publication and the
+// retryableOutage is a launch or resume refusal the same request clears once
+// a backend answers again, its stable code and retry verdict carried by the
+// error itself: the queue that cannot accept the run
+// (runview.QueueUnavailableError), the price-feed fold that cannot read a
+// level (PriceFeedUnreadError). Its message is the one the caller reads.
+type retryableOutage interface {
+	error
+	Code() string
+	Retryable() bool
+}
+
+// writeQueueOutageError answers a retryable outage — 503 with its code and
+// retryable — and is shared by launch and both resume error sites (upload
+// preflight and publication). errors.As deliberately handles the wrapping
+// and errors.Join shapes produced when queue publication and the
 // compensating run-status update both fail.
 func (s *Server) writeQueueOutageError(w http.ResponseWriter, r *http.Request, operation string, err error) bool {
-	var queueErr *runview.QueueUnavailableError
-	if !errors.As(err, &queueErr) {
+	var outage retryableOutage
+	if !errors.As(err, &outage) || !outage.Retryable() {
 		return false
 	}
 	s.writeJSONError(w, r, http.StatusServiceUnavailable, map[string]any{
-		"error":      fmt.Sprintf("%s: %v", operation, queueErr),
-		"error_code": queueErr.Code(),
-		"retryable":  queueErr.Retryable(),
+		"error":      fmt.Sprintf("%s: %v", operation, outage),
+		"error_code": outage.Code(),
+		"retryable":  true,
 	})
 	return true
 }

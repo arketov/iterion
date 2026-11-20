@@ -86,7 +86,11 @@ Each row carries `reachability`:
 Cloud **never** treats a control-plane env key as tenant reachability, and
 **never** treats a tenant BYOK/OAuth that the server process lacks as
 unreachable. The pool is not probed (proving it would acquire a grant), so
-those models stay `unknown` rather than a false yes or a false no.
+those models stay `unknown` rather than a false yes or a false no. A key
+restricted to bots or repositories (its `bots` / `repos` audience) proves
+nothing here either: the catalog request names neither, and a launch outside
+the audience never receives the key, so the models only it would fund read
+`unknown`.
 
 The catalog envelope also stamps `reachability: "local"|"cloud"` for the
 surface that was evaluated.
@@ -115,7 +119,7 @@ no context window, no price — and still lists `claude_code` as usable, because
 credential for the provider exists. Read the source, the context window and
 `price_known`, not the last column alone; the recipe is in
 [the quickstart](quickstart.md#name-a-model-and-check-the-name).
-`iterion validate` and `POST /api/validate` warn (`C338`) about such a literal
+`iterion validate` and `POST /api/validate` warn (`C352`) about such a literal
 `anthropic/` or `openai/` id before any run; `usable` itself is unchanged (a
 credential only) and the `/api/models` contract is too.
 

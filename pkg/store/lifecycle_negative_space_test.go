@@ -218,10 +218,8 @@ func TestNoHandRolledTerminalSets(t *testing.T) {
 			t.Errorf("hand-rolled RunStatus set: %q (in %v) — replace it with a lifecycle.go predicate or allowlist it with its reason", key, anchors)
 			continue
 		}
-		want := append([]string(nil), e.anchors...)
-		sort.Strings(want)
-		if strings.Join(want, ",") != strings.Join(anchors, ",") {
-			t.Errorf("allowlist entry %q expects anchors %v, found %v — a set moved, was added or removed; re-justify per site", key, want, anchors)
+		if msg := anchorMismatch(key, e, anchors); msg != "" {
+			t.Error(msg)
 		}
 	}
 	for key, e := range negativeSpaceAllowlist {
@@ -235,6 +233,29 @@ type allowEntry struct {
 	// anchors: the enclosing function of each justified occurrence.
 	anchors []string
 	reason  string
+}
+
+// anchorMismatch compares an allowlist entry's anchors with the functions
+// the set was found in. It returns "" on a match, otherwise a message with
+// a ready allowlist line to paste when the set only moved (same
+// justification). It sorts copies, never the caller's slices.
+func anchorMismatch(key string, e allowEntry, found []string) string {
+	want := append([]string(nil), e.anchors...)
+	sort.Strings(want)
+	got := append([]string(nil), found...)
+	sort.Strings(got)
+	if strings.Join(want, ",") == strings.Join(got, ",") {
+		return ""
+	}
+	quoted := make([]string, len(got))
+	for i, a := range got {
+		quoted[i] = fmt.Sprintf("%q", a)
+	}
+	return fmt.Sprintf("allowlist entry %q expects anchors %v, found %v — the set moved, was added or removed.\n"+
+		"If it only moved (e.g. into a helper) and the justification still holds, replace the entry in negativeSpaceAllowlist with:\n"+
+		"\t%q: {[]string{%s}, %q},\n"+
+		"If a set was added or removed, re-justify per site instead of pasting it.",
+		key, want, got, key, strings.Join(quoted, ", "), e.reason)
 }
 
 // markLogicalDescendants flags every &&/|| expression under n as part
@@ -254,14 +275,16 @@ func markLogicalDescendants(n ast.Node, marked map[ast.Node]bool) {
 // reason here.
 var negativeSpaceAllowlist = map[string]allowEntry{
 	// -- pkg/store: transition machinery + harnesses.
-	"pkg/store/storetest/await_answers_wait.go :: Cancelled+Failed+Queued":                                                             {[]string{"RunAwaitAnswersWaitConformance"}, "test-only transition fixtures exercise distinct mutation APIs clearing wait proof, not a production status-classification set"},
-	"pkg/store/store_run.go :: Cancelled+Failed+FailedResumable+Finished":                                                              {[]string{"transitionRunStatus"}, "FinishedAt-stamping side-effect switch (the in-memory half of applyStatusTransitionOutcome, shared with the resume's flip to queued)"},
-	"pkg/store/store_run.go :: PausedWaitingHuman+Running":                                                                             {[]string{"transitionRunStatus"}, "FinishedAt-clear pair (resume paths un-freeze the duration ticker)"},
-	"pkg/store/mongo/runs.go :: Cancelled+Failed+FailedResumable+Finished":                                                             {[]string{"ListNotifiableRuns", "SaveRun"}, "the notifiable-sweep terminal $in + SaveRun's terminal-arrival episode increment (a bson filter/pipeline cannot call a predicate; both are IsTerminal's set — the transition choke point itself now derives via predicates in statusTransitionSet)"},
-	"pkg/store/mongo/route_decisions.go :: Failed+FailedResumable+Finished":                                                            {[]string{"ListRoutableRuns"}, "the router's sweep set: deliberately NARROWER than IsTerminal — a cancelled run is an operator's stop and is never routed (design property, pinned by the router's cancelled fixture)"},
-	"pkg/store/store_route_decisions.go :: Failed+FailedResumable+Finished":                                                            {[]string{"ListRoutableRuns"}, "FS twin of the router's sweep set (same reason)"},
-	"pkg/store/mongo/runs.go :: Queued+Running":                                                                                        {[]string{"CountActiveRunsByTenant", "SaveRun"}, "CountsAgainstLaunchLimit twins inside $in filters (a bson expression cannot call a predicate): the launch-limit count, and SaveRun's routing-policy first-write window"},
-	"pkg/store/storetest/conformance.go :: Cancelled+Failed+FailedResumable+Finished+PausedOperator+PausedWaitingHuman+Queued+Running": {[]string{"testTombstoneRefusesWriters"}, "tombstone canary passes every status to prove no CAS writes on a deleted run"},
+	"pkg/store/storetest/team_alive_runs.go :: Queued+Running":                                                                             {[]string{"TeamAliveRuns"}, "test-only independent cutover oracle; calling the production predicate here would hide a changed eligibility set"},
+	"pkg/store/storetest/team_alive_runs.go :: Cancelled+Failed+FailedResumable+Finished+PausedOperator+PausedWaitingHuman+Queued+Running": {[]string{"TeamAliveRuns"}, "test-only lifecycle matrix exercises every known status on both store twins; production cutover policy lives in lifecycle.go"},
+	"pkg/store/storetest/await_answers_wait.go :: Cancelled+Failed+Queued":                                                                 {[]string{"RunAwaitAnswersWaitConformance"}, "test-only transition fixtures exercise distinct mutation APIs clearing wait proof, not a production status-classification set"},
+	"pkg/store/store_run.go :: Cancelled+Failed+FailedResumable+Finished":                                                                  {[]string{"transitionRunStatus"}, "FinishedAt-stamping side-effect switch (the in-memory half of applyStatusTransitionOutcome, shared with the resume's flip to queued)"},
+	"pkg/store/store_run.go :: PausedWaitingHuman+Running":                                                                                 {[]string{"transitionRunStatus"}, "FinishedAt-clear pair (resume paths un-freeze the duration ticker)"},
+	"pkg/store/mongo/runs.go :: Cancelled+Failed+FailedResumable+Finished":                                                                 {[]string{"ListNotifiableRuns", "SaveRun"}, "the notifiable-sweep terminal $in + SaveRun's terminal-arrival episode increment (a bson filter/pipeline cannot call a predicate; both are IsTerminal's set — the transition choke point itself now derives via predicates in statusTransitionSet)"},
+	"pkg/store/mongo/route_decisions.go :: Failed+FailedResumable+Finished":                                                                {[]string{"ListRoutableRuns"}, "the router's sweep set: deliberately NARROWER than IsTerminal — a cancelled run is an operator's stop and is never routed (design property, pinned by the router's cancelled fixture)"},
+	"pkg/store/store_route_decisions.go :: Failed+FailedResumable+Finished":                                                                {[]string{"ListRoutableRuns"}, "FS twin of the router's sweep set (same reason)"},
+	"pkg/store/mongo/runs.go :: Queued+Running":                                                                                            {[]string{"CountActiveRunsByTenant", "SaveRun"}, "CountsAgainstLaunchLimit twins inside $in filters (a bson expression cannot call a predicate): the launch-limit count, and SaveRun's routing-policy first-write window"},
+	"pkg/store/storetest/conformance.go :: Cancelled+Failed+FailedResumable+Finished+PausedOperator+PausedWaitingHuman+Queued+Running":     {[]string{"testTombstoneRefusesWriters"}, "tombstone canary passes every status to prove no CAS writes on a deleted run"},
 
 	// -- pkg/dispatcher: the source-changed hold's per-status disposition.
 	"pkg/dispatcher/source_hold.go :: Queued+Running":                    {[]string{"reconcileSourceHolds"}, "source-hold disposition switch, live arm: an out-of-band resume is followed into running_state (each arm moves the card differently, not an eligibility set)"},
@@ -302,8 +325,7 @@ var negativeSpaceAllowlist = map[string]allowEntry{
 	"pkg/cli/remote_runs.go :: Cancelled+Failed+FailedResumable+Finished":  {[]string{"followRemoteRun"}, "--follow stop set over the WIRE statuses (strings): IsTerminal's set; the paused non-exit is the known bug #3 follow-up card"},
 
 	// -- pkg/runner.
-	"pkg/runner/loop.go :: Failed+Finished":     {[]string{"bankableStatus"}, "forge-banking outcomes (finalStatus strings; budget_exceeded rides along outside the run-status vocabulary)"},
-	"pkg/runner/usage_cap.go :: Queued+Running": {[]string{"usageCapPreflight"}, "usage-cap park CAS: only a claimed-or-queued attempt may be parked"},
+	"pkg/runner/loop.go :: Failed+Finished": {[]string{"bankableStatus"}, "forge-banking outcomes (finalStatus strings; budget_exceeded rides along outside the run-status vocabulary)"},
 
 	// -- pkg/queue: the admission rule (runner and DLQ replay).
 	"pkg/queue/admission.go :: Failed+Finished+PausedWaitingHuman": {[]string{"Admit"}, "settled drop set: shapes a delivery can never legitimately target (the admission rule the runner's pre-lock pass, its under-lock re-read and the DLQ replay share)"},
@@ -311,4 +333,26 @@ var negativeSpaceAllowlist = map[string]allowEntry{
 
 	// -- pkg/worktreepool.
 	"pkg/worktreepool/classify.go :: PausedOperator+PausedWaitingHuman": {[]string{"isPausedResumable"}, "the paused pair guarding checkout sparing (GC policy nuance documented at the site)"},
+}
+
+func TestAnchorMismatchPrintsReplacementEntry(t *testing.T) {
+	const key = "pkg/cli/issue.go :: PausedOperator+Queued"
+	e := allowEntry{[]string{"liveRunOf"}, "live-run guard"}
+
+	if msg := anchorMismatch(key, e, []string{"liveRunOf"}); msg != "" {
+		t.Fatalf("matching anchors must stay silent, got %q", msg)
+	}
+
+	found := []string{"zeta", "alpha"}
+	msg := anchorMismatch(key, e, found)
+	wantLine := `"pkg/cli/issue.go :: PausedOperator+Queued": {[]string{"alpha", "zeta"}, "live-run guard"},`
+	if !strings.Contains(msg, wantLine) {
+		t.Fatalf("message lacks the ready allowlist line\nwant: %s\ngot:  %s", wantLine, msg)
+	}
+	if !strings.Contains(msg, "re-justify") {
+		t.Errorf("message must say when to re-justify instead of pasting: %s", msg)
+	}
+	if found[0] != "zeta" || e.anchors[0] != "liveRunOf" {
+		t.Errorf("anchorMismatch must not sort or mutate its inputs: %v %v", found, e.anchors)
+	}
 }

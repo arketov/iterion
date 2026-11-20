@@ -21,8 +21,9 @@ import (
 //     A field that resolves to nothing, and the explicit `auto`, fall through
 //     to step 2 — one rule (ir.BackendFallsThrough), shared with the pre-run
 //     readings that must answer for the route this one takes.
-//  2. workflow-level default (e.defaultBackend, from `default_backend:` or
-//     IR Preferences.BackendOrder[0]), with the same fall-through rule
+//  2. workflow-level default (e.defaultBackend — the workflow's
+//     `default_backend:`, or the run-level RunSpec.Backend a studio/CLI launch
+//     sets for THIS run only, model.WithDefaultBackend), same fall-through rule
 //  3. ITERION_DEFAULT_BACKEND env var (legacy explicit override)
 //  4. detect.Resolve over ITERION_BACKEND_PREFERENCE (auto-selection based
 //     on credentials present on the host)
@@ -77,7 +78,7 @@ func (e *ClawExecutor) resolveBackendName(node ir.Node) string {
 // the node's chain cannot run on. A node whose chain carries an
 // OpenAI-compatible gateway route — a gateway `model:`, a gateway provider
 // hint, in any position — can only be served by claw, which is exactly what
-// refuseGatewayCrossing refuses every other backend for at task build.
+// GatewayCrossingRefusal refuses every other backend for at task build.
 // Detection that ignores it concretises claude_code on any machine with the
 // `claude` CLI (the common operator machine), and a chain whose gateway
 // element sits in SECOND position is worse than the head case: the head
@@ -136,18 +137,25 @@ func (e *ClawExecutor) chainNeedsGateway(node ir.Node, detected string) bool {
 		if el.Skip || el.Backend != "" {
 			continue
 		}
-		m := el.Model
-		if m == "" {
-			m = base
-		}
-		if modelroute.Parse(m).Gateway() {
-			return true
-		}
-		if strings.EqualFold(strings.TrimSpace(el.Provider), modelroute.OpenAICompatible) {
+		if elementNamesGateway(el, base) {
 			return true
 		}
 	}
 	return false
+}
+
+// elementNamesGateway reports whether one chain element is a gateway route:
+// its own model, or the node's baseline it inherits, routes to the gateway,
+// or its provider hint is the gateway's. The model is read the way dispatch
+// serves it (modelroute.Parse), since detection picks the backend that can
+// serve the route; the content boundary's hold reads generously instead
+// (ir.RouteNamesGateway, ownRouteNamesGateway).
+func elementNamesGateway(el chainElement, base string) bool {
+	m := el.Model
+	if m == "" {
+		m = base
+	}
+	return modelroute.Parse(m).Gateway() || strings.EqualFold(strings.TrimSpace(el.Provider), modelroute.OpenAICompatible)
 }
 
 // EffectiveBackendName exposes the exact runtime resolution to safety checks.
@@ -245,8 +253,16 @@ func (e *ClawExecutor) resolveChain(node ir.Node) []chainElement {
 // the chain read needs).
 func (e *ClawExecutor) resolveChainUnder(node ir.Node, nodeBackend string) []chainElement {
 	chain := e.resolveProviderChain(node)
-	for _, fb := range nodeFallbacks(node) {
+	heldOnGateway := e.teamGateway && e.ownRouteNamesGateway(node)
+	for i, fb := range nodeFallbacks(node) {
+		// A route-scoped rule pins the route's own fields (ADR-132 §2,
+		// D21) — the reading the launch walk certified.
+		fb = e.modelOverrides.EffectiveFallback(node.NodeID(), i, fb)
 		if !e.fallbackWhenActive(node.NodeID(), fb) {
+			continue
+		}
+		if fb.Policy && heldOnGateway {
+			e.warnBoundaryDrop(node.NodeID())
 			continue
 		}
 		// The route joins the chain in the folded form parseProviderChain
@@ -272,6 +288,44 @@ func (e *ClawExecutor) resolveChainUnder(node ir.Node, nodeBackend string) []cha
 		chain = append(chain, el)
 	}
 	return dedupeChain(e.dropForbidden(node, chain), nodeBackend, e.baselineModel(node))
+}
+
+// ownRouteNamesGateway reports whether the node's own route goes to the
+// team's gateway, judged by the policy-ladder screen's predicate
+// (ir.RouteNamesGateway) over the two fields the screen reads — the node's
+// model and its `provider:` field, each with the launch override first
+// (ModelOverrides.LadderRoute) — each resolved over the vars dispatch
+// resolves. The model override is resolved here as the screen resolves it
+// (vars, environment, trim): baselineModel hands it on as written, the spec
+// dispatch builds, and a `{{vars.model}}` override read raw names no gateway
+// while the screen's reading of the same override does. The screen's
+// undecided arm stays the screen's: a `{{…}}` span left here is an admission
+// reading ahead of the engine's vars push (EffectiveFallbackBackends), which
+// keeps the rungs so it judges every backend dispatch may reach.
+func (e *ClawExecutor) ownRouteNamesGateway(node ir.Node) bool {
+	c := e.chainReading()
+	model := c.baselineModel(node)
+	if ov := c.overrides.ForNode(node.NodeID(), node.NodeKind()); ov.Model != "" {
+		model = c.field(ov.Model)
+	}
+	return ir.RouteNamesGateway(model, c.providerField(node))
+}
+
+// warnBoundaryDrop names, once per node, the policy rungs the content
+// boundary keeps off a gateway-routed node at dispatch.
+func (e *ClawExecutor) warnBoundaryDrop(nodeID string) {
+	e.rerouteWarnMu.Lock()
+	defer e.rerouteWarnMu.Unlock()
+	if e.boundaryWarned[nodeID] {
+		return
+	}
+	if e.boundaryWarned == nil {
+		e.boundaryWarned = map[string]bool{}
+	}
+	e.boundaryWarned[nodeID] = true
+	if e.logger != nil {
+		e.logger.Warn("[%s] policy ladder rungs dropped at dispatch: the node's route goes to the team's gateway and the run's content boundary (team_gateway) holds its content there", nodeID)
+	}
 }
 
 // EffectiveFallbackBackends reports the backends a node's `fallbacks:` routes
