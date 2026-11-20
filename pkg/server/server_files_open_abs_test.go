@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arketov/iterion/internal/httpx"
+	"github.com/arketov/iterion/internal/pathredact"
 )
 
 // The open-by-absolute-path contract (server-open-contract.md, ST-2.1…2.21):
@@ -120,7 +123,8 @@ func openAbs(t *testing.T, s *Server, path string) openAbsAnswer {
 }
 
 // wantOutside asserts the outside_project refusal and that nothing of the file
-// or of the project's location is in the body.
+// is in the body. (The project's location is judged separately, with the host
+// path redaction installed: TestOpenOutsideProject_BodyCarriesNoProjectRoot.)
 func (f *openAbsFixture) wantOutside(t *testing.T, label string, a openAbsAnswer) {
 	t.Helper()
 	if a.Code != http.StatusBadRequest || a.ErrorCode != "outside_project" {
@@ -129,7 +133,7 @@ func (f *openAbsFixture) wantOutside(t *testing.T, label string, a openAbsAnswer
 	if !strings.HasPrefix(a.Error, "path is outside the project: ") {
 		t.Errorf("%s: error %q, want the outside-project text", label, a.Error)
 	}
-	for _, leak := range []string{openAbsOutsideMarker, f.root, `"source"`, `"document"`} {
+	for _, leak := range []string{openAbsOutsideMarker, `"source"`, `"document"`} {
 		if strings.Contains(a.Raw, leak) {
 			t.Errorf("%s: body leaks %q: %s", label, leak, a.Raw)
 		}
@@ -227,9 +231,6 @@ func TestOpenAbsolute_BotInSeveralFilesAndDiagnosticsAreNamedRelative(t *testing
 	if a.Unit == nil || a.Unit.Root != "bots/pack" {
 		t.Errorf("unit.root %+v, want bots/pack", a.Unit)
 	}
-	if strings.Contains(a.Raw, f.root) {
-		t.Errorf("the unit answer carries the project's absolute location: %s", a.Raw)
-	}
 	if rel := openAbs(t, f.srv, "bots/pack/main.bot"); rel.Raw != a.Raw {
 		t.Errorf("the relative request answers otherwise:\nabs: %s\nrel: %s", a.Raw, rel.Raw)
 	}
@@ -240,7 +241,7 @@ func TestOpenAbsolute_BotInSeveralFilesAndDiagnosticsAreNamedRelative(t *testing
 		t.Fatalf("fixture: no diagnostics for the broken file: %s", d.Raw)
 	}
 	for _, line := range d.Diagnostics {
-		if !strings.HasPrefix(line, "bots/diag.bot") {
+		if !strings.HasPrefix(line, "bots/diag.bot") || strings.Contains(line, f.root) {
 			t.Errorf("diagnostic %q is not named by the answer's path", line)
 		}
 	}
@@ -299,6 +300,29 @@ func TestOpenFile_LinkToAFileOutsideTheProjectIsOutsideProject(t *testing.T) {
 		"rel via dots": "Sub/../OutDir/Out.bot",
 	} {
 		f.wantOutside(t, label, openAbs(t, f.srv, p))
+	}
+}
+
+// The refusal text quotes the requested path, which starts at the project root
+// for an absolute request; the server's client-error redaction (installed by
+// New, here by hand and removed after) takes the host's location out, so the
+// body names no root of the project. The redactor is process-wide: this test
+// does not run in parallel.
+func TestOpenOutsideProject_BodyCarriesNoProjectRoot(t *testing.T) {
+	httpx.SetErrorRedactor(pathredact.Host)
+	t.Cleanup(func() { httpx.SetErrorRedactor(nil) })
+	f := newOpenAbsFixture(t)
+	for label, p := range map[string]string{
+		"outside":   filepath.Join(f.outside, "Out.bot"),
+		"neighbour": filepath.Join(f.neighbour, "Near.bot"),
+	} {
+		a := openAbs(t, f.srv, p)
+		f.wantOutside(t, label, a)
+		for _, root := range []string{f.root, f.base} {
+			if strings.Contains(a.Raw, root) {
+				t.Errorf("%s: body carries the location %q: %s", label, root, a.Raw)
+			}
+		}
 	}
 }
 
