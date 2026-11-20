@@ -52,17 +52,81 @@ Walk this list before tagging a release.
       window (Ctrl/Cmd+R): each project comes back with its own tabs and its
       own Recent list.
 - [ ] **Open from disk…** (File menu and the editor start page, local
-      project): the OS file dialog opens in the project folder and offers
-      `.bot` files only; a `.bot` inside the project opens bound to it
-      (Save overwrites the file; the tab and Recent name it relative to
-      the project); a file outside the project — another open project's,
-      or behind a link out of it — shows a warning that points to Import
-      copy… and changes nothing; Cancel changes nothing. The item is
-      absent on a cloud connection and in the browser studio. The dialog
-      is the OS's own, so walk it on Windows, macOS and Linux; the steps
-      are in the
+      project). The dialog is the OS's own, so walk the list below on
+      Windows, macOS and Linux, one host per pass (the platform rows of
+      [desktop-qa-checklist.md](desktop-qa-checklist.md)); its fixture
+      (projects A, B and C, the files, links and the finished run),
+      outcomes (`✓`, `✗`, `not run` with the reason, `obs` for a step that
+      only records a result) and the exact steps are under *Multi-project*
+      there, and the
       [test plan of the feature](features/desktop-open-file-dialog/spec/test-plan.md)
-      (in Russian).
+      (in Russian) is the source. Quit the desktop first so the project
+      daemons are started by the build under test. A failure is filed
+      under *Bug filing* in the checklist.
+  - [ ] Item and neighbours: File reads New, Open… (Ctrl+O), **Open from
+        disk…** (no shortcut), Import copy from disk…, Open recent,
+        Examples; the start page has Open…, **Open from disk…**, Import
+        copy…; Ctrl+O still opens the searchable picker, not the dialog.
+  - [ ] Dialog: opens in the project root; `Workflow files (*.bot)` only
+        (macOS greys out other files and shows no filter label); one file
+        can be selected; Cancel changes nothing.
+  - [ ] A `.bot` inside the project (`Sub/Flow.bot`) opens bound to it:
+        the tab and the Recent entry say `Sub/Flow.bot`, Save rewrites
+        that file and opens no Save As; from File it replaces the current
+        tab's document with no confirmation when nothing is unsaved.
+  - [ ] A file already open (including the current tab's own) only
+        activates its tab: no confirmation, unsaved edits stay, no new
+        Recent entry; a file not open replaces the active tab's document
+        only after the dialog has closed and *Discard unsaved changes?*
+        was accepted (refusing leaves the document, Recent untouched).
+  - [ ] A file outside the project (`Outside/Out.bot`) shows a warning
+        that names it, says it is outside the project and not opened, and
+        points to Import copy…; nothing opens, Recent is unchanged, no
+        content is shown, on the start page too.
+  - [ ] A name that is not `.bot`, typed by hand (`notes.txt`, `.env`,
+        also outside the project): the "not a workflow file" warning, not
+        "outside the project", nothing changes. Unreachable where the
+        dialog's filter refuses the name (macOS): record `not run`.
+  - [ ] Cancel, Esc and the dialog's close button change nothing, with an
+        unsaved edit and on the start page.
+  - [ ] Symbolic links (`not run` without the right to create them): a
+        link to a file outside the project is refused as outside; a file
+        reached through a link to a folder inside the project is named by
+        its real path (`Sub/Flow.bot`, not `Dir/Flow.bot`).
+  - [ ] Two local projects: the dialog opens in the root of the pane's
+        own project; the other project's file is refused as outside, and
+        nothing opens in the other pane. Observation: a project nested
+        in the first one (`Sub/ProjC`) — a file of it opens in the outer
+        pane as `Sub/ProjC/c.bot`; record it (ОВ-2.5).
+  - [ ] Cloud connection and browser studio (once, any platform): no
+        **Open from disk…** in File or on the start page; Open…, Ctrl+O,
+        Import copy… and Open recent work as before.
+  - [ ] Windows rows only: the path typed with a lower-case drive letter,
+        all lower case, or with `/` opens and is named `Sub/Flow.bot`; a
+        `subst` drive onto the project folder is refused as outside (a
+        boundary, not a defect).
+  - [ ] macOS rows only, observation: a project added with its path typed
+        in another case — record whether `Sub/Flow.bot` is refused as
+        outside or opens (ОВ-2.2).
+  - [ ] Observation: a `.BOT` file — record whether the dialog lists it
+        (not on Linux, ОВ-3.1); it opens from the list or by a typed
+        name, the tab is named `Upper.BOT`.
+  - [ ] Observation: try to reload the window (Ctrl/Cmd+R) while the
+        dialog is open; expected unreachable; if it reloads, record what
+        a second **Open from disk…** does (ОВ-4.2).
+  - [ ] A profile left by the previous build, if there is one (tabs and
+        Recent with absolute paths): tabs restore and rebind to the path
+        relative to the project and keep saving to the same file; a
+        Recent entry with an absolute path opens and stays absolute;
+        the same file opened by **Open from disk…** adds a relative
+        entry next to it (ОВ-1.13).
+  - [ ] Open in editor from the run console, for a finished run of the
+        project's `flow.bot`: from the run header and from a node the
+        same `flow.bot` tab opens or is activated (no new tab when the
+        file is already open), the address has `file=flow.bot` plus
+        `node` and `from`, the "from a run" banner shows. Observation,
+        for a run of a file outside the project: a load-error tab with
+        Retry and Close and the absolute `file` kept (ОВ-1.13).
 - [ ] Removing a project leaves its filesystem untouched.
 
 ## Settings
