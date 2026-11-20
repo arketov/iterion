@@ -224,7 +224,7 @@ describe("start pane: outcomes that open nothing (ТС-5.7…ТС-5.15)", () => 
     expect(toastTexts()[0]).toBe(
       "flow.bot is outside this project, so it was not opened. Use Import copy… to open a copy of it.",
     );
-    expect(useUIStore.getState().toasts[0].type).toBe("warning");
+    expect(useUIStore.getState().toasts[0]?.type).toBe("warning");
     expectNothingChanged();
   });
 
@@ -317,7 +317,7 @@ describe("start pane: the path from the dialog (ТС-5.16, ТС-5.18, ТС-5.19)
     await screen.findByText(REL);
     await clickDisk();
     await waitFor(() => expect(client.openFile).toHaveBeenCalled());
-    expect(vi.mocked(client.openFile).mock.calls[0][0]).toBe(selected);
+    expect(vi.mocked(client.openFile).mock.calls[0]?.[0]).toBe(selected);
   });
 });
 
@@ -332,6 +332,7 @@ describe("start pane: a file inside the project (ТС-5.21…ТС-5.25)", () => 
 
     expect(client.openFile).toHaveBeenCalledWith(ABS);
     const tab = editorTabs()[0];
+    if (!tab) throw new Error("no tab was opened");
     expect(tab.params.file).toBe(REL);
     const state = getOrCreateDocumentStore(tab.id).getState();
     expect(state.currentFilePath).toBe(REL);
@@ -368,7 +369,7 @@ describe("start pane: a file inside the project (ТС-5.21…ТС-5.25)", () => 
     await screen.findByText("flow.bot");
     await clickDisk();
     await waitFor(() => expect(editorTabs()).toHaveLength(1));
-    const fromDialog = editorTabs()[0].id;
+    const fromDialog = editorTabs()[0]?.id ?? "";
     // another tab takes the focus, then the same file is chosen in the list
     const other = useTabsStore.getState().openTab("editor", { file: "other.bot" }, "other.bot");
     expect(useTabsStore.getState().activeEditorTabId).toBe(other);
@@ -402,8 +403,8 @@ describe("start pane: a file inside the project (ТС-5.21…ТС-5.25)", () => 
     await clickDisk();
     await waitFor(() => expect(resolvers).toHaveLength(2));
     await act(async () => {
-      resolvers[0](opened(REL));
-      resolvers[1](opened(REL));
+      resolvers[0]?.(opened(REL));
+      resolvers[1]?.(opened(REL));
     });
     await waitFor(() => expect(editorTabs()).toHaveLength(1));
     expect(useRecentsStore.getState().recents.filter((r) => r === REL)).toHaveLength(1);

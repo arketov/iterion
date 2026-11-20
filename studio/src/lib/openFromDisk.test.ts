@@ -37,12 +37,15 @@ function setup(isActive = () => true, workDir = "/home/me/proj") {
 
 const toasts = (addToast: ReturnType<typeof vi.fn>) => addToast.mock.calls.map((c) => c[0] as string);
 
-let pushRecent: ReturnType<typeof vi.fn>;
-let removeRecent: ReturnType<typeof vi.fn>;
+let pushRecent: ReturnType<typeof makeRecentSpy>;
+let removeRecent: ReturnType<typeof makeRecentSpy>;
+function makeRecentSpy() {
+  return vi.fn((_path: string) => {});
+}
 
 beforeEach(() => {
-  pushRecent = vi.fn();
-  removeRecent = vi.fn();
+  pushRecent = makeRecentSpy();
+  removeRecent = makeRecentSpy();
   useRecentsStore.setState({ recents: ["kept.bot"], pushRecent, removeRecent });
   useTabsStore.setState({ tabs: [], activeEditorTabId: null, currentProjectKey: null });
 });
@@ -95,7 +98,7 @@ describe("pickAndOpenFromDisk: cancel and dialog failures", () => {
     const { run, addToast } = setup();
     expect(await run()).toEqual({ kind: "handled" });
     expect(toasts(addToast)).toEqual(["Open from disk failed: dialog crashed"]);
-    expect(addToast.mock.calls[0][1]).toBe("error");
+    expect(addToast.mock.calls[0]?.[1]).toBe("error");
     expect(client.openFile).not.toHaveBeenCalled();
     untouched();
   });
@@ -157,7 +160,7 @@ describe("pickAndOpenFromDisk: the server's refusals", () => {
     const { run, addToast } = setup();
     await run();
     expect(addToast).toHaveBeenCalledTimes(1);
-    const [text, type] = addToast.mock.calls[0];
+    const [text, type] = addToast.mock.calls[0] ?? [];
     expect(type).toBe("warning");
     expect(text).toBe(".env is not a workflow file, so it was not opened. Only .bot files open here.");
     expect(text).not.toMatch(/recent|недавн/i);
@@ -174,7 +177,7 @@ describe("pickAndOpenFromDisk: the server's refusals", () => {
     const { run, addToast } = setup();
     await run();
     expect(toasts(addToast)).toEqual([expected]);
-    expect(addToast.mock.calls[0][1]).toBe("error");
+    expect(addToast.mock.calls[0]?.[1]).toBe("error");
     expect(toasts(addToast)[0]).not.toMatch(/recent/i);
     untouched();
   });
@@ -197,7 +200,7 @@ describe("pickAndOpenFromDisk: the server's refusals", () => {
     const { run, addToast } = setup();
     await run();
     expect(addToast).toHaveBeenCalledTimes(1);
-    const [text, type] = addToast.mock.calls[0];
+    const [text, type] = addToast.mock.calls[0] ?? [];
     expect(type).toBe("error");
     expect(text).toMatch(/^Open failed:/);
     expect(text).toContain("invalid path");
@@ -256,7 +259,7 @@ describe("pickAndOpenFromDisk: the path from the dialog", () => {
     vi.mocked(client.openFile).mockResolvedValueOnce(opened("bots/flow.bot"));
     await setup().run();
     expect(client.openFile).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(client.openFile).mock.calls[0][0]).toBe(selected);
+    expect(vi.mocked(client.openFile).mock.calls[0]?.[0]).toBe(selected);
   });
 
   it("hands the answer, with the path the server named, to the entry point", async () => {
@@ -281,7 +284,7 @@ describe("pickAndOpenFromDisk: the path from the dialog", () => {
     );
     const { run, addToast } = setup();
     await run();
-    const text = toasts(addToast)[0];
+    const text = toasts(addToast)[0] ?? "";
     expect(text.startsWith("flow.bot is outside this project")).toBe(true);
     expect(text).not.toContain(dir);
   });
