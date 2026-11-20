@@ -899,13 +899,8 @@ external trackers record nothing
 
 | Where | What you see |
 |---|---|
-<<<<<<< HEAD
 | Task panel (click the card) → **Activity** tab → the run's entry ([the Activity tab](features/board-task-sidebar/screens/activity-tab.md)) | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in. For a `worktree: auto` run it is removed when the run ends cleanly; the branch is what remains |
-=======
-| Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Card → *Worktree* row | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the card then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
->>>>>>> main
+| Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the entry then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
