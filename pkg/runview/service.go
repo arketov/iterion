@@ -15,6 +15,7 @@ import (
 	"github.com/arketov/iterion/pkg/alert"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/clock"
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/notify"
@@ -990,6 +991,11 @@ type Service struct {
 	// reconcileNoAuthorityOnce says once per process why the orphan scan is
 	// skipped on a store without a cross-process lock (reconcileOrphans).
 	reconcileNoAuthorityOnce sync.Once
+	// episodeBoards hands the board-outcome step the file task store beside the
+	// runs folder (episode.go); episodeStepOnce builds the step on first use.
+	episodeBoards   *episode.LocalBoards
+	episodeStepOnce sync.Once
+	episodeStepVal  *episode.Step
 	// reconcileCancel interrupts the scan that goroutine may be running
 	// right now; reconcileDone is closed when it has returned. Signalling
 	// reconcileStop alone only stops the NEXT tick — the scan already in
@@ -1397,6 +1403,7 @@ func NewService(storeDir string, opts ...ServiceOption) (*Service, error) {
 
 	s := &Service{
 		storeDir:               storeDir,
+		episodeBoards:          episode.NewLocalBoards(),
 		logger:                 logger,
 		broker:                 NewEventBroker(),
 		manager:                NewManager(),
@@ -1510,6 +1517,9 @@ func NewService(storeDir string, opts ...ServiceOption) (*Service, error) {
 
 	if !s.recoveryPassive {
 		s.reconcileOrphans(context.Background())
+		// After the orphan recovery, so a status it just wrote gets its comment
+		// too: the board outcome reconcile (one pass per process start).
+		s.reconcileEpisodesAtStart(context.Background())
 		s.reconcileSandboxContainers()
 		s.reconcileSandboxK8sResources(context.Background())
 		s.startPeriodicReconcile()

@@ -30,6 +30,7 @@ var listRunsCallers = map[string]string{
 	"pkg/cli/reliability.go":             "operator-driven one-off: the reliability pilot's baseline over the cloud run store (`iterion reliability report --cloud`), taken once before a promotion and once after",
 	"pkg/cli/bench.go":                   "operator-driven benchmark over the whole store",
 	"pkg/cli/inspect.go":                 "operator-driven inspection of a local store",
+	"pkg/dispatcher/episode/local.go":    "start-up reconcile of the board outcome write: one pass per process start over a local store, which must see every run record (no cursor, no state); the cloud server never calls it",
 	"pkg/operatormcp/tools_local.go":     "operator tool listing a local store on request",
 	"pkg/runops/runops.go":               "operator-driven run operations over a local store",
 	"pkg/runview/pipeline_scheduler.go":  "boot-time rebuild of the pipeline queue, once per process lifetime",

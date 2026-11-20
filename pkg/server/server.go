@@ -1369,6 +1369,11 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		if cfg.Alerts != nil {
 			svcOpts = append(svcOpts, runview.WithAlerts(*cfg.Alerts))
 		}
+		// The board outcome write goes through the store this process already
+		// has open (the studio's own), not a second one on the same folder.
+		if cfg.NativeTrackerStore != nil {
+			svcOpts = append(svcOpts, runview.WithEpisodeBoard(cfg.NativeTrackerStore.Root(), cfg.NativeTrackerStore))
+		}
 		if mcpStore, openErr := store.New(storeDir); openErr != nil {
 			logger.Warn("runs MCP: open store %s: %v — sandboxed runs.read disabled", storeDir, openErr)
 		} else if opt, ok := s.boardMCPServiceOption(logger, mcpStore); ok {

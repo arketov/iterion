@@ -136,6 +136,9 @@ func (s *Service) CancelInactiveCtx(ctx context.Context, runID string) (bool, er
 		store.RunOutcomeMeta{Code: store.FailureCancelled, Continuation: store.ContinuationFinal}, nil); err != nil {
 		return false, fmt.Errorf("update status: %w", err)
 	}
+	// Point 3: a run with no process was moved to cancelled by the operator —
+	// an ending of its task's episode.
+	s.recordEpisode(runID)
 	// Re-load post-flip so RecoverFinalize sees the new status.
 	r, err = s.store.LoadRun(ctx, runID)
 	if err == nil {

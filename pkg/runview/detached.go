@@ -396,6 +396,10 @@ func (s *Service) spawnDetached(parent context.Context, spec detachedSpec) (*Lau
 		if pidS := store.AsPIDStore(s.store); pidS != nil {
 			_ = pidS.RemovePIDFile(spec.RunID)
 		}
+		// Point 2: the runner process is gone; the run record says how its
+		// episode ended (a runner that resumed itself by --auto-resume shows
+		// only its last status here — ОВ-1).
+		s.recordEpisode(spec.RunID)
 		// Mirror spawnRun's pause handling: a paused runner exits like a
 		// terminal one, but the run is only dormant — keep WS subscribers
 		// so the pause/resume events reach them (the resume's tailers

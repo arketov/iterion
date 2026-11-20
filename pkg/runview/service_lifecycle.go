@@ -296,6 +296,9 @@ func (s *Service) reconcileOrphans(parent context.Context) {
 			// would otherwise read a run that simply stopped mid-flight.
 			s.emitOrphanReaped(ctx, id, newStatus)
 			s.logger.Info("runview: reconciled orphan run %s → %s", id, newStatus)
+			// Point 7: the status the sweep just wrote is an episode of the run's
+			// task.
+			s.recordEpisode(id)
 		}
 		_ = lock.Unlock()
 	}
@@ -490,6 +493,9 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}) {
 				if pidS := store.AsPIDStore(s.store); pidS != nil {
 					_ = pidS.RemovePIDFile(runID)
 				}
+				// Point 2, after a reconnect: the runner is gone, so the record says
+				// how its episode ended.
+				s.recordEpisode(runID)
 				s.broker.CloseRun(runID)
 				s.dropRunLog(runID)
 				s.manager.Deregister(runID)
@@ -537,6 +543,7 @@ func (s *Service) StopBackground(ctx context.Context) {
 func (s *Service) Stop(ctx context.Context) {
 	s.StopBackground(ctx)
 	s.manager.Stop(ctx)
+	s.closeEpisodeBoards()
 }
 
 // Drain performs a graceful shutdown of every active run:
@@ -718,6 +725,7 @@ func (s *Service) reconcileRun(runID string) (*store.Run, bool, error) {
 	if s.logger != nil {
 		s.logger.Info("runview: reconciled orphan run %s on demand → %s", runID, newStatus)
 	}
+	s.recordEpisode(runID)
 	r3, _ := s.store.LoadRun(context.Background(), runID)
 	if r3 == nil {
 		return r2, true, nil
