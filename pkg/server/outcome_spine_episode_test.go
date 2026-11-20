@@ -524,7 +524,12 @@ func TestBoardReceiverForkStubInTheSweepIsReadAndNothingIsWritten(t *testing.T) 
 	if f.cb.comments.Load() != 0 {
 		t.Errorf("the store was written for a fork stub")
 	}
-	// Continued and cancelled again: an ordinary ending under the next outcome_seq.
+	// Continued (the run goes through running — the store counts outcome_seq
+	// only on a transition into an ending) and cancelled again: an ordinary
+	// ending under the next outcome_seq.
+	f.put(t, "run-ep", episodeTenant, store.RunStatusRunning, epOld().Add(30*time.Second), func(r *store.Run) {
+		r.ForkedFrom, r.OutcomeSeq, r.Attempts = "parent", 1, attemptsN(1)
+	})
 	again := f.put(t, "run-ep", episodeTenant, store.RunStatusCancelled, epOld().Add(time.Minute), func(r *store.Run) {
 		r.ForkedFrom, r.OutcomeSeq, r.Attempts = "parent", 2, attemptsN(1)
 	})
