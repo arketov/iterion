@@ -672,7 +672,7 @@ iterion dispatch iterion.dispatcher.yaml --no-server
 
 No argument selects the native tracker, the current project's own bots (`bots/`, `examples/`, `.botz/`), and HTTP `:4892` defaults. See [dispatcher](dispatcher.md).
 
-At start it records, once, the episodes of board-card runs that ended or paused in the last 15 minutes and have no comment yet; the studio does the same at its start.
+At start it records, once, the episodes of board-card runs that ended or paused in the last 15 minutes and have no comment yet; the studio does the same at its start. `--no-server` does it too; a recovery-passive studio skips it, like every other start-up reconciliation.
 
 ### `iterion schedule`
 
