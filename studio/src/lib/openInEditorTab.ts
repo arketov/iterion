@@ -9,7 +9,7 @@
 // they own (the router's navigate, the toast function).
 
 import * as api from "@/api/client";
-import { applyOpenedFile } from "@/lib/openedFile";
+import { applyOpenedFile, type OpenedFile } from "@/lib/openedFile";
 import { openExampleIntoStore } from "@/lib/openExample";
 import { replaceDocument, ReplaceDeadlineError, type ReplaceOutcome } from "@/lib/replaceDocument";
 import { applyParsedSource, refuseReadRefusal } from "@/lib/salvage";
@@ -126,6 +126,35 @@ export async function openFileInNewTab(path: string, deps: OpenDeps): Promise<Op
   applyOpenedFile(result, getOrCreateDocumentStore(tabId).getState());
   pushRecent(path);
   navigate(editorFileHref(bound));
+  return "opened";
+}
+
+/**
+ * The start pane's tail of "Open from disk…": the server has answered 200 and
+ * named the file (`result.path`, relative to the project). The tab is looked for
+ * ONCE, by that name and exact string equality — the dialog's absolute string is
+ * not a tab name. A tab found is just activated: nothing is read again, its
+ * edits stay, and no recent entry is written. Otherwise a NEW tab is bound to
+ * the answered path, the answer is applied to it and that path (never the
+ * dialog's string) goes first in the recents. No await between the search and
+ * the tab's creation, so two quick picks of one file make one tab.
+ */
+export function openDialogFileInNewTab(
+  result: OpenedFile & { path: string },
+  deps: Pick<OpenDeps, "navigate">,
+): "focused" | "opened" {
+  const { navigate } = deps;
+  const file = result.path;
+  const existing = selectEditorTabs(useTabsStore.getState()).find((t) => t.params.file === file);
+  if (existing) {
+    useTabsStore.getState().setActive(existing.id);
+    navigate(editorFileHref(file));
+    return "focused";
+  }
+  const tabId = useTabsStore.getState().openTab("editor", { file });
+  applyOpenedFile(result, getOrCreateDocumentStore(tabId).getState());
+  useRecentsStore.getState().pushRecent(file);
+  navigate(editorFileHref(file));
   return "opened";
 }
 

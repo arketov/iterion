@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { FileIcon, UploadIcon } from "@radix-ui/react-icons";
+import { DesktopIcon, FileIcon, UploadIcon } from "@radix-ui/react-icons";
 
 import * as api from "@/api/client";
 import type { FileEntry } from "@/api/types";
@@ -12,9 +12,17 @@ import FilePicker from "@/components/FilePicker/FilePicker";
 import { HiddenFileInput } from "@/components/shared/HiddenFileInput";
 import { errorMessage } from "@/lib/errorHints";
 import { filesCutNotice } from "@/lib/filesCutNotice";
-import { importFileInNewTab, openFileInNewTab, pickIntoNewTab } from "@/lib/openInEditorTab";
+import { canOpenFromDisk } from "@/lib/desktopFilePicker";
+import { pickAndOpenFromDisk } from "@/lib/openFromDisk";
+import {
+  importFileInNewTab,
+  openDialogFileInNewTab,
+  openFileInNewTab,
+  pickIntoNewTab,
+} from "@/lib/openInEditorTab";
 import { refusalFor } from "@/lib/workflowFileKind";
 import { basename } from "@/lib/format";
+import { useServerInfoStore } from "@/store/serverInfo";
 import { useUIStore } from "@/store/ui";
 
 const EMPTY_FILES: FileEntry[] = [];
@@ -37,6 +45,20 @@ export default function ProjectFilesPanel() {
   const pickerOpen = useUIStore((s) => s.filePickerOpen);
   const setPickerOpen = useUIStore((s) => s.setFilePickerOpen);
   const deps = useMemo(() => ({ navigate: setLocation, addToast }), [setLocation, addToast]);
+  // "Open from disk…" exists only in a desktop pane on a local server; the
+  // condition is evaluated on every render and stores nothing.
+  const serverMode = useServerInfoStore((s) => s.info?.mode);
+  const workDir = useServerInfoStore((s) => s.info?.work_dir ?? "");
+  const showOpenFromDisk = canOpenFromDisk(serverMode);
+  // The dialog outlives a click: a pane gone by the time it answers applies
+  // nothing.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const filesQuery = useQuery({
     // Not ["workspace-files"]: that cache holds the bare entry array for the
@@ -81,6 +103,16 @@ export default function ProjectFilesPanel() {
     [deps],
   );
 
+  const handlePickFromDisk = useCallback(async () => {
+    const outcome = await pickAndOpenFromDisk({
+      workDir,
+      addToast,
+      isActive: () => mountedRef.current,
+    });
+    // The start pane opens a new tab: nothing is replaced, so nothing to confirm.
+    if (outcome.kind === "open") openDialogFileInNewTab(outcome.result, deps);
+  }, [workDir, addToast, deps]);
+
   const handleOpenFromDisk = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const input = e.target;
@@ -114,6 +146,17 @@ export default function ProjectFilesPanel() {
           >
             Open…
           </Button>
+          {showOpenFromDisk && (
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<DesktopIcon className="w-3.5 h-3.5" />}
+              onClick={() => void handlePickFromDisk()}
+              title="Pick a .bot file of this project in the system dialog and open it in a new tab. Save writes over that file."
+            >
+              Open from disk…
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
