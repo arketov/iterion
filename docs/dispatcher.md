@@ -1183,8 +1183,12 @@ route a brand-new workflow per ticket you add it to `assignee_workflows:`
 (or supply a custom runner that keys off `DispatchSpec.Assignee`).
 
 Vars: the routed bot's `assignee_dispatch` entry, else the `dispatch_vars`
-of the bot's manifest (read at dispatch time), else `dispatch.vars`
-are rendered first, then `BotArgs` is merged on top.
+of the bot's manifest (a discovered bot's is read at dispatch time, a bundle
+named by an `assignee_workflows` entry as opened when the routing was built —
+see [per-assignee dispatch overrides](#per-assignee-dispatch-overrides)), else
+`dispatch.vars` are rendered first, then `BotArgs` is merged on top. The card's
+value wins on a shared key even when it is empty or only whitespace: nothing is
+substituted from the card's text.
 See [pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go)
 (`buildSpec`) and [pkg/dispatcher/dispatch_vars.go](../pkg/dispatcher/dispatch_vars.go)
 for the merge, and
@@ -1212,12 +1216,37 @@ heterogeneous bot catalogue.
 `assignee_dispatch:` solves that — when an issue's assignee has an
 entry here, its `vars:` **replace** the global `dispatch.vars`
 wholesale for that dispatch. A bot can also carry its own binding in its
-manifest (`dispatch_vars:`, see [your own bot on the board](howto-board-bot.md)); that is read from the
-bot **at every dispatch**, so a bot created or edited after the dispatcher was
-configured is picked up on its next card with no configuration change. The
-order is: the explicit `assignee_dispatch` entry, then the bot's manifest
-`dispatch_vars`, then the global `dispatch.vars`. An `assignee_dispatch` key is
-looked up by the same tolerant name routing uses (see above).
+manifest (`dispatch_vars:`, see [your own bot on the board](howto-board-bot.md)).
+The order is: the explicit `assignee_dispatch` entry, then the bot's manifest
+`dispatch_vars`, then the global `dispatch.vars`. The first set found replaces
+the others wholesale, and the card's `bot_args` are merged on top. An
+`assignee_dispatch` key is looked up by the same tolerant name routing uses
+(see above). Which manifest is read depends on how the card routes:
+
+- **A bot discovered under `bots.paths`** — its manifest is read from the bot
+  **at every dispatch**, so a bot created or edited after the dispatcher was
+  configured is picked up on its next card with no configuration change.
+- **An `assignee_workflows` entry that names a bundle** (a bundle directory, a
+  `.botz` archive, or the `main.bot` of a bundle directory) — the manifest of
+  that bundle, as opened when the routing was built. It lives as long as the
+  entry's compiled workflow does: it is read again when the routing is rebuilt
+  (a saved config that changes `workflow:`, `assignee_workflows` or
+  `bots.paths`, see [Hot-reload](#hot-reload)) or after Stop and Start, and
+  editing the manifest on disk in between has no effect. The manifest's
+  `enabled` flag does not matter here, and a bot of the same name under
+  `bots.paths` is never consulted for such a card.
+- **An entry that names a standalone `.bot` file, or a bundle whose manifest has
+  no `dispatch_vars`** — the global `dispatch.vars`.
+- **The default `workflow:`** — never reads a manifest: a card that falls back to
+  it gets the global `dispatch.vars`.
+
+A manifest set replaces the global one, so pointing an `assignee_workflows`
+entry at a bundle that carries `dispatch_vars` changes what its cards receive:
+the manifest's vars come **instead of** the global `dispatch.vars`. For
+`feature-dev` the manifest also sets `open_mr: "true"` and `source_issue_ref`,
+so a card dispatched from the board through such an entry opens a pull request
+when the run ends, as it does through `bots.paths`. An `assignee_dispatch` entry
+for the same key keeps winning over the manifest.
 
 ```yaml
 workflow: workflows/triage.bot
@@ -1246,6 +1275,28 @@ dispatch:
     issue_title: "{{ issue.title }}"
     issue_body:  "{{ issue.body }}"
 ```
+
+**An `assignee_dispatch` entry must carry every var its bot cannot do without.**
+The entry replaces the vars wholesale: nothing is added to it from the bot's
+manifest or from the card's text. A bot var with no default — `feature_prompt`
+of `feature-dev` — that neither the entry nor the card's `bot_args` sets
+reaches the bot as the unrendered `{{vars.feature_prompt}}`. The `feature-dev`
+entry above sets it; this one does not, so every card without
+`bot_args.feature_prompt` would run `feature-dev` with that literal text:
+
+```yaml
+assignee_dispatch:
+  feature-dev:
+    vars:
+      workspace_dir: "{{ dispatcher.workspace_path }}"   # no feature_prompt
+```
+
+The dispatcher knows no bot by name, so nothing supplies `feature_prompt` on a
+route that ends on the global `dispatch.vars` either: the default `workflow:`
+(when `require_assignee` is off), or an `assignee_workflows` entry that names a
+standalone `.bot` or a bundle without `dispatch_vars`. A card for `feature-dev`
+on such a route gets `feature_prompt` only from `dispatch.vars`, from an
+`assignee_dispatch` entry, or from its own `bot_args.feature_prompt`.
 
 Validation rules:
 
