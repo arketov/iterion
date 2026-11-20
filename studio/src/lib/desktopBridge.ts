@@ -122,6 +122,11 @@ interface WailsBindings {
   CloseConnection: (id: string) => Promise<void>;
   GetOpenConnections: () => Promise<string[]>;
   PickProjectDirectory: () => Promise<string>;
+  // Native "open file" dialog for a workflow file. initialDir is required
+  // ("" = no start folder); resolves with the absolute path or "" when the
+  // author cancels. Shell only: a pane asks the shell through postMessage
+  // (lib/desktopFilePicker.ts), it never calls this.
+  PickWorkflowFile: (initialDir: string) => Promise<string>;
   // Cloud connections (password + SSO auth).
   ConnectCloud: (cloudURL: string, email: string, password: string) => Promise<Project>;
   ConnectCloudSSO: (cloudURL: string, provider: string) => Promise<Project>;
@@ -313,6 +318,7 @@ export const desktop = {
     isBrowserWorkspace()
       ? Promise.resolve(window.prompt("Absolute project directory")?.trim() ?? "")
       : call("PickProjectDirectory"),
+  pickWorkflowFile: (initialDir: string) => call("PickWorkflowFile", initialDir),
 
   // Cloud connections
   connectCloud: (cloudURL: string, email: string, password: string) =>
