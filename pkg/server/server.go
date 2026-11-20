@@ -33,6 +33,8 @@ import (
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/configshare"
 	"github.com/arketov/iterion/pkg/connection"
+	"github.com/arketov/iterion/pkg/connector/intake"
+	"github.com/arketov/iterion/pkg/connector/poller"
 	"github.com/arketov/iterion/pkg/credpool"
 	"github.com/arketov/iterion/pkg/credusage"
 	"github.com/arketov/iterion/pkg/errtrack"
@@ -253,7 +255,13 @@ type Server struct {
 	syncDebounce      time.Duration
 	webhookDeliveries webhooks.DeliveryStore
 	webhookCounter    webhooks.Counter
-	orgUsage          orgusage.Counter
+	// connectorIntakes is the connector ingress lane's durable intake; nil
+	// leaves POST /api/webhooks/c/{id} unregistered.
+	connectorIntakes intake.Store
+	// connectorPollers is the pollers' durable state (ADR-168 §7); nil runs
+	// no poller and refuses a subscription to a polled trigger.
+	connectorPollers poller.Store
+	orgUsage         orgusage.Counter
 	// credUsage is the per-CREDENTIAL monthly ledger the runner feeds; nil
 	// leaves the /credentials/usage views unregistered.
 	credUsage           credusage.Counter
@@ -444,6 +452,15 @@ type Server struct {
 	// usage-window wait across the days its wall stands). nil →
 	// time.Now().UTC().
 	retryClock func() time.Time
+	// ingressClock overrides the wall clock the connector ingress lane reads
+	// a delivery's replay window and stamps its intake by (test seam — a
+	// vendor's documented request is signed at its own instant). nil →
+	// time.Now().UTC().
+	ingressClock func() time.Time
+	// ingressWriteLimit overrides ingressWriteTimeout (test seam — a test
+	// cannot wait ten seconds for a write to hit its deadline). Zero → the
+	// constant.
+	ingressWriteLimit time.Duration
 	// gateSweepTick overrides the merge-gate sweep cadence (test seam — an
 	// election test cannot wait a minute per pass). Zero → the configured one.
 	gateSweepTick time.Duration
@@ -475,10 +492,12 @@ type Server struct {
 	// token + loop-guard + reply-in-thread detection + allowlist/role authz
 	// — test seam, the real gate calls the GitLab API). nil →
 	// realWebhookNoteGate. Returns (authorized, replyInThread, threadContext,
-	// reason, err): replyInThread marks a plain reply in a Revi thread (no
-	// /revi command); threadContext is the discussion transcript the converse
-	// bot receives as {{vars.thread_context}} ("" when not fetched).
-	webhookNoteGate func(ctx context.Context, cfg webhooks.Config, p gitlab.ParsedNote, botID string) (authorized, replyInThread bool, threadContext, reason string, err error)
+	// reason, anchor, err): replyInThread marks a plain reply in a Revi
+	// thread (no /revi command); threadContext is the discussion transcript
+	// the converse bot receives as {{vars.thread_context}} ("" when not
+	// fetched); anchor is the thread ROOT's diff position (the discussion
+	// fetch already had it), which the converse bot focuses its diff read on.
+	webhookNoteGate func(ctx context.Context, cfg webhooks.Config, p gitlab.ParsedNote, botID string) (authorized, replyInThread bool, threadContext, reason string, anchor webhooks.ThreadAnchor, err error)
 	// webhookCommandGate overrides the generic slash-command replier gate
 	// (forge token + loop-guard + allowlist/role authz, honouring the route's
 	// per-command MinReplierRole — test seam). nil → realWebhookCommandGate.
@@ -994,6 +1013,8 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		webhookConfigs:       cfg.WebhookConfigs,
 		webhookDeliveries:    cfg.WebhookDeliveries,
 		webhookCounter:       cfg.WebhookCounter,
+		connectorIntakes:     cfg.ConnectorIntakes,
+		connectorPollers:     cfg.ConnectorPollers,
 		webhookDeferred:      cfg.WebhookDeferred,
 		syncDebounce:         webhookSyncDebounceFromEnv(),
 		orgUsage:             cfg.OrgUsage,

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/arketov/iterion/pkg/scripthost"
 )
 
 // ErrRunNotFound is the sentinel every RunStore.LoadRun implementation
@@ -1110,18 +1112,36 @@ type WatcherCursor struct {
 }
 
 // RunCredStamp is what one credential resolution leaves on the run
-// document: the audit identities of the credentials it sealed, and when the
-// earliest credential it passed over reopens. Written as a unit — at launch
-// on the in-memory document, at resume through RunStore.SetRunCredStamp —
-// so the two facts always describe the same resolution.
+// document: the audit identities of the credentials it sealed, the capacity
+// subjects those credentials draw on, and when the earliest credential it
+// passed over reopens. Written as a unit — at launch on the in-memory
+// document, at resume through RunStore.SetRunCredStamp — so the facts always
+// describe the same resolution.
 type RunCredStamp struct {
 	// Fingerprints replaces Run.CredFingerprints wholesale; nil or empty
 	// clears it (a re-resolution that sealed nothing holds no slot).
 	Fingerprints []string
+	// CapacitySubjects replaces Run.CapacitySubjects wholesale, on the same
+	// terms: a re-resolution that sealed no gateway key holds no gateway
+	// slot.
+	CapacitySubjects []string
 	// Tiers replaces Run.CredentialTiers wholesale, on the same terms.
 	Tiers []string
 	// SkippedReopensAt replaces Run.SkippedCredReopensAt; nil clears it.
 	SkippedReopensAt *time.Time
+}
+
+// Apply writes the stamp on an in-memory run document, every field of the
+// unit at once, and clears the model-idle marker (a re-stamp is a fresh
+// attempt). The launch path and the filesystem twin of SetRunCredStamp both
+// write through it, so a field added to the stamp reaches both or neither;
+// the Mongo twin writes the same fields as one update.
+func (s RunCredStamp) Apply(r *Run) {
+	r.CredFingerprints = s.Fingerprints
+	r.CapacitySubjects = s.CapacitySubjects
+	r.CredentialTiers = s.Tiers
+	r.SkippedCredReopensAt = s.SkippedReopensAt
+	r.LLMIdleSince = nil
 }
 
 // RunContentBoundary identifies the tenant gateway credential a run is
@@ -1211,6 +1231,21 @@ type Run struct {
 	// concurrency meter (secrets.ApiKey.MaxConcurrentRuns) counts alive
 	// runs through this field.
 	CredFingerprints []string `json:"cred_fingerprints,omitempty" bson:"cred_fingerprints,omitempty"`
+	// CapacitySubjects name the shared capacities the run's sealed
+	// credentials draw on, beyond each credential's own: `gw:<host>` for a
+	// gateway every team's key reaches (GatewayCapacitySubject). Written
+	// only through RunCredStamp, with CredFingerprints, as one unit, and
+	// counted by the same predicate (SpendsCredential), so the run-admission
+	// ledger (CredSlotStore) holds, adopts and evicts a subject's holders on
+	// the rules it applies to a key's. The ledger reads it as a set: the
+	// stores keep the order the stamp gives. No resolution stamps a subject
+	// yet (ADR-167 slice T2 does): until then the field is empty on every
+	// run and changes no count.
+	//
+	// A field of its own, never folded into CredFingerprints: the run
+	// snapshot, a usage wait's wall credentials and the credential walk
+	// read those as the identities of credentials, and a subject is none.
+	CapacitySubjects []string `json:"capacity_subjects,omitempty" bson:"capacity_subjects,omitempty"`
 	// CredentialTiers names which resolution tiers funded this run
 	// (CredentialTier* above), sorted and deduplicated. Stamped with
 	// CredFingerprints, as one unit, at launch and at every resume —
@@ -1358,6 +1393,16 @@ type Run struct {
 	// separately because it outranks node and workflow declarations and must
 	// be replayed verbatim on every local or cloud resume.
 	PermissionOverride string `json:"permission_override,omitempty" bson:"permission_override,omitempty"`
+	// CodemodeOverride is the operator's launch-time codemode choice
+	// (ADR-165, CM-5e) — the same doctrine as PermissionOverride: the
+	// override is authoritative run intent, stamped at launch and replayed
+	// by every resume that does not re-state it. A resume that said nothing
+	// would otherwise fall back to the authored DSL and RE-ARM a capability
+	// the operator killed at launch. CodemodeBoundsOverride carries the
+	// launch's field-by-field raise; nil, and zero fields inside it, mean
+	// the launch did not choose.
+	CodemodeOverride       string             `json:"codemode_override,omitempty" bson:"codemode_override,omitempty"`
+	CodemodeBoundsOverride *scripthost.Limits `json:"codemode_bounds_override,omitempty" bson:"codemode_bounds_override,omitempty"`
 	// SandboxOverride is the operator's launch-time --sandbox choice
 	// ("none", "auto", explicit driver name). Persisted verbatim so
 	// resume/rewind replay the isolation decision the launch took: a run
@@ -1550,6 +1595,9 @@ type Run struct {
 	// rollback message. See lifecycle.go (ADR-095) for the vocabulary
 	// and the open-world contract.
 	FailureCode FailureCode `json:"failure_code,omitempty" bson:"failure_code,omitempty"`
+
+	// PreEngineRefusal belongs to the recorder, never to full-document savers.
+	PreEngineRefusal *PreEngineRefusal `json:"pre_engine_refusal,omitempty" bson:"pre_engine_refusal,omitempty"`
 	// EndReason is the typed WHY the run ended — the protocol half of
 	// Error, whose prose it derives (RunEndReason.Message). It carries on
 	// the same statuses as FailureCode and is cleared by the same
@@ -1699,6 +1747,13 @@ type Run struct {
 	// CreateRun time; zero in local mode. Used to compute
 	// queue-position aggregates and queue-wait duration metrics.
 	QueuedAt *time.Time `json:"queued_at,omitempty" bson:"queued_at,omitempty"`
+	// SubmissionAttemptAt is the QueuedAt of the queue attempt the launch
+	// path itself made for an idempotent submission — its first launch, or a
+	// completion (runview/submission.go). While QueuedAt still equals it and
+	// the run is queued, no runner claimed that attempt and nothing re-queued
+	// the run since (a resume's flip stamps a QueuedAt of its own). Nil on
+	// every other run.
+	SubmissionAttemptAt *time.Time `json:"submission_attempt_at,omitempty" bson:"submission_attempt_at,omitempty"`
 	// StartedAt is set by a runner pod the first time it picks up the
 	// run (transitioning queued → running). Distinct from CreatedAt.
 	StartedAt *time.Time `json:"started_at,omitempty" bson:"started_at,omitempty"`
@@ -2018,6 +2073,11 @@ const (
 	// board: the admission loop and "Launch now". The run carries
 	// Source.IssueID of the card; it is not a dispatcher run.
 	RunSourceKindPipelineBoard = "pipeline_board"
+
+	// RunSourceKindConnector is a connector event's matched pair (ADR-168
+	// §8): ScheduleID names the subscription (the back-reference the
+	// run-outcome spine stamps), PairID and IntakeID the pair and the event.
+	RunSourceKindConnector = "connector"
 )
 
 // RunSource captures who originated this run. Populated by the
@@ -2040,6 +2100,12 @@ type RunSource struct {
 	// not re-fetched on resume, so a later title edit doesn't
 	// rewrite the historical run record.
 	IssueTitle string `json:"issue_title,omitempty" bson:"issue_title,omitempty"`
+	// ClaimedFromState is the board column the dispatcher took the card from
+	// when it started this run (Kind == dispatcher). A run resumed after a
+	// studio restart charges the per-column slot of this column, not the
+	// running column its card sits in by then. Empty on runs created before the
+	// field existed.
+	ClaimedFromState string `json:"claimed_from_state,omitempty" bson:"claimed_from_state,omitempty"`
 	// ScheduleID is the stable schedule identity for
 	// RunSourceKindSchedule runs: ScheduleEntry.Name (host-cron),
 	// trigger.Subscription.ID (spine), cloudsched.ScheduledBot.ID
@@ -2063,6 +2129,10 @@ type RunSource struct {
 	// the terminal run, then asks each record kind "is this yours"). One
 	// direction of provenance, never a second way to find a record.
 	DeliveryID string `json:"delivery_id,omitempty" bson:"delivery_id,omitempty"`
+	// PairID and IntakeID name the connector pair a RunSourceKindConnector
+	// run launched for, and the stored event it was matched from.
+	PairID   string `json:"pair_id,omitempty" bson:"pair_id,omitempty"`
+	IntakeID string `json:"intake_id,omitempty" bson:"intake_id,omitempty"`
 }
 
 // ForkAnchor identifies where a forked run resumes inside the parent's

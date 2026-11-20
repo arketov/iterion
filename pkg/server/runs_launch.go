@@ -160,6 +160,20 @@ type launchRunRequest struct {
 	// "workspace" | "operator" | "all", ADR-119). Empty inherits the
 	// workflow/node ambient_context: DSL then ITERION_AMBIENT_CONTEXT.
 	AmbientContext string `json:"ambient_context,omitempty"`
+	// Codemode is the run-level codemode override ("on"|"off"; ADR-165).
+	// Empty inherits the workflow/node codemode: DSL — deliberately no
+	// environment rung (ADR-132 §1). It wins over the authored rungs in BOTH
+	// directions; a backend that serves no codemode tool refuses at
+	// dispatch, and the cost preview screens that before the run.
+	Codemode string `json:"codemode,omitempty"`
+	// CodemodeBounds raises codemode bounds for the run, field by field —
+	// the HTTP twin of the CLI --codemode-* flags, in the DSL's orthography:
+	// durations as strings ("60s"), sizes and counts as raw integers. A zero
+	// or absent field means the launch did not choose, and the authored
+	// value stands. Every value still passes scripthost.Clamp at spawn (the
+	// ceiling, the memory floor, the OnClamp report), so a request can be
+	// warned but never bypass a bound by asking.
+	CodemodeBounds *runview.CodemodeBoundsRequest `json:"codemode_bounds,omitempty"`
 	// LoopBudgetGuard is the run-level override for the loop back-edge
 	// affordability guard ("on"|"off"). Empty inherits the workflow
 	// loop_budget_guard: DSL then ITERION_LOOP_BUDGET_GUARD. See docs/dsl.md.
@@ -172,9 +186,10 @@ type launchRunRequest struct {
 	// ("off"|"ask"|"deny"). Empty inherits the workflow/node permission:
 	// DSL then ITERION_PERMISSION. See docs/permissions.md.
 	Permission string `json:"permission,omitempty"`
-	// ReviewMode is the run-level mono/dual review-topology override
-	// ("auto"|"mono"|"dual") for bi-model review-loop bots. Empty/"auto"
-	// resolves from detected providers at launch. See pkg/reviewtopology.
+	// ReviewMode is the run-level review-topology override
+	// ("auto"|"single"|"paired") for review-loop bots. Empty/"auto" resolves
+	// to single; the retired "mono"/"dual" spellings still read as
+	// single/paired. See pkg/reviewtopology.
 	ReviewMode string `json:"review_mode,omitempty"`
 	// ModelOverrides are launch-time per-node/-group backend+model overrides
 	// (studio Launch dropdowns). Each targets nodes by selector (node id, id
@@ -398,6 +413,22 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 	if req.FilePath == "" && req.Source == "" && req.BotID == "" {
 		s.httpErrorFor(w, r, http.StatusBadRequest, "file_path, source or bot_id is required")
 		span.SetStatus(codes.Error, "missing file_path/source/bot_id")
+		return
+	}
+	// The launch's codemode override, validated where the other string
+	// overrides are: a typo is a 400, never a silent inherit downstream of
+	// a surface that did not check. The bounds' duration strings parse here
+	// for the same reason the budget's max_duration does (a bad value must
+	// be a 400, not a run that reads it as nothing).
+	if !ir.ValidCodemode(req.Codemode) {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "codemode: %q is not a codemode value (on|off, empty inherits the DSL)", req.Codemode)
+		span.SetStatus(codes.Error, "invalid codemode")
+		return
+	}
+	codemodeBounds, err := req.CodemodeBounds.ToBounds()
+	if err != nil {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "%v", err)
+		span.SetStatus(codes.Error, "invalid codemode_bounds")
 		return
 	}
 	if req.Source != "" && strings.TrimSpace(req.BotID) != "" {
@@ -882,6 +913,8 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		Compress:           req.Compress,
 		AutoMemory:         req.AutoMemory,
 		AmbientContext:     req.AmbientContext,
+		Codemode:           req.Codemode,
+		CodemodeBounds:     codemodeBounds,
 		LoopBudgetGuard:    req.LoopBudgetGuard,
 		Supervisors:        req.Supervisors,
 		Permission:         req.Permission,
@@ -996,7 +1029,7 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.writeQueueOutageError(w, r, "launch", err) {
 			span.RecordError(err)
-			span.SetStatus(codes.Error, "queue unavailable")
+			span.SetStatus(codes.Error, "retryable outage")
 			return
 		}
 		if s.writeCredentialAtCapacityError(w, r, "launch", err) {
@@ -1360,19 +1393,31 @@ func (s *Server) writeNoLLMCredentialError(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
-// writeQueueOutageError is shared by launch and both resume error sites
-// (upload preflight and publication). errors.As deliberately handles the
-// wrapping and errors.Join shapes produced when queue publication and the
+// retryableOutage is a launch or resume refusal the same request clears once
+// a backend answers again, its stable code and retry verdict carried by the
+// error itself: the queue that cannot accept the run
+// (runview.QueueUnavailableError), the price-feed fold that cannot read a
+// level (PriceFeedUnreadError). Its message is the one the caller reads.
+type retryableOutage interface {
+	error
+	Code() string
+	Retryable() bool
+}
+
+// writeQueueOutageError answers a retryable outage — 503 with its code and
+// retryable — and is shared by launch and both resume error sites (upload
+// preflight and publication). errors.As deliberately handles the wrapping
+// and errors.Join shapes produced when queue publication and the
 // compensating run-status update both fail.
 func (s *Server) writeQueueOutageError(w http.ResponseWriter, r *http.Request, operation string, err error) bool {
-	var queueErr *runview.QueueUnavailableError
-	if !errors.As(err, &queueErr) {
+	var outage retryableOutage
+	if !errors.As(err, &outage) || !outage.Retryable() {
 		return false
 	}
 	s.writeJSONError(w, r, http.StatusServiceUnavailable, map[string]any{
-		"error":      fmt.Sprintf("%s: %v", operation, queueErr),
-		"error_code": queueErr.Code(),
-		"retryable":  queueErr.Retryable(),
+		"error":      fmt.Sprintf("%s: %v", operation, outage),
+		"error_code": outage.Code(),
+		"retryable":  true,
 	})
 	return true
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/SocialGouv/claw-code-go/pkg/api"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
 )
@@ -82,6 +82,15 @@ func (e *ClawExecutor) planSchemaReask(ctx context.Context, backendName string, 
 			retryTask.HasTools = false
 			retryTask.ToolDefs = nil
 			retryTask.AllowedTools = nil
+			// Codemode with it: it is a tool, and a turn that wants no tools
+			// wants no program composing them either. Left set, the backend
+			// installs it and the node's own HasTools reset is the only thing
+			// keeping it off the wire — a coincidence, not a decision.
+			retryTask.Codemode = false
+			// The bounds go with the capability. Left set they would bound
+			// nothing, and a reader of the retry task would see a node asking
+			// for a budget it cannot spend.
+			retryTask.CodemodeBounds = nil
 			retryTask.ToolMaxSteps = 0
 			retryTask.Sandbox = nil
 			return schemaReask{task: retryTask, mode: ReaskContinueConversation}

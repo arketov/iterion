@@ -441,6 +441,9 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 	// aside to avoid a second, branch-less (empty-diff) run (the ticket<->PR
 	// dedup); no linked PR routes to the implement bot (Featurly). An explicit
 	// bot/assignee always wins — the router only touches fully-unassigned issues.
+	// The router therefore OUTRANKS require_assignee: it names a bot before
+	// refuseWithoutBot runs, so with the router on an unassigned card is never
+	// refused for want of an assignee (docs/adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
 	if cfg.TicketRouter.Enabled && iss.Bot == "" && iss.Assignee == "" {
 		bot, ok := c.routeUnassignedIssue(ctx, cfg, iss)
 		if !ok {
@@ -541,6 +544,14 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 	// fall back to the stale persisted last_run pointer.
 	delete(c.state.retries, iss.ID)
 
+	// A resumed run holds the slot of the column its card was first claimed
+	// from, not the running column it sits in after a restart.
+	slotState := iss.WorkflowState
+	if iss.WorkflowState == cfg.Agent.RunningState {
+		if col := c.claimedFromState(resumeFromRunID); col != "" {
+			slotState = col
+		}
+	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	entry := c.buildRunningEntry(
 		iss,
@@ -548,6 +559,7 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 		workspaceGeneration,
 		cleanupWorkspaceOnSuccess,
 		attempt,
+		slotState,
 		cancel,
 	)
 	if c.leaser != nil {
@@ -683,7 +695,7 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 		// a held operator cancel into a fresh sibling the moment the store
 		// blips (the mint guard downstream is bypassed once a retry entry
 		// exists).
-		c.recordLastRunHold(iss, fmt.Sprintf("last run %s exists but the run store cannot be opened — holding", prev))
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, fmt.Sprintf("last run %s exists but the run store cannot be opened — holding", prev))
 		return true
 	}
 	r, err := c.loadRunForDecision(rs, prev, "pre-claim hold check")
@@ -695,7 +707,7 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 		return false
 	}
 	if err != nil {
-		c.recordLastRunHold(iss, fmt.Sprintf("last run %s exists but cannot be read — holding", prev))
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, fmt.Sprintf("last run %s exists but cannot be read — holding", prev))
 		return true
 	}
 	status := r.Status
@@ -717,11 +729,11 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 			return false
 		}
 		reason := fmt.Sprintf("last run %s is %s — refusing a fresh sibling", prev, status)
-		c.recordLastRunHold(iss, reason)
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 		return true
 	case store.RunStatusRunning, store.RunStatusQueued:
 		reason := fmt.Sprintf("last run %s is %s — refusing a fresh sibling", prev, status)
-		c.recordLastRunHold(iss, reason)
+		c.recordLastRunHold(iss, DispatchSkipLastRunActive, reason)
 		return true
 	case store.RunStatusCancelled:
 		// Operator cancel is terminal for the retry policy: hold BEFORE the
@@ -736,7 +748,7 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 			delete(c.state.retries, iss.ID)
 		}
 		reason := fmt.Sprintf("last run %s was cancelled by the operator — resume it explicitly, or `iterion issue update --clear-last-run` to free the ticket", prev)
-		c.recordLastRunHold(iss, reason)
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 		return true
 	case store.RunStatusFinished:
 		// A clean finish does not hold the card — an operator dragging it
@@ -753,7 +765,7 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 		// is the point of the board.
 		if iss.StateReason == tracker.ReasonRunFinished && sameBotFinished(r, iss) {
 			reason := fmt.Sprintf("last run %s finished cleanly and the dispatcher itself returned the card to %q — not re-dispatching; move the card to another column and back to re-queue it", prev, iss.WorkflowState)
-			c.recordLastRunHold(iss, reason)
+			c.recordLastRunHold(iss, DispatchSkipRunFinished, reason)
 			return true
 		}
 	}
@@ -770,18 +782,18 @@ func (c *Dispatcher) lastRunHoldBeforeClaim(iss tracker.Issue) bool {
 	_, exists, managed, err := c.workspaces.resumeGenerationState(iss.ID, resumeID)
 	if err != nil {
 		reason := fmt.Sprintf("workspace ownership probe failed for run %s: %v", resumeID, err)
-		c.recordLastRunHold(iss, reason)
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 		return true
 	}
 	if exists && !managed {
 		reason := fmt.Sprintf("run %s has no managed v2 workspace ownership — refusing a fresh sibling", resumeID)
-		c.recordLastRunHold(iss, reason)
+		c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 		return true
 	}
 	return false
 }
 
-func (c *Dispatcher) recordLastRunHold(iss tracker.Issue, reason string) {
+func (c *Dispatcher) recordLastRunHold(iss tracker.Issue, kind, reason string) {
 	if c.state.lastRunHoldWarned == nil {
 		c.state.lastRunHoldWarned = map[string]string{}
 	}
@@ -789,7 +801,7 @@ func (c *Dispatcher) recordLastRunHold(iss tracker.Issue, reason string) {
 		c.state.lastRunHoldWarned[iss.ID] = reason
 		c.logger.Warn("dispatcher: %s: %s", iss.Identifier, reason)
 	}
-	c.recordDispatchSkip(iss, reason)
+	c.recordDispatchSkipKind(iss, kind, reason)
 }
 
 func (c *Dispatcher) dispatchWorkspaceLifecycle(
@@ -905,7 +917,11 @@ func (c *Dispatcher) routeUnassignedIssue(ctx context.Context, cfg *Config, iss 
 	implementBot := cfg.TicketRouter.ImplementBotOrDefault()
 	probe, ok := c.tracker.(linkedPRProbe)
 	if !ok {
-		return implementBot, true // can't check PRs → implement (safe default)
+		if !c.state.routerNoProbeWarned {
+			c.state.routerNoProbeWarned = true
+			c.logger.Warn("dispatcher: ticket_router is enabled but this tracker cannot check for a linked PR — every unassigned card is routed to %s (a paid run), and the router outranks require_assignee. Keep ticket_router off so unassigned cards wait for an assignee (docs/dispatcher.md)", implementBot)
+		}
+		return implementBot, true // can't check PRs → implement (documented degrade)
 	}
 	hasPR, err := probe.HasLinkedPR(ctx, iss.ID)
 	if err != nil {
@@ -1020,7 +1036,7 @@ func (c *Dispatcher) resolveRunID(ctx context.Context, iss tracker.Issue) (runID
 			// from entry either: a live last_run is durable. Defer; leave
 			// the old directory untouched for operator recovery.
 			reason := fmt.Sprintf("run %s has no managed v2 workspace ownership — refusing a fresh sibling", resumeFromRunID)
-			c.recordLastRunHold(iss, reason)
+			c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 			c.releaseClaim(ctx, iss.ID, iss.Identifier)
 			return "", "", attempt, false
 		}
@@ -1047,7 +1063,7 @@ func (c *Dispatcher) resolveRunID(ctx context.Context, iss tracker.Issue) (runID
 			// might be an operator cancel, a pause, anything the guards
 			// below exist to hold. Hold until it reads again.
 			reason := fmt.Sprintf("last run %s exists but cannot be read — holding rather than minting a sibling blind", prev)
-			c.recordLastRunHold(iss, reason)
+			c.recordLastRunHold(iss, DispatchSkipLastRunHold, reason)
 			c.releaseClaim(ctx, iss.ID, iss.Identifier)
 			return "", "", attempt, false
 		}
@@ -1064,7 +1080,11 @@ func (c *Dispatcher) resolveRunID(ctx context.Context, iss tracker.Issue) (runID
 				}
 			}
 			reason := fmt.Sprintf("last run %s is %s — refusing a fresh sibling", prev, status)
-			c.recordLastRunHold(iss, reason)
+			kind := DispatchSkipLastRunHold
+			if status == store.RunStatusRunning || status == store.RunStatusQueued {
+				kind = DispatchSkipLastRunActive
+			}
+			c.recordLastRunHold(iss, kind, reason)
 			c.releaseClaim(ctx, iss.ID, iss.Identifier)
 			return "", "", attempt, false
 		}
@@ -1102,6 +1122,7 @@ func (c *Dispatcher) buildRunningEntry(
 	runID, workspaceGeneration string,
 	cleanupWorkspaceOnSuccess bool,
 	attempt int,
+	slotState string,
 	cancel context.CancelCauseFunc,
 ) *runningEntry {
 	// The path is deterministic from the issue + logical generation
@@ -1117,6 +1138,7 @@ func (c *Dispatcher) buildRunningEntry(
 		WorkspaceGeneration:       workspaceGeneration,
 		CleanupWorkspaceOnSuccess: cleanupWorkspaceOnSuccess,
 		WorkflowState:             iss.WorkflowState,
+		slotState:                 slotState,
 		WorkspacePath:             wsPath,
 		StartedAt:                 now,
 		LastEventAt:               now,
@@ -1127,7 +1149,7 @@ func (c *Dispatcher) buildRunningEntry(
 	}
 	entry.touchEvent(time.Now())
 	c.state.running[iss.ID] = entry
-	c.state.slotsByState[iss.WorkflowState]++
+	c.state.slotsByState[entry.slotColumn()]++
 
 	// last_run is stamped by runWorker right before the runner takes the run
 	// (see there), NOT here: the run id is minted at claim time but the
@@ -1361,6 +1383,10 @@ func (c *Dispatcher) buildSpec(cfg *Config, iss tracker.Issue, runID, wsPath str
 			vars["feature_prompt"] = strings.TrimSpace(iss.Title + "\n\n" + iss.Body)
 		}
 	}
+	claimedFrom := iss.WorkflowState
+	if entry != nil {
+		claimedFrom = entry.slotColumn()
+	}
 	return DispatchSpec{
 		RunID:         runID,
 		WorkspacePath: wsPath,
@@ -1371,9 +1397,10 @@ func (c *Dispatcher) buildSpec(cfg *Config, iss tracker.Issue, runID, wsPath str
 		// gate reads. nil when the cap is disabled.
 		DailyCap: c.newDailyCapGuard(cfg),
 		Issue: &IssueRef{
-			ID:         iss.ID,
-			Identifier: iss.Identifier,
-			Title:      iss.Title,
+			ID:               iss.ID,
+			Identifier:       iss.Identifier,
+			Title:            iss.Title,
+			ClaimedFromState: claimedFrom,
 		},
 		Assignee: routeAssignee,
 		OnEvent: func(name string) {

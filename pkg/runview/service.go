@@ -81,9 +81,16 @@ type LaunchSpec struct {
 	// Preset is the name of an in-source preset (presets: block) to
 	// apply before Vars. Unknown name → launch error. Empty means no
 	// preset.
-	Preset  string
-	RunID   string        // optional explicit ID; auto-generated when empty
-	Timeout time.Duration // 0 disables
+	Preset string
+	RunID  string // optional explicit ID; auto-generated when empty
+	// SubmissionKey makes the launch an idempotent submission (submission.go):
+	// the run id is derived from the key and the caller's tenant, and a key
+	// whose run already exists answers from that run — completing a cloud run
+	// persisted but never published, refusing a spent one — instead of
+	// failing or creating a second run. A RunID set beside it must be the
+	// derived one.
+	SubmissionKey string
+	Timeout       time.Duration // 0 disables
 	// MergeInto controls the worktree-finalization fast-forward target
 	// for `worktree: auto` runs. "" or "current" → FF the user's
 	// currently-checked-out branch (default); "none" → skip FF;
@@ -133,6 +140,19 @@ type LaunchSpec struct {
 	// "workspace", "operator", "all"; ADR-119). "" inherits the workflow/node
 	// `ambient_context:` DSL then ITERION_AMBIENT_CONTEXT.
 	AmbientContext string
+	// Codemode is the run-level codemode override ("", "on", "off"; ADR-165).
+	// "" inherits the workflow/node `codemode:` DSL — deliberately no
+	// environment rung. It wins over the authored rungs in BOTH directions:
+	// an operator may keep a declared capability off for this run, and may
+	// arm it on a node whose author stayed silent (then a backend that
+	// serves no codemode tool refuses at dispatch, and the picker screen
+	// names that before the run).
+	// CodemodeBounds raises bounds for the run, field by field: a zero field
+	// means the launch did not choose and the authored value stands. Every
+	// value still passes scripthost.Clamp at spawn (ceiling, floor, OnClamp
+	// report), so the launch never bypasses a bound by asking.
+	Codemode       string
+	CodemodeBounds *ir.CodemodeBounds
 	// LoopBudgetGuard is the run-level back-edge affordability override
 	// ("", "on", "off"). "" inherits the workflow `loop_budget_guard:` then
 	// ITERION_LOOP_BUDGET_GUARD.
@@ -146,11 +166,12 @@ type LaunchSpec struct {
 	// inherits the workflow/node `permission:` DSL then
 	// ITERION_PERMISSION. See docs/permissions.md.
 	Permission string
-	// ReviewMode is the run-level mono/dual review-topology override
-	// ("", "auto", "mono", "dual") from the studio Launch toggle /
+	// ReviewMode is the run-level review-topology override
+	// ("", "auto", "single", "paired") from the studio Launch toggle /
 	// dispatcher. Only affects bots that declare a review_mode var. ""
-	// / "auto" resolves from detected provider credentials at launch;
-	// "mono"/"dual" force it. See pkg/reviewtopology.
+	// / "auto" resolves to single; "paired" adds the second reviewer. The
+	// retired "mono"/"dual" spellings still read as single/paired. See
+	// pkg/reviewtopology.
 	ReviewMode string
 	// RetryPolicy is the retry contract already RESOLVED across its layers
 	// by the launch site (per-run override → launching surface → bot
@@ -448,6 +469,30 @@ func toModelOverrides(entries []ModelOverrideEntry) model.ModelOverrides {
 	return ModelOverridesFromRun(RunModelOverrides(entries))
 }
 
+// knownLaunchOverrides marks a launch's own rows as known to the executor
+// (ExecutorSpec.LaunchModelOverrides): empty rows say the launch carried none.
+func knownLaunchOverrides(o model.ModelOverrides) *model.ModelOverrides { return &o }
+
+// LaunchOverridesOfRun is the launch's own rows among a run's overrides, as
+// its document records them (store.Run.LaunchModelOverrides — a subbot
+// child's records its tree's root rows). A document that records none holds
+// no launch row, unless its routing policy froze no override cell: then its
+// overrides are the launch's rows whole (a CLI launch, or a document written
+// before the field). A document written before the field WITH policy cells
+// cannot be split, and reads as cells only.
+func LaunchOverridesOfRun(run *store.Run) model.ModelOverrides {
+	if run == nil {
+		return model.ModelOverrides{}
+	}
+	if len(run.LaunchModelOverrides) > 0 {
+		return ModelOverridesFromRun(run.LaunchModelOverrides)
+	}
+	if run.LLMRoutePolicy == nil || len(run.LLMRoutePolicy.Overrides) == 0 {
+		return ModelOverridesFromRun(run.ModelOverrides)
+	}
+	return model.ModelOverrides{}
+}
+
 // ModelOverridesFromRun adapts persisted pins through the same fold used by
 // launch and cloud execution, including the operator's reasoning effort.
 func ModelOverridesFromRun(rows []store.RunModelOverride) model.ModelOverrides {
@@ -567,6 +612,14 @@ type ResumeSpec struct {
 	// to the workflow's value, and could hand the operator's setup to a run
 	// launched with `none`.
 	AmbientContext string
+	// Codemode re-states the run-level codemode override ("", "on", "off").
+	// Unlike AutoMemory the launch PERSISTED its choice on the run doc, so
+	// a resume that says nothing replays the launch's decision
+	// (resumeExecutorSpec reads it); an explicit re-state here wins over
+	// the replay. CodemodeBounds re-states the launch's bounds raise the
+	// same way.
+	Codemode       string
+	CodemodeBounds *ir.CodemodeBounds
 	// LoopBudgetGuard re-states the run-level back-edge affordability
 	// override ("", "on", "off"), for the same reason AutoMemory does.
 	LoopBudgetGuard string
@@ -691,6 +744,8 @@ type RunSummary struct {
 	UpdatedAt  time.Time       `json:"updated_at"`
 	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	// PreEngineRefusal explains a refused delivery without inventing a failed status.
+	PreEngineRefusal *store.PreEngineRefusal `json:"pre_engine_refusal,omitempty"`
 	// FailureCode is Error's machine-readable classification (ADR-095);
 	// empty = unknown/legacy.
 	FailureCode store.FailureCode `json:"failure_code,omitempty"`

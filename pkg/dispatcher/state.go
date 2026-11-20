@@ -65,6 +65,11 @@ type state struct {
 	// candidates in tick); an entry is cleared the moment its issue
 	// successfully claims. Actor-goroutine-owned; no mutex needed.
 	dispatchSkips map[string]DispatchSkipView
+	// routerNoProbeWarned records that the "ticket_router is on but the tracker
+	// cannot probe linked PRs" warning was already logged, so it fires once per
+	// process rather than on every unassigned card. Actor-goroutine-owned; no
+	// mutex needed.
+	routerNoProbeWarned bool
 	// lastRunHoldWarned records the "refusing a fresh sibling" warn
 	// already emitted for an issue (value = the reason). The dispatchSkips
 	// entry can't carry this dedup: dispatch() deletes it before
@@ -231,6 +236,20 @@ type runningEntry struct {
 	// dispatch.vars. Kept so the dispatcher can render a fresh prompt
 	// on retry without re-fetching from the tracker.
 	issueSnapshot tracker.Issue
+
+	// slotState is the column whose per-state slot (slotsByState) this run
+	// holds: the column its card was first claimed from, which differs from
+	// WorkflowState when a run is resumed from the running column after a
+	// restart. Empty = WorkflowState. Never read by refreshRunningStates.
+	slotState string
+}
+
+// slotColumn is the column whose slotsByState counter this run holds.
+func (r *runningEntry) slotColumn() string {
+	if r.slotState != "" {
+		return r.slotState
+	}
+	return r.WorkflowState
 }
 
 // touchEvent records that an event was observed for this entry. Safe
@@ -368,6 +387,32 @@ const DispatchSkipSourceChanged = "source_changed"
 // a free slot (global or per-state cap). It is not a refusal.
 const DispatchSkipQueued = "queued"
 
+// DispatchSkipLastRunActive is DispatchSkipView.Kind for a card whose last run
+// is running or queued: the dispatcher refuses a fresh sibling. It is not a
+// refusal the operator has to fix.
+const DispatchSkipLastRunActive = "last_run_active"
+
+// DispatchSkipRunFinished is DispatchSkipView.Kind for a card whose run finished
+// cleanly and which the dispatcher itself returned to completed_state: it is
+// not dispatched again until the card is moved to another column and back. Not
+// an error.
+const DispatchSkipRunFinished = "run_finished"
+
+// DispatchSkipLastRunHold is DispatchSkipView.Kind for every other hold caused
+// by the card's last run (cancelled by the operator, paused by a foreign owner,
+// run store or workspace ownership unreadable). A warning: it needs an operator.
+const DispatchSkipLastRunHold = "last_run_hold"
+
+// isLastRunSkipKind reports whether kind is one of the last-run hold kinds,
+// which noteQueued re-evaluates instead of preserving.
+func isLastRunSkipKind(kind string) bool {
+	switch kind {
+	case DispatchSkipLastRunActive, DispatchSkipRunFinished, DispatchSkipLastRunHold:
+		return true
+	}
+	return false
+}
+
 // DispatchSkipView is one entry of the "won't dispatch" surface: an
 // eligible issue the dispatcher refused to claim because its explicit
 // bot can't be resolved to a workflow file, or resolves but has no
@@ -388,8 +433,11 @@ type DispatchSkipView struct {
 	// "completion_pending" (the run finished but the move to completed_state
 	// failed and is being retried), "source_changed" (the last run cannot
 	// resume: the bot source changed), "queued" (a routable card waiting for a
-	// concurrency slot — not a refusal), or empty for the bot-misconfiguration
-	// family.
+	// concurrency slot — not a refusal), "last_run_active" (the last run is
+	// running or queued — not a refusal), "run_finished" (the run finished
+	// cleanly and the card is parked — not a refusal), "last_run_hold" (any
+	// other last-run hold: cancelled, foreign pause, unreadable store), or
+	// empty for the bot-misconfiguration family.
 	Kind string `json:"kind,omitempty"`
 }
 

@@ -40,11 +40,12 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/board/labels", title: "Board labels" },
   { pattern: "/board/fields", title: "Board fields" },
   { pattern: "/pipelines", title: "Pipelines" },
-  // Routed inside the pipelines view, not by an App.tsx <Route> literal.
   { pattern: "/pipelines/cards/:kind/:id", title: "Pipeline card" },
   { pattern: "/dispatcher", title: "Dispatcher" },
   { pattern: "/insights", title: "Insights" },
   // The nav names this view "Automations"; the URL kept the old name.
+  { pattern: "/sources", title: "Sources" },
+  { pattern: "/sources/plug", title: "Brancher une source" },
   { pattern: "/triggers", title: "Automations" },
   { pattern: "/marketplace", title: "Marketplace" },
   { pattern: "/plugins", title: "Plugins" },

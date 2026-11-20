@@ -184,6 +184,15 @@ per-state** (`agent.max_concurrent_by_state`). A workflow state in
 the per-state map cannot exceed its individual cap even when the
 global cap has room.
 
+A run holds the slot of the column its card was **first claimed from**, which
+the dispatcher records on the run as `source.claimed_from_state`
+([persisted formats](persisted-formats.md)). A run resumed after a studio
+restart (for example `PROCESS_ORPHANED`, whose card the parked sweep returns to
+`agent.running_state`) therefore keeps charging that column, not
+`running_state`; if its slot is taken, the card waits as `queued`, naming that
+column. Runs without the field (created before it existed) are counted in the
+card's current column.
+
 ### Paused runs — the `awaiting_input` column + parked sweep
 
 > The studio's own launch loop never runs beside a configured dispatcher
@@ -246,7 +255,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-166](adr/166-settled-claim-sweep.md).
+[ADR-171](adr/171-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -261,6 +270,8 @@ sibling planner from the workflow entry:
 | `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (⋯ → *Retry from zero* on the pipeline board, `iterion issue update --clear-last-run` from a terminal). |
 | `finished` | No hold: a fresh run is allowed — dragging the card back to an eligible column **is** the re-queue gesture. The one exception: a card the dispatcher itself returned to its current column after the clean run (`state_reason = run_finished`, see [`completed_state` and eligible columns](#completed_state-and-eligible-columns)) is held until an operator moves it — unless the card now names another bot than the one that finished, which is a hand-off and dispatches. |
 | none, or hard `failed`, and the ticket is explicitly eligible | The only other legitimate fresh run. |
+
+Each hold is published as a `dispatch_skips` entry with a `kind`: `last_run_active` (`running` / `queued`) and `run_finished` (the clean-finish hold above) are informational — the board draws them as a neutral banner, not an error — and `last_run_hold` (`cancelled`, a foreign pause, an unreadable run or run store, a missing workspace ownership) is a warning. While no slot is free the hold is re-evaluated every poll (`noteQueued`), so it follows the card's column, bot and run status instead of going stale. A run that the studio's runview resumed after a restart is not adopted by the dispatcher: it stays a `last_run_active` hold and is not counted in the slots.
 
 The stranded-pause sweep (`reconcileStrandedPaused`) also runs while
 the dispatcher is **paused**, so a studio restart with `desired: paused`
@@ -682,7 +693,7 @@ record that carries no column-entry time counts as an unfinished transition.
 With `completed_state: none` there is nothing to complete and the old
 behaviour stays. The cloud dispatcher keeps its own watchdog for finished
 runs; this guard is the native tracker's. Design record:
-[ADR-166](adr/166-finish-worker-retries-completed-state-move.md).
+[ADR-175](adr/175-finish-worker-retries-completed-state-move.md).
 
 #### `completed_state` and eligible columns
 
@@ -888,8 +899,13 @@ external trackers record nothing
 
 | Where | What you see |
 |---|---|
+<<<<<<< HEAD
 | Task panel (click the card) → **Activity** tab → the run's entry ([the Activity tab](features/board-task-sidebar/screens/activity-tab.md)) | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
 | Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in. For a `worktree: auto` run it is removed when the run ends cleanly; the branch is what remains |
+=======
+| Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
+| Card → *Worktree* row | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the card then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
+>>>>>>> main
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
@@ -907,8 +923,13 @@ the card on: `agent.merged_state` (default `done`) — see
 [terminal-state keys](#terminal-state-keys).
 
 **Reject it.** Do not merge; nothing in your project changed. To drop the work
-for good, delete the branch from the project folder, with the id from the run
-header:
+for good, press **Discard** on the card's *Branch* row. A branch whose commits
+are not merged anywhere is refused first; the studio asks you to confirm, and
+confirming deletes the branch and its commits for good. Discard works on a local
+run that has ended, only on a branch that is still at the run's final commit and
+named `iterion/run/…` (a branch you named yourself with `--branch-name` is never
+deleted by it). You can also delete the branch from the project folder, with the
+id from the run header:
 
 ```bash
 git branch -D iterion/run/<run-id>
@@ -919,8 +940,9 @@ longer in an eligible state). A change that was already merged is undone with
 git as usual — `git revert <merged-commit>`; the run header shows the commit.
 
 **Branches pile up.** Every finished run that committed something leaves its own
-`iterion/run/<run-id>` branch in your project, merged or not, and nothing
-deletes them: remove the ones you will not merge.
+`iterion/run/<run-id>` branch in your project, merged or not, and merging does
+not delete it. Only **Discard** (or `git branch -D`) removes one: remove the
+ones you will not merge, and the ones already merged.
 
 **A bot with `worktree: none`** (an unset `worktree:` means `auto`) writes
 straight into the dispatcher workspace, a detached HEAD, with no finalization
@@ -1304,7 +1326,19 @@ it never blocks an issue and never dedups against a PR-webhook it can't
 observe. An explicit per-ticket `Bot`/assignee always wins; the router
 only touches fully-unassigned issues. With the router off and
 `require_assignee: true`, an unassigned card is not dispatched at all
-(see [Quick start](#quick-start-zero-config)). Implemented in
+(see [Quick start](#quick-start-zero-config)).
+
+**The router outranks `require_assignee`.** It names the implement bot
+before the `require_assignee` guard runs, so with `ticket_router.enabled`
+an unassigned card is never held for want of an assignee. On a tracker
+without the PR probe (native, forgejo) that means **every** unassigned card
+in a dispatchable column starts a paid run of the implement bot; the
+dispatcher logs one WARN per process the first time it routes this way. To
+make unassigned cards wait for an assignee, keep `ticket_router` off. The
+decision and its rejected alternative are in
+[ADR-174](adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+
+Implemented in
 [pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`).
 
 ## Hot-reload

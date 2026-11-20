@@ -128,7 +128,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	// walks the shared tiers with a warning saying the live launch is the
 	// one that decides; "none" only shapes the shared tiers below.
 	sovereignPreview := false
-	policy, ferr := p.llmFallbackForTeam(ctx, spec.Context.TeamID)
+	policy, _, ferr := p.llmFallbackForTeam(ctx, spec.Context.TeamID)
 	switch {
 	case ferr != nil:
 		x.warn("The team's llm_fallback policy could not be read; the live launch refuses on this error and this preview is conditional.")
@@ -292,6 +292,8 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 			// filled-slot gate (law 1), same margin predicate constructor
 			// (law 4's parity).
 			if spec.PoolAttachment != nil && spec.PoolAttachment.PoolID != "" {
+				// The preview asks exactly the wants the launch's attached
+				// walk will ask (ADR-164 parity).
 				attachedWants := append(append([]credpool.Credential{}, wants...), credpool.Credential{Source: credpool.SourceAPIKey, Ref: string(secrets.ProviderOpenAICompatible)})
 				// Law 1's gate, exactly as the live walk: a slot tiers 1–4
 				// sealed (or the whitelist holds out) is not asked of the

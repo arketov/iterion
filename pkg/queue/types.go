@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/arketov/iterion/pkg/scripthost"
 	"github.com/arketov/iterion/pkg/store"
 )
 
@@ -234,7 +235,59 @@ import (
 // unchanged a new runner admits every trusted message the old server still
 // publishes (the v29 rule above still parks an untrusted message older than
 // v29), and an old runner never sees a v30 message.
-const SchemaVersion = 30
+// v=31 (2026-11-13): the compiled IR carries `codemode:` (ADR-165), the
+// attribute that hands a node the script host's tool. NO new RunMessage
+// field — the value rides IRCompiled, which already travels — and the bump is
+// owed for the reason the ADDITIVE-field bullet above gives: a pre-codemode
+// runner's IR decoder is a plain json.Unmarshal with no DisallowUnknownFields,
+// so it DROPS the key and runs the node without the tool. The author asked
+// for the composition and gets none; the model keeps its whole loop in
+// context, the bill is the one codemode exists to avoid, and nothing in the
+// run says so. That is v=5's shape (Contributions): a run that still
+// "succeeds" while doing the thing the launch was configured not to do.
+//
+// Server-first; MinSchemaVersion stays 27, because the maximum is what rises.
+// What the fence does NOT cover, written rather than implied — an adversarial
+// round refuted an earlier clause here claiming "every message below v31 is a
+// run that asked for nothing": a v30 message published by a v5.32.x server
+// CAN carry `codemode: on`, because that release COMPILED the attribute (it
+// only warned, C338, and its hint invited authors to keep the line). Such a
+// message sits inside the accept window, so an upgraded runner recompiles it,
+// C339 refuses it, and the run parks on the DLQ as ErrIRUnloadable. The
+// version fence cannot catch that and is not what answers it: the migration
+// sentence on ADR-165 is — re-route the node to claw, or declare
+// `codemode: off`.
+// v32 adds the codemode BOUNDS to the same carrier. They ride `ir_compiled`
+// inside the `codemode` object — `ir_compiled` is the compiled AST, so the
+// bounds travel as the block's own fields (`tool_calls`, `wall`, …) beside
+// its mode, and NOT under a key of their own. An earlier draft named a
+// `codemode_bounds` key here: that name is real but belongs to ANOTHER wire,
+// `delegate.IOTask`'s sandbox relay, and on this one it existed only as three
+// json tags on a struct family nothing marshals; they are gone. No RunMessage field was added, and the bump
+// is the additive-field rule's case rather than a formality.
+//
+// The direction is the opposite of v31's and the rule still asks for a bump.
+// A pre-bounds runner drops the key and runs the program under
+// scripthost.DefaultLimits — TIGHTER than anything an author raises them to,
+// so it cannot fail OPEN and the refusal it produces is loud ("the script has
+// spent its budget of 64 tool calls"). That is only the EXEMPTION's first
+// condition though, not the whole of it: the exemption also asks that the
+// field "carries no operator choice", which is what let `cap_imposed` in
+// without a bump. Declared bounds are an operator's choice, named by the rule
+// itself ("budget caps"), so a stale runner silently re-making it is the
+// correctness bug the rule exists for. Hence 31 → 32, and
+// MinSchemaVersion stays 27.
+// v=33 (2026-11-17): the launch-time codemode OVERRIDE (CM-5e, #3345) —
+// RunMessage.Codemode (on|off) and RunMessage.CodemodeBounds (field by
+// field, zero = the launch did not choose). Breaking by the additive-field
+// rule, and the direction is v21's ambient_context one, not v32's: a stale
+// runner dropping an explicit `off` would run the capability the operator
+// asked AWAY — the knob failing open, the exact direction the additive rule
+// exists to reject. A dropped bounds raise only lands tighter (defaults),
+// but the mode's off direction alone decides the bump. Runner-first
+// rollout — its precondition holds by construction, the minimum does not
+// move — and MinSchemaVersion stays 27.
+const SchemaVersion = 33
 
 // ContentBoundaryProducerSchemaVersion is the first wire version whose
 // publisher seals a team_gateway run's gateway key and arms its
@@ -395,6 +448,17 @@ type RunMessage struct {
 	// AmbientContext is the launch-time ambient-context override (ADR-119).
 	// Empty means the caller expressed nothing and the workflow/env decide.
 	AmbientContext string `json:"ambient_context,omitempty"`
+	// Codemode is the launch-time codemode override (ADR-165): on|off, the
+	// wire half of the capability's strongest precedence rung. Empty means
+	// the caller expressed nothing and the authored DSL decides. There is
+	// deliberately no environment half of this knob (ADR-132 §1): the launch
+	// request is the only operator surface above the DSL.
+	// CodemodeBounds is the launch's field-by-field bounds raise; a zero
+	// field means the launch did not choose, and the child still runs under
+	// scripthost.Clamp (ceiling, floor, OnClamp report) — the wire never
+	// carries a bound that bypasses the clamp.
+	Codemode       string             `json:"codemode,omitempty"`
+	CodemodeBounds *scripthost.Limits `json:"codemode_bounds,omitempty"`
 	// LoopBudgetGuard is the launch-time back-edge affordability override —
 	// the wire half of that knob's strongest precedence level. Empty means
 	// the caller expressed nothing and the workflow/env decide.
@@ -421,6 +485,12 @@ type RunMessage struct {
 	Resume         *ResumeSpec   `json:"resume,omitempty"`
 	Trace          TraceContext  `json:"trace"`
 	PublishedAtRFC string        `json:"published_at"`
+	// LaunchAttempt names a launch message that is a NEW attempt of a run
+	// already queued once — an idempotent submission's completion, which
+	// re-stamps the run's queued_at. It salts the message's Nats-Msg-Id, so
+	// the broker's dedup window never swallows the new attempt for the old
+	// one's. Publisher-side only: it does not travel on the wire.
+	LaunchAttempt string `json:"-"`
 	// TenantID is the team_id the run belongs to. Required in v=2.
 	// Runners verify the loaded run document's tenant_id matches
 	// before claiming the lock; a mismatch is treated as a corrupted

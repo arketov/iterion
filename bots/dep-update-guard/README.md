@@ -48,9 +48,15 @@ escalate       (human, llm_or_human)  auto-answers a routine question, pauses fo
                                       real architectural decision → needs_decision
 verify_build   (agent, read-only)     capture the repo's real build+tests into an
                                       out-of-tree verify.sh
-verify_run     (tool, GATE)           re-runs it; the REAL exit code decides. A
+verify_run     (tool, GATE)           re-runs it; the REAL exit code decides. It runs
+                                      on a VERIFY BASELINE: a local commit of the
+                                      aligned tree, HEAD detached onto it, never
+                                      pushed, put back before it answers — so a
+                                      CI-mirrored drift gate measures the regen
+                                      against the alignment, not against HEAD. A
                                       precheck rejection (no script / a script that
-                                      runs nothing) loops back as fix_verify(2)
+                                      runs nothing / a masked exit status) loops
+                                      back as fix_verify(2)
 validate_gate  (compute, GATE)        green → delivery_probe ; red → hold_unstable
 delivery_probe (tool, GATE)           can the runtime token push what `align` wrote?
                                       HEAD..worktree plus what HEAD adds on top of
@@ -66,7 +72,7 @@ commit         (agent)                commit + push the alignment onto the PR br
 commit_probe   (tool, deterministic) the workspace HEAD as ONE commit on the head
                                       prepare read, held by the repository pr_url
                                       names (ls-remote), and named by the report
-                                      when it names a commit
+                                      when it names a resolvable commit
 commit_check   (compute, GATE)        decides from commit_probe and align_probe's
                                       readings — never from the agents' summaries:
                                       committed | clean | hold_lost_alignment
@@ -91,8 +97,11 @@ ride on a verdict that never saw it — that the branch holds in the repository
 config cut off, the forge token in git's environment: the workspace's remote
 and the url rewrites are the agents' to write; only a local run with no
 `pr_url`, which publishes nothing, reads the workspace's `origin`); a report
-that names a commit id must name that same commit, and one that names none
-("pushed", "N/A") is set aside. The published verdict and auto-merge pin use
+that names a resolvable commit id must name that same commit, and one that
+names no commit id ("pushed", "N/A") or an id of no legal commit width (a
+mis-transcribed one — 40 hex for sha-1, 64 for sha-256) is set aside; a
+full-width id the workspace cannot resolve still refuses. The published
+verdict and auto-merge pin use
 that full id. The commit agent is told to make exactly one commit, and pushes
 with the token in git's environment (the skill's recipe), never in a URL or on
 a command line. A failed proof counts as no commit,
