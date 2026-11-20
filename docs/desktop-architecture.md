@@ -222,8 +222,16 @@ plus the window's own origin); any other sender is ignored without an answer.
 It acts only for a **local** connection: a cloud pane is answered `rejected` /
 `not_local` and no dialog opens, because a cloud pane renders a remote instance
 and gets no native dialogs; the shell of the browser workspace has no bindings
-and ignores the request. One dialog is open per window, so a request that
-arrives meanwhile is answered `rejected` / `busy`. The first reply is
+and ignores the request. A request whose `version` is not `1` is answered
+`rejected` / `unsupported_version`. One dialog is open per window, whichever pane
+asked, so a request that arrives meanwhile is answered `rejected` / `busy`; a
+repeat of the `requestId` being served is ignored. The pane side lives in
+[desktopFilePicker.ts](../studio/src/lib/desktopFilePicker.ts)
+(`pickWorkflowFileViaShell`, and `canOpenFromDisk` for the availability), the
+shell side is one branch of the message handler in
+[WorkspaceShell.tsx](../studio/src/workspace/WorkspaceShell.tsx); the pane's
+code path is only `postMessage` — it never reads or calls `window.go`. The
+first reply is
 `accepted` (the shell took the request — the pane gives up with `no_response`
 if nothing arrives within 5 s); then `done` carries the absolute path the
 binding returned, an empty string when the author cancelled, or `failed`
