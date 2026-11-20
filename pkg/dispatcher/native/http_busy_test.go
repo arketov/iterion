@@ -1,11 +1,17 @@
 package native_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofrs/flock"
@@ -210,4 +216,91 @@ func TestHTTPBoardSettingsWriteIsRefusedBusyToo(t *testing.T) {
 	holdStoreLock(t, root)
 	resp, body := doJSON(t, http.MethodPut, srv.URL+"/board", string(payload))
 	assertBusyShape(t, "PUT /board", resp, body)
+}
+
+// A comment posted through the REST route (AddComment, then Get for the bot
+// args, Update, SetStateOrReopen) races a second store instance in the same
+// process and a child process that write the same card: every comment is on
+// disk afterwards, none is overwritten by a writer working from its memory.
+func TestHTTPCommentRouteRacingAnotherInstanceAndAProcessLosesNoComment(t *testing.T) {
+	t.Setenv(native.LockWaitEnv, "off")
+	root := t.TempDir()
+	a, err := native.NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	b, err := native.NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	card, err := a.Create(native.Issue{Title: "shared with REST"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	a.RegisterRoutes(mux, "")
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	const each = 20
+	child := exec.Command(os.Args[0], "-test.run=^TestHelperNativeStoreWriter$")
+	child.Env = append(os.Environ(),
+		"ITERION_TEST_NATIVE_CHILD_ROOT="+root,
+		"ITERION_TEST_NATIVE_CHILD_CARD="+card.ID,
+		"ITERION_TEST_NATIVE_CHILD_COUNT="+strconv.Itoa(each),
+	)
+	var childOut bytes.Buffer
+	child.Stdout, child.Stderr = &childOut, &childOut
+	if err := child.Start(); err != nil {
+		t.Fatalf("start the child: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { // the REST writer, through the full multi-step route
+		defer wg.Done()
+		for i := 0; i < each; i++ {
+			body := fmt.Sprintf(`{"author":"rest","body":"rest-%d","bot":"review","bot_args":{"n":"%d"}}`, i, i)
+			resp, data := doJSON(t, http.MethodPost, srv.URL+"/issues/"+card.ID+"/comments", body)
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("REST comment %d = %d (%s)", i, resp.StatusCode, data)
+				return
+			}
+		}
+	}()
+	go func() { // another instance of the store, this process
+		defer wg.Done()
+		for i := 0; i < each; i++ {
+			if _, _, err := b.AddComment(card.ID, "instance", fmt.Sprintf("instance-%d", i)); err != nil {
+				t.Errorf("instance AddComment %d: %v", i, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	if err := child.Wait(); err != nil {
+		t.Fatalf("the child failed: %v\n%s", err, childOut.String())
+	}
+
+	fresh, err := native.NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+	got, err := fresh.Get(card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, c := range got.Comments {
+		count[c.Author]++
+	}
+	if count["rest"] != each || count["instance"] != each || count["child"] != each {
+		t.Fatalf("comments on disk by author = %v, want %d each: a writer lost another's", count, each)
+	}
+	if got.Bot != "review" {
+		t.Fatalf("the REST route's bot stamp is gone: %q", got.Bot)
+	}
 }

@@ -3,7 +3,11 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -98,5 +102,56 @@ func TestIssueReadingCommandsDoNotWaitForTheLock(t *testing.T) {
 	}
 	if err := RunIssueBoardShow(p, common); err != nil {
 		t.Fatalf("board show: %v", err)
+	}
+}
+
+// `issue import` writes through server.ImportForgeIssues; a card write that
+// finds the board busy fails the command with the refusal itself (wrapped by
+// "issue import:" and the count of what landed, never by ErrUserInput), so the
+// exit code is 1 like the other writing subcommands.
+func TestIssueImportFailsAsBusyWithoutBeingAUserInputError(t *testing.T) {
+	t.Setenv(native.LockWaitEnv, "40ms")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/repos/{owner}/{name}/issues", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if page, _ := strconv.Atoi(r.URL.Query().Get("page")); page > 1 {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"number":7,"title":"imported","state":"open","html_url":"http://f/7"}]`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// The store exists already, so opening it for the import takes no lock;
+	// the first card write is what meets the holder.
+	storeDir, _ := seedIssueCard(t, native.Issue{Title: "existing"})
+	l := flock.New(native.LockPath(filepath.Join(storeDir, "dispatcher")))
+	if ok, err := l.TryLock(); err != nil || !ok {
+		t.Fatalf("hold the lock: %v %v", ok, err)
+	}
+	defer l.Unlock()
+
+	t.Setenv("ITERION_TEST_FORGE_TOKEN", "tok")
+	var out bytes.Buffer
+	err := RunIssueImport(&Printer{W: &out, Format: OutputJSON}, IssueImportOptions{
+		IssueCommonOptions: IssueCommonOptions{StoreDir: storeDir},
+		Forge:              "forgejo",
+		BaseURL:            srv.URL,
+		Repo:               "org/api",
+		TokenEnv:           "ITERION_TEST_FORGE_TOKEN",
+	})
+	if err == nil {
+		t.Fatal("import wrote while the board was busy")
+	}
+	if !native.IsStoreBusy(err) || !strings.Contains(err.Error(), "native store busy: the board write lock ") {
+		t.Fatalf("error %q is not the busy refusal", err)
+	}
+	var attention *AttentionError
+	if errors.Is(err, ErrUserInput) || errors.Is(err, ErrReported) || errors.As(err, &attention) {
+		t.Fatal("the refusal is classed as input, reported or attention — the exit code would not be 1")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("import wrote %q to stdout before failing", out.String())
 	}
 }

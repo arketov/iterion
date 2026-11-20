@@ -194,6 +194,9 @@ func NewStore(root string) (*Store, error) {
 		index:  map[string]*Issue{},
 		logger: iterlog.NewFallback(iterlog.LevelWarn, os.Stderr),
 	}
+	// Whether the filesystem can lock is learnt now, so the one warning belongs
+	// to opening the store, not to whichever write comes first.
+	s.probeFileLock()
 	if err := s.loadOrInitBoard(); err != nil {
 		return nil, err
 	}

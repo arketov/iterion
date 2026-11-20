@@ -304,29 +304,78 @@ func TestReadsDoNotWaitForTheLock(t *testing.T) {
 	}
 }
 
-func TestFilesystemWithoutLockingWarnsOnceAndStillWrites(t *testing.T) {
+func TestFilesystemWithoutLockingWarnsOnceAtOpenAndStillWrites(t *testing.T) {
 	root := t.TempDir()
-	s := newLockedStore(t, root)
-	logs := logCapture(t, s)
 	restore := newFileLocker
 	newFileLocker = func(string) fileLocker { return failingLocker{} }
 	t.Cleanup(func() { newFileLocker = restore })
 
+	// A new store logs to the stderr of the moment: stand a file in for it, so
+	// what opening says can be read back.
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStderr := os.Stderr
+	os.Stderr = stderr
+	s, openErr := NewStore(root)
+	os.Stderr = realStderr
+	if openErr != nil {
+		t.Fatalf("NewStore on a filesystem that cannot lock: %v", openErr)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	atOpen, _ := os.ReadFile(stderr.Name())
+	_ = stderr.Close()
+
+	want := "native store: cross-process write lock unavailable (" + LockPath(root) + ": no locks here) — writes are ordered within this process only"
+	if !strings.Contains(string(atOpen), want) {
+		t.Fatalf("opening the store did not say so, or reworded it:\n%s\nwant it to contain\n%s", atOpen, want)
+	}
+	if _, statErr := os.Stat(LockPath(root)); statErr == nil {
+		t.Fatal("opening created issues.lock: the file belongs to the first write")
+	}
+
+	logs := logCapture(t, s)
 	for i := 0; i < 3; i++ {
 		if _, err := s.Create(Issue{Title: fmt.Sprintf("card %d", i)}); err != nil {
 			t.Fatalf("Create on a filesystem that cannot lock: %v", err)
 		}
 	}
-	text := logs.String()
-	want := "native store: cross-process write lock unavailable (" + LockPath(root) + ": no locks here) — writes are ordered within this process only"
-	if !strings.Contains(text, want) {
-		t.Fatalf("the warning is missing or reworded:\n%s\nwant it to contain\n%s", text, want)
+	if n := strings.Count(string(atOpen), "cross-process write lock unavailable"); n != 1 {
+		t.Fatalf("the warning was written %d times at open, want once", n)
 	}
-	if n := strings.Count(text, "cross-process write lock unavailable"); n != 1 {
-		t.Fatalf("the warning was written %d times, want once", n)
+	if strings.Contains(logs.String(), "write lock unavailable") {
+		t.Fatalf("a write repeated the warning:\n%s", logs.String())
 	}
 	if all, _ := s.List(ListFilter{}); len(all) != 3 {
 		t.Fatalf("%d cards after three writes, want 3", len(all))
+	}
+}
+
+func TestOpeningAStoreOnAFilesystemThatLocksSaysNothingAndLeavesNoLockFile(t *testing.T) {
+	root := t.TempDir()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStderr := os.Stderr
+	os.Stderr = stderr
+	s, openErr := NewStore(root)
+	os.Stderr = realStderr
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	_ = s.Close()
+	text, _ := os.ReadFile(stderr.Name())
+	_ = stderr.Close()
+	if strings.Contains(string(text), "write lock unavailable") {
+		t.Fatalf("a filesystem that locks was reported as one that cannot:\n%s", text)
+	}
+	entries, _ := os.ReadDir(root)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".lock-probe") {
+			t.Fatalf("the lock probe left %s behind", e.Name())
+		}
 	}
 }
 

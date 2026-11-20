@@ -118,7 +118,8 @@ func LockPath(root string) string { return filepath.Join(root, lockFileName) }
 // monotonic clock — every attempt starts the count afresh. A write that ran
 // out of wait returns *StoreBusyError and holds nothing.
 //
-// On a filesystem that cannot lock, the store says so once and orders its
+// On a filesystem that cannot lock (found out at open, probeFileLock, or by a
+// lock attempt that fails later) the store says so once and orders its
 // writes within the process only.
 func (s *Store) lockWrite() error {
 	s.wmu.Lock()
@@ -219,4 +220,30 @@ func (s *Store) reloadBoard() {
 		return
 	}
 	s.board = &b
+}
+
+// probeFileLock finds out at open whether the filesystem under the store can
+// hold an OS lock, and says so once if it cannot: the store then orders its
+// writes within this process only. It locks a scratch file beside issues.lock,
+// so the lock file itself is still created by the first write and a store that
+// only reads leaves nothing behind. A directory the probe cannot create its
+// scratch file in proves nothing about locking and is left to the first write.
+func (s *Store) probeFileLock() {
+	probe, err := os.CreateTemp(s.root, ".lock-probe-*")
+	if err != nil {
+		return
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	defer os.Remove(name)
+	l := newFileLocker(name)
+	locked, err := l.TryLock()
+	if err != nil {
+		s.lockUnavailable = true
+		s.logger.Warn("native store: cross-process write lock unavailable (%s: %v) — writes are ordered within this process only", LockPath(s.root), err)
+		return
+	}
+	if locked {
+		_ = l.Unlock()
+	}
 }
