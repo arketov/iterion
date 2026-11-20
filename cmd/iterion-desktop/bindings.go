@@ -546,6 +546,26 @@ func (a *App) PickProjectDirectory() (string, error) {
 	return dir, nil
 }
 
+// PickWorkflowFile opens a native "open one file" dialog filtered to *.bot
+// and returns the chosen absolute path, or "" if the user cancelled. initialDir
+// seeds the dialog (pass "" for none); an unusable value is ignored. The
+// binding only returns the path: it reads nothing and the server judges it.
+// All logic lives in pickWorkflowFile (workflow_file_dialog.go).
+func (a *App) PickWorkflowFile(initialDir string) (string, error) {
+	return pickWorkflowFile(initialDir, func(p openFileDialogParams) (string, error) {
+		filters := make([]wruntime.FileFilter, len(p.Filters))
+		for i, f := range p.Filters {
+			filters[i] = wruntime.FileFilter{DisplayName: f.DisplayName, Pattern: f.Pattern}
+		}
+		return wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
+			Title:            p.Title,
+			DefaultDirectory: p.DefaultDirectory,
+			DefaultFilename:  p.DefaultFilename,
+			Filters:          filters,
+		})
+	})
+}
+
 // ── Keychain bindings ────────────────────────────────────────────────────
 
 // GetKnownSecretKeys returns the canonical list of API key names the UI
