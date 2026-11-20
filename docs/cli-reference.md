@@ -245,7 +245,7 @@ iterion resume --run-id RUN --answers-file answers.json
 iterion resume --run-id RUN --answer music=@./theme.mp3   # file field → staged as an attachment
 ```
 
-`--file` defaults to the persisted source path. `--force` ignores source drift; `--force-stale` takes over a `running` run whose event stream has been silent for at least 60 seconds. Resume also accepts `--auto-resume`, model/backend overrides, `--fallback`, all `--max-*` budget overrides, permission mode/rules, and the four run-shape toggles `--auto-memory`, `--repo-devbox`, `--loop-budget-guard` and `--supervisors`. None of these launch overrides are persisted on the run, so repeat them when continuity matters. See [resume](resume.md).
+`--file` defaults to the persisted source path: the path as saved when a file exists there, otherwise — for a run launched by name, whose saved path is relative (`feature-dev/main.bot`) — the copy under `<store>/embedded-recipes`, otherwise an error that names the run, the saved path and that folder and asks for `--file`. A run made by the command line of an earlier release saved the absolute path of a cached copy, so once that cache is cleared it resumes only with `--file`. `--force` ignores source drift; `--force-stale` takes over a `running` run whose event stream has been silent for at least 60 seconds. Resume also accepts `--auto-resume`, model/backend overrides, `--fallback`, all `--max-*` budget overrides, permission mode/rules, and the four run-shape toggles `--auto-memory`, `--repo-devbox`, `--loop-budget-guard` and `--supervisors`. None of these launch overrides are persisted on the run, so repeat them when continuity matters. See [resume](resume.md).
 
 ### `iterion fork`
 
