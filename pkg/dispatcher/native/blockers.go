@@ -350,17 +350,31 @@ func PromoteUnblockedDependents(store BoardStore, closedID string) error {
 		// SetState may re-enter Promote on done only — target is backlog/ready.
 		// Prefer the reason-carrying setter: the promote is a CASCADE and its
 		// provenance must reach the spine on this twin like on the FS one.
-		if rs, ok := store.(StateReasoner); ok {
+		// A backend that records the issue_unblocked pair itself (the cloud
+		// store) takes the move through UnblockPromoter; the file store writes
+		// that event inside its locked path and never reaches this helper for
+		// a dependent.
+		if up, ok := store.(UnblockPromoter); ok {
+			if _, err := up.SetStateUnblocked(iss.ID, target, closedID); err != nil {
+				return err
+			}
+		} else if rs, ok := store.(StateReasoner); ok {
 			if _, err := rs.SetStateWithReason(iss.ID, target, tracker.ReasonUnblocked); err != nil {
 				return err
 			}
 		} else if _, err := store.SetState(iss.ID, target); err != nil {
 			return err
 		}
-		// Note: issue_unblocked is emitted by the filesystem store's locked
-		// path; for BoardStore backends that only emit issue_state_changed,
-		// that event is still enough for audit tails. Mongo emit of
-		// EvtIssueUnblocked can be added when a second consumer needs it.
 	}
 	return nil
+}
+
+// UnblockPromoter is the optional capability of a backend whose auto-promote
+// runs through PromoteUnblockedDependents rather than a locked in-store path:
+// it moves one dependent out of waiting_deps with the "unblocked" provenance
+// and, only when the call really moved it, records the issue_unblocked event
+// {from, to, closed_blocker}. A failure to record the event is the backend's
+// to absorb — it must not fail the move or the closing of the blocker.
+type UnblockPromoter interface {
+	SetStateUnblocked(id, newState, closedBlocker string) (*Issue, error)
 }

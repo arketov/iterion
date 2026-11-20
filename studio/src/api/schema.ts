@@ -6470,6 +6470,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/native/issues/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/v1/native/issues/{id}/events */
+        get: operations["getV1NativeIssuesByIdEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pairs": {
         parameters: {
             query?: never;
@@ -7745,6 +7764,16 @@ export interface components {
             new?: components["schemas"]["Spec"];
             old?: components["schemas"]["Spec"];
         };
+        Event: {
+            issue_id?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+            seq: number;
+            /** Format: date-time */
+            timestamp: string;
+            type: string;
+        };
         ExecutionContext: {
             business_stores?: components["schemas"]["ContextRef"][];
             launch_surface?: string;
@@ -7942,6 +7971,9 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        IssueEventsResponse: {
+            events: components["schemas"]["Event"][];
         };
         LaunchFailure: {
             /** Format: date-time */
@@ -20187,6 +20219,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DependencyGraphResponse"];
+                };
+            };
+        };
+    };
+    getV1NativeIssuesByIdEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueEventsResponse"];
                 };
             };
         };

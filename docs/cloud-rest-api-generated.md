@@ -353,6 +353,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | Method | Path | Auth | Spec |
 |---|---|---|---|
 | `GET` | `/api/v1/native/issues/{id}/dependency-graph` | session + write rung | yes |
+| `GET` | `/api/v1/native/issues/{id}/events` | session + write rung | yes |
 | `GET` | `/api/v1/native/issues/{id}/pulls` | session + write rung | no |
 | `POST` | `/api/v1/native/issues/{id}/pulls` | session + write rung | no |
 | `GET` | `/api/v1/native/issues/{id}/pulls/{number}/ci` | session + write rung | no |
@@ -810,4 +811,5 @@ The published [`openapi.json`](../openapi.json) declares these query parameters 
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}` | `version`, `bot_id` |
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}/files/{path...}` | `version`, `bot_id` |
 | `GET` | `/api/teams/{id}/connections` | `connector` |
+| `GET` | `/api/teams/{id}/price-feeds/effective` | `model` |
 | `GET` | `/api/v1/bots` | `include` |

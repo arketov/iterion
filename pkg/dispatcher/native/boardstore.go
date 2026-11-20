@@ -127,8 +127,16 @@ type BoardStore interface {
 	// returns the updated issue plus the created comment.
 	AddComment(id, author, body string) (*Issue, *Comment, error)
 
+	// Resolve maps a full id, a bare uuid or a prefix to the full id:
+	// tracker.ErrNotFound for none, an error wrapping ErrAmbiguousPrefix for
+	// several.
 	Resolve(prefix string) (string, error)
 	ScanEvents(visit func(*Event) bool) error
+	// ListIssueEvents returns the journal events of ONE issue (issue_id equal
+	// to the full id) in journal order, oldest first: file order locally,
+	// ascending seq in the cloud. Never nil on success; takes no write lock.
+	// The id is the full "native:<uuid>" — the caller resolves a prefix.
+	ListIssueEvents(id string) ([]Event, error)
 	// AggregateLabels reads the board's label vocabulary. Like Board it
 	// carries an error: an empty slice means "this board uses no labels",
 	// and a read that failed must not borrow that answer — the studio

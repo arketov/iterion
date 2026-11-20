@@ -86,6 +86,9 @@ func (s *Server) registerPipelineBoardRoutes() {
 	s.mux.Handle("GET /api/v1/pipeline-board/tasks/{id}/dependency-graph", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardDependencyGraph)))
 	// Also under /api/v1/native for CLI/MCP consumers that already use that prefix.
 	s.mux.Handle("GET /api/v1/native/issues/{id}/dependency-graph", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardDependencyGraph)))
+	// One card's journal events (the task panel's Activity feed) — a read
+	// under the viewer rung, in the spec beside the dependency graph.
+	s.mux.Handle("GET /api/v1/native/issues/{id}/events", s.boardWriteAuth(http.HandlerFunc(s.handleNativeIssueEvents)))
 	// Input thumbnails: a ticket's bot_args may reference images living in the
 	// studio workdir (e.g. a character-reference list) — this endpoint lets the
 	// card sidebar actually SHOW them instead of printing bare paths.

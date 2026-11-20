@@ -23,6 +23,13 @@ type BoardAPI struct {
 	// mode it extracts the team from the path/identity and returns
 	// CloudBoardFor(team); the membership gate lives in the mount wrapper.
 	Resolve func(r *http.Request) (BoardStore, error)
+
+	// CommentAuthor, when set, names the author of a comment posted through
+	// POST /issues/{id}/comments from the request's identity, and the
+	// "author" field of the body is not read. Cloud mode sets it (email, else
+	// user id, else "operator"); local mode leaves it nil — the body's author,
+	// "operator" when empty (contracts/comments-api.md).
+	CommentAuthor func(r *http.Request) string
 }
 
 // BoardAdmin is the optional board-CONFIG-mutation capability: editing
@@ -260,6 +267,18 @@ type transitionReq struct {
 // the resolved store, and returns the full ID. On miss/ambiguity writes the
 // appropriate HTTP error and returns "" + false.
 func resolvePathID(s BoardStore, w http.ResponseWriter, r *http.Request) (string, bool) {
+	return resolvePathIDWith(s, w, r, false)
+}
+
+// resolvePathIDBackend500 is resolvePathID for the comment route, whose contract
+// answers a failed lookup of the id on the cloud board (Mongo) 500 instead of
+// the 400 every other route gives an unclassified Resolve error
+// (contracts/comments-api.md, "Ошибки").
+func resolvePathIDBackend500(s BoardStore, w http.ResponseWriter, r *http.Request) (string, bool) {
+	return resolvePathIDWith(s, w, r, true)
+}
+
+func resolvePathIDWith(s BoardStore, w http.ResponseWriter, r *http.Request, backend500 bool) (string, bool) {
 	raw := r.PathValue("id")
 	if raw == "" {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
@@ -269,6 +288,10 @@ func resolvePathID(s BoardStore, w http.ResponseWriter, r *http.Request) (string
 	if err != nil {
 		if errors.Is(err, tracker.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, errors.New("issue not found"))
+			return "", false
+		}
+		if backend500 && errors.Is(err, ErrBackendFailure) {
+			writeErr(w, http.StatusInternalServerError, err)
 			return "", false
 		}
 		writeErr(w, http.StatusBadRequest, err)
@@ -292,6 +315,50 @@ func (h *BoardAPI) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, iss)
+}
+
+// IssueEventsResponse is the GET /issues/{id}/events payload: every journal
+// event of one issue, oldest first. Events is never null.
+type IssueEventsResponse struct {
+	Events []Event `json:"events"`
+}
+
+// ServeIssueEvents answers GET /issues/{id}/events against an already-resolved
+// store: the whole journal of one issue in one response
+// (contracts/issue-events-api.md). BoardAPI does not register it — the studio
+// server mounts it on its recorded mux (pkg/server, registerPipelineBoardRoutes)
+// so the route lands in the published OpenAPI spec, and the embedded HTTP of
+// `iterion dispatch` does not promise it. It only reads — no write lock is
+// awaited — and answers 400 for an ambiguous prefix, 404 for a missing or
+// deleted issue (one text, "issue not found"), 500 (no text) for a failed read.
+func ServeIssueEvents(w http.ResponseWriter, r *http.Request, s BoardStore) {
+	raw := r.PathValue("id")
+	if raw == "" {
+		writeErr(w, http.StatusNotFound, errors.New("not found"))
+		return
+	}
+	id, err := s.Resolve(raw)
+	switch {
+	case err == nil:
+	case errors.Is(err, tracker.ErrNotFound):
+		writeErr(w, http.StatusNotFound, errors.New("issue not found"))
+		return
+	case errors.Is(err, ErrAmbiguousPrefix):
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	events, err := s.ListIssueEvents(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if events == nil {
+		events = []Event{}
+	}
+	writeJSON(w, http.StatusOK, IssueEventsResponse{Events: events})
 }
 
 func (h *BoardAPI) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +471,7 @@ func (h *BoardAPI) handleAddComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := resolvePathID(s, w, r)
+	id, ok := resolvePathIDBackend500(s, w, r)
 	if !ok {
 		return
 	}
@@ -414,12 +481,19 @@ func (h *BoardAPI) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	author := in.Author
+	if h.CommentAuthor != nil {
+		author = h.CommentAuthor(r)
+	}
 	if author == "" {
 		author = "operator"
 	}
 	updated, _, err := s.AddComment(id, author, in.Body)
 	if err != nil {
-		writeErr(w, statusForErr(err), err)
+		status := statusForErr(err)
+		if errors.Is(err, ErrBackendFailure) {
+			status = http.StatusInternalServerError
+		}
+		writeErr(w, status, err)
 		return
 	}
 	bot := in.Bot

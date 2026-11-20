@@ -40,6 +40,53 @@ func (s *Store) ScanEvents(visit func(*Event) bool) error {
 	return scanner.Err()
 }
 
+// ListIssueEvents returns every event of events.jsonl whose issue_id is exactly
+// id, in file order (the journal order; seq may repeat in old logs). A missing
+// file is an empty list; a line that does not parse is skipped. The slice is
+// never nil. Reads take no write lock — the file is append-only — so the call
+// never waits for a writer (contracts/issue-events-api.md).
+func (s *Store) ListIssueEvents(id string) ([]Event, error) {
+	out := []Event{}
+	if id == "" {
+		return out, nil
+	}
+	// A cheap byte filter before the JSON decode: an id never needs escaping,
+	// so every record of the issue carries it verbatim, and the live journal
+	// (thousands of lines of other cards) is mostly skipped undecoded. The
+	// decoded issue_id is still compared exactly — the id can also ride in
+	// another record's payload (closed_blocker).
+	needle := []byte(id)
+	p := filepath.Join(s.root, eventsFile)
+	f, err := os.Open(p)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 1<<16), 10*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if !bytes.Contains(line, needle) {
+			continue
+		}
+		var e Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			continue
+		}
+		if e.IssueID != id {
+			continue
+		}
+		out = append(out, e)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ---------------------------------------------------------------------------
 // internals — must be called with s.mu held
 // ---------------------------------------------------------------------------

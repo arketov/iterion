@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/arketov/iterion/pkg/internal/mongoutil"
+	iterlog "github.com/arketov/iterion/pkg/log"
 )
 
 // Collection names.
@@ -143,6 +145,12 @@ func EnsureSchema(ctx context.Context, db *mongo.Database) error {
 	events := db.Collection(EventsCollection)
 	_, err = events.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "event.seq", Value: 1}}, Options: options.Index().SetName("tenant_seq")},
+		// Serves ListIssueEvents (the task panel's Activity feed, polled every
+		// 5s): one issue's events in journal order — equality on the team and
+		// the issue, the seq order read straight off the index, no collection
+		// walk and no in-memory sort. Not unique (an old log may repeat a seq),
+		// no TTL (the journal is never trimmed).
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "event.issueid", Value: 1}, {Key: "event.seq", Value: 1}}, Options: options.Index().SetName("tenant_issue_seq")},
 	})
 	if err != nil && !mongoutil.IsIndexConflict(err) {
 		return fmt.Errorf("boardmongo: ensure events index: %w", err)
@@ -588,27 +596,36 @@ func (s *Store) SetStateWithReason(id, newState, reason string) (*native.Issue, 
 // PromoteUnblockedDependents walks a stale listing and returns on the
 // first error.
 func (s *Store) setStateReason(id, newState, reason string) (*native.Issue, error) {
+	iss, _, _, err := s.setStateReasonFrom(id, newState, reason)
+	return iss, err
+}
+
+// setStateReasonFrom is setStateReason that also reports whether THIS call
+// moved the card and the column it left (changed=false: the card was already
+// in newState, nothing written) — what the auto-unblock needs to write
+// issue_unblocked exactly for a dependent that really moved.
+func (s *Store) setStateReasonFrom(id, newState, reason string) (iss *native.Issue, from string, changed bool, err error) {
 	ctx, cancel := ctxWithTimeout()
 	defer cancel()
 	board, err := s.Board()
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	if board.StateByName(newState) == nil {
-		return nil, fmt.Errorf("%w: unknown state %q", tracker.ErrTransitionRejected, newState)
+		return nil, "", false, fmt.Errorf("%w: unknown state %q", tracker.ErrTransitionRejected, newState)
 	}
-	iss, err := s.get(ctx, id)
+	iss, err = s.get(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	var old string
 	const attempts = 3
 	for attempt := 0; ; attempt++ {
 		if iss.State == newState {
-			return iss, nil
+			return iss, "", false, nil
 		}
 		if err := native.ValidateStateExit(board, iss.State, newState); err != nil {
-			return nil, err
+			return nil, "", false, err
 		}
 		old = iss.State
 		iss.State = newState
@@ -616,31 +633,58 @@ func (s *Store) setStateReason(id, newState, reason string) (*native.Issue, erro
 		iss.UpdatedAt = time.Now().UTC()
 		matched, err := s.replaceGuarded(ctx, iss, bson.M{"issue.state": old}, "state")
 		if err != nil {
-			return nil, err
+			return nil, "", false, err
 		}
 		if matched {
 			break
 		}
 		if attempt == attempts-1 {
-			return nil, fmt.Errorf("%w: %s kept moving under the transition to %q — re-read the card and retry",
+			return nil, "", false, fmt.Errorf("%w: %s kept moving under the transition to %q — re-read the card and retry",
 				tracker.ErrTransitionRejected, id, newState)
 		}
 		fresh, gerr := s.get(ctx, id)
 		if gerr != nil {
-			return nil, gerr
+			return nil, "", false, gerr
 		}
 		iss = fresh
 	}
 	if err := s.emit(native.Event{Type: native.EvtIssueState, IssueID: iss.ID,
 		Payload: native.StateEventPayload(old, newState, "", reason)}); err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	if newState == native.StateDone {
 		// Best-effort: do not roll back a successful done transition.
 		_ = native.PromoteUnblockedDependents(s, id)
 	}
+	return iss, old, true, nil
+}
+
+// SetStateUnblocked is the auto-promote's move of one dependent out of
+// waiting_deps (native.UnblockPromoter): the state change with the
+// tracker.ReasonUnblocked provenance first, then — only when this call really
+// moved the card — the issue_unblocked event {from, to, closed_blocker} the
+// file store writes on the same gesture. The pair's order differs from the
+// file store's (change first here), the composition is the same. A failure to
+// write issue_unblocked itself neither rolls the move back nor writes anything
+// else: the move stays visible as the issue_state_changed with reason
+// "unblocked", and the failure is only logged (data-model.md, "Событие
+// автоматической разблокировки").
+func (s *Store) SetStateUnblocked(id, newState, closedBlocker string) (*native.Issue, error) {
+	iss, from, changed, err := s.setStateReasonFrom(id, newState, tracker.ReasonUnblocked)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return iss, nil
+	}
+	if err := s.emit(native.Event{Type: native.EvtIssueUnblocked, IssueID: iss.ID,
+		Payload: map[string]any{"from": from, "to": newState, "closed_blocker": closedBlocker}}); err != nil {
+		unblockLog.Warn("boardmongo: issue_unblocked of %s not recorded (the move to %q stands): %v", iss.ID, newState, err)
+	}
 	return iss, nil
 }
+
+var unblockLog = iterlog.NewFallback(iterlog.LevelWarn, os.Stderr)
 
 func (s *Store) Delete(id string) error {
 	ctx, cancel := ctxWithTimeout()
@@ -1028,7 +1072,7 @@ func (s *Store) AddComment(id, author, body string) (*native.Issue, *native.Comm
 	defer cancel()
 	iss, err := s.get(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, backendErr(err)
 	}
 	c := native.Comment{
 		ID:        uuid.NewString(),
@@ -1060,12 +1104,12 @@ func (s *Store) AddComment(id, author, body string) (*native.Issue, *native.Comm
 				bson.M{"$ifNull": bson.A{"$issue.comments", bson.A{}}}, bson.M{"$literal": bson.A{cm}}}},
 			"issue.updatedat": c.CreatedAt,
 		}}}}); err != nil {
-		return nil, nil, fmt.Errorf("boardmongo: append comment: %w", err)
+		return nil, nil, backendErr(fmt.Errorf("boardmongo: append comment: %w", err))
 	}
 	iss.Comments = append(iss.Comments, c)
 	iss.UpdatedAt = c.CreatedAt
 	if err := s.emit(native.Event{Type: native.EvtIssueComment, IssueID: id, Payload: map[string]any{"comment_id": c.ID, "author": author}}); err != nil {
-		return nil, nil, err
+		return nil, nil, backendErr(err)
 	}
 	return iss, &c, nil
 }
@@ -1131,7 +1175,7 @@ func (s *Store) Resolve(prefix string) (string, error) {
 	defer cancel()
 	all, err := s.listAll(ctx)
 	if err != nil {
-		return "", err
+		return "", backendErr(err)
 	}
 	var matches []string
 	for _, iss := range all {
@@ -1145,8 +1189,36 @@ func (s *Store) Resolve(prefix string) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("boardmongo: ambiguous prefix %q matches %d issues", prefix, len(matches))
+		return "", native.NewAmbiguousPrefixError(fmt.Sprintf("boardmongo: ambiguous prefix %q matches %d issues", prefix, len(matches)))
 	}
+}
+
+// ListIssueEvents returns the journal events of one issue, ascending event.seq
+// (the team counter is atomic, so that IS the journal order). The filter and
+// sort ride the tenant_issue_seq index. A document that does not decode is
+// skipped, like ScanEvents; the slice is never nil.
+func (s *Store) ListIssueEvents(id string) ([]native.Event, error) {
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	cur, err := s.events.Find(ctx,
+		bson.M{"tenant_id": s.tenant, "event.issueid": id},
+		options.Find().SetSort(bson.D{{Key: "event.seq", Value: 1}}))
+	if err != nil {
+		return nil, fmt.Errorf("boardmongo: list issue events: %w", err)
+	}
+	defer cur.Close(ctx)
+	out := []native.Event{}
+	for cur.Next(ctx) {
+		var doc eventDoc
+		if err := cur.Decode(&doc); err != nil {
+			continue
+		}
+		out = append(out, doc.Event)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("boardmongo: list issue events: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Store) ScanEvents(visit func(*native.Event) bool) error {
@@ -1365,4 +1437,17 @@ func validateIssueID(id string) error {
 		return fmt.Errorf("boardmongo: invalid issue id %q", id)
 	}
 	return nil
+}
+
+var _ native.UnblockPromoter = (*Store)(nil)
+
+// backendErr marks a Mongo failure of a comment write (or of resolving its id) as
+// native.ErrBackendFailure so the REST route answers 500 (not the 400 every
+// unclassified write error got), leaving the not-found sentinel — a miss, 404
+// — untouched. The text of err is kept.
+func backendErr(err error) error {
+	if err == nil || errors.Is(err, tracker.ErrNotFound) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", native.ErrBackendFailure, err)
 }

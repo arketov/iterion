@@ -900,7 +900,7 @@ func (s *Store) resolveIndexed(prefix string) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("native store: ambiguous prefix %q matches %d issues", prefix, len(matches))
+		return "", NewAmbiguousPrefixError(fmt.Sprintf("native store: ambiguous prefix %q matches %d issues", prefix, len(matches)))
 	}
 }
 
