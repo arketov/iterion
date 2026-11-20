@@ -38,6 +38,7 @@ title: Источники ТЗ — интеграция с WEEEK
 - Конвенция репозитория: команды CLI — Cobra, один файл на команду в `cmd/iterion/`, вывод через `Printer` — `AGENTS.md`, раздел «Conventions».
 - Тест N-го варианта: шов строят на втором варианте, а не на пятом — `docs/philosophy.md:114-140`. Сегодня единственный внешний вариант доски — GitHub Projects v2 (`docs/github-board-sync.md`, `docs/adr/097-github-projects-v2-board-sync.md`), так что WEEEK — второй.
 - Проверка диаграмм и документов: каждая коллекция Mongo обязана быть сущностью страницы модели данных — `docs/diagrams/README.md` (раздел «How the pages are kept true»); карта документации перечисляет каждую страницу под `docs/` и перегенерируется `task map:gen` — `pkg/repomap/docsmap.go:42-60`, `docs/references/map-docs.md`.
+- Документы, упоминающие синхронизацию GitHub как единственную соседнюю: раздел «Board & dispatch» индекса runbooks держит по одной строке на операторский документ о доске, а индекс расширяется в том же изменении, что добавляет документ — `docs/agents/ops/runbooks.md:8-9`, `docs/agents/ops/runbooks.md:60-64`; правило «открытие — страница и одна строка в её индексе» — `AGENTS.md`, пункт «Pay discoveries back»; абзац «See docs/github-board-sync.md for the board↔native card sync that pairs with this» в разделе «Tracker adapters» — `docs/dispatcher.md:1473-1474`.
 
 ### Отсутствие WEEEK
 
