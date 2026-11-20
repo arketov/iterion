@@ -95,7 +95,11 @@ They overlap on purpose, and show different things:
   **File** the file replaces the document of the current tab, and the studio asks
   before discarding unsaved changes — after you have picked the file, and only
   if it will replace them; on the Editor start page it opens in a new tab. A file
-  that is already open in a tab just brings that tab forward. The server, not
+  that is already open in a tab — the current one included — just brings that
+  tab forward: nothing is read again, its unsaved changes stay and nothing asks
+  you anything. While the server answers after you pick, the toolbar shows
+  *Loading…*, and after 60 seconds without an answer the studio gives up with an
+  *Open failed* toast and leaves the document as it was. The server, not
   the studio, decides what lies inside the project: a file outside it — another
   project's, or a link that points out of the project — is refused with
   `outside_project`, and the studio shows a warning that points to **Import
