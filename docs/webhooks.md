@@ -444,8 +444,11 @@ failures; [pkg/server/webhooks_github.go](../pkg/server/webhooks_github.go)):
   `feature_prompt` (issue title + body), `open_mr=true`, and
   `source_issue_ref` (the issue URL), so an implementer bot (featurly)
   implements the issue, opens a PR, and comments the PR URL back onto the
-  issue. Scope which label fires with **`label_allowlist`** (below);
-  re-applying the same label is an idempotent replay.
+  issue. Scope which label fires with **`label_allowlist`** (below).
+  Each (repository, issue, label) is a re-armable
+  [trigger lane](#issue-trigger-lanes): a redelivery of the same event is
+  an idempotent replay, and re-applying the label launches again once the
+  previous run for it has ended.
 - **`issues`** with action `opened` + **`auto_implement_on_open`** → the
   zero-touch lane, now **author-gated**: the issue AUTHOR must be
   trusted — on the static `author_allowlist`, OR
@@ -467,11 +470,14 @@ The label path (GitHub `issues` and GitLab `Issue Hook`) routes through
 the same dispatcher sink as the `/command` path, so when a tenant cloud
 board is wired it also **materialises a one-way tracking card** for the
 issue — a read-only mirror linked back to the source issue via
-`source_issue_ref` (idempotent per issue). GitHub/GitLab stay the source
-of truth; iterion only writes back to them (PR + back-link comment). With
-a board *coordinator* running, the card is the unit of work the dispatcher
-executes; without one, the card is a tracking record and the run launches
-directly ([pkg/server/invocation_dispatch.go:dispatchInvocation](../pkg/server/invocation_dispatch.go)).
+`source_issue_ref`. GitHub/GitLab stay the source of truth; iterion only
+writes back to them (PR + back-link comment). With a board *coordinator*
+running, the card is the unit of work the dispatcher executes — one card
+per claim of the issue's [trigger lane](#issue-trigger-lanes). Without
+one, the card is a tracking record, not a claim: the run launches directly,
+the lane's delivery rows decide every launch, and the tracking card is
+written once per `cmd:issue:<n>` subject label, as for a comment
+([pkg/server/invocation_dispatch.go:dispatchInvocation](../pkg/server/invocation_dispatch.go)).
 
 ### Forgejo / Gitea (`POST /api/webhooks/forgejo/{id}`)
 
@@ -1160,6 +1166,92 @@ filtered naming the status; the webhook's own `project_allowlist` and
 declared; and the hold-label veto applies, this being an auto-launch lane —
 a delivery whose issue carries a hold label is filtered, not launched.
 
+## <a name="connector-ingress"></a>A connector ingress: `POST /api/webhooks/c/{id}`
+
+A connector trigger is delivered through an ingress or read by a poller: a
+polled trigger (an RSS feed, a Jira JQL) needs no ingress and no webhook
+configuration — see [event sources](event-sources.md#running-pollers). This
+section is the delivered half.
+
+A webhook with `provider: connector` is a connector package's **ingress**
+([ADR-168](adr/168-an-event-source-is-a-connector-package.md) §3, §6): the
+vendor is the bound connection's, and the package's `ingress:` block in
+`triggers.yaml` says how a delivery is verified and read — no vendor's name
+lives in the lane ([pkg/server/webhooks_ingress.go](../pkg/server/webhooks_ingress.go),
+the reader [pkg/connector/ingress](../pkg/connector/ingress/read.go)). An
+ingress launches nothing: it writes an accepted delivery to the durable
+intake and answers; matching and launching run after the answer.
+
+**Creating one** (`POST /api/teams/{id}/webhooks`):
+
+| Field | Rule |
+|---|---|
+| `provider` | `connector` |
+| `connector_connection_id` | Required: a connection of the team holding the `trigger` grant, live, whose package declares an `ingress:` block and at least one trigger. |
+| `installation` | Required exactly when the package reads one (`installation:` — a Slack `team_id`): the value the connection's installation carries. A delivery carrying another is refused. |
+| `vendor_secret` | Required when the package's credential is `secret: vendor` (the vendor generates it — a Slack signing secret): one token, at least 16 characters, no whitespace. Refused when the credential is `minted`, where the answer shows the minted secret once instead. Sealed, never answered back, and no piece of it (last four, fingerprint) is shown. |
+| `contract_digest` | Optional: the digest of the package's `ingress:` block the operator read. When stated it must be the contract the package resolves to (409 otherwise). |
+| `bot_ids`, `wildcard_bots`, `default_bot_id`, `sign_mode` | Refused: a trigger subscription binds a bot to its events, and the package declares the verification. |
+
+The row records `connector` (the vendor, from the connection), `contract_digest`
+(the pinned contract), `installation` and `secret_origin` (`minted` or
+`vendor`). A PATCH that changes `connector_connection_id` or `installation`
+re-validates them against the package as it resolves now; a restated value is
+no change, so a client that echoes the row back re-pins nothing. **The pin
+moves only by consent**: a PATCH carrying `contract_digest` equal to the
+contract the package resolves to — the digest a refused delivery's 409 names.
+A contract whose secret origin differs from the ingress's needs a rotation
+first. An ingress cannot be unbound (`""`) nor moved to another vendor's
+connection, even once its connection is gone: it holds that vendor's secret.
+**Rotation** (`POST …/rotate`) mints a new secret, or takes the vendor's new
+one as `{"vendor_secret": …}`, as the package declares now; it works while the
+connection is revoked — rotating a leaked secret is incident response.
+
+**A delivery**, in order — every refusal before the intake write changes no
+durable state (no intake row, no monthly count):
+
+1. The ingress resolves — an unknown id and another provider's id answer the
+   same 401, after one read and with no rate-limit state created for them.
+2. A per-(client address, ingress) limit, the only one before the sender is
+   proven: junk aimed at other ingresses from a vendor's shared address does
+   not starve this one. The body is read under the 5 MiB cap (413 above it);
+   before the proof nothing decodes it into a tree — a credential or
+   timestamp in the body is read by a top-level scan of at most 10000
+   members.
+3. The binding can vouch — the connection exists, names the ingress's
+   connector, holds `trigger` and is live, and the package resolves to the
+   pinned contract — or **409** naming what to fix; a changed contract names
+   both digests until consented to. A store that cannot answer is **503**,
+   never a binding verdict.
+4. The package's reader authenticates the delivery: the declared scheme over
+   the raw bytes, the replay window, then — after a handshake, which carries
+   none — the installation, read from the signed body only. Failing answers
+   **401**, with the reason (bounded) in the server log only. An event past
+   12 MiB, Mongo's document bound less the row, answers **413**.
+5. Admission, as on every lane: enabled (410), the provisioning epoch, the
+   per-webhook rate bucket (429), the team may launch (403).
+6. A handshake is answered with its challenge; a delivery no trigger declares,
+   or that a trigger's loop guard drops, gets the package's ack. Neither is
+   stored nor counted.
+7. A redelivery — the same signed body, including a vendor's retry re-signed
+   at a later instant — meets its stored row and gets the ack, charged
+   nothing; the vendor's delivery-id header is unsigned and never part of
+   that identity.
+8. Over the team's backlog cap (`ITERION_CONNECTOR_INTAKE_BACKLOG_MAX`) the
+   answer is **503** with `Retry-After` — a soft bound: concurrent deliveries
+   that each read room may overshoot it by the deliveries in flight. Then the
+   monthly quota is charged (429 past it), the intake row written, and the
+   package's `ack` answers (200 and an empty body by default). The write runs
+   detached from the request; a write that meets a row a concurrent twin
+   wrote first gives the quota unit back, and so does a failed write whose
+   row is then proven absent — a lost answer over a stored row is acked and
+   keeps its unit. Only an answered delivery marks the ingress
+   `last_used_at`.
+
+What is stored is the **sanitized event**: the trigger's outputs, the body
+without the credential field and the `redact:` fields, and only the headers
+the package lists — never `Authorization`, `Cookie` or the credential header.
+
 ## Matching: project + event + author allowlists, bot scope
 
 Every webhook carries four selection filters plus a bot-agnostic hold gate
@@ -1293,12 +1385,16 @@ across paths — most paths carry a literal prefix (`mr|`, `gh|`, `fj|`,
 | `gh\|` | `(tenant, webhook, project_path, pr_number, head_sha)` | a new push → fresh launch |
 | `fj\|` | `(tenant, webhook, project_path, pr_number, head_sha)` | a new push → fresh launch |
 | `generic\|` | `(tenant, webhook, request.idempotency_key OR sha256(body))` | any change in dedup token or body → fresh launch |
+| `gh\|issue\|` | `(tenant, webhook, project_path, issue_number, label OR "opened")` | the first claim of a [trigger lane](#issue-trigger-lanes) |
+| `gl\|issue\|` | `(tenant, webhook, project_id, issue_iid, label)` | the first claim of a [trigger lane](#issue-trigger-lanes) |
 
 Rows recorded as terminal without ever being claimed — `invalid`, `filtered`,
 and the `launch_error` rows written as their own audit row rather than a
 claimed delivery — get a **random UUID** as their idempotency key, so they never
 collide with the real dedup key
 ([pkg/server/webhooks_common.go:recordTerminalWebhookDelivery](../pkg/server/webhooks_common.go)).
+The one terminal row keyed otherwise is a trigger lane's absorbed delivery,
+keyed on that delivery's own identity ([below](#issue-trigger-lanes)).
 A claimed launch failure with no run keeps the real key and becomes
 `launch_error`. Its saved target allows a bounded periodic sweep or a
 super-admin `POST /api/webhooks/deliveries/{id}/retry` to claim the same row.
@@ -1307,6 +1403,77 @@ A replay that already produced a run never launches again. Intake now answers
 launch continues on a bounded context detached from the connection.
 See [receipts and retry](webhooks/retry.md) for backoff, attempt limits,
 shutdown behavior and terminal refusals.
+
+### Issue trigger lanes
+
+An issue trigger — a label applied to an issue (GitHub `issues` `labeled`,
+GitLab `Issue Hook` label added) or GitHub's zero-touch `opened` — is a
+request a person can make again, so it is not claimed once for good like a
+comment. Each (repository, issue, trigger) is a **lane** whose claims form a
+sequence, decided before anything is metered
+([pkg/server/webhooks_trigger_lane.go](../pkg/server/webhooks_trigger_lane.go)):
+
+- **A redelivery is a duplicate.** An event is known by the forge's own
+  delivery id, which its redeliveries carry again — GitHub's
+  `X-GitHub-Delivery`, GitLab's `webhook-id` / `Idempotency-Key` (GitLab
+  17.4+, documented as kept across retries and *Resend request*, whose
+  bytes it does not promise; `X-Gitlab-Event-UUID` is not an event id) — and
+  by the SHA-256 of its body,
+  which an exact retransmission repeats and a fresh application of the label
+  never does (the issue's `updated_at` moves). A delivery row records the id
+  as `forge_delivery_id`. A claim made for an event answers its redeliveries
+  for as long as it exists, without touching the quota.
+- **A fresh trigger launches once the lane's latest claim has ended**: on the
+  direct lane, its run is terminal (`finished`, `failed`,
+  `failed_resumable`, `cancelled`) or gone, or its launch was exhausted; on
+  the board lane, its card sits in a terminal column (`done`, `blocked`). A
+  claim whose launch failed before any run existed is retried by the next
+  trigger, as a redelivery would.
+- **A fresh trigger while the latest claim still serves is absorbed** — a
+  `duplicate` (direct) or `carded` (board) answer that starts nothing,
+  recorded as a `duplicate` delivery row under its own identity, so its own
+  redelivery stays a duplicate after the claim has ended. A claim serves while
+  its run is not terminal, while its launch is in flight, when its launch is
+  uncertain or was stranded by a crash (a run may exist that no row names),
+  and while its card sits in any non-terminal column. Under
+  `overlap: supersede` a direct lane's fresh trigger replaces the serving run
+  instead, through the launch tail's supersede pass.
+- **The next claim is atomic.** The direct lane's n-th claim (n ≥ 1) is the
+  row under `sha256(<first key>|gen|n)` (the first is the table's key, so rows
+  written before lanes existed are the lanes' first claims); the board lane's
+  next card takes a `native:<uuid>` id derived from the lane and the cards it
+  already holds. Two fresh triggers racing for a free lane collide on that
+  key, and the loser answers as a duplicate.
+
+A lane card carries the subject label `cmd:issue:<n>`, its lane label
+`cmd:lane:<project>#issue:<n>#<trigger>` and the identity of the event it was
+carded for, `cmd:delivery:delivery:<forge id>` (or `cmd:delivery:sha256:<hash>`
+when the forge sends no id), all under the board-local `cmd:`
+namespace the forge label sync preserves. A card carded before lanes existed
+carries only the subject label: it serves every lane of its subject — of its
+own repository when its launch context names one — until it reaches a
+terminal column. So does a tracking card written without a coordinator: a
+deployment that enables a coordinator later finds it serving until an
+operator closes it.
+
+A board lane is named by the project's path, as the card's launch context
+is: a project renamed while one of its cards still serves starts a second
+lane under the new path (the direct lane, keyed by GitLab's project id, does
+not split).
+
+The cards are the board lane's memory of the events it carded. Deleting a
+lane card forgets its event: a redelivery of that event then cards again,
+and deleting a card still serving frees its lane — the operator's manual
+re-arm gesture, not a leak to guard against.
+
+A lane the server cannot read — the delivery store, the run store or the
+board failing to answer — refuses the delivery with `503` and a
+`launch_error` audit row under a random key, before anything is metered, so
+the forge's own retry or a redelivery can try again.
+
+Comment commands are unchanged: a comment (`comment:<id>`, `note:<id>`) is
+its own unique subject, claimed once by its key and, on the board, by its
+`cmd:<subject>` card.
 
 ## The path a delivery takes
 
@@ -1527,8 +1694,9 @@ walk reports a key it *withholds*, never a pin it never saw. Such a pin is a
 400 at write (`not spendable by this lane`), like the `openai_compatible`
 gateway pin above and like its `secret_overrides` twin, which
 requires an org-scoped secret. The team key list an admin picks from
-includes their own user-scoped keys (`GET /api/teams/{id}/api-keys`), so this
-is the refusal that tells them which ones a webhook can actually spend.
+(`GET /api/teams/{id}/api-keys`) offers the team's own keys only, so a
+personal one never appears there; the refusal is what tells an operator that
+a webhook can never spend one.
 
 ### `launch_vars` — pin run vars from the org config
 

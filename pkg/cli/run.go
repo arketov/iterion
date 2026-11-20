@@ -111,6 +111,16 @@ type RunOptions struct {
 	// `ambient_context:` DSL then ITERION_AMBIENT_CONTEXT; the default is
 	// workspace.
 	AmbientContext string
+	// Codemode is the run-level codemode override ("", "on", "off"; ADR-165).
+	// "" inherits the workflow/node `codemode:` DSL — there is deliberately
+	// no environment rung (ADR-132 §1). It wins over the authored rungs in
+	// BOTH directions.
+	// CodemodeBounds raises bounds for the run, field by field; a zero field
+	// means this run expressed nothing and the authored value stands. Every
+	// value still passes scripthost.Clamp at spawn, so a launch can warn but
+	// never bypass a bound by asking.
+	Codemode       string
+	CodemodeBounds *ir.CodemodeBounds
 	// LoopBudgetGuard is the run-level override for the back-edge
 	// affordability guard ("", "on", "off"). "" inherits the workflow's
 	// `loop_budget_guard:` then ITERION_LOOP_BUDGET_GUARD; the default
@@ -139,11 +149,11 @@ type RunOptions struct {
 	// --max-parallel-branches). Non-zero fields win over the DSL/recipe
 	// budget; zero fields inherit. See applyBudgetOverrides.
 	Budget BudgetOverrides
-	// ReviewMode is the run-level override for bi-model review-loop bots'
-	// mono/dual topology ("", "auto", "mono", "dual"). Only bots that
-	// declare a review_mode var are affected. "" / "auto" resolves from
-	// detected provider credentials at launch (pkg/reviewtopology);
-	// "mono"/"dual" force the topology. See docs on review topology.
+	// ReviewMode is the run-level override for review-loop bots'
+	// topology ("", "auto", "single", "paired"). Only bots that declare a
+	// review_mode var are affected. "" / "auto" resolves to single;
+	// "paired" adds the second reviewer. The retired "mono"/"dual"
+	// spellings still read as single/paired (pkg/reviewtopology).
 	ReviewMode string
 	// ModelFor / BackendFor are launch-time per-node/-group model+backend
 	// overrides (repeatable --model / --backend flags), each a
@@ -163,6 +173,15 @@ type RunOptions struct {
 	// --effort-for). Model, backend and effort are one decision, so the
 	// selector machinery is shared; an invalid level is a flag error.
 	EffortFor []string
+	// recordedLaunchRows are the launch rows a resume reads off the run
+	// document (runview.SubbotRootLaunchRows): the subbot children of a
+	// resumed run fold the flags above over them, as the resumed run folds
+	// its flags over its own recorded rows. Nil on a launch.
+	recordedLaunchRows []store.RunModelOverride
+	// resumed marks the options a resume hands its subbot runner: the flags
+	// above are that attempt's, and the tree's launch rows are
+	// recordedLaunchRows (treeLaunchRows).
+	resumed bool
 	// AutoResume is the bounded run-level auto-resume budget N
 	// (`--auto-resume`, env ITERION_AUTO_RESUME; default 0 = off). When the
 	// run exits failed_resumable with a retryable cause, the CLI waits
@@ -239,6 +258,12 @@ func RunRun(ctx context.Context, opts RunOptions, p *Printer) error {
 	}
 	if err := ambient.Validate(opts.AmbientContext); err != nil {
 		return UserInputError(fmt.Errorf("--ambient-context: %w", err))
+	}
+	if !ir.ValidCodemode(opts.Codemode) {
+		return UserInputError(fmt.Errorf("--codemode: %q is not a codemode value (on|off, empty inherits the DSL)", opts.Codemode))
+	}
+	if name := ir.CodemodeBoundsNegativeField(opts.CodemodeBounds); name != "" {
+		return UserInputError(fmt.Errorf("codemode bound %s: a bound is a size or a count, not a signal — pass a positive value or leave it unset to inherit", name))
 	}
 
 	if err := runtime.ValidateRepoDevboxMode(opts.RepoDevbox); err != nil {
@@ -488,14 +513,12 @@ func RunRun(ctx context.Context, opts RunOptions, p *Printer) error {
 		}
 	}
 
-	// Resolve the credential-derived topology vars (review_mode +
-	// mono_family, plan_review, llm_families). No-op unless the workflow
-	// declares the matching var; then detect host provider credentials and
-	// inject the resolution (the --review-mode flag / a --var override wins
-	// over auto-detection). See pkg/reviewtopology.
-	if inj, err := reviewtopology.InjectAll(wf, inputs, reviewtopology.InventoryFromReport(detect.Detect(ctx)), opts.ReviewMode); err != nil {
-		return fmt.Errorf("refusing to launch: %w", err)
-	} else if inj.Summary() != "" {
+	// Resolve the credential-derived topology vars (review_mode,
+	// plan_review, llm_families). No-op unless the workflow declares the
+	// matching var; then detect host provider credentials and inject the
+	// resolution (the --review-mode flag / a --var override wins over
+	// auto-detection). See pkg/reviewtopology.
+	if inj := reviewtopology.InjectAll(wf, inputs, reviewtopology.InventoryFromReport(detect.Detect(ctx)), opts.ReviewMode); inj.Summary() != "" {
 		logger.Info("%s", inj.Summary())
 	}
 
@@ -562,7 +585,7 @@ func RunRun(ctx context.Context, opts RunOptions, p *Printer) error {
 	}
 
 	if superviseHub != nil {
-		stop := startCLISupervisors(ctx, superviseHub, s, runID, wf, eng.ResolveVars(inputs), logger)
+		stop := startCLISupervisors(ctx, superviseHub, s, runID, wf, eng.ResolveVars(inputs), executorOverrides(executor), logger)
 		defer stop()
 	}
 
@@ -584,9 +607,19 @@ func RunRun(ctx context.Context, opts RunOptions, p *Printer) error {
 // store handle as the engine, so the inbox doorbell stays in lockstep).
 // Returns a stop func to drain them when the run ends. The kill switch
 // was already resolved where the hub was created.
-func startCLISupervisors(ctx context.Context, hub *supervise.EventHub, s store.RunStore, runID string, wf *ir.Workflow, vars map[string]any, logger *iterlog.Logger) func() {
+func startCLISupervisors(ctx context.Context, hub *supervise.EventHub, s store.RunStore, runID string, wf *ir.Workflow, vars map[string]any, overrides model.ModelOverrides, logger *iterlog.Logger) func() {
 	inj := &supervise.StoreInjector{Store: s}
-	return supervise.StartDeclared(ctx, hub, inj, runID, supervise.SpecsFromWorkflow(wf, vars, logger), logger)
+	return supervise.StartDeclared(ctx, hub, inj, runID, supervise.SpecsFromWorkflow(wf, vars, overrides, logger), logger)
+}
+
+// executorOverrides is the override list the run's executor dispatches with
+// — what a `supervisor:<name>` pin and the watched routes read — or none for
+// an executor that carries no model overrides (a test double).
+func executorOverrides(exec runtime.NodeExecutor) model.ModelOverrides {
+	if e, ok := exec.(interface{ ModelOverrides() model.ModelOverrides }); ok {
+		return e.ModelOverrides()
+	}
+	return model.ModelOverrides{}
 }
 
 // teeRunLog defers to store.TeeRunLog so the dispatcher and any
@@ -660,7 +693,7 @@ func buildRunExecutor(
 	if opts.Executor != nil {
 		return opts.Executor, nil
 	}
-	modelOverrides, err := model.ParseModelOverrides(opts.ModelFor, opts.BackendFor, opts.EffortFor)
+	modelOverrides, err := opts.launchRows()
 	if err != nil {
 		return nil, err
 	}
@@ -697,6 +730,8 @@ func buildRunExecutor(
 		Compress:       opts.Compress,
 		AutoMemory:     opts.AutoMemory,
 		AmbientContext: opts.AmbientContext,
+		Codemode:       opts.Codemode,
+		CodemodeBounds: opts.CodemodeBounds,
 		// Empty for a standalone .bot, where the executor falls back to the
 		// workflow name. Set for a bundle, so this run keys its bot-scoped
 		// memory on the same id the studio and the cloud use.
@@ -706,6 +741,8 @@ func buildRunExecutor(
 		PermissionAsk:   opts.PermissionAsk,
 		PermissionDeny:  opts.PermissionDeny,
 		ModelOverrides:  modelOverrides,
+		// A local launch resolves no routing policy: every row is the launch's.
+		LaunchModelOverrides: &modelOverrides,
 		// The same tiers the engine resolves the sandbox from (see
 		// ExecutorSpec) — without them the codex screen is inert on the
 		// primary local surface while the run sandboxes two calls later.
@@ -814,10 +851,7 @@ func subbotRunnerForCLI(parentPath, storeDir string, s store.RunStore, logger *i
 		// parked below re-attaches instead of spawning fresh.
 		runview.RecordSubbotChild(ctx, s, req, childRunID, logger)
 
-		bundleName := runview.BundleNameForPath(childPath)
-		if childBundle != nil && childBundle.Manifest != nil {
-			bundleName = childBundle.Manifest.Name
-		}
+		childBotID, _ := runview.SubbotChildBotIdentity(childPath, childBundle)
 		// The child's engine below is built with WithSharedSandbox and
 		// neither sandbox tier: this executor must not predict from the
 		// PARENT's flags.
@@ -841,7 +875,7 @@ func subbotRunnerForCLI(parentPath, storeDir string, s store.RunStore, logger *i
 			// workdir when the parent passed one, else at the process cwd —
 			// the same two cases its screen must probe.
 			req.WorkDir, nil,
-			runview.ResolveBotID("", bundleName, childPath), nil)
+			childBotID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -918,6 +952,18 @@ func subbotRunnerForCLI(parentPath, storeDir string, s store.RunStore, logger *i
 		// and the studio's engine options get.
 		if tracker := runview.WorkspaceTrackerFor(storeDir); tracker != nil {
 			childOpts = append(childOpts, runtime.WithWorkspaceTracker(tracker))
+		}
+		// The child's document records the rows its root's document records
+		// (treeLaunchRows), byte for byte, as its launch rows and as its
+		// rows: this lane folds no routing policy, so the root's launch rows
+		// are the child's fold, as the cloud and in-process children record
+		// theirs. A resume of the child on its own then runs its nodes on
+		// them and hands them to its own children, under that resume's
+		// flags. A resume's flags are that attempt's alone, on the child's
+		// document as on the root's, which keeps its launch rows across a
+		// resume.
+		if rows, rerr := childRunOpts.treeLaunchRows(); rerr == nil && len(rows) > 0 {
+			childOpts = append(childOpts, runtime.WithModelOverrides(rows), runtime.WithLaunchModelOverrides(rows))
 		}
 		childEng := runtime.New(childWf, s, childExec, childOpts...)
 		// Unlike the studio's in-process runner (runview.subbotRunnerFor, which
@@ -998,10 +1044,11 @@ func buildEngine(
 	//
 	// The flags were already parsed (and any error surfaced) when the
 	// executor was built, so a parse failure here cannot be new.
-	if ov, err := model.ParseModelOverrides(opts.ModelFor, opts.BackendFor, opts.EffortFor); err == nil {
-		if rows := runModelOverrideRows(ov); len(rows) > 0 {
-			base = append(base, runtime.WithModelOverrides(rows))
-		}
+	// No routing policy folds on this lane (ADR-129 §8), so the flags are
+	// both the rows the run executes with and its raw launch rows — the
+	// ones a later `iterion resume` hands the run's subbot children.
+	if rows, err := opts.treeLaunchRows(); err == nil && len(rows) > 0 {
+		base = append(base, runtime.WithModelOverrides(rows), runtime.WithLaunchModelOverrides(rows))
 	}
 
 	// nil logger: buildRunExecutor resolved the same tier a moment ago with
@@ -1010,28 +1057,36 @@ func buildEngine(
 	sandboxDefault := runtime.ResolveGlobalSandboxDefault(nil)
 	sandboxHostStateDefault := strings.ToLower(os.Getenv("ITERION_SANDBOX_HOST_STATE"))
 	extraSkills, extraSkillsOrigin := ResolveExtraSkills(opts.Skills)
-	return runtime.New(wf, s, executor,
-		append(base,
-			runtime.WithWorkflowHash(wfHash),
-			runtime.WithFilePath(iterFile),
-			runtime.WithRunName(runName),
-			runtime.WithMergeInto(opts.MergeInto),
-			runtime.WithBranchName(opts.BranchName),
-			runtime.WithMergeStrategy(opts.MergeStrategy),
-			runtime.WithAutoMerge(opts.AutoMerge),
-			runtime.WithSandboxOverride(opts.Sandbox),
-			runtime.WithSandboxDefault(sandboxDefault),
-			runtime.WithSandboxDefaultImage(opts.SandboxDefaultImage),
-			runtime.WithSandboxHostStateOverride(opts.SandboxHostState),
-			runtime.WithSandboxHostStateDefault(sandboxHostStateDefault),
-			runtime.WithLoopBudgetGuard(opts.LoopBudgetGuard),
-			runtime.WithRepoDevbox(opts.RepoDevbox),
-			runtime.WithBundle(bundleHandle),
-			runtime.WithPreset(opts.Preset),
-			runtime.WithExtraSkills(extraSkills, extraSkillsOrigin),
-			runtime.WithSource(opts.Source),
-		)...,
+	engineOpts := append(base,
+		runtime.WithWorkflowHash(wfHash),
+		runtime.WithFilePath(iterFile),
+		runtime.WithRunName(runName),
+		runtime.WithMergeInto(opts.MergeInto),
+		runtime.WithBranchName(opts.BranchName),
+		runtime.WithMergeStrategy(opts.MergeStrategy),
+		runtime.WithAutoMerge(opts.AutoMerge),
+		runtime.WithSandboxOverride(opts.Sandbox),
+		runtime.WithSandboxDefault(sandboxDefault),
+		runtime.WithSandboxDefaultImage(opts.SandboxDefaultImage),
+		runtime.WithSandboxHostStateOverride(opts.SandboxHostState),
+		runtime.WithSandboxHostStateDefault(sandboxHostStateDefault),
+		runtime.WithLoopBudgetGuard(opts.LoopBudgetGuard),
+		runtime.WithRepoDevbox(opts.RepoDevbox),
+		runtime.WithBundle(bundleHandle),
+		runtime.WithPreset(opts.Preset),
+		runtime.WithExtraSkills(extraSkills, extraSkillsOrigin),
+		runtime.WithSource(opts.Source),
+		// The launch-time override choices are durable run intent: feeding
+		// them to the ENGINE (not just the executor) is what lets its
+		// run-doc stamp persist the choice, so a later silent resume — a
+		// studio answer, the retry sweeper — replays THIS decision instead
+		// of the authored DSL (revi Rd342b0: without it a local
+		// `iterion run --codemode off` re-armed at the first studio
+		// answer). The permission gate rides beside it — same doctrine,
+		// and the same hole it had on this path.
 	)
+	engineOpts = append(engineOpts, withLaunchEngineOverrides(opts.Permission, opts.Codemode, opts.CodemodeBounds)...)
+	return runtime.New(wf, s, executor, engineOpts...)
 }
 
 // resolveWorkflow loads the workflow either via a recipe, a `.botz`
@@ -1199,6 +1254,32 @@ func bundleManifestName(b *bundle.Bundle) string {
 	return b.Name()
 }
 
+// launchRows is the run's launch rows as a child of its tree folds them:
+// the --model / --backend / --effort-for flags over the rows a resume
+// recorded (recordedLaunchRows), each field the flags pin winning.
+func (o RunOptions) launchRows() (model.ModelOverrides, error) {
+	flags, err := model.ParseModelOverrides(o.ModelFor, o.BackendFor, o.EffortFor)
+	if err != nil {
+		return model.ModelOverrides{}, err
+	}
+	return flags.MergeOver(runview.ModelOverridesFromRun(o.recordedLaunchRows)), nil
+}
+
+// treeLaunchRows is the tree's launch rows as its root's document records
+// them (runtime.WithLaunchModelOverrides): a launch's flags, or the rows a
+// resume read off the root's document — never a resume's flags, which are
+// that attempt's alone.
+func (o RunOptions) treeLaunchRows() ([]store.RunModelOverride, error) {
+	if o.resumed {
+		return o.recordedLaunchRows, nil
+	}
+	flags, err := model.ParseModelOverrides(o.ModelFor, o.BackendFor, o.EffortFor)
+	if err != nil {
+		return nil, err
+	}
+	return runModelOverrideRows(flags), nil
+}
+
 // runModelOverrideRows converts parsed CLI override directives into the
 // persisted shape the run document carries — the same rows the studio
 // stamps, so `runview.ModelOverridesFromRun` folds a CLI-launched run and a
@@ -1217,6 +1298,20 @@ func runModelOverrideRows(ov model.ModelOverrides) []store.RunModelOverride {
 			Provider: r.Provider,
 			Effort:   r.Effort,
 		})
+	}
+	return out
+}
+
+// withLaunchEngineOverrides carries the run-level override choices to the
+// engine's run-doc stamp. A choice nobody made feeds no option — an absence
+// must stay an absence, never a stamped zero.
+func withLaunchEngineOverrides(permission, codemode string, bounds *ir.CodemodeBounds) []runtime.EngineOption {
+	var out []runtime.EngineOption
+	if permission != "" {
+		out = append(out, runtime.WithPermissionOverride(permission))
+	}
+	if codemode != "" || bounds != nil {
+		out = append(out, runtime.WithCodemodeOverride(codemode, bounds))
 	}
 	return out
 }

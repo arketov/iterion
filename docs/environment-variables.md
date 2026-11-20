@@ -54,7 +54,7 @@ falls back to the listed default.
 | `ITERION_CLAUDE_CODE_SETTING_SOURCES` | Comma-separated `--setting-sources` for `claude_code` nodes (`user`, `project`, `local`). **Raw override**: when set it replaces the node's `ambient_context:` translation (ADR-119) for every claude_code spawn, logged once; the routing pin holds whatever the scopes. `none`/`""` now loads NO source at all (an explicit `--setting-sources ""`): omitting the flag would make the CLI load every source, `local` included. Unknown tokens are logged and dropped — a list made only of typos loads nothing. Unset, the policy decides: `workspace` by default, which keeps the project scope that carries the engine's mirrored skills and plugin contributions, adds the repository's memory, and keeps the operator's user scope out. | unset (the policy decides) |
 | `ITERION_CLAW_SLASH_COMMANDS` | `off`/`0`/`false` stops `claw` nodes resolving a user prompt that opens with `/<name>` against `<workspace>/.claude/commands/<name>.md`, sending the raw text instead. On by default, so a command a plugin contributes (`contributes: commands`) reaches a `claw` node the way `--setting-sources project` gives it to `claude_code` — see [backends.md](backends.md#workspace-slash-commands). Read on the HOST, in the executor, so it holds for a sandboxed run too. Other backends are unaffected: `claude_code` resolves these natively, the CLI agents have no such convention. | on |
 | `ITERION_CLAW_SLASH_COMMAND_MAX_BYTES` | Ceiling, in bytes, checked on a workspace command's body **and again on the text it expands to** — a body under the ceiling can still amplify past it, since `$ARGUMENTS` repeated N times multiplies the arguments N-fold. On a review run the workspace is a checkout the run does not control, so that file is untrusted input that becomes a **billed** request; over the ceiling the node sends its prompt unchanged and logs the file, its size and this variable — an abstention, never a truncation, because half a command body is an instruction nobody wrote. `0` removes the ceiling; a value that does not parse is ignored, so a typo cannot silently remove the bound. Read on the HOST for both surfaces of the capability — the prompt path reads it directly, and the model-invoked `command` tool receives the resolved value at registration, carried into the container by the task (`slash_command_max_bytes`) because the container's environment holds no dial. | `262144` (256 KiB) |
-| `ITERION_CLAUDE_CODE_STRICT_MCP` | `0`/`false`/`off`/`no` drops `--strict-mcp-config`, letting a `claude_code` node inherit the operator's personal `~/.claude.json` MCP servers. On by default so the node's resolved MCP set (`mcp_server:` / `mcp:` blocks, the repo's `.mcp.json`, iterion's own ask-user and board servers) is authoritative — see [backends.md](backends.md). | strict (on) |
+| `ITERION_CLAUDE_CODE_STRICT_MCP` | `0`/`false`/`off`/`no` drops `--strict-mcp-config`, letting a `claude_code` node inherit the operator's personal `~/.claude.json` MCP servers — except a node with `mcp: inherit: false`, which keeps it. On by default so the node's resolved MCP set (`mcp_server:` / `mcp:` blocks, the repo's `.mcp.json`, iterion's own ask-user and board servers) is authoritative — see [backends.md](backends.md). | strict (on) |
 
 Backend selection and provider routing use `ITERION_DEFAULT_BACKEND`,
 `ITERION_BACKEND_PREFERENCE`, `ITERION_OPENAI_USE_OAUTH`, and
@@ -384,6 +384,21 @@ Set on the **server** Deployment; read at start.
 | `ITERION_ORG_PURGE_RUN_BATCH` | Run deletes one nightly pass **attempts** per purged org — failed ones included, so a bucket outage cannot stretch a pass over every run — each with its objects in the bucket, before it defers the rest to the next sweep (`ErrPurgeDeferred`): the pass stops before any collection sweep and the org stays pending. Each pass re-lists the live runs of the org's teams, so a small batch multiplies the listings by the nights the org takes to drain. A value that is not a non-negative integer refuses to start the server rather than read as `0`. | `0` (no bound: the org goes in one pass) |
 | `ITERION_ORG_PURGE_FORCE_SWEEP` | Comma-separated org ids whose purge sweeps Mongo even though some of their runs could not be deleted — a delete that keeps failing, or a run that is not terminal. Each abandoned run is named in a warning; its objects stay in the bucket, no longer attributable to the org. A forced org is purged in one pass (the run batch does not apply to it). The escape hatch for an org a run withholds for good; every forced id is logged at start. | unset (nothing forced) |
 
+## Connector sources (server)
+
+The connector ingress lane ([webhooks.md](webhooks.md#connector-ingress),
+[ADR-168](adr/168-an-event-source-is-a-connector-package.md) §3, §8). Set on the
+**server** Deployment; read at start. A value that does not parse refuses to
+start the server rather than read as the default.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `ITERION_CONNECTOR_INTAKE_BACKLOG_MAX` | A team's cap on unprocessed intakes (pending or claimed). Past it an authenticated delivery answers 503 with `Retry-After` and writes nothing; a redelivery of a stored one is still acknowledged. A soft bound: concurrent deliveries that each read room may overshoot it by the deliveries in flight. `0` removes the cap. | `10000` |
+| `ITERION_CONNECTOR_WORKER_INTERVAL` | How often the connector worker ticks (Go duration): one matching pass over claimable intakes, then one launching pass over claimable pairs. Every replica runs one; the claims keep them off each other's rows. A value that does not parse keeps the worker off, said in the log. | `2s` |
+| `ITERION_CONNECTOR_PAIR_MAX_ATTEMPTS` · `_BACKOFF` · `_BACKOFF_MAX` · `_CLAIM_TTL` | A matched pair's launch policy: attempts before it lands in the dead-letter view (`0` for no bound), the backoff and its ceiling, the claim's lifetime. A concurrency or launch-rate denial and a maintenance hold postpone without spending an attempt. | see `intake.DefaultPolicy` |
+| `ITERION_CONNECTOR_INTAKE_MAX_ATTEMPTS` · `_BACKOFF` · `_BACKOFF_MAX` · `_CLAIM_TTL` | The same policy for matching an intake against its subscriptions. | see `intake.DefaultPolicy` |
+| `ITERION_CONNECTOR_INTAKE_RETENTION` | How long an intake row is kept (Go duration) — the window in which a vendor's redelivery is absorbed. `0` keeps rows. | `720h` (30 days) |
+
 ## Merge gate (server)
 
 The cadence of the [merge-gate sweep](merge-gate.md#two-triggers-because-one-event-is-not-a-guarantee),
@@ -438,15 +453,18 @@ applies; when the guard rewrites a finding's own text, the suggestion fences
 that text opens at the top level become `text` blocks.
 
 Text a bot posts itself with its own forge token (a skill calling the GitLab
-API or `glab`) cannot cross this guard, so every skill that posts to GitLab —
-the `forge-mr-create` copies, revi-converse's `forge-reply`, the supply-shield
-`forge-report`s, dep-update-guard's note — applies the same rewrite to its
-bodies before posting (#2422), pinned and witnessed by
+API or `glab`, or a deterministic node of the bot) cannot cross this guard, so
+every skill that posts to GitLab — the `forge-mr-create` copies, the
+supply-shield `forge-report`s, dep-update-guard's note — applies the same
+rewrite to its bodies before posting (#2422), pinned and witnessed by
 `TestEveryGitLabPostingSkillCarriesTheQuickActionGuard` and
 `TestQuickActionGuardSedLeavesNothingGitLabRuns` in
-[bots/forge_quickactions_test.go](../bots/forge_quickactions_test.go). The
-skill-side sed escapes `/` after optional leading blanks too (a superset of
-the column-0 rule) and uses `[^[:print:]]`, not `[^[:ascii:]]`, for the
+[bots/forge_quickactions_test.go](../bots/forge_quickactions_test.go).
+revi-converse's `publish_reply` node applies it in python to the answer it
+posts, witnessed by the server's own predicate in
+[bots/revi_converse_publish_test.go](../bots/revi_converse_publish_test.go).
+The skill-side sed escapes `/` after optional leading blanks too (a superset
+of the column-0 rule) and uses `[^[:print:]]`, not `[^[:ascii:]]`, for the
 non-ASCII letters Onigmo folds onto command names: GNU sed rejects
 `[:ascii:]`.
 

@@ -85,6 +85,17 @@ const (
 	budgetHardThreshold    = 0.9 // refuse new node executions at 90% to limit concurrent overage
 )
 
+// BudgetHardThreshold is the share of a cap from which, up to the cap, the
+// engine refuses to start a node it checks before running — an agent, a
+// judge, a tool (a compute, a subbot or a human node takes no such check) —
+// and at which the loop guard declines a back-edge whose next iteration would
+// land. Past the cap the exit grace admits a checked node again, up to the
+// cap times (1 + the grace ratio): a node reached after an unchecked one —
+// a subbot child — that ran past the cap. A workflow that sizes its own
+// bounds — a gate that starts work only where it can finish, a cap meant to
+// fund N passes — sizes them against this share, not against the cap.
+const BudgetHardThreshold = budgetHardThreshold
+
 // newSharedBudget creates a SharedBudget from an IR Budget definition.
 // Returns nil if budget is nil or has no enforceable limits.
 func newSharedBudget(b *ir.Budget, logger *iterlog.Logger) *SharedBudget {
@@ -1117,6 +1128,16 @@ func unbookedNodeSpend(rs *runState, nodeID string, output map[string]any) nodeS
 	spend := extractSpend(output)
 	if key, isTotal := retrySessionCost(output); isTotal && rs != nil {
 		baseline := rs.retrySessionCosts[nodeID][key]
+		// A node revisited by a loop with `session: persist` resumes its own
+		// session, so this pass's total already contains the previous pass's
+		// reading — which is booked and committed in rs.outputs, while the
+		// in-retry map above was dropped when that pass succeeded.
+		if prev := rs.outputs[nodeID]; prev != nil {
+			if prevKey, ok := retrySessionCost(prev); ok && prevKey == key {
+				_, prevUSD := extractUsage(prev)
+				baseline = max(baseline, prevUSD)
+			}
+		}
 		if parent, _ := output["_session_forked_from"].(string); parent != "" {
 			parentKey := retrySessionCostKey{backend: key.backend, session: parent}
 			parentTotal, found := bookedSessionReading(rs, parentKey)

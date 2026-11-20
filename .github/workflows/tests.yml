@@ -211,15 +211,33 @@ jobs:
   test-unit:
     # The Go unit half of what `test` ran as one mega-job. Split so the wall
     # clock stops stacking studio, e2e and unit on one pod (2026-10-04: the
-    # mega-job was 24-26 min; unit alone is ~10, dominated by the single
+    # mega-job was 24-26 min; unit alone was ~10, dominated by the single
     # `bots` package). Runs in the merge queue behind the required `test`
     # aggregator; carries the tap skip and nothing else — see the header.
+    #
+    # SHARDED three ways, like race-shard (#3402). Unsharded, the suite grew
+    # to a 24.5-min `go test` step under a 30-min job ceiling: a slow runner
+    # cut the next step and a suite whose every package passed read red in the
+    # merge queue. Every package still runs: `./...` minus e2e, partitioned by
+    # scripts/ci/testshards with the UNIT weights table, a pure function of the
+    # commit, so the three legs of one entry pick complementary sets. LPT seats
+    # the heaviest row (`bots`) on shard 0; the one-time steps — the freshness
+    # gate, gofmt, vet, the census and the live compile, ~5 min together — run
+    # on the LAST shard, away from it. Should the weights ever put them
+    # together, that shard still fits the ceiling.
     # A Homebrew tap update skips this leg: the header says why, and `brand` verifies it.
     if: "!startsWith(github.event.merge_group.head_commit.message || github.event.pull_request.title, 'chore(brew): update tap to ')"
-    runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || 'arc-runners' }}
+    # Nested read-only mount witnesses need a namespace-capable runner.
+    # ARC pods refuse that mount; a qualified private runner may override
+    # CI_NATIVE_EXEC_RUNNER. Fork/bot and global-off guards still win.
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || vars.CI_NATIVE_EXEC_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,6 +270,7 @@ jobs:
           fi
 
       - name: Generated artefacts are fresh (fail fast)
+        if: matrix.shard == 2
         # Two pull requests that each regenerate the same committed artefact
         # can merge clean and stale together — the queue's most frequent
         # failure. The freshness tests that catch it take seconds, but the
@@ -329,6 +348,7 @@ jobs:
           node "$ULTRA11Y_BIN" --version
 
       - name: gofmt (check)
+        if: matrix.shard == 2
         shell: bash
         run: |
           set -euo pipefail
@@ -343,10 +363,11 @@ jobs:
           fi
 
       - name: go vet
+        if: matrix.shard == 2
         run: go vet -mod=vendor ./...
 
       - name: Test capability census
-        if: always()
+        if: always() && matrix.shard == 2
         # Static inventory is identical locally; runner observations contain
         # boolean prerequisite presence only, never credential values.
         run: |
@@ -354,7 +375,7 @@ jobs:
           cat .iterion/test-capabilities/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish test capabilities
-        if: always()
+        if: always() && matrix.shard == 2
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: test-capabilities-unit
@@ -362,6 +383,23 @@ jobs:
           include-hidden-files: true # the census lives under .iterion
           if-no-files-found: error
           retention-days: 30
+
+      - name: Prepare installed Helm chart dependencies
+        # Hosted VMs include Helm, so chart tests execute there as well as in
+        # helm-lint. Prepare the declared archives before either Go suite.
+        run: |
+          if command -v helm >/dev/null 2>&1; then
+            sh scripts/chart-check-deps.sh charts/iterion
+          fi
+
+      - name: Native exec environment prerequisites
+        # The native transport tests execute the real pair on a read-only mount.
+        # Missing isolation is a failure, not permission to skip the witness.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap build-essential
+          bwrap --version
+          bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc /bin/true
 
       - name: Unit tests
         # `./...` includes the e2e package, which has its own job (test-e2e)
@@ -379,9 +417,19 @@ jobs:
         # while a test had run for only 9s (#2745). Allow 25m per package,
         # still bounded by the job's 30m including setup and live compilation.
         # Individual test deadlines and all assertions remain in force.
-        run: go test -mod=vendor -count=1 -timeout 1500s $(go list -mod=vendor ./... | grep -v '/e2e$')
+        #
+        # The partition goes through an ASSIGNMENT, never inline `$( )`:
+        # inline substitution loses the splitter's exit code, and an
+        # empty-shard refusal would degrade into `go test` with no package.
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs=$(go run -mod=vendor ./scripts/ci/testshards -n 3 -i ${{ matrix.shard }} -skip '(^|/)e2e$' -weights scripts/ci/test-shards-unit-weights.tsv)
+          echo "shard ${{ matrix.shard }} runs $(echo "$pkgs" | wc -w) packages"
+          go test -mod=vendor -count=1 -timeout 1500s $pkgs
 
       - name: Live e2e compile check
+        if: matrix.shard == 2
         # Builds every -tags=live test in the repo and runs NONE of them
         # (`-run '^$'`). No credentials, no model call, no network — pure
         # compilation. The paid live layer would otherwise bit-rot green
@@ -401,8 +449,8 @@ jobs:
         run: go test -mod=vendor -tags live -count=1 -run '^$' ./...
 
   test-e2e:
-    # The e2e half. Its own pod, parallel with test-unit, so the suite's
-    # ~9 minutes stop appending to the unit floor. It rebuilds the studio
+    # Partition top-level test families across four pods: the growing e2e
+    # package exceeded its 900s ceiling in one pod (#2911). Each rebuilds the studio
     # frontend because `pkg/server/static/` is gitignored and embedded with
     # `//go:embed all:static` — the e2e server boots against nothing without
     # it, and artifact-sharing would serialize this job behind `studio`
@@ -413,6 +461,10 @@ jobs:
     if: "!startsWith(github.event.merge_group.head_commit.message || github.event.pull_request.title, 'chore(brew): update tap to ')"
     runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || 'arc-runners' }}
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       CGO_ENABLED: "0"
     steps:
@@ -462,23 +514,16 @@ jobs:
           rm -rf ../pkg/server/static/assets ../pkg/server/static/index.html
           cp -r dist/* ../pkg/server/static/
 
-      - name: E2E tests
-        # The ONLY run of the e2e package in this workflow (the unit job
-        # excludes it). The number bounds a HANG, not a slow machine: a
-        # timeout that a healthy run can reach is a coin flip that ejects PRs
-        # from the merge queue with a panic dump naming whichever test
-        # happened to be in flight.
-        #
-        # The suite runs its tests in parallel (t.Parallel() on every row that
-        # owns its state; e2e/main_test.go caps how many run at once, because
-        # these tests wait on background loops and oversubscription starves
-        # them). Measured 2026-09-07 on a 32-core box, whole package, the two
-        # runs back to back: 503.8 s at -parallel 1, 114.5 s capped — a 4.4x
-        # cut. CI runners are smaller than that box, so the wall is longer
-        # here (9-10 min measured 2026-10-04) and the 900 s hang bound now
-        # carries less headroom than it did on the big box: the job budget is
-        # the real ceiling.
-        run: go test -mod=vendor -count=1 -v -timeout 900s ./e2e/...
+      - name: E2E tests (shard ${{ matrix.shard }} of 4)
+        # Discovery includes Test, Example and Fuzz corpus names. Subtests
+        # stay with their parent. All legs use one commit and Go's own
+        # inventory; a discovery failure must stop before running any test.
+        # The per-shard hang bound and e2e/main_test.go's parallel cap stay.
+        shell: bash
+        run: |
+          set -euo pipefail
+          pattern=$(go run -mod=vendor ./scripts/ci/testshards -tests ./e2e -n 4 -i ${{ matrix.shard }} -list-timeout 5m)
+          go test -mod=vendor -count=1 -v -run "$pattern" -timeout 900s ./e2e
 
   studio:
     # The studio half: eslint + tsc -b + vitest, plus the two drift checks
@@ -624,7 +669,10 @@ jobs:
     # lesson: a matrix over runs-on diverges from its id silently).
     # A Homebrew tap update skips this leg: the header says why, and `brand` verifies it.
     if: "!startsWith(github.event.merge_group.head_commit.message || github.event.pull_request.title, 'chore(brew): update tap to ')"
-    runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || 'arc-runners' }}
+    # Nested read-only mount witnesses need a namespace-capable runner.
+    # ARC pods refuse that mount; a qualified private runner may override
+    # CI_NATIVE_EXEC_RUNNER. Fork/bot and global-off guards still win.
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || vars.CI_NATIVE_EXEC_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 50
     env:
       CGO_ENABLED: "1"
@@ -674,6 +722,23 @@ jobs:
           echo "fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4  /tmp/yq" | sha256sum -c -
           sudo install -m 0755 /tmp/yq /usr/local/bin/yq
           yq --version
+
+      - name: Prepare installed Helm chart dependencies
+        # Hosted VMs include Helm, so chart tests execute there as well as in
+        # helm-lint. Prepare the declared archives before either Go suite.
+        run: |
+          if command -v helm >/dev/null 2>&1; then
+            sh scripts/chart-check-deps.sh charts/iterion
+          fi
+
+      - name: Native exec environment prerequisites
+        # The native transport tests execute the real pair on a read-only mount.
+        # Missing isolation is a failure, not permission to skip the witness.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap build-essential
+          bwrap --version
+          bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc /bin/true
 
       - name: Race tests (shard ${{ matrix.shard }} of 3)
         # 1800s bounds a HANG, not a slow machine — the same bound the
@@ -735,7 +800,11 @@ jobs:
     # A Homebrew tap update skips this job: the header says why, and `brand` verifies it.
     if: "!startsWith(github.event.merge_group.head_commit.message || github.event.pull_request.title, 'chore(brew): update tap to ')"
     runs-on: ${{ (vars.CI_SELF_HOSTED == 'off' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || endsWith(github.event.pull_request.user.login, 'renovate[bot]') || github.event.pull_request.user.login == 'dependabot[bot]'))) && 'ubuntu-latest' || 'arc-runners' }}
-    timeout-minutes: 15
+    # The sum of the harness's two inner `go test -timeout`s (20m + 15m) plus
+    # setup: a hang is named by go test's own timeout, and this ceiling only
+    # backstops the steps around it. At 15 it cut a green 11-14 min suite
+    # whenever two runs shared the runners (#3390).
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -807,9 +876,10 @@ jobs:
           ITERION_TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0
         run: |
           # This includes the complete server suite, which already exceeds
-          # five minutes without Mongo. Keep its package budget below the
-          # job's fifteen-minute limit without shortening any test coverage.
-          go test -mod=vendor -count=1 -v -timeout 10m ./pkg/store/mongo/... \
+          # five minutes without Mongo and reached the old 10m package budget
+          # with it under queue load (600.6s, #3390). The budget stays below
+          # the job's ceiling without shortening any test coverage.
+          go test -mod=vendor -count=1 -v -timeout 20m ./pkg/store/mongo/... \
             ./pkg/internal/storekit/... ./pkg/audit/... ./pkg/pat/... \
             ./pkg/connection/... \
             ./pkg/cloudsched/... ./pkg/auth/... \
@@ -818,7 +888,8 @@ jobs:
             ./pkg/runview/runstream/... ./pkg/cloud/orgsweep/... \
             ./pkg/usagecap/... ./pkg/dispatcher/boardmongo/... ./pkg/identity/... ./pkg/usernotify/... ./pkg/configshare/... \
             ./pkg/pluginsource/... ./pkg/assistantmission/... ./pkg/runwatch/... ./pkg/webhooks/... ./pkg/server/cloudpublisher/... \
-            ./pkg/forge/... ./pkg/trigger/... ./pkg/lease/... ./pkg/platformcfg/... ./pkg/server/...
+            ./pkg/forge/... ./pkg/trigger/... ./pkg/lease/... ./pkg/platformcfg/... ./pkg/server/... \
+            ./pkg/connector/intake/... ./pkg/connector/poller/...
           # Exercise the public cloud coordinator against the durable outbox,
           # including tenants that only subscribe to custom/run events.
           go test -mod=vendor -count=1 -v -timeout 15m ./pkg/server/ \

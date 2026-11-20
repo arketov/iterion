@@ -459,10 +459,11 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) error {
 	// launches leave these empty and the Source field stays nil.
 	if spec.Issue != nil && spec.Issue.ID != "" {
 		opts = append(opts, runtime.WithSource(&store.RunSource{
-			Kind:            store.RunSourceKindDispatcher,
-			IssueID:         spec.Issue.ID,
-			IssueIdentifier: spec.Issue.Identifier,
-			IssueTitle:      spec.Issue.Title,
+			Kind:             store.RunSourceKindDispatcher,
+			IssueID:          spec.Issue.ID,
+			IssueIdentifier:  spec.Issue.Identifier,
+			IssueTitle:       spec.Issue.Title,
+			ClaimedFromState: spec.Issue.ClaimedFromState,
 		}))
 	}
 	opts = append(opts,
@@ -515,7 +516,7 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) error {
 			// the config and the issue's bot args may have moved between
 			// attempts, and a supervisor pin reading the new values would
 			// diverge from the nodes it watches.
-			if stopSup := r.spawnSupervisors(ctx, superviseHub, spec.RunID, spec.Vars, runLogger, eng, s); stopSup != nil {
+			if stopSup := r.spawnSupervisors(ctx, superviseHub, spec.RunID, spec.Vars, exec.ModelOverrides(), runLogger, eng, s); stopSup != nil {
 				defer stopSup()
 			}
 		}
@@ -531,13 +532,11 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) error {
 	if spec.Vars == nil {
 		spec.Vars = map[string]any{}
 	}
-	if inj, err := reviewtopology.InjectAll(r.workflow, spec.Vars, reviewtopology.InventoryFromReport(detect.Detect(ctx)), ""); err != nil {
-		return fmt.Errorf("refusing to launch: %w", err)
-	} else if inj.Summary() != "" {
+	if inj := reviewtopology.InjectAll(r.workflow, spec.Vars, reviewtopology.InventoryFromReport(detect.Detect(ctx)), ""); inj.Summary() != "" {
 		r.logger.Info("%s", inj.Summary())
 	}
 	if superviseHub != nil {
-		if stopSup := r.spawnSupervisors(ctx, superviseHub, spec.RunID, spec.Vars, runLogger, eng, s); stopSup != nil {
+		if stopSup := r.spawnSupervisors(ctx, superviseHub, spec.RunID, spec.Vars, exec.ModelOverrides(), runLogger, eng, s); stopSup != nil {
 			defer stopSup()
 		}
 	}
@@ -550,13 +549,13 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) error {
 // eng.Resume replays), the launch ones before it exists — so a pin reads
 // the same values its watched nodes resolve. Returns the spawn's stop
 // func, or nil when the workflow declares no supervisor.
-func (r *EngineRunner) spawnSupervisors(ctx context.Context, hub *supervise.EventHub, runID string, launchVars map[string]any, runLogger *iterlog.Logger, eng *runtime.Engine, st store.RunStore) func() {
+func (r *EngineRunner) spawnSupervisors(ctx context.Context, hub *supervise.EventHub, runID string, launchVars map[string]any, overrides model.ModelOverrides, runLogger *iterlog.Logger, eng *runtime.Engine, st store.RunStore) func() {
 	vars := launchVars
 	if run, err := st.LoadRun(ctx, runID); err == nil && run.Inputs != nil {
 		vars = run.Inputs
 	}
 	return supervise.StartDeclared(ctx, hub, &supervise.StoreInjector{Store: st},
-		runID, supervise.SpecsFromWorkflow(r.workflow, eng.ResolveVars(vars), runLogger), runLogger)
+		runID, supervise.SpecsFromWorkflow(r.workflow, eng.ResolveVars(vars), overrides, runLogger), runLogger)
 }
 
 // dispatchViaService (ADR-046) runs a fresh dispatch through the shared
@@ -580,10 +579,11 @@ func (r *EngineRunner) dispatchViaService(ctx context.Context, spec DispatchSpec
 	}
 	if spec.Issue != nil && spec.Issue.ID != "" {
 		ls.SourceRef = &store.RunSource{
-			Kind:            store.RunSourceKindDispatcher,
-			IssueID:         spec.Issue.ID,
-			IssueIdentifier: spec.Issue.Identifier,
-			IssueTitle:      spec.Issue.Title,
+			Kind:             store.RunSourceKindDispatcher,
+			IssueID:          spec.Issue.ID,
+			IssueIdentifier:  spec.Issue.Identifier,
+			IssueTitle:       spec.Issue.Title,
+			ClaimedFromState: spec.Issue.ClaimedFromState,
 		}
 	}
 	if spec.OnEvent != nil {

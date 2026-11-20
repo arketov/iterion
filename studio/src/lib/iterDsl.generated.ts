@@ -23,6 +23,7 @@ export const iterDslKeywords = [
   "bool",
   "budget",
   "capabilities",
+  "codemode",
   "command",
   "compaction",
   "compress",
@@ -175,6 +176,7 @@ export const iterDslPropertiesByKind = {
     "await",
     "backend",
     "capabilities",
+    "codemode",
     "command",
     "compaction",
     "compress",
@@ -238,6 +240,16 @@ export const iterDslPropertiesByKind = {
     "max_tokens",
     "on_exceeded",
     "warn_tokens"
+  ],
+  "codemode": [
+    "cpu",
+    "memory",
+    "mode",
+    "result_bytes",
+    "script_bytes",
+    "tool_calls",
+    "tool_result_bytes",
+    "wall"
   ],
   "compaction": [
     "preserve_recent",
@@ -350,6 +362,7 @@ export const iterDslPropertiesByKind = {
     "await",
     "backend",
     "capabilities",
+    "codemode",
     "command",
     "compaction",
     "compress",
@@ -533,6 +546,7 @@ export const iterDslPropertiesByKind = {
     "auto_memory",
     "budget",
     "capabilities",
+    "codemode",
     "compaction",
     "compress",
     "contract",

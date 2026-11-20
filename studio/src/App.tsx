@@ -37,6 +37,8 @@ const FieldsView = lazy(() => import("@/views/Board/Fields"));
 const RunsAnalyticsView = lazy(() => import("@/views/RunsAnalytics"));
 const DispatcherView = lazy(() => import("@/views/Dispatcher"));
 const TriggersView = lazy(() => import("@/views/Triggers"));
+const SourcesView = lazy(() => import("@/views/Sources"));
+const PlugWizardView = lazy(() => import("@/views/Sources/PlugWizardView"));
 const MarketplaceView = lazy(() => import("@/views/Marketplace"));
 const PluginsView = lazy(() => import("@/views/Plugins"));
 const SecretsView = lazy(() => import("@/views/Secrets"));
@@ -617,14 +619,6 @@ function AuthedApp() {
         setCloudReloginConnId(connId),
       ),
     ];
-    // Listen for the SPA-emitted open-switcher event from ProjectLabel
-    // (clicking the project chip in the toolbar / run header). Cloud has no
-    // project concept and never mounts ProjectSwitcher — no listener there so
-    // stray dispatches don't try to open an unmounted dialog.
-    const onOpenSwitcher = () => setSwitcherOpen(true);
-    if (serverInfo?.mode !== "cloud") {
-      window.addEventListener("iterion:open-project-switcher", onOpenSwitcher);
-    }
     // Sidebar Settings button (and any other SPA caller) dispatches this
     // to surface the dialog. The optional `tab` detail lets callers
     // land on a specific section (Appearance, Backends, …).
@@ -657,11 +651,10 @@ function AuthedApp() {
     window.addEventListener("message", onShellMenu);
     return () => {
       offs.forEach((off) => off());
-      window.removeEventListener("iterion:open-project-switcher", onOpenSwitcher);
       window.removeEventListener("iterion:open-settings", onOpenSettings as EventListener);
       window.removeEventListener("message", onShellMenu);
     };
-  }, [pickAndAddProject, isDesktop, serverInfo?.mode]);
+  }, [pickAndAddProject, isDesktop]);
 
   useEffect(() => {
     // Ctrl/Cmd+P opens the ProjectSwitcher — desktop only. There a switch
@@ -932,6 +925,19 @@ function AuthedApp() {
           <Route path="/triggers">
             <ErrorBoundary area="Automations view">
               <TriggersView />
+            </ErrorBoundary>
+          </Route>
+          {/* Same gating as /triggers: the wizard's enable writes a
+              subscription, and the catalog read model exists wherever the
+              trigger spine does. */}
+          <Route path="/sources">
+            <ErrorBoundary area="Sources view">
+              <SourcesView />
+            </ErrorBoundary>
+          </Route>
+          <Route path="/sources/plug">
+            <ErrorBoundary area="Plug wizard">
+              <PlugWizardView />
             </ErrorBoundary>
           </Route>
           {serverInfo?.marketplace_enabled ? (

@@ -202,6 +202,22 @@ func (s *Service) Fork(ctx context.Context, spec ForkSpec) (*ForkResult, error) 
 	child.LLMRoutePolicy = parent.LLMRoutePolicy
 	child.PinnedProviders = slices.Clone(parent.PinnedProviders)
 	child.PoolAttachment = parent.PoolAttachment
+	// The override rows the parent executed with — its launch rows folded
+	// over its routing policy's cells — are what every resume replays and
+	// what the resume's walk reads, so the child dispatches and seals as the
+	// parent did. The raw launch rows ride beside them for the subbot
+	// children of the child's tree.
+	child.ModelOverrides = slices.Clone(parent.ModelOverrides)
+	child.LaunchModelOverrides = slices.Clone(parent.LaunchModelOverrides)
+	// The run-level override choices ride too: the fork child is the
+	// recovery path of the parent run, and an operator who killed codemode
+	// (or pinned the permission gate) at launch expects the child to start
+	// from THAT decision, not from the authored DSL the child's empty doc
+	// would replay (found by tour 2 — the permission half is a pre-existing
+	// hole of the same shape; both fixed here).
+	child.PermissionOverride = parent.PermissionOverride
+	child.CodemodeOverride = parent.CodemodeOverride
+	child.CodemodeBoundsOverride = parent.CodemodeBoundsOverride
 	if spec.ForkName != "" {
 		child.Name = spec.ForkName
 	} else {

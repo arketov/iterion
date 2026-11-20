@@ -20,9 +20,11 @@ import (
 	"github.com/arketov/iterion/pkg/backend/backendcaps"
 	"github.com/arketov/iterion/pkg/backend/credroute"
 	"github.com/arketov/iterion/pkg/backend/delegate/claudesdk"
+	"github.com/arketov/iterion/pkg/backend/effortlevel"
 	"github.com/arketov/iterion/pkg/backend/permission"
 	"github.com/arketov/iterion/pkg/backend/rewrite"
 	"github.com/arketov/iterion/pkg/backend/toolcatalog"
+	"github.com/arketov/iterion/pkg/claw/pkg/apikit"
 	"github.com/arketov/iterion/pkg/internal/proc"
 	"github.com/arketov/iterion/pkg/sandbox"
 	"github.com/arketov/iterion/pkg/secrets"
@@ -70,6 +72,9 @@ const defaultClaudeCodeModel = "claude-opus-5-5"
 // recommends starting at "xhigh" (platform.claude.com/docs/en/build-with-claude/effort).
 // Workflows can always override via `reasoning_effort:`.
 const defaultClaudeCodeEffort = "xhigh"
+
+// claudeEffortLevelEnv is the variable the claude CLI reads its effort from.
+const claudeEffortLevelEnv = "CLAUDE_CODE_EFFORT_LEVEL"
 
 // claudeNativeTools is the built-in Claude Code surface which remains present
 // unless explicitly removed with --disallowedTools. The DSL's tools: list is
@@ -245,8 +250,10 @@ func claudeSpawnBounds(task Task) []claudesdk.Option {
 	// Strict on an untrusted workspace whatever the environment says: without
 	// it the CLI — whose cwd IS that checkout — merges the operator's personal
 	// servers and the servers its own scopes find there. The escape hatch is
-	// the trusted operator's, like the setting sources' floor.
-	if strictMCPFromEnv() || !task.WorkspaceTrust.Trusted() {
+	// the trusted operator's, like the setting sources' floor — and it does
+	// not reach a node that opted out of the ambient set, whose declared set
+	// is its whole MCP surface.
+	if strictMCPFromEnv() || !task.WorkspaceTrust.Trusted() || task.MCPInheritDisabled {
 		opts = append(opts, claudesdk.WithStrictMCPConfig(true))
 	}
 	opts = append(opts, claudesdk.WithDisallowedTools(claudeSpawnBoundWithheld(task)...))
@@ -802,10 +809,6 @@ func (b *ClaudeCodeBackend) buildSpawnOptions(task Task) ([]claudesdk.Option, fu
 	// does not need its own permission gate.
 	opts = append(opts, claudesdk.WithPermissionMode("bypassPermissions"))
 
-	// The CLI requires --verbose when using --output-format=stream-json in
-	// --print mode. The SDK always uses stream-json, so we must enable verbose.
-	opts = append(opts, claudesdk.WithVerbose(true))
-
 	// Stderr forwarding is registered once, further down (the
 	// stderrBuf-capturing callback): WithStderrCallback assigns (not
 	// appends) the SDK's single callback slot, so a logger-only
@@ -839,6 +842,7 @@ func (b *ClaudeCodeBackend) buildSpawnOptions(task Task) ([]claudesdk.Option, fu
 	// application when a builder is set.
 	if task.Sandbox != nil {
 		run := task.Sandbox
+		opts = append(opts, claudesdk.WithPreservedCommandCancellation(sandbox.OwnsCommandCancellation(run)))
 		// Record the in-container PID so the session end can actually
 		// terminate claude: killing the host-side `docker exec` client
 		// leaks the in-container process (native:221edac8 — leaked
@@ -907,7 +911,7 @@ func (b *ClaudeCodeBackend) buildSpawnOptions(task Task) ([]claudesdk.Option, fu
 			proc.SetWorkDir(cmd, cwd)
 			files.pinHost(cmd, flagSettings)
 			b.Logger.Info("claude-code: host exec %v (cwd=%s, stdin=%v, task_env_keys=%v)",
-				redactedArgvPreview(path, cmd.Args[1:]), cwd, openStdin, keys)
+				hostExecPreview(cmd), cwd, openStdin, keys)
 			se.started()
 			return cmd
 		}))
@@ -977,6 +981,11 @@ func (b *ClaudeCodeBackend) Execute(ctx context.Context, task Task) (result Resu
 	// defer below cannot read: `rm` is declared further down, so the
 	// closure registered here cannot close over it.
 	var cliTurnCompleted bool
+	// The effort the CLI's requests of this call carried, on every exit
+	// (reportClaudeCodeEffort): the node's record names that level, not only
+	// the one the executor handed this backend — and nothing when the call
+	// never reached the model.
+	defer func() { reportClaudeCodeEffort(&result, task, cliTurnCompleted || result.Tokens > 0) }()
 	// Fire OnTurnFinished once on the way out, when the runtime wired
 	// the hook and the delegate produced a SessionID. Wrapped in a
 	// defer so every return path that HAS a turn (Pass 1, recovery,
@@ -1913,12 +1922,7 @@ func hostSpawnEnv(extra map[string]string) []string {
 // settings layer through the one `--settings` object. ExtraEnv never carries a
 // pinned key (claudeExtraEnvEntries), so no provisioning layer can move one.
 func perTaskSpawnOpts(task Task) []claudesdk.Option {
-	effort := task.ReasoningEffort
-	if effort == "" {
-		effort = defaultClaudeCodeEffort
-	}
-	effort = claudeCodeEffort(effort)
-	opts := []claudesdk.Option{claudesdk.WithEnv("CLAUDE_CODE_EFFORT_LEVEL", effort)}
+	var opts []claudesdk.Option
 	env, settings := claudeSpawnPins(task)
 	opts = append(opts, claudesdk.WithSettingsJSON(settings))
 	opts = append(opts, taskExtraEnvOpts(task)...)
@@ -1929,6 +1933,73 @@ func perTaskSpawnOpts(task Task) []claudesdk.Option {
 		opts = append(opts, claudesdk.WithEnv(key, env[key]))
 	}
 	return opts
+}
+
+// claudeCodeSpawnEffort is the effort every spawn of task hands the CLI
+// (CLAUDE_CODE_EFFORT_LEVEL): the task's level, or defaultClaudeCodeEffort
+// when it names none, through claudeCodeEffort.
+func claudeCodeSpawnEffort(task Task) string {
+	effort := task.ReasoningEffort
+	if effort == "" {
+		effort = defaultClaudeCodeEffort
+	}
+	return claudeCodeEffort(effort)
+}
+
+// reportClaudeCodeEffort states on result the effort the CLI's requests of
+// the call carried (Result.WireReasoningEffort): one level for both passes,
+// which share the spawn options, as the CLI sends it for the task's model
+// (claudeCodeWireEffort); none when the call never reached the model.
+func reportClaudeCodeEffort(result *Result, task Task, reachedModel bool) {
+	effort := ""
+	if reachedModel {
+		effort = claudeCodeWireEffort(task.Model, claudeCodeSpawnEffort(task))
+	}
+	result.WireReasoningEffort, result.WireReasoningEffortLast, result.WireReasoningEffortReported = effort, effort, true
+}
+
+// claudeCodeNoEffortModels are the Claude ids the claude CLI is measured
+// serving with NO effort on the wire, whatever handed (claude CLI 2.1.282,
+// recorded requests): sonnet-4-5 and the haiku line predate the effort dial
+// and claude-3-5-sonnet-20241022 is out of it. Matched on the id after the
+// spawn's prefix strip and the registry's alias and date normalization —
+// claude-haiku-4-5-20251001 lands here as claude-haiku-4-5.
+var claudeCodeNoEffortModels = map[string]bool{
+	"claude-sonnet-4-5": true,
+	"claude-haiku-4-5":  true,
+	"claude-3-5-sonnet": true,
+}
+
+// claudeCodeWireEffort is the effort the claude CLI puts on its requests for
+// model when CLAUDE_CODE_EFFORT_LEVEL says level, as measured on claude CLI
+// 2.1.282 against a recording Anthropic endpoint. The id read is the one the
+// spawn hands the CLI (claudeCodeModelID strips the slot prefixes), resolved
+// the way every registry lookup reads it — alias resolved, a dated snapshot
+// suffix stripped (apikit.NormalizeModelName). A Claude model sends the
+// level its accepted set takes: none for the measured no-effort ids
+// (claudeCodeNoEffortModels), the highest accepted level at or below the one
+// handed otherwise (sonnet-4-6 sends high for xhigh; sonnet-4-7 forwards
+// every level) — the matrix and the rule the claw backend sends by
+// (apikit.EffortCapabilities, effortlevel.Coerce). Any other id (a GLM id on
+// a facade) is sent as handed. A Claude id with no accepted set and no
+// measurement is reported as handed: what the CLI would send for it is not
+// known, and a claim of none would be a guess.
+func claudeCodeWireEffort(model, level string) string {
+	if level == "" {
+		return ""
+	}
+	id := apikit.NormalizeModelName(strings.TrimSpace(claudeCodeModelID(model)))
+	if !strings.HasPrefix(strings.ToLower(id), "claude-") {
+		return level
+	}
+	if claudeCodeNoEffortModels[strings.ToLower(id)] {
+		return ""
+	}
+	supported, def := apikit.EffortCapabilities(id)
+	if len(supported) == 0 {
+		return level
+	}
+	return effortlevel.Coerce(level, supported, def)
 }
 
 // claudeCodeEffort coerces an iterion effort level to one Claude Code
@@ -2007,6 +2078,12 @@ func claudeEnvPinsAndDropped(task Task) (map[string]string, []string) {
 		}
 		pins[k] = v
 	}
+	// The effort the node runs at: a task's ExtraEnv entry (a desktop or
+	// studio project env), a user or project settings `env` block would
+	// otherwise move it under the level the node's record states — the
+	// `--settings` env this pin rides outranks both (measured on claude CLI
+	// 2.1.282).
+	pin(claudeEffortLevelEnv, claudeCodeSpawnEffort(task))
 	pin(backgroundTasksOffEnv, background)
 	pin(autoMemoryDisableEnv, disable)
 	pin(bashDefaultTimeoutEnv, strconv.FormatInt(defaultMs, 10))
@@ -2226,7 +2303,6 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 		claudesdk.WithResume(sessionID),
 		claudesdk.WithOutputFormat(schema),
 		claudesdk.WithPermissionMode("bypassPermissions"),
-		claudesdk.WithVerbose(true),
 		claudesdk.WithStderrCallback(func(line string) {
 			if line != "" {
 				b.Logger.Info("[%s#%d/fmt] %s", task.NodeID, task.Iteration, line)
@@ -2303,31 +2379,41 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 		opts = append(opts, claudesdk.WithCLIPath(cliPath))
 	}
 
-	// Capture every spawned subprocess so promptWithTimeout can SIGKILL
-	// them if the SDK's read loop gets stuck and ctx cancellation alone
-	// fails to wake it. The CommandBuilder we install wraps either the
-	// sandbox-routing path or the default exec.CommandContext path; both
-	// arms collect the returned cmd into killables.
+	// Publish only successfully started commands to the watchdog: Cmd.Process
+	// is written by Start. Remember a timeout that precedes publication so a
+	// slow builder cannot launch a survivor after formatOutput has returned.
 	var killMu sync.Mutex
 	var killables []*exec.Cmd
-	captureCmd := func(cmd *exec.Cmd) {
-		if cmd == nil {
-			return
-		}
-		killMu.Lock()
-		killables = append(killables, cmd)
-		killMu.Unlock()
-	}
-	killAll := func() {
-		killMu.Lock()
-		defer killMu.Unlock()
-		for _, cmd := range killables {
-			if cmd == nil || cmd.Process == nil {
-				continue
-			}
+	killRequested := false
+	terminate := func(cmd *exec.Cmd) {
+		if sandbox.OwnsCommandCancellation(task.Sandbox) && cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		} else {
 			_ = cmd.Process.Kill()
 		}
 	}
+	captureStarted := func(cmd *exec.Cmd) {
+		killMu.Lock()
+		cancelNow := killRequested
+		if !cancelNow {
+			killables = append(killables, cmd)
+		}
+		killMu.Unlock()
+		if cancelNow {
+			terminate(cmd)
+		}
+	}
+	killAll := func() {
+		killMu.Lock()
+		killRequested = true
+		commands := killables
+		killables = nil
+		killMu.Unlock()
+		for _, cmd := range commands {
+			terminate(cmd)
+		}
+	}
+	opts = append(opts, claudesdk.WithProcessStarted(captureStarted))
 
 	// The flag settings object perTaskSpawnOpts hands the spawn below. The
 	// builder finds it on argv and moves it, routing pin added, into a file.
@@ -2340,6 +2426,7 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 		// it resumes the session inside the container (where the session file
 		// lives) rather than spawning a host claude that can't see it.
 		run := task.Sandbox
+		opts = append(opts, claudesdk.WithPreservedCommandCancellation(sandbox.OwnsCommandCancellation(run)))
 		// One exec ends the pass: it removes the settings file this spawn
 		// writes in the container, terminates the recorded CLI and stops what
 		// the pass left behind.
@@ -2362,7 +2449,6 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 				Env:           env,
 				KeepStdinOpen: openStdin,
 			})
-			captureCmd(cmd)
 			return cmd
 		}))
 	} else {
@@ -2393,7 +2479,6 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 			cmd.Env = hostSpawnEnv(env)
 			proc.SetWorkDir(cmd, cwd)
 			files.pinHost(cmd, flagSettings)
-			captureCmd(cmd)
 			fe.started()
 			return cmd
 		}))
@@ -2483,9 +2568,9 @@ func (b *ClaudeCodeBackend) formatOutput(ctx context.Context, task Task, session
 // ctx.Done() in its internal ReadLine() loop — a stuck stream that
 // stops emitting bytes will block the goroutine indefinitely, leaking
 // the subprocess and pinning the host slot. The killCmd callback,
-// when non-nil, is invoked on ctx cancellation to SIGKILL whatever
-// subprocesses the SDK spawned via the caller's CommandBuilder. See
-// formatOutput for an example of how to wire the cmd capture.
+// when non-nil, is invoked on ctx cancellation to stop the published
+// subprocesses through their declared cancellation policy. See formatOutput
+// for post-Start publication and cancellation of a late successful start.
 func promptWithTimeout(ctx context.Context, prompt string, killCmd func(), opts ...claudesdk.Option) (*claudesdk.ResultMessage, error) {
 	type result struct {
 		rm  *claudesdk.ResultMessage
