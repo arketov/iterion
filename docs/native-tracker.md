@@ -102,8 +102,13 @@ points above), one studio component renders it.
 exactly one comment authored `iterion`. A comment is
 `{id, author, body, created_at, episode?}`; the episode key lives in the
 comment's `episode` field, which no other comment carries. It works the same in
-both modes: in the cloud the run-outcome spine writes it (it also listens to
-`run.paused`), locally the write points do. The write is safe to repeat, and
+both modes: in the cloud the run-outcome spine writes it (for the card alone it
+also listens to `run.paused`; its 60 s sweep re-offers endings of the last 15
+minutes and every `paused_waiting_human` run, and a replica remembers the pauses
+it has confirmed in memory only), locally the write points do. Both stores
+append it as one atomic "append if the key is absent" operation (the file store
+under its cross-process lock, Mongo as one conditional update), and a
+`POST …/comments` body can never carry the key. The write is safe to repeat, and
 the comment never launches a bot. A fork that has not been resumed yet records
 nothing: the fork parks its run in `cancelled` so it can be resumed, but nothing
 has run, so it is not an ending (the data model owns the rule). The texts are the functional requirement

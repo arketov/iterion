@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arketov/iterion/pkg/cloudsched"
-	"github.com/arketov/iterion/pkg/dispatcher/tracker"
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
+	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/trigger"
 	"github.com/arketov/iterion/pkg/webhooks"
@@ -35,6 +37,11 @@ import (
 //
 // A fifth record kind is a fifth runOutcomeSink, never an engine `if` — the
 // inbound webhook delivery was added exactly that way (#1501 unit 1501.3).
+//
+// The board card is the one exception to "a record is a sink": it receives
+// pauses as well as endings and writes an auto-comment next to the result, so
+// it rides the shared episode step (pkg/dispatcher/episode) instead — see
+// boardEpisodeStep. The pause reaches only the card: the sinks never see it.
 const (
 	// runOutcomeSpineName is the eventbus subscriber (and NATS queue
 	// group) name of the spine's fast path. One replica handles each
@@ -175,28 +182,44 @@ func (s *Server) runOutcomeSinks() []runOutcomeSink {
 			},
 		})
 	}
-	if boardFor := s.cfg.CloudBoardFor; boardFor != nil {
-		sinks = append(sinks, runOutcomeSink{
-			name:     "board-card",
-			recordID: boardOutcomeRecordID,
-			mark: func(_ context.Context, tenantID, id string, o runOutcome) error {
-				// The board is resolved per tenant, and the store's own
-				// methods carry no ctx (native.BoardStore is ctx-less).
-				board := boardFor(tenantID)
-				if board == nil {
-					return nil
-				}
-				err := board.SetRunOutcome(id, o.RunID, o.Status, o.Error, o.ErrorCode, o.At)
-				if errors.Is(err, tracker.ErrNotFound) {
-					// A deleted card, or an IssueID from a FOREIGN tracker
-					// ("github:repo#123"): the native board does not own it.
-					return nil
-				}
-				return err
-			},
-		})
-	}
+	// The board card is NOT a runOutcomeSink: its half of the spine is the
+	// shared episode step (pkg/dispatcher/episode), which writes the card's
+	// result AND the auto-comment, and which alone also receives pauses. See
+	// boardEpisodeStep and offerRun.
 	return sinks
+}
+
+// boardEpisodeStep is the board card's half of the spine: the shared
+// "record the outcome of an episode" step, wired to the run store and to the
+// task store of the run's team (chosen from the run record, per offer, like
+// the sinks — a store wired after boot is picked up). nil when no cloud board
+// is wired. A team with no board store gets no write.
+func (s *Server) boardEpisodeStep() *episode.Step {
+	boardFor := s.cfg.CloudBoardFor
+	if boardFor == nil {
+		return nil
+	}
+	s.stateMu.RLock()
+	runsSvc := s.runs
+	s.stateMu.RUnlock()
+	if runsSvc == nil {
+		return nil
+	}
+	rs := runsSvc.RunStore()
+	if rs == nil {
+		return nil
+	}
+	return &episode.Step{
+		Runs: rs,
+		Board: func(run *store.Run) (native.BoardStore, error) {
+			board := boardFor(run.TenantID)
+			if board == nil {
+				return nil, nil
+			}
+			return board, nil
+		},
+		Log: s.logger,
+	}
 }
 
 // deliveryOutcomeRecordID is the inbound-delivery back-reference the webhook
@@ -209,18 +232,6 @@ func deliveryOutcomeRecordID(run *store.Run) string {
 		return ""
 	}
 	return run.Source.DeliveryID
-}
-
-// boardOutcomeRecordID is the card back-reference ADR-046 put on every
-// board-dispatched run. Gated on the id alone, not on Source.Kind: one
-// launch path stamps IssueID without a Kind (the ticket-lane admission),
-// and the board store's own not-found answer is what filters an id it does
-// not own.
-func boardOutcomeRecordID(run *store.Run) string {
-	if run == nil || run.Source == nil {
-		return ""
-	}
-	return run.Source.IssueID
 }
 
 // scheduleOutcomeRecordID is the schedule-cadence back-reference: the
@@ -248,7 +259,7 @@ func (s *Server) startRunOutcomeSpine() {
 	if s == nil || s.runs == nil {
 		return
 	}
-	if len(s.runOutcomeSinks()) == 0 {
+	if len(s.runOutcomeSinks()) == 0 && s.boardEpisodeStep() == nil {
 		return
 	}
 	if bus := s.eventsBus(); bus != nil {
@@ -258,6 +269,10 @@ func (s *Server) startRunOutcomeSpine() {
 				trigger.KindRunFinished,
 				trigger.KindRunFailed,
 				trigger.KindRunCancelled,
+				// Both pauses, for the board card alone: the handler keeps
+				// them away from the schedule, subscription and delivery
+				// sinks, which only ever report endings.
+				trigger.KindRunPaused,
 			},
 		}, s.handleRunOutcomeEvent)
 		if err != nil {
@@ -282,9 +297,80 @@ func (s *Server) startRunOutcomeSpine() {
 
 // handleRunOutcomeEvent is the eventbus.Handler for the fast path: no
 // grace, because the event IS the signal that the terminal write landed.
+//
+// A pause (run.paused, both kinds) is offered to the board card alone: the
+// schedule, subscription and delivery records report what a run DID, and a
+// pause is not an outcome for them. What the event means is decided by the
+// run record, not by its kind — a pause event for a run that is `running` by
+// now writes nothing.
 func (s *Server) handleRunOutcomeEvent(ctx context.Context, ev trigger.Event) error {
-	s.stampRunOutcome(ctx, ev.Subject.ID, time.Time{})
+	to := offerEverywhere
+	if ev.Kind == trigger.KindRunPaused {
+		to = offerBoardOnly
+	}
+	s.stampRunOutcome(ctx, ev.Subject.ID, time.Time{}, to)
 	return nil
+}
+
+// spineOffer says which record kinds an offered run may reach.
+type spineOffer int
+
+const (
+	// offerEverywhere offers a terminal run to every sink and the board card.
+	offerEverywhere spineOffer = iota
+	// offerBoardOnly offers the run to the board card only (pauses).
+	offerBoardOnly
+)
+
+// pauseMemKey names one confirmed pause as the sweep's listing shows it: the
+// run and its updated_at (milliseconds — the precision Mongo stores).
+type pauseMemKey struct {
+	runID string
+	at    int64
+}
+
+// pauseMemory is the replica's memory of pauses whose comment is on the task
+// — written by this replica or found written — so the 60 s sweep, which
+// returns every run parked on a human gate with no time bound, does not read
+// the same long pause (run, then task) every minute. In memory only, never
+// persisted: after a restart each pause is checked once (open question 20).
+// The zero value is ready to use.
+type pauseMemory struct {
+	mu sync.Mutex
+	m  map[pauseMemKey]struct{}
+}
+
+func newPauseMemKey(runID string, updatedAt time.Time) pauseMemKey {
+	return pauseMemKey{runID: runID, at: updatedAt.UTC().UnixMilli()}
+}
+
+func (p *pauseMemory) has(k pauseMemKey) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.m[k]
+	return ok
+}
+
+func (p *pauseMemory) add(k pauseMemKey) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = make(map[pauseMemKey]struct{})
+	}
+	p.m[k] = struct{}{}
+}
+
+// retain drops every entry the finished pass did not see in the listing: the
+// run left the pause or its updated_at moved, so the entry can never match
+// again. Only a pass that walked the whole listing may call it.
+func (p *pauseMemory) retain(seen map[pauseMemKey]struct{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k := range p.m {
+		if _, ok := seen[k]; !ok {
+			delete(p.m, k)
+		}
+	}
 }
 
 // runOutcomeSweepLoop is the authority: every interval it re-offers the
@@ -317,6 +403,9 @@ func (s *Server) runOutcomeSweepPass(ctx context.Context, now time.Time) {
 	since := now.Add(-spineSweepLookback)
 	cutoff := now.Add(-spineSweepGrace)
 	var before time.Time
+	// seen collects the paused rows of the listing; a pass that walked the
+	// whole listing drops the memory of every pause it did not see.
+	seen := make(map[pauseMemKey]struct{})
 	for page := 0; page < spineSweepMaxPages; page++ {
 		refs, err := list(fctx, since, before, spineSweepBatch)
 		if err != nil {
@@ -329,23 +418,34 @@ func (s *Server) runOutcomeSweepPass(ctx context.Context, now time.Time) {
 				return
 			default:
 			}
-			// Judge the LISTING before loading the run. The scan also
-			// returns every run parked on a human gate — not time-bounded,
-			// so a fleet's long-lived pauses come back on every pass — and
-			// those cost nothing here instead of a run load each. The
-			// listing is a projection read at scan time: a row the run has
-			// since left is simply skipped this pass and offered by the
-			// next one, 60 s later.
-			if !store.RunStatus(ref.Status).IsTerminal() {
-				continue
+			// Judge the LISTING before loading the run. The scan returns
+			// every run parked on a human gate — not time-bounded, so a
+			// fleet's long-lived pauses come back on every pass. A paused
+			// row goes to the board card ALONE (the other records report
+			// endings only) and only when this replica has not already
+			// confirmed that pause; every other non-terminal row is
+			// skipped. The listing is a projection read at scan time: a row
+			// the run has since left is offered by the next pass, 60 s
+			// later. paused_operator is never listed (open question 30).
+			status := store.RunStatus(ref.Status)
+			switch {
+			case status.IsTerminal():
+				// The grace is NOT re-checked here: stampRunOutcome enforces
+				// it on the run document, which both paths cross. A second
+				// copy against the listing would only shadow it — two guards
+				// covering each other, neither witnessable.
+				s.stampRunOutcome(ctx, ref.ID, cutoff, offerEverywhere)
+			case status == store.RunStatusPausedWaitingHuman:
+				k := newPauseMemKey(ref.ID, ref.UpdatedAt)
+				seen[k] = struct{}{}
+				if s.spinePauses.has(k) {
+					continue
+				}
+				s.stampRunOutcome(ctx, ref.ID, cutoff, offerBoardOnly)
 			}
-			// The grace is NOT re-checked here: stampRunOutcome enforces
-			// it on the run document, which both paths cross. A second
-			// copy against the listing would only shadow it — two guards
-			// covering each other, neither witnessable.
-			s.stampRunOutcome(ctx, ref.ID, cutoff)
 		}
 		if len(refs) < spineSweepBatch {
+			s.spinePauses.retain(seen)
 			return
 		}
 		last := refs[len(refs)-1].UpdatedAt
@@ -358,21 +458,29 @@ func (s *Server) runOutcomeSweepPass(ctx context.Context, now time.Time) {
 	}
 }
 
-// stampRunOutcome offers one run to every sink. updatedBefore, when
-// non-zero, is the sweep's grace cutoff: a run touched after it is left to
-// the event path.
+// stampRunOutcome offers one run: to every record sink when it is terminal
+// and to is offerEverywhere, and to the board card's episode step whenever one
+// is wired (to either offer kind). updatedBefore, when non-zero, is the
+// sweep's grace cutoff: a run touched after it is left to the event path, for
+// every record kind.
 //
 // Every refusal below is silent by design — the sweep offers plenty of runs
 // that belong to no record — except a store read or write that FAILED,
-// which is an outage and is warned.
-func (s *Server) stampRunOutcome(ctx context.Context, runID string, updatedBefore time.Time) {
+// which is an outage and is warned. The result is the board step's (zero when
+// it did not run); a confirmed pause is remembered here, so the event path and
+// the sweep share one memory.
+func (s *Server) stampRunOutcome(ctx context.Context, runID string, updatedBefore time.Time, to spineOffer) episode.Result {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
-		return
+		return episode.Result{}
 	}
-	sinks := s.runOutcomeSinks()
-	if len(sinks) == 0 {
-		return
+	var sinks []runOutcomeSink
+	if to == offerEverywhere {
+		sinks = s.runOutcomeSinks()
+	}
+	step := s.boardEpisodeStep()
+	if len(sinks) == 0 && step == nil {
+		return episode.Result{}
 	}
 	// Snapshot the hot-swappable run service the same way every other
 	// consumer does (handleRunsStats): a project switch replaces s.runs
@@ -383,11 +491,11 @@ func (s *Server) stampRunOutcome(ctx context.Context, runID string, updatedBefor
 	runsSvc := s.runs
 	s.stateMu.RUnlock()
 	if runsSvc == nil {
-		return
+		return episode.Result{}
 	}
 	rs := runsSvc.RunStore()
 	if rs == nil {
-		return
+		return episode.Result{}
 	}
 	// Load with the tenant filter OFF: the spine is a platform-level
 	// consumer (queue group "run-outcome-spine" on cloud), not scoped to
@@ -400,37 +508,48 @@ func (s *Server) stampRunOutcome(ctx context.Context, runID string, updatedBefor
 		if !errors.Is(err, store.ErrRunNotFound) {
 			s.logWarn("server: run-outcome spine: load run %s: %v", runID, err)
 		}
-		return
+		return episode.Result{}
 	}
 	if run == nil {
-		return
-	}
-	// The terminal gate. The sweep's listing already filters statuses, but
-	// the bus path cannot, and one explicit gate serves both: a cancelled
-	// run IS an outcome a record must report (unlike the router, which
-	// never auto-acts on an operator's stop).
-	if !run.Status.IsTerminal() {
-		return
+		return episode.Result{}
 	}
 	if !updatedBefore.IsZero() && run.UpdatedAt.After(updatedBefore) {
-		return
+		return episode.Result{}
 	}
-	o := runOutcome{RunID: runID, Status: string(run.Status), At: run.UpdatedAt}
-	if run.Status != store.RunStatusFinished {
-		o.Error = run.Error
-		o.ErrorCode = string(run.FailureCode)
-	}
-	// Scope the write to the record's tenant (the run's TenantID, stamped
-	// when it was launched). The stores honour WithoutTenantFilter above;
-	// the Mongo paths filter by _id only, so this is defensive but correct.
-	tctx := store.WithTenant(store.WithoutTenantFilter(ctx), run.TenantID)
-	for _, sink := range sinks {
-		id := sink.recordID(run)
-		if id == "" {
-			continue
+	// The terminal gate for the record sinks. The sweep's listing already
+	// filters statuses, but the bus path cannot, and one explicit gate serves
+	// both: a cancelled run IS an outcome a record must report (unlike the
+	// router, which never auto-acts on an operator's stop). A pause is not
+	// one — it reaches the board card only, through the step below.
+	if run.Status.IsTerminal() {
+		o := runOutcome{RunID: runID, Status: string(run.Status), At: run.UpdatedAt}
+		if run.Status != store.RunStatusFinished {
+			o.Error = run.Error
+			o.ErrorCode = string(run.FailureCode)
 		}
-		if err := sink.mark(tctx, run.TenantID, id, o); err != nil {
-			s.logWarn("server: run-outcome spine: %s: mark run %s on %s: %v", sink.name, runID, id, err)
+		// Scope the write to the record's tenant (the run's TenantID, stamped
+		// when it was launched). The stores honour WithoutTenantFilter above;
+		// the Mongo paths filter by _id only, so this is defensive but correct.
+		tctx := store.WithTenant(store.WithoutTenantFilter(ctx), run.TenantID)
+		for _, sink := range sinks {
+			id := sink.recordID(run)
+			if id == "" {
+				continue
+			}
+			if err := sink.mark(tctx, run.TenantID, id, o); err != nil {
+				s.logWarn("server: run-outcome spine: %s: mark run %s on %s: %v", sink.name, runID, id, err)
+			}
 		}
 	}
+	if step == nil {
+		return episode.Result{}
+	}
+	// The board card's half: ending — result, then comment; pause — comment
+	// only. The step reads what it needs from the record it is handed and
+	// logs its own failures.
+	res := step.RecordRun(run)
+	if res.Settled && res.Episode.Kind == episode.KindPause {
+		s.spinePauses.add(newPauseMemKey(run.ID, run.UpdatedAt))
+	}
+	return res
 }

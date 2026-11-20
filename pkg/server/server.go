@@ -697,6 +697,10 @@ type Server struct {
 	// a record store AND the eventbus were wired at boot; the spine's sweep
 	// net is stopped by the shutdown join, not by this.
 	runOutcomeSpineCancel func(context.Context)
+	// spinePauses remembers the pauses whose auto-comment this replica has
+	// confirmed, so the spine sweep does not re-read long human-gate pauses
+	// every minute. In memory only; see pauseMemory.
+	spinePauses pauseMemory
 	// forgeProjSem bounds concurrent forge→board projection goroutines,
 	// held on the Server (not a package var) so tests spawning independent
 	// Server instances get independent semaphore state (#1477 follow-up Q4).

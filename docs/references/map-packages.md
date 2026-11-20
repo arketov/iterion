@@ -207,6 +207,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/deeplink` | builds the URLs that point a human at a page of the studio. | — |
 | `pkg/dispatcher` | implements iterion's long-running dispatcher. | `ManagedRunner`, `RunLauncher`, `Runner` |
 | `pkg/dispatcher/boardmongo` | the Mongo-backed implementation of native.BoardStore — the cloud counterpart of the filesystem pkg/dispatcher/native.Store. | `TriggerCoordinator`, `TriggerStore` |
+| `pkg/dispatcher/episode` | the shared "record the outcome of a run episode" step: the ONE piece of code that turns a run's current record into the two things a board task keeps… | `Logger`, `RunLoader` |
 | `pkg/dispatcher/native` | implements iterion's first-class issue/kanban tracker. | `BoardAdmin`, `BoardStore`, `IndexRefresher`, `IssueGetter`, `LaunchClaimer`, `LaunchFailureRecorder`, `RunRefPruner`, `StateReasoner`, `UnblockPromoter`, `UniqueTitleCreator` |
 | `pkg/dispatcher/native/boardops` | contains the capability-gated operations that the __mcp-board MCP server and the /api/v1/mcp/board HTTP handler share. | — |
 | `pkg/dispatcher/tracker` | defines the issue-tracker abstraction used by the dispatcher (`iterion dispatch`). | `ClaimLeaser`, `ClaimReaper`, `LaunchStateLister`, `Tracker` |

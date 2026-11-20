@@ -114,6 +114,7 @@ The watchdog never clears a claim before deciding: it CAS-**transfers** it, then
 | the run | `runner.Dispatch` in a per-issue workspace | `runs.Launch` onto the queue, then a 3 s poll to terminal |
 | `last_run` on the card | stamped by `finishRun`, when the run ends | stamped right after the launch, so the studio links the LIVE run |
 | a pause | parked in `awaiting_input`, claim **retained** | moved to `awaiting_input` and **released** — `sweepParked` closes it later |
+| the run's episode on the card (one `iterion` comment; on an ending also the `last_run_*` result) | the write points call the shared step (`pkg/dispatcher/episode`) directly, plus one reconcile at start | the run-outcome receiver (`pkg/server/outcome_spine.go`) calls the same step: the event fast path on `run.finished`, `run.failed`, `run.cancelled` and — for the card only — `run.paused`, and the 60 s sweep as the authority (endings of the last 15 minutes, `paused_waiting_human` without a time bound, nothing touched in the last 2 minutes; `paused_operator` only by event). The task store is the run's team's; the replica remembers confirmed pauses in memory only |
 | a refused launch | the ordinary retry ladder | the launch-refusal ledger: 1m, 2m, 4m … capped at 30m, filed `blocked` with a give-up stamp at the attempt cap (default 8) |
 | a drain mid-run | the force-reap arm reverts | the card is left in place and only the claim is released — the run keeps executing on its pod |
 
