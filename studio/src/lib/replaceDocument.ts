@@ -1,7 +1,9 @@
 import { stampEditor, stampHolds, type DocumentState, type DocumentStore } from "@/store/document";
 import { useUIStore } from "@/store/ui";
 
-export type ReplaceOutcome = "applied" | "superseded" | "refused";
+/** `kept`: the caller's `decide` took the answer and chose to leave the document
+ *  as it is (a tab activated instead, a confirm declined, an answer refused). */
+export type ReplaceOutcome = "applied" | "superseded" | "refused" | "kept";
 
 /**
  * How long a replacement waits for its answer. While it waits, the tab's
@@ -42,13 +44,24 @@ export class ReplaceDeadlineError extends Error {
  * is never applied. A request a newer one superseded is the exception: its
  * failure, like its answer, is dropped quietly. A caller may own the
  * refusal's surface too (`onRefused`, in place of the toast).
+ *
+ * A caller whose question comes AFTER the answer (Open from disk…: only the
+ * server's answer says whether a file is opened, an already open tab, or
+ * nothing) passes `decide`. It is asked once the answer is in and still the
+ * latest request; it judges the work in the document AS IT IS then, so edits
+ * made while the server answered are part of what it asks about and never
+ * refuse the replacement. `false` leaves everything as it is (`kept`); the
+ * intent is looked at again after it, since a confirm takes time.
  */
 export async function replaceDocument<T>(
   store: DocumentStore,
   label: string,
   load: (signal: AbortSignal) => Promise<T>,
   apply: (answer: T, state: DocumentState) => void,
-  options?: { onRefused?: () => void },
+  options?: {
+    onRefused?: () => void;
+    decide?: (answer: T, state: DocumentState) => boolean | Promise<boolean>;
+  },
 ): Promise<ReplaceOutcome> {
   const intent = store.getState().beginReplace();
   const asked = stampEditor(store.getState());
@@ -64,10 +77,15 @@ export async function replaceDocument<T>(
         }, REPLACE_DEADLINE_MS);
       }),
     ]);
+    // The wait is over: a confirm that follows is the author's time, not the server's.
+    clearTimeout(deadline);
     const now = store.getState();
     const holds = stampHolds(asked, now);
     if (!holds.intent) return "superseded";
-    if (!holds.generation || !holds.source) {
+    if (options?.decide) {
+      if (!(await options.decide(answer, now))) return "kept";
+      if (!stampHolds(asked, store.getState()).intent) return "superseded";
+    } else if (!holds.generation || !holds.source) {
       if (options?.onRefused) options.onRefused();
       else
         useUIStore.getState().addToast(

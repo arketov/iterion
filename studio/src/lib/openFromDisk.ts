@@ -25,6 +25,13 @@ export interface OpenFromDiskDeps {
   addToast: AddToast;
   /** False once the entry point is gone (unmounted) when the dialog answers. */
   isActive: () => boolean;
+  /**
+   * The server's open, when the entry point owns how it is made (the File menu
+   * puts it under a replacement with the 60 s limit). Gets the dialog's string
+   * as it came. Resolves with the answer, or `null` when the entry point has
+   * already done everything the answer calls for; rejects like `api.openFile`.
+   */
+  openRequest?: (selected: string) => Promise<OpenedDialogFile | null>;
 }
 
 /** `open`: the server opened the file; `result.path` is its name relative to
@@ -33,6 +40,9 @@ export interface OpenFromDiskDeps {
 export type OpenFromDiskResult =
   | { kind: "open"; result: OpenedDialogFile & { path: string } }
   | { kind: "handled" };
+
+/** Shown when a 200 answer names no file: a breach of the open contract. */
+export const NO_PATH_MESSAGE = "Open failed: the answer has no file path";
 
 const HANDLED: OpenFromDiskResult = { kind: "handled" };
 const OUTSIDE_PROJECT_CODE = "outside_project";
@@ -70,7 +80,7 @@ export function notWorkflowFileMessage(name: string): string {
  * still do. Never rejects: every failure is shown here.
  */
 export async function pickAndOpenFromDisk(deps: OpenFromDiskDeps): Promise<OpenFromDiskResult> {
-  const { workDir, addToast, isActive } = deps;
+  const { workDir, addToast, isActive, openRequest } = deps;
 
   let selected: string;
   try {
@@ -86,9 +96,9 @@ export async function pickAndOpenFromDisk(deps: OpenFromDiskDeps): Promise<OpenF
   // The entry point went away while the dialog was open: nothing to apply.
   if (!isActive()) return HANDLED;
 
-  let result: OpenedDialogFile;
+  let result: OpenedDialogFile | null;
   try {
-    result = await api.openFile(selected);
+    result = openRequest ? await openRequest(selected) : await api.openFile(selected);
   } catch (err) {
     const code = codeOf(err);
     if (code === OUTSIDE_PROJECT_CODE) {
@@ -100,10 +110,11 @@ export async function pickAndOpenFromDisk(deps: OpenFromDiskDeps): Promise<OpenF
     }
     return HANDLED;
   }
+  if (result === null) return HANDLED;
   if (!result.path) {
     // A breach of the open contract: binding a tab to the absolute string
     // would be worse than refusing.
-    addToast("Open failed: the answer has no file path", "error");
+    addToast(NO_PATH_MESSAGE, "error");
     return HANDLED;
   }
   return { kind: "open", result: { ...result, path: result.path } };
