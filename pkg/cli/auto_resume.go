@@ -56,6 +56,11 @@ type autoResumeConfig struct {
 	// loop could not express on its own: the cap used to be a hard 5h
 	// constant — shorter than the weekly window it is meant to wait out.
 	Retry retrypolicy.Policy
+	// OnResumed, when set, is called after every automatic re-resume the loop
+	// makes, once the engine has returned: the CLI's write point for the
+	// board outcome of the episode that resume ended in. It must not fail or
+	// change anything the loop decides.
+	OnResumed func()
 }
 
 // resolveAutoResume builds the config from the flag + env + budget flags.
@@ -282,6 +287,9 @@ func autoResumeLoop(
 
 		// Re-use the engine; failed_resumable resumes need no answers.
 		err = eng.Resume(ctx, runID, nil)
+		if cfg.OnResumed != nil {
+			cfg.OnResumed()
+		}
 		if err == nil {
 			logger.Info("auto-resume %d/%d: run %s recovered", attempt, cfg.MaxAttempts, runID)
 			return nil
