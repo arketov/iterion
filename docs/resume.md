@@ -556,8 +556,12 @@ compares differently once and resumes with `--force` that one time.
 
 `--file` defaults to the persisted `FilePath`, found in this order:
 
-1. **The saved path as it is**, when a file exists there. A relative path is
-   read from the current directory, as it always was.
+1. **The saved path as it is**, when anything exists at it (a directory or `.`
+   included), or when the check fails for another reason than "not found"
+   (no permission, a disk error). The copy under the run store is not read
+   then, and a path that is not a workflow file fails to compile with the
+   same message as before. A relative path is read from the current
+   directory, as it always was.
 2. **The copy under the run store**, when the saved path is relative. A run
    launched by name (not a [`--recipe`](recipes.md) overlay) saved a
    name such as `feature-dev/main.bot`, and an earlier release cached the
