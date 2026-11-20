@@ -13,7 +13,6 @@
 import * as api from "@/api/client";
 import { pickWorkflowFileViaShell } from "@/lib/desktopFilePicker";
 import { toastError } from "@/lib/errorHints";
-import { basename } from "@/lib/format";
 
 type AddToast = Parameters<typeof toastError>[0];
 
@@ -52,7 +51,10 @@ function channelCodeOf(err: unknown): unknown {
 /** The last component of the dialog's string by `\` or `/`; the whole string
  *  when that component is empty. */
 export function dialogFileName(selected: string): string {
-  return basename(selected) || selected;
+  // Not format.ts's basename: it trims trailing separators, and "C:\\" must
+  // give an empty component (so the whole string is named), not "C:".
+  const last = selected.slice(Math.max(selected.lastIndexOf("/"), selected.lastIndexOf("\\")) + 1);
+  return last || selected;
 }
 
 export function outsideProjectMessage(name: string): string {

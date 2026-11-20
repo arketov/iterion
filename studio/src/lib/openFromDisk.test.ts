@@ -292,6 +292,7 @@ describe("pickAndOpenFromDisk: the path from the dialog", () => {
   it("falls back to the whole string when the last component is empty", () => {
     expect(dialogFileName("/")).toBe("/");
     expect(dialogFileName("C:\\")).toBe("C:\\");
+    expect(dialogFileName("/a/b.bot/")).toBe("/a/b.bot/");
     expect(dialogFileName("/a/b.bot")).toBe("b.bot");
   });
 });
