@@ -425,9 +425,13 @@ function Form({ cfg, setCfg }: FormProps) {
       <Section title="Stall detection">
         <Field
           label="Timeout (ms)"
-          hint="If a run is silent for this long, the dispatcher cancels and retries it. 0 (or any negative value) disables stall detection; the default is 600 000 ms."
+          controlId={STALL_TIMEOUT_ID}
+          hintId={STALL_TIMEOUT_HINT_ID}
+          hint={STALL_TIMEOUT_HINT}
         >
           <Input
+            id={STALL_TIMEOUT_ID}
+            aria-describedby={STALL_TIMEOUT_HINT_ID}
             size="sm"
             type="number"
             min={-1}
@@ -452,6 +456,17 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     </section>
   );
 }
+
+const STALL_TIMEOUT_ID = "dispatcher-stall-timeout";
+const STALL_TIMEOUT_HINT_ID = "dispatcher-stall-timeout-hint";
+// The first two sentences are the original hint; the last two say what the
+// stall watchdog sees from a quiet command and what a stall restart costs.
+const STALL_TIMEOUT_HINT =
+  "If a run is silent for this long, the dispatcher cancels and retries it. " +
+  "0 (or any negative value) disables stall detection; the default is 600 000 ms. " +
+  "A silent shell or script command sends a tool_heartbeat event once a minute, " +
+  "so a value shorter than about two minutes still stops a quiet command. " +
+  "A restart after a stall uses up one of the card's max attempts.";
 
 const WORKFLOW_PATH_HINT =
   "Fallback for a card that names no bot — used only when “Only run cards assigned to a " +
@@ -696,21 +711,48 @@ function AssigneeDispatchField({
   );
 }
 
+/**
+ * Field is the form's labelled row. Without `controlId` the label wraps the
+ * control and the hint (the control's accessible name then includes the hint).
+ * With `controlId` the label is its own element, tied to the control by id and
+ * holding only the label text; the control (or several, side by side) sits
+ * next to it and the hint, with `hintId`, stands outside it. The control
+ * points at the hint itself through `aria-describedby`.
+ */
 function Field({
   label,
   hint,
+  hintId,
+  controlId,
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
+  hintId?: string;
+  controlId?: string;
   children: React.ReactNode;
 }) {
+  if (controlId === undefined) {
+    return (
+      <label className="block space-y-1">
+        <span className="text-xs font-medium text-fg-default">{label}</span>
+        {children}
+        {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
+      </label>
+    );
+  }
   return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium text-fg-default">{label}</span>
+    <div className="block space-y-1">
+      <label htmlFor={controlId} className="block text-xs font-medium text-fg-default">
+        {label}
+      </label>
       {children}
-      {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
-    </label>
+      {hint && (
+        <div id={hintId} className="text-xs text-fg-muted">
+          {hint}
+        </div>
+      )}
+    </div>
   );
 }
 
