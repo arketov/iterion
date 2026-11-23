@@ -26,7 +26,12 @@ function mount() {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useBoardRun("run-1"), { wrapper });
+  const view = renderHook(() => useBoardRun("run-1"), { wrapper });
+  // The status as the query cache holds it: it changes the moment an answer
+  // lands, while the hook's result follows on react-query's notify timer.
+  const cachedStatus = () =>
+    client.getQueryData<ReturnType<typeof snapshot>>(["board-last-run", "run-1"])?.run.status;
+  return { ...view, cachedStatus };
 }
 
 beforeEach(() => {
@@ -76,17 +81,13 @@ describe("useBoardRun — the run status polling rule", () => {
       .mockResolvedValueOnce(snapshot("failed_resumable"))
       .mockResolvedValueOnce(snapshot("running"))
       .mockResolvedValue(snapshot("paused_waiting_human"));
-    const { result } = mount();
+    const { cachedStatus } = mount();
     await advance(0);
-    expect(result.current.data?.run.status).toBe("failed_resumable");
-    // react-query hands a fresh answer to its observers on a zero-delay timer
-    // set after the answer lands: let it run before reading the result.
+    expect(cachedStatus()).toBe("failed_resumable");
     await advance(BOARD_RUN_POLL_MS);
-    await advance(0);
-    expect(result.current.data?.run.status).toBe("running");
+    expect(cachedStatus()).toBe("running");
     await advance(BOARD_RUN_POLL_MS);
-    await advance(0);
-    expect(result.current.data?.run.status).toBe("paused_waiting_human");
+    expect(cachedStatus()).toBe("paused_waiting_human");
   });
 
   it("stops reading once the run reaches finished", async () => {
