@@ -528,7 +528,9 @@ path, naming the deployed commit.
 ## Interactions
 
 `interactions/<interaction_id>.json` records the durable question/answer
-exchange. Review gates additionally retain the ordered companion↔human turns:
+exchange. `kind` is empty for a blocking pause and one of `async`, `await`,
+`recovery` or `auto_answer`. Review gates additionally retain the ordered
+companion↔human turns:
 
 ```jsonc
 {
@@ -547,8 +549,86 @@ exchange. Review gates additionally retain the ordered companion↔human turns:
 }
 ```
 
+### Answerer fields (auto-answers and escalations)
+
+A node with `interaction: llm` or `llm_or_human` journals every question the
+answerer takes: an answered question as a `kind: "auto_answer"` record, a
+question handed to a human as the pause record plus these fields (the
+answerer's attempt). All fields are optional and omitted when empty; JSON and
+BSON names are identical.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `question_key` | string (64 hex) | identity of the question: run, node, loop iteration path, parallel branch, chain depth and the masked, normalized question texts; the algorithm is specified in the [feature spec](features/llm-or-human-answerer/spec/journal-record.md) (Russian) |
+| `chain_depth` | integer | position of the question in the node's auto-answer chain, from 0; read only with `question_key` |
+| `answered_by` | string | `llm` for an auto-answer; `human` on a pause the answerer handed over (set when the pause is written, before the human answers); empty when no answerer took part |
+| `answerer_model` | string | model the answerer ran with; empty if it never ran |
+| `answer_cost_usd` | number | spend of the answerer call(s), up to the stop on a failure or a ceiling; absent means none |
+| `context_level` | string | `none`, `digest` or `agent`: the level configured for the node, not the level reached |
+| `degraded_reason` | string | why an `agent` answerer was lowered: `no_session`, `human_node`, `session_missing_on_host`, `no_transcript` or `backend_unsupported` |
+| `history_truncated` | boolean | the digest history was cut to fit the model window |
+| `history_unavailable` | boolean | the node had no history to put in the digest |
+| `handoff_reason` | string | on a pause only: `answerer_failed`, `limit_depth`, `limit_cost` or `limit_timeout`; absent when the answerer itself asked for a human |
+
+```jsonc
+// an auto-answer: written once, already answered, values masked
+{
+  "id": "run_123_review_auto_27234dcffc6f8086",
+  "run_id": "run_123",
+  "node_id": "review",
+  "kind": "auto_answer",
+  "requested_at": "2026-01-01T00:01:00Z",
+  "answered_at": "2026-01-01T00:01:07Z",
+  "questions": { "q1": "Which branch should the fix target?" },
+  "answers": { "q1": "main" },
+  "tenant_id": "",
+  "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+  "answered_by": "llm",
+  "answerer_model": "anthropic/claude-haiku-4-5",
+  "answer_cost_usd": 0.0123,
+  "context_level": "digest",
+  "history_truncated": true
+}
+
+// an escalation: the ordinary blocking-pause record, still unanswered
+{
+  "id": "run_123_review",
+  "run_id": "run_123",
+  "node_id": "review",
+  "requested_at": "2026-01-01T00:02:00Z",
+  "questions": { "q1": "Which credentials may I use?" },
+  "tenant_id": "",
+  "question_key": "e5e7f72979a4cc736d16971952e264736a28610b2cbf3d597aecac3107c1c79b",
+  "chain_depth": 1,
+  "answered_by": "human",
+  "answerer_model": "anthropic/claude-haiku-4-5",
+  "answer_cost_usd": 0.31,
+  "context_level": "agent",
+  "handoff_reason": "limit_cost"
+}
+```
+
+Rules readers can rely on:
+
+- An `auto_answer` record is written once per question, after the answerer
+  returned, with `questions` and `answers` masked by the same secret scrubber
+  the events use. A pause record is not masked: the engine reads it back to
+  resume. The attempt fields carry no free text (no answer text, no error
+  message).
+- The record id of an auto-answer is `<run_id>_<node_id>_auto_<first 16 hex of
+  question_key>`, so writing the same question again replaces the record
+  instead of adding a second one; the same holds in the filesystem store (same
+  file name) and in Mongo (same `_id`). A pause keeps its usual id.
+- A record without these fields (written before they existed, or a pause
+  without an answerer) reads without error; an empty `answered_by` means
+  "unspecified", never `human`.
+- A rewind that replays a node retires its `auto_answer` records
+  (`retired_at`); a retired record is invisible to the lookup by key and is
+  replaced when the replayed node asks the same question again.
+
 The checkpoint embeds pending questions as a resilience fallback if the
-separate interaction record is lost.
+separate interaction record is lost; a pause record rebuilt that way has none
+of the answerer fields.
 
 ## Attachments, plans, tool blobs, and messages
 
