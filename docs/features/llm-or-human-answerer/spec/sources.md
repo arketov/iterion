@@ -287,3 +287,60 @@ title: Источники ТЗ — ответчик llm_or_human
 
 - Стоимость вызова `claude_code` берётся из итогового сообщения результата — `pkg/backend/delegate/claude_code.go:1483-1498`.
 - Обвязка CLI умеет передавать предел суммы флагом `--max-budget-usd`, и у результата есть подтип отказа по этому пределу — `pkg/backend/delegate/claudesdk/process.go:152-153`, `pkg/backend/delegate/claudesdk/message.go:23`, `pkg/backend/delegate/claudesdk/option.go:223-224`. Вызывающего места параметра в `pkg/backend/delegate` поиск не нашёл; использует ли его запуск узла в других пакетах, не проверялось, и ТЗ от этого не зависит.
+
+## Часть 10 — канал ask_user
+
+Строки кода сняты с ветки на момент части 10. Фича в коде не реализована: проверка канала и отказ описаны как новое поведение, ниже — то, на чём они стоят сегодня.
+
+### Где собирается задача узла и сколько раз
+
+- Задачу узла `agent`/`judge` на маршрут собирает один сборщик; ни один другой путь не заполняет поле «interaction включён»: оно равно «interaction не `none`» — `pkg/backend/model/executor_build_task.go:1437`, `pkg/backend/model/executor_build_task.go:1553`.
+- Адрес и токен ask-user ставятся на задачу в том же сборщике, и только когда interaction включён, узел в песочнице, а адрес и токен заданы у исполнителя; ставятся оба сразу — `pkg/backend/model/executor_build_task.go:1689`, `pkg/backend/model/executor_build_task.go:2346-2352`.
+- Основной маршрут собирается при каждом входе в исполнение узла до цепочки маршрутов; ошибка сборки завершает узел, цепочка не обходится — `pkg/backend/model/executor_build_task.go:821-836`.
+- Резервный маршрут с другим backend собирается тем же сборщиком; задача на один backend собирается не больше одного раза за обход цепочки, элементы с тем же backend переиспользуют её — `pkg/backend/model/executor_build_task.go:870-899`, `pkg/backend/model/executor_retry.go:1048-1099`.
+- Элемент цепочки, пропущенный отбором `on:`, не собирается; ошибка сборки — неудача этого элемента, обход идёт дальше по тем же правилам `on:` или заканчивается этой ошибкой; решение о пропуске по остыванию принимается после сборки задачи элемента — `pkg/backend/model/executor_retry.go:1353-1358`, `pkg/backend/model/executor_retry.go:1392-1432`, `pkg/backend/model/executor_retry.go:1433-1473`.
+- Отказ `interaction: async` на любом маршруте — типизированная ошибка в начале сборщика, до сборки промптов и токенов — `pkg/backend/model/executor_build_task.go:1438-1449`.
+- Состояние «один раз на исполнение узла» уже есть для события промпта и для объявлений об отозванных правах рабочей копии; оно живёт одно исполнение узла и сквозь повторные запуски не переходит — `pkg/backend/model/executor_build_task.go:574-640`.
+- Повторный запуск узла после ответа собирает контекст исполнения заново (итерация, ресурсы прогона) и исполняет узел целиком — `pkg/runtime/resume.go:3772-3786`.
+
+### Как событие из слоя исполнителя доходит до журнала
+
+- Исполнитель сообщает о событиях внутри узла через набор обратных вызовов, подключаемый при создании исполнителя (отозванные права рабочей копии, смена маршрута) — `pkg/backend/model/executor_hooks.go:395-433`, `pkg/backend/model/executor_build_task.go:2540-2551`.
+- Обратный вызов пишет событие в хранилище, зная только узел и данные: ни ветви, ни итерации, ни пути итераций в его записи нет — `pkg/backend/model/hooks.go:319-326`, `pkg/backend/model/hooks.go:1572-1581`.
+- Событие рантайма получает ветвь, маскирование данных исполнителем и консольную строку на общем пути записи — `pkg/runtime/engine_events.go:18-61`.
+- Контекст исполнения узла собирается рантаймом на каждом пути входа и несёт итерацию и ресурсы прогона — `pkg/runtime/resume.go:3772-3786`.
+
+### Определение «канал недоступен»
+
+- `claude_code` вне песочницы без бинарника — запись Warn и возврат без сервера; в песочнице без адреса или токена — запись Warn и возврат; пустыми считаются адрес или токен — `pkg/backend/delegate/claude_code_hooks.go:140-159`, `pkg/backend/delegate/claude_code_hooks.go:195-206`.
+- Нативный сервер вне песочницы запускает бинарник iterion, в песочнице — HTTP-эндпоинт с токеном прогона — `pkg/backend/delegate/claude_code_hooks.go:125-136`.
+- Поиск бинарника iterion: рядом с запущенным исполняемым файлом (временные пути сборки Go пропускаются), затем `ITERION_BIN`, затем стандартные пути; на Windows файл — обычный файл с расширением `.exe`, стандартный путь — `%ProgramFiles%\Iterion\iterion.exe`; относительный путь приводится к абсолютному; пустая строка — не найден — `pkg/internal/proc/iterion_binary.go:10-71`, `pkg/internal/proc/iterion_binary.go:87-100`, `pkg/internal/proc/iterion_binary.go:137-156`.
+- Вердикт `interaction-sync`: `claude_code`, `claw` — shipped; `pi` — partial («RPC transport only»); `codex`, `grok`, `kimi`, `opencode` — inert; backend, которого нет в реестре, получает вердикт «неизвестно» — `pkg/backend/backendcaps/registry.json` (ячейка `interaction-sync` каждого блока), `pkg/backend/backendcaps/backendcaps.go:188-199`.
+- C271 проверяет основной маршрут и явные резервные маршруты, вердикт `inert`, режимы кроме `none` и `async` — `pkg/dsl/ir/validate_async_backend.go:51-77`.
+- `pi` на транспорте print не загружает расширение iterion и пишет Warn, что инструменты узла неактивны; транспорт print выбирается переменной окружения `ITERION_PI_MODE=print` — `pkg/backend/delegate/pi.go:527-540`, `pkg/backend/delegate/async_capability.go:46-48`.
+- Строки Warn рантайма при подготовке песочницы: токен ask-user не выдан, слушатель не поднят, у дочернего прогона нет слушателя родителя — `pkg/runtime/sandbox.go:1136-1142`, `pkg/runtime/sandbox.go:1346-1352`, `pkg/runtime/sandbox.go:3733`.
+
+### Текст автора и текст движка
+
+- Системный промпт узла — отрендеренное тело объявленного промпта; пустое имя даёт пустой текст — `pkg/backend/model/executor_build_task.go:1968-1983`.
+- Пользовательский текст — отрендеренное тело объявленного промпта `user`; если он не объявлен, пользовательским текстом служит сериализованный вход узла — `pkg/backend/model/executor_template.go:26-50`.
+- После рендеринга и раскрытия команды рабочей копии движок подставляет перед пользовательским текстом напоминание о прежнем вопросе и ответе; в напоминании названо `ask_user` — `pkg/backend/model/executor_build_task.go:1992-2039`, `pkg/backend/model/executor_template.go:491-525`.
+- Протокол взаимодействия добавляется к системному промпту и слово `ask_user` не называет; протокол `interaction: async` называет `ask_user_async` и `ask_user` — `pkg/backend/delegate/delegate.go:40-46`, `pkg/backend/delegate/delegate.go:52-65`.
+- Запрос исправления формата дописывается к пользовательскому тексту копии уже собранной задачи; сборщик при этом не вызывается — `pkg/backend/model/executor_reask.go:139`, `pkg/backend/model/executor_build_task.go:1401-1415`.
+
+### Тип ошибки и образец отказа
+
+- Тип «возможность не поддерживается» несёт узел, backend, возможность и совет; сообщение — `node "<узел>": backend "<backend>" cannot serve <возможность> — <совет>`; повтор того же backend отказ не снимает — `pkg/backend/delegate/async_capability.go:16-41`.
+- Код отказа узла `CAPABILITY_UNSUPPORTED` присваивается по типу ошибки; в документации — «не повторяется» — `pkg/runtime/error_classify.go:96-102`, `pkg/store/lifecycle.go:130`, `docs/backends.md:572-575`.
+- Образец отказа до запуска CLI — узел с правами доски без исполняемого файла, который может обслужить сервер доски; для `ask_user` такого отказа нет — `pkg/backend/delegate/mcp_board.go:23-38`.
+
+### Документы, которые описывают поведение
+
+- «Disabled with a loud per-node warning (never silently)» для слушателя ask-user в песочнице — `docs/async-interaction.md:141-142`.
+- Бинарник и слушатель в песочнице; «with no binary able to serve the board, the node is refused, not degraded» — `docs/sandbox.md:2588-2595`.
+- Портативная сборка desktop на Windows без соседнего `iterion.exe`: узлы `claude_code` работают без серверов доски и `ask_user` — `docs/windows.md:19`, `docs/desktop.md:70`, `docs/desktop-distribution.md:17-20`.
+- C271 в справочнике: «NO dispatch backstop at all … degrades to prompt text in silence» для маршрута, которого источник не решает — `docs/references/diagnostics.md:212`.
+- Режимы interaction, синхронные режимы на backend’ах без `ask_user`, «not screened at all» — `docs/human-in-the-loop.md:163-169`.
+- Матрица возможностей backend’ов: «warned (C271, sync)» в столбце `ask_user` — `docs/backends.md:192-196`.
+- Страницы `docs/agents/backends/` о `claude_code` и хуках `ask_user` не описывают: поиск строки `ask_user` по каталогу находит только упоминание MCP-серверов в страницах о резервных маршрутах, выборе backend’а и codemode — `docs/agents/backends/fallbacks-and-parity.md:63`, `docs/agents/backends/backend-selection.md:13`, `docs/agents/backends/codemode.md:72-73`.
+- Резервные маршруты: описание «A fall-through is deliberately loud», три пересечения C176 — `docs/agents/backends/fallbacks-and-parity.md:7-33`.
