@@ -51,13 +51,16 @@ stateDiagram-v2
 
 | actor | action | code |
 | --- | --- | --- |
-| engine | reaches a `human` node and branches on its interaction mode: `human` and an explicit `none` pause, `llm_or_human` may skip | `execLoopDispatchSpecial`, `pauseAtHuman`, `execAutoOrPauseHuman` |
+| engine | reaches a `human` node and branches on its interaction mode: `human` and an explicit `none` pause; `llm` and `llm_or_human` put the node's input to the answerer first, through the same answer path as a mid-step question, and `llm_or_human` pauses only when the answerer declines or fails | `execLoopDispatchSpecial`, `pauseAtHuman`, `execAutoOrPauseHuman` |
 | engine | resolves the gate's incoming edges into the read-only questions | `persistPause`, `buildNodeInputRS` |
 | engine | records what the node left on disk and opens the parked window, so a later scoped rewind cannot read the operator's own edits as the run's production | `capturePauseBoundary` |
 | engine | mints one stable id per logical loop execution, encoding the full iteration path when a node belongs to several loops | `interactionIDForPause` |
 | engine | drains the run- and node-scoped operator inbox into the questions under a reserved key | `drainOperatorMessagesForPause`, `delegate.QueuedOperatorMessagesKey` |
 | engine | writes the record, emits `human_input_requested` then `run_paused`, and lets one atomic write carry the status and the checkpoint | `doPause`, `store.PauseRun` |
-| engine | routes a mid-step interaction request: a permission marker always pauses, an await key escalates, `llm` answers in place | `handleNeedsInteraction`, `pauseForBackendInteraction`, `handleAwaitEscalation` |
+| engine | routes a mid-step interaction request: a permission marker always pauses, an await key escalates, `llm` and `llm_or_human` answer in place through the answer path in the next three rows | `handleNeedsInteraction`, `pauseForBackendInteraction`, `handleAwaitEscalation` |
+| engine | answers one question the same way for a mid-step question and for a `human` node: computes the question key, checks the chain-depth ceiling (mid-step only), and looks the key up in the interaction records — a record already there means the answerer has run | `handleInteractionLLM`, `handleInteractionLLMOrHuman`, `execAutoOrPauseHuman` |
+| engine | at `interaction_context: agent`, lowers the answerer by one fixed ladder before calling it — a `human` node, a backend without the `interaction-answerer-agent` capability row, or a session that cannot be forked — and emits `interaction_context_degraded` with the reason code; levels `none` and `digest` skip the ladder | the answerer seam, [ADR-177](../adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md) |
+| engine | books the answerer's spend on every outcome, then writes a masked `auto_answer` record with `interaction_auto_answered` and a console line, or — for `llm_or_human` — a pause record that carries the attempt, with `human_input_requested` flagged as an escalation; `llm` fails the node instead | `recordUnsettledNodeSpend`, `doPause` |
 | bot | posts a non-blocking question and keeps working | `storeAsyncAskHook.Post` |
 | engine | the sync point arms the in-process doorbell BEFORE reading the store, then parks on the bell, a 5 s ticker, the deadline or cancellation | `awaitAsyncAnswers` |
 | engine | writes the per-invocation wait token, and fails the node when the deferred clear cannot remove it | `store.SetAwaitAnswersWait` |
@@ -99,7 +102,7 @@ stateDiagram-v2
 | `runs` | engine, server | the status, the checkpoint and its pause pointer, `await_answers_waits`, `LastRewindAt`, `ResumeRequiresExplicit`, `SubbotChildren` |
 | `interactions` | engine, server | one record per question: `Kind`, `Questions`, `Answers`, `AnsweredAt`, `Turns`, `RetiredAt`, and on answerer records `question_key`, `answered_by`, `answerer_model`, `answer_cost_usd`, `context_level`, `handoff_reason` |
 | `user_messages` | server, engine | the node-scoped answer delivery, and the operator inbox a pause drains into its questions |
-| `events` | engine, server | `human_input_requested`, `run_paused`, `human_answers_recorded`, `run_resumed`, `sandbox_scratch_banked`, `sandbox_scratch_restored`, `run_rewound` |
+| `events` | engine, server | `human_input_requested`, `run_paused`, `human_answers_recorded`, `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `run_resumed`, `sandbox_scratch_banked`, `sandbox_scratch_restored`, `run_rewound` |
 | `run_seq` | store | the per-run sequence every event append allocates |
 
 The scratch bank is not a document: `runs/<id>/scratch-bank.tgz` on the filesystem, `sessions/<run>/scratch.tgz` in S3, one gzipped tar under a 256 MiB compressed cap. A rewind also writes artifact tombstone versions to blob storage.
@@ -108,6 +111,6 @@ The scratch bank is not a document: `runs/<id>/scratch-bank.tgz` on the filesyst
 
 - [resume.md](../resume.md) — the resumable-status matrix, what the checkpoint preserves, the overrides and the whole rewind contract.
 - [human-in-the-loop.md](../human-in-the-loop.md) — the `human` node, the interaction modes and the gate's payload; [async-interaction.md](../async-interaction.md) — the async pair and answer delivery; [stall-human-waits.md](../stall-human-waits.md) — the exemption oracle; [review-merge-gate.md](../review-merge-gate.md) — the review gate's own resume path.
-- [adr/081-async-human-interaction.md](../adr/081-async-human-interaction.md) · [adr/084-subbot-reattach-across-restarts.md](../adr/084-subbot-reattach-across-restarts.md) · [adr/106-resume-restores-the-scratch-banked-at-teardown.md](../adr/106-resume-restores-the-scratch-banked-at-teardown.md)
+- [adr/081-async-human-interaction.md](../adr/081-async-human-interaction.md) · [adr/084-subbot-reattach-across-restarts.md](../adr/084-subbot-reattach-across-restarts.md) · [adr/106-resume-restores-the-scratch-banked-at-teardown.md](../adr/106-resume-restores-the-scratch-banked-at-teardown.md) · [adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md](../adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)
 - [data-model-runs.md](data-model-runs.md) — the run, its streams and the full status machine; [flow-cloud-run-lifecycle.md](flow-cloud-run-lifecycle.md) — the delivery a cloud resume rides; [access-control.md](access-control.md) — the run-surface ladder and the principal kinds.
 

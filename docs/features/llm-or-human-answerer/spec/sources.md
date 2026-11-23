@@ -203,6 +203,49 @@ title: Источники ТЗ — ответчик llm_or_human
 - Консоль прогона показывает два потока — события и журнал; документация студии — `docs/visual-editor.md:141-169`, `docs/adr/053-unified-run-streaming.md:9-12`.
 - Диаграммы в `docs/diagrams` — виды над кодом, в настоящем времени, с проверкой инвентаря коллекций (`internal/docsguard`), а не прозы — `docs/diagrams/README.md:1-5`, `docs/diagrams/README.md:85-93`.
 
+## Часть 5 — архитектура ответчика
+
+Строки кода сняты с ветки на момент части 5; номера строк `pkg/runtime/resume.go` в частях 1–3 могли сместиться (константа глубины там сейчас на строке 3471).
+
+### Два вызывающих места и их развилка
+
+- Вопрос посреди шага: до развилки по режиму разрешение инструмента и `await_answers` идут своими путями; `human`, `async`, `human_or_host` — пауза; `llm` и `llm_or_human` — ответчик — `pkg/runtime/resume.go:3493-3534`.
+- Движок вызывает ответчика через конкретный исполнитель моделей; если исполнитель другого вида, вопрос уходит человеку паузой в обоих режимах — `pkg/runtime/resume.go:3538-3543`, `pkg/runtime/resume.go:3562-3566`.
+- Сбой ответчика на вопросе посреди шага завершает прогон с чекпоинтом в обоих режимах; расход записывается на любом исходе до этого; решение «нужен человек» — пауза — `pkg/runtime/resume.go:3546-3553`, `pkg/runtime/resume.go:3569-3580`.
+- Human-узел: `llm` идёт стандартным путём узла, `llm_or_human` — особым путём, который при сбое помощника и при решении «нужен человек» ставит паузу, а отмену прогона не считает сбоем помощника; исполнитель выполняет human-узел прямым вызовом модели — `pkg/runtime/engine_exec.go:188-229`, `pkg/runtime/resume.go:2981-3071`, `pkg/backend/model/executor.go:1993-1994`.
+- Повторный запуск спрашивающего узла: ответы кладутся в вход по ключам вопросов, предыдущий обмен пересказывается промпту, идентификатор сессии и отпечаток берутся из вопроса, глубина растёт на единицу — `pkg/runtime/resume.go:3639-3655`, `pkg/runtime/resume.go:3743-3764`, `pkg/runtime/resume.go:3797-3806`.
+- Вопрос, который возвращает шаг, называет backend, обслуживший шаг после обхода цепочки, и несёт идентификатор сессии, отпечаток провайдера, снимок беседы `claw` и, при `session: persist`, упакованное состояние сессии — `pkg/backend/model/executor_retry_policy.go:193-250`, `pkg/backend/model/executor_build_task.go:985-1030`.
+- Необязательные возможности исполнителя, к которым движок обращается проверкой типа (исправление выхода, установка рабочего каталога и другие) — `pkg/runtime/engine.go:104-154`.
+- Принцип «следующий вариант не стоит правки движка» — `docs/philosophy.md`, раздел «Modularity and extensibility are central», подраздел «The Nth-variant test».
+
+### Ответчик и модель сегодня
+
+- Ответчик вопроса посреди шага — синтетический human-узел; его модель — `interaction_model` без отката на модель спрашивающего узла; схема — строковое поле на вопрос; служебные ключи с `_` отбрасываются, кроме заданных вопросов — `pkg/backend/model/executor_human.go:188-281`.
+- Человеческий узел отвечает на своей `model`: компилятор записывает и `model`, и `interaction_model`, а прямой вызов читает только `model` — `pkg/dsl/ir/compile.go:1414-1430`, `pkg/backend/model/executor_human.go:62`.
+- Пустая спецификация модели отвергается разбором — `pkg/backend/model/registry.go:717-723`. Вывод «узел `agent` или `judge` без `interaction_model` получает сбой ответчика» сделан чтением кода; прогон не выполнялся. Боевые боты `bots/secured-renovacy/main.bot` и `bots/dep-update-guard/main.bot` не задают `interaction_model` (поиск по файлам пуст).
+- Документированное поведение — «`interaction_model`, запасной вариант — `Model`»: `pkg/dsl/ir/ir.go:269`; проверка учётных данных запуска откат предполагает — `pkg/backend/model/override_fold.go:338-348`, `pkg/backend/model/override_fold.go:995-1006`; реестр точек вызова создаёт точку ответчика только при заданном `interaction_model` — `pkg/backend/model/call_sites.go:223-226`.
+
+### Учётные данные, каскад, облако
+
+- Точки вызова: ответчик вопроса посреди шага — прямой «спасательный» вызов на хосте; human-узел — прямой вызов, при `llm_or_human` деградирующий в паузу — `pkg/backend/model/call_sites.go:25-44`, `pkg/backend/model/call_sites.go:223-240`.
+- Прямой вызов разрешает провайдера внутри процесса: учётные данные прогона из контекста, без них — окружение процесса — `pkg/backend/model/claw_resolution.go:151-164`, `pkg/backend/model/registry.go:1096-1103`, `pkg/backend/model/registry.go:1271-1290`.
+- Human-узел читается как прямая генерация без backend’а и без ячеек каскада; список разрешённых провайдеров читает его как любой первичный маршрут — `docs/cloud-llm-credentials.md:1068-1076`.
+- Каскад «поле узла < переопределения политики < переопределения запуска», ячейки правят `backend`, `model`, `provider`, `effort` узла или маршрута — `docs/cloud-llm-credentials.md:1043-1100`, `docs/agents/backends/gateway.md:11-24`.
+- Запечатанный пакет учётных данных проходит через очередь, раскрывается на runner’е и кладётся в контекст движка — `docs/cloud-architecture.md:79-107`; один владелец прогона — `docs/philosophy.md`, раздел «Cloud-native by construction».
+
+### Реестр возможностей и сессии
+
+- Потребитель читает строку предикатом «предлагает» (`shipped` или `partial`); пользовательские backend’ы не получают ни возможности, ни компиляторного отказа; пример потребителя — предупреждение C271 по `interaction-sync` — `pkg/backend/backendcaps/backendcaps.go:286-294`, `docs/backend-capability-registry.md:1-7`, `pkg/dsl/ir/validate_async_backend.go:51-77`.
+- Строки про ответчика в реестре нет (поиск `answerer` по реестру пуст); вердикты соседних строк: `interaction-sync` — `shipped` у `claude_code` и `claw`, `partial` у `pi`, `inert` у остальных; `session-persist` — `shipped` у `claude_code`, `claw`, `codex`, `pi`; `session-id-resume` у `claw` — `inert`; `tool-resolution` — `shipped` только у `claw` — `pkg/backend/backendcaps/registry.json`.
+- Число ячеек реализации (175) публикуется в документе о реестре и сверяется тестом; тест соответствия потребителей реестру — `docs/backend-capability-registry.md:17`, `pkg/backend/backendcaps/backendcaps_test.go:296-335`, `pkg/backend/model/backendcaps_conformance_test.go:19-80`.
+- Слот сессии `claw` назначается только при `session: persist`, а пустой слот означает прежний ключ узла — `pkg/backend/model/executor_build_task.go:1874-1880`, `pkg/backend/delegate/delegate.go:976-978`; транскрипт `claw` — конверт сообщений — `pkg/backend/model/executor_persist.go:23-30`.
+- Форк `claude_code`: задача несёт `SessionID` и признак форка, который включает режим `session: fork`; отпечаток провайдера, не совпавший с отпечатком родителя, приводит к сбросу форка на чистую сессию с предупреждением — `pkg/backend/delegate/delegate.go:963-1015`, `pkg/backend/model/executor_build_task.go:2363-2380`.
+
+### Документация и ADR
+
+- Таблица шагов паузы и перечень событий коллекции `events` — `docs/diagrams/flow-pause-resume-rewind.md:49-102`; строка узла «Human» — `docs/agents/engine/dsl-and-runtime.md:38`.
+- Последний ADR — 176; следующий свободный номер 177; номера ADR охраняет проверка коллизий — `docs/adr/README.md`, `internal/docsguard/adr_numbers_test.go:1-40`.
+
 ## Часть 10 — канал ask_user
 
 Строки кода сняты с ветки на момент части 10. Фича в коде не реализована: проверка канала и отказ описаны как новое поведение, ниже — то, на чём они стоят сегодня.
