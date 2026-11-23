@@ -253,7 +253,7 @@ describe("board — opening the panel (FT-2)", () => {
   it("a click on the run chip opens the run, not the panel", async () => {
     await mountBoard();
     fireEvent.click(screen.getByRole("button", { name: /last run/ }));
-    expect(nav.calls.at(-1)?.to).toBe("/runs/run-9");
+    expect(nav.calls[nav.calls.length - 1]?.to).toBe("/runs/run-9");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(params().get("issue")).toBeNull();
   });
@@ -391,7 +391,7 @@ describe("board — the address (FT-7)", () => {
     api.getIssue.mockImplementation(async () => beta);
     await mountBoard("/board?issue=native:bb");
     await waitFor(() => expect(params().get("issue")).toBe("native:bbbb"));
-    expect(nav.calls.at(-1)?.replace).toBe(true);
+    expect(nav.calls[nav.calls.length - 1]?.replace).toBe(true);
   });
 
   it("404: the board without a panel, the parameter removed, 'Issue <value> does not exist'", async () => {
