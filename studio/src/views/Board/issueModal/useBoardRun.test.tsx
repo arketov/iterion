@@ -79,9 +79,13 @@ describe("useBoardRun — the run status polling rule", () => {
     const { result } = mount();
     await advance(0);
     expect(result.current.data?.run.status).toBe("failed_resumable");
+    // react-query hands a fresh answer to its observers on a zero-delay timer
+    // set after the answer lands: let it run before reading the result.
     await advance(BOARD_RUN_POLL_MS);
+    await advance(0);
     expect(result.current.data?.run.status).toBe("running");
     await advance(BOARD_RUN_POLL_MS);
+    await advance(0);
     expect(result.current.data?.run.status).toBe("paused_waiting_human");
   });
 
