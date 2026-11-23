@@ -441,7 +441,7 @@ func TestSaveFile_OutsideAbsolutePathIsStillInvalidPathAndOpenedRelativePathWrit
 		t.Fatal(err)
 	}
 
-	rec, _ := savePath(t, f.srv, filepath.Join(f.outside, "Out.bot"), doc.Document, "")
+	rec, _ := savePathDigest(t, f.srv, filepath.Join(f.outside, "Out.bot"), doc.Document, "")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid path") || strings.Contains(rec.Body.String(), "outside_project") {
 		t.Errorf("save outside: status %d body %s, want 400 invalid path with no outside_project", rec.Code, rec.Body.String())
 	}

@@ -535,6 +535,7 @@ func resolveWithin(base, relPath string) (withinResolution, error) {
 	if err != nil {
 		return withinResolution{}, fmt.Errorf("workdir resolve: %w", err)
 	}
+	baseReal = finishRealPath(baseReal)
 
 	// Compute the requested absolute path (without symlink resolution yet).
 	// Idempotent on absolute inputs: handleResumeRun passes the
@@ -653,7 +654,11 @@ func pathContains(base, target string) bool {
 func evalSymlinksLongestPrefix(abs string) (string, error) {
 	// If the full path exists, resolve it directly.
 	if _, err := os.Lstat(abs); err == nil {
-		return filepath.EvalSymlinks(abs)
+		real, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return "", err
+		}
+		return finishRealPath(real), nil
 	}
 	// Walk up until we find an existing ancestor.
 	dir, leaf := filepath.Split(abs)
