@@ -249,7 +249,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-171](adr/171-settled-claim-sweep.md).
+[ADR-176](adr/176-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -264,6 +264,8 @@ sibling planner from the workflow entry:
 | `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (⋯ → *Retry from zero* on the pipeline board, `iterion issue update --clear-last-run` from a terminal). |
 | `finished` | No hold: a fresh run is allowed — dragging the card back to an eligible column **is** the re-queue gesture. The one exception: a card the dispatcher itself returned to its current column after the clean run (`state_reason = run_finished`, see [`completed_state` and eligible columns](#completed_state-and-eligible-columns)) is held until an operator moves it — unless the card now names another bot than the one that finished, which is a hand-off and dispatches. |
 | none, or hard `failed`, and the ticket is explicitly eligible | The only other legitimate fresh run. |
+
+Each hold is published as a `dispatch_skips` entry with a `kind`: `last_run_active` (`running` / `queued`) and `run_finished` (the clean-finish hold above) are informational — the board draws them as a neutral banner, not an error — and `last_run_hold` (`cancelled`, a foreign pause, an unreadable run or run store, a missing workspace ownership) is a warning. While no slot is free the hold is re-evaluated every poll (`noteQueued`), so it follows the card's column, bot and run status instead of going stale. A run that the studio's runview resumed after a restart is not adopted by the dispatcher: it stays a `last_run_active` hold and is not counted in the slots.
 
 The stranded-pause sweep (`reconcileStrandedPaused`) also runs while
 the dispatcher is **paused**, so a studio restart with `desired: paused`
