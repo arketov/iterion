@@ -8,6 +8,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// extendedPrefix and extendedUNCPrefix open the extended-length spelling of a
+// path (`\\?\C:\x`, `\\?\UNC\host\share`) the system answers with.
+const (
+	extendedPrefix    = `\\?\`
+	extendedUNCPrefix = `\\?\UNC\`
+	devicePrefix      = `\\.\`
+)
+
 // finishRealPath completes filepath.EvalSymlinks for an existing path. Go
 // leaves a directory junction (a mount-point reparse point) unfollowed, so a
 // project root that is a junction, or a junction inside the project onto a
@@ -15,7 +23,14 @@ import (
 // it stands for. The final path the system reports for the open file follows
 // every reparse point and names the entry in the spelling on disk, long names
 // and case included. p is returned as it is when the system cannot say.
+//
+// A path already in the extended-length spelling (or a device path) is left
+// as it is: the open contract does not normalise it (ST-2.18), so it stays
+// outside the project.
 func finishRealPath(p string) string {
+	if strings.HasPrefix(p, extendedPrefix) || strings.HasPrefix(p, devicePrefix) {
+		return p
+	}
 	name, err := windows.UTF16PtrFromString(p)
 	if err != nil {
 		return p
@@ -42,14 +57,14 @@ func finishRealPath(p string) string {
 	}
 }
 
-// trimExtendedPrefix turns the `\?\C:\x` the system answers into `C:\x`, and
-// `\?\UNC\host\share` into `\host\share`.
+// trimExtendedPrefix turns the `\\?\C:\x` the system answers into `C:\x`, and
+// `\\?\UNC\host\share` into `\\host\share`.
 func trimExtendedPrefix(p string) string {
 	switch {
-	case strings.HasPrefix(p, `\?\UNC\`):
-		return `\` + p[len(`\?\UNC\`):]
-	case strings.HasPrefix(p, `\?\`):
-		return p[len(`\?\`):]
+	case strings.HasPrefix(p, extendedUNCPrefix):
+		return `\\` + p[len(extendedUNCPrefix):]
+	case strings.HasPrefix(p, extendedPrefix):
+		return p[len(extendedPrefix):]
 	}
 	return p
 }

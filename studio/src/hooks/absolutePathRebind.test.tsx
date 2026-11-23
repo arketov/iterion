@@ -11,7 +11,10 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ openFile: vi.fn() }));
-vi.mock("@/api/client", () => api);
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  ...api,
+}));
 
 const ws = vi.hoisted(() => {
   const handlers = new Set<(e: unknown) => void>();
