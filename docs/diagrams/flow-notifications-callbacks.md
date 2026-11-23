@@ -18,7 +18,7 @@ flowchart TD
     SUB -- "a missing endpoint, p256dh or auth" --> E400["400 subscription requires endpoint, keys.p256dh and keys.auth"]
     SUB -- "accepted" --> ROW["upsert push_subscriptions keyed on the endpoint - tenant_id is provenance only, never a delivery filter"]
 %% the spine
-    PAUSE["the engine reaches a human node: doPause writes the interaction, emits human_input_requested then run_paused, and saves the checkpoint with the paused status in one write"] --> BUILD
+    PAUSE["the engine reaches a human node, or an automatic answerer hands a question to a human: doPause writes the interaction, emits human_input_requested (marked escalated_by_answerer when an answerer handed it over) then run_paused, and saves the checkpoint with the paused status in one write"] --> BUILD
     TERM["the run terminates: finished, failed, failed_resumable or cancelled"] --> BUILD
     BUILD["trigger.BuildRunOutcome re-reads the run: the persisted status overrides the body-error kind, failed and failed_resumable both map to run.failed, and the episode id folds the run id, the pending interaction or the status, and updated_at to the second - except a run parked on a provider usage window, whose episode folds the WALL the row is waiting on, because every piece of retry bookkeeping moves updated_at while nothing new has happened"] --> FIRE
     FIRE{"the two emitters"}
@@ -132,7 +132,7 @@ stateDiagram-v2
 | user, studio | registers the service worker, subscribes under the server's VAPID key, POSTs the subscription — the worker is registered here and never at page load | `enablePush`, `swRegistration` |
 | server | gates on the feature, validates the three fields, upserts on the endpoint with the identity's team as provenance | `webPushEnabled`, `handlePushSubscribe`, `Upsert` |
 | user, server | sets the per-user scope; a row exists only when the user leaves the default, so absence means own-runs-only | `handlePutNotificationPrefs`, `ValidScope` |
-| engine | writes the interaction, emits `human_input_requested` then `run_paused`, saves the checkpoint with the paused status in one write | `doPause`, `pauseEventData`, `PauseRun` |
+| engine | writes the interaction, emits `human_input_requested` (with `escalated_by_answerer` and the answerer's attempt keys when an automatic answerer handed the question over) then `run_paused`, saves the checkpoint with the paused status in one write | `doPause`, `pauseEventData`, `PauseRun` |
 | server, runner | fire the completion callback, then publish the outcome event — the runner only on a final delivery disposition | `FireForRun`, `emitRunOutcome`, `fireOutcomeEvent` |
 | engine | re-reads the run, overrides the kind with the persisted status, mints the per-episode id | `BuildRunOutcome`, `RunOutcomeEventID` |
 | server | subscribes the two consumers on the spine, and starts both sweeps | `startUserNotify`, `startOperatorAlerts`, `Attach` |
