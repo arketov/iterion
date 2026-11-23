@@ -248,7 +248,7 @@ router_mode = "fan_out_all" | "fan_out_each" | "condition"
 human = "human" IDENT ":" INDENT { human_property } DEDENT ;
 ```
 
-Accepted properties are `description: STRING`, `input/output/publish: IDENT`, `artifact_labels: tool_ref_list`, `instructions/system/interaction_prompt: IDENT`, `interaction: interaction_mode`, `interaction_model/model/review_url: STRING`, `min_answers/max_turns: INT`, `await: await_mode`, and the string-or-identifier review fields `posture`, `merge_strategy`, and `merge_into`.
+Accepted properties are `description: STRING`, `input/output/publish: IDENT`, `artifact_labels: tool_ref_list`, `instructions/system/interaction_prompt: IDENT`, `interaction: interaction_mode`, `interaction_context: interaction_context_mode`, `on_ask_channel_missing: ask_channel_mode`, `interaction_model/interaction_timeout/model/review_url: STRING`, `min_answers/max_turns/interaction_max_depth: INT`, `interaction_max_cost_usd: NUMBER`, `await: await_mode`, and the string-or-identifier review fields `posture`, `merge_strategy`, and `merge_into`.
 
 ## Tool and compute nodes
 

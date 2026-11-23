@@ -22,6 +22,14 @@ parse surfaces an error naming that level — it never silently falls
 through to a lower level the operator didn't pick (see
 `permission.ResolveModeSourced`).
 
+The answerer's controls — `interaction_context`, `interaction_max_depth`,
+`interaction_max_cost_usd`, `interaction_timeout`, `on_ask_channel_missing`
+([DSL](dsl.md#answerer-controls)) — follow a shorter chain, **node DSL >
+workflow DSL > default**: they have no run override and no environment level
+(a run reads no environment, [ADR-132 §1](adr/132-a-run-reads-no-environment.md)).
+The level is chosen by presence, not by emptiness: a written `0` is a value —
+it lifts the ceiling — and beats the level below it.
+
 Auto-memory is the exception to the *error* half: `automemory.ParseMode`
 maps anything it does not recognise to `off`, so
 `ITERION_AUTO_MEMORY=banana` resolves to `off` **at the env level**

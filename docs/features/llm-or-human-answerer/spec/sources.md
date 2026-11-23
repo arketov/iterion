@@ -57,6 +57,66 @@ title: Источники ТЗ — ответчик llm_or_human
 - Принципы «предупреждать, а не отвергать», «граница без переопределения — дефект», паритет `claw` и `claude_code` — `docs/philosophy.md:68-90`, `docs/philosophy.md:314-340`.
 - ADR-081: `interaction: async`, записи вида async — `docs/adr/081-async-human-interaction.md`; HTTP-транспорт `ask_user` в песочнице — `docs/async-interaction.md:130-145`.
 
+## Часть 2 — контракт DSL
+
+Строки кода сняты с ветки на момент части 2.
+
+### Поля `interaction*` сегодня
+
+- Свойства `interaction` (перечисление из семи слов), `interaction_prompt` (идентификатор), `interaction_model` (строка из одного слова; ссылка `{{vars.x}}`, затем `${VAR:-значение}`) — в реестре свойств; общий набор `agent` и `judge` и набор `human` содержат все три, у workflow есть только `interaction` — `pkg/dsl/spec/spec.go:318-320`, `pkg/dsl/spec/spec.go:354`, `pkg/dsl/spec/spec.go:487`, `pkg/dsl/spec/spec.go:608`.
+- Формы значений реестра: целое без знака, число без знака, строка — кавычки или одно слово — `pkg/dsl/spec/spec.go:31-62`; `timeout` — строка из одного слова, `max_cost_usd` бюджета — число — `pkg/dsl/spec/spec.go:311`, `pkg/dsl/spec/spec.go:622`.
+- Недопустимое слово `interaction` — ошибка E020 с перечислением допустимых слов; свойства узла `timeout` и `session_slot` читаются в ветви обычных идентификаторов, не как зарезервированные слова — `pkg/dsl/parser/parser_nodes.go:96-104`, `pkg/dsl/parser/parser_nodes.go:163-171`, `pkg/dsl/parser/parser_nodes.go:402-410`, `pkg/dsl/parser/parser_nodes.go:454-475`; коды E002, E012, E020 — `pkg/dsl/parser/diagnostic.go:11`, `pkg/dsl/parser/diagnostic.go:26`, `pkg/dsl/parser/diagnostic.go:31`.
+- Причина не резервировать новые слова лексера — бот, называющий узел или поле схемы тем же словом, перестал бы компилироваться — `pkg/dsl/parser/parser_nodes.go:605-610` (комментарий к `env_expansion`).
+- Строка читается как строка в кавычках или одно слово, число — как целое или число с точкой; `interaction` у workflow — `pkg/dsl/parser/parser_helpers.go:1134-1147`, `pkg/dsl/parser/parser_helpers.go:1162-1174`, `pkg/dsl/parser/parser_helpers.go:1197-1210`, `pkg/dsl/parser/parser_workflow.go:180-185`, `pkg/dsl/parser/parser_workflow.go:256-261`.
+- Повтор свойства узла отдельной диагностики не имеет: значение присваивается в порядке чтения, действует последнее — `pkg/dsl/parser/parser_nodes.go:163-171`, `pkg/dsl/parser/parser.go:848-853`.
+- Прочие виды узлов (`router`, `tool`, `compute`) полей `interaction*` не имеют и отвечают «неизвестное свойство» — `pkg/dsl/spec/spec.go:468-480`, `pkg/dsl/parser/parser_nodes.go:107-109`.
+
+### Эффективный interaction и IR
+
+- Поля interaction в IR — режим, промпт, модель; у workflow — указатель на режим по умолчанию — `pkg/dsl/ir/ir.go:265-270`, `pkg/dsl/ir/ir.go:52`.
+- У `agent` и `judge` значение workflow подставляется в узел при компиляции, когда режим узла `none`; значение `none` на узле уступает workflow — `pkg/dsl/ir/compile.go:199-209`, `pkg/dsl/ir/compile.go:769-774`, `pkg/dsl/ir/compile.go:1148-1152`.
+- У `human`-узла без своего режима действует `human`, а значения workflow `none` и `async` не передаются — `pkg/dsl/ir/compile.go:1377-1387`.
+- `human` с `llm`, `llm_or_human`, `review` без `model` и `interaction_model` или без `output` — ошибка C018 — `pkg/dsl/ir/compile.go:1414-1426`.
+- Сериализации IR целиком не найдено: у структур IR нет json-тегов, а JSON-кодирование есть у AST; движок прогона сериализует как JSON только контракт workflow — `pkg/dsl/ir/ir.go:40-60`, `pkg/runtime/engine_run.go:729`.
+- Workflow один на файл (C007) — `docs/references/diagnostics.md`, строка C007.
+
+### Диагностики
+
+- C313 — образец предупреждения об отбрасываемом значении: компилятор выдаёт его после сборки `human`-узла, одно предупреждение на группу — `pkg/dsl/ir/compile.go:1495-1542`, `pkg/dsl/ir/diag_catalog.go:298`, `docs/references/diagnostics.md:233`.
+- C271 — синхронный interaction на `codex`, `kimi`, `grok`, `opencode`: проверка требует `interaction`, отличного от `none` и `async` — `pkg/dsl/ir/validate_async_backend.go:51-77`, `docs/references/diagnostics.md:212`.
+- C122 — `timeout` узлов `agent` и `judge`: положительная длительность Go после подстановки `${VAR:-значение}`; пустое значение после подстановки откладывается на исполнение — `pkg/dsl/ir/validate_nodes.go:1787-1818`, `pkg/dsl/ir/diagnostics_codes.go:186`, `pkg/dsl/ir/diag_catalog.go:194`, `docs/references/diagnostics.md:119`.
+- Значения `${…}` в маршрутных полях и в `timeout` — настройки прогона, читающие окружение, предупреждение C315; новые поля в перечень не входят — `pkg/dsl/ir/validate_env_dials.go:195-224`, `docs/references/diagnostics.md:235`, `docs/adr/132-a-run-reads-no-environment.md`.
+- Ссылки `{{vars.x}}` разрешаются в полях маршрута, включая `interaction_model` — `pkg/dsl/ir/validate_routing_refs.go:250-280`, `docs/merge-gate.md:190-192`.
+- Последний код в перечне — C357 (C356 и C357 только в этом репозитории, перенумеровывались при слияниях с upstream); правило выдачи — следующий за последним: «the next free code; `diagnostics_codes.go` ends at C313» — `pkg/dsl/ir/diagnostics_codes.go:562-583`, `docs/adr/132-a-run-reads-no-environment.md:394`. C272–C274 заняты проверкой бандлов, C300–C305 — контрактами — `pkg/bundlelint/lint.go:194-208`, `docs/references/diagnostics.md:213-215`, `docs/references/diagnostics.md:224-228`.
+- Каждый код перечня обязан иметь строку в справочнике диагностик и в каталоге с заголовком и исправлением; строка заголовка кода в справочнике — одна — `pkg/dsl/ir/diag_codes_test.go:100-160`, `pkg/dsl/ir/diag_catalog_test.go:20-55`.
+- Справочник диагностик ведётся вручную, строки идут группами по теме, а не строго по номеру: за C271 следуют C272–C274 и затем C260 — `docs/references/diagnostics.md:205-225`.
+- E-коды парсера в справочнике диагностик не описаны — `docs/references/diagnostics.md` (поиск по `E020` пуст).
+
+### Тексты промптов на этапе компиляции
+
+- `{{include "файл"}}` раскрывается при компиляции; нечитаемый файл — C055; раскрытый текст попадает в IR — `pkg/dsl/ir/prompt_include.go:42-63`, `pkg/dsl/ir/compile.go:118-125`, `pkg/dsl/ir/ir.go:1532-1536`.
+- Групповое разворачивание клонирует AST целиком: строки подставляются (параметры группы), остальные значения копируются — `pkg/dsl/ir/group_expansion.go:78-142`.
+- У `agent` и `judge` свойства `system` и `user`, у `human` — `system` и `instructions`; `interaction_prompt` — промпт ответчика — `pkg/dsl/spec/spec.go:309-310`, `pkg/dsl/spec/spec.go:485-486`, `pkg/dsl/spec/spec.go:319`.
+- В каталоге ботов `ask_user` упоминают тексты `bots/app-dev/main.bot:229`, `bots/evolve/main.bot:125`, `bots/evolve/main.bot:153`; число узлов с эффективным `interaction: none` не измерялось (ОВ-2.4).
+
+### Слои DSL
+
+- JSON-кодирование AST: структуры узлов и workflow, перечисления кодируются словами реестра, неизвестный режим отвергается при декодировании — `pkg/dsl/ast/jsonenc.go:475`, `pkg/dsl/ast/jsonenc.go:527`, `pkg/dsl/ast/jsonenc.go:581`, `pkg/dsl/ast/jsonenc.go:1822-1823`, `pkg/dsl/ast/jsonenc.go:2500-2502`, `pkg/dsl/ast/jsonenc.go:2703-2708`.
+- YAML-двойник: записывается явными строками, читается через разбор `.bot` — `pkg/dsl/author/write.go:1073-1077`, `pkg/dsl/author/write.go:1321-1325`, `pkg/dsl/author/write.go:1508-1509`, `pkg/dsl/author/author.go:47-70`.
+- Обратная печать `.bot`: `interaction*` у `human`, у workflow и общий блок полей `agent` и `judge` — `pkg/dsl/unparse/unparse.go:899-906`, `pkg/dsl/unparse/unparse.go:1280-1281`, `pkg/dsl/unparse/unparse.go:1906-1913`.
+- Студия: типы документа, формы и сгенерированный реестр — `studio/src/api/types.ts:558-560`, `studio/src/api/types.ts:628-630`, `studio/src/api/types.ts:678-680`, `studio/src/api/types.ts:782-784`, `studio/src/api/types.ts:894`, `studio/src/components/Panels/forms/AgentForm.tsx:324-352`, `studio/src/components/Panels/forms/HumanForm.tsx:39`, `studio/src/components/Panels/forms/HumanForm.tsx:96-119`, `studio/src/components/Panels/WorkflowSettingsForm.tsx:115-125`, `studio/src/components/Panels/forms/FormField.tsx:289-299`, `studio/src/lib/iterDsl.generated.ts:1-4`.
+- Глубина цепочки сегодня — константа 5; отсчёт с нуля, отказ при глубине больше константы — `pkg/runtime/resume.go:3464-3497`.
+
+### Справочники и проверки, которых касаются поля
+
+- Справочники свойств и грамматики и модуль студии генерируются из реестра; проверка свежести — `pkg/dsl/spec/docs_fresh_test.go:19-69`, `docs/references/dsl-grammar.md:5`.
+- Машинная грамматика правится вручную и держится проверкой против реестра — `docs/grammar/iterion_v1.ebnf:196-231`, `docs/grammar/iterion_v1.ebnf:296-300`, `docs/grammar/iterion_v1.ebnf:425-450`, `pkg/dsl/spec/ebnf_test.go:173-270`.
+- Прозаический перечень свойств `human`-узла в справочнике грамматики вне сгенерированных областей — `docs/references/dsl-grammar.md:251`.
+- Соответствие парсера и реестра, справочник и схема автора, перечисления JSON, грамматика верхнего уровня — `pkg/dsl/spec/conformance_test.go`, `pkg/dsl/spec/conformance_form_test.go`, `pkg/dsl/spec/conformance_profile_test.go:20`, `pkg/dsl/spec/author_reference_test.go`, `pkg/dsl/spec/jsonschema_test.go`, `pkg/dsl/ast/jsonenc_wire_enum_test.go:27`, `pkg/dsl/parser/grammar_docs_completeness_test.go:34-60`.
+- Все блоки `iter` дерева `docs/`, включая `docs/features/`, компилируются настоящими парсером и компилятором — `pkg/dsl/ir/docs_snippets_test.go:233-300`, `pkg/dsl/docfences/docfences.go:45-76`.
+- Цепочка приоритета `run override > node DSL > workflow DSL > env > default` описывает пять запускаемых настроек; новые поля идут по короткой цепочке «узел, workflow, умолчание» — `docs/settings-precedence.md:3-18`.
+- Принципы «предупреждать, а не отвергать» и «граница без переопределения — дефект» — `docs/philosophy.md:68-90`.
+
 ## Часть 3 — журнал: запись, хранение, ключ
 
 Строки кода сняты с ветки на момент части 3.

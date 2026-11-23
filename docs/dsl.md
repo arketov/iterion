@@ -402,7 +402,7 @@ Important property groups:
 |---|---|
 | Model execution | `model`, `backend`, `provider`, and the `claude_code`-compatible binary override `command`. See [backends](backends.md) and [delegation](delegation.md). |
 | Data/prompt | `input`, `output`, `system`, `user`, `publish`, `artifact_labels`, `deliverables`, `description`. |
-| Conversation | `session: fresh\|inherit\|inherit_if_available\|fork\|artifacts_only\|persist`, `interaction`, `interaction_prompt`, `interaction_model`. `persist` (ADR-089) resumes **this node's own** last CLI conversation on re-entry (claude_code / pi / codex); judges and humans stay graph nodes. Trunk-only (C243). |
+| Conversation | `session: fresh\|inherit\|inherit_if_available\|fork\|artifacts_only\|persist`, `interaction`, `interaction_prompt`, `interaction_model`, and the answerer's controls `interaction_context`, `interaction_max_depth`, `interaction_max_cost_usd`, `interaction_timeout`, `on_ask_channel_missing` ([answerer controls](#answerer-controls)). `persist` (ADR-089) resumes **this node's own** last CLI conversation on re-entry (claude_code / pi / codex); judges and humans stay graph nodes. Trunk-only (C243). |
 | Tools/access | `tools`, `tool_policy`, `capabilities`, `skills`, `permission`, `mcp`, `sandbox`. The exact Claude spellings `Read`/`Bash`/`Grep` resolve on claw as `read_file`/`bash`/`grep` when the bundle declares the tool-alias engine floor; exact names and unique MCP shorthand win first. See [tool-name aliases](tool-name-aliases.md). A declared `tool_search` searches claw's whole registry but answers for THIS node (#2717): each match is marked `available` against the node's list — an available match carries its schema, an unavailable one says why and hands none out — so `select:` of a tool the node cannot execute reads as unavailable, never as a call that will work. |
 | Limits | `tool_max_steps`, `max_tokens`, `reasoning_effort`, `timeout`, `compaction`, `compress`. |
 | Scheduling | `await`, `needs`, and the workspace-safety assertion `readonly`. |
@@ -665,6 +665,22 @@ human approval:
 `interaction` is one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, or `human_or_host` (the host application may answer in the operator's place, whichever comes first — see [the assistant dock](assistant-dock.md); C212 refuses the mode without its `host_event` field and the field without the mode). A review gate additionally accepts `review_url`, `posture`, `merge_strategy`, `merge_into`, and `max_turns`. The `async` mode is an agent/judge mode (not a human-node mode): the node posts non-blocking questions with `ask_user_async` and keeps working, syncing on demand via an `await_answers` node — see [async interaction](async-interaction.md). Human nodes may also publish labeled artifacts and converge with `await`. See [human-in-the-loop](human-in-the-loop.md) and [review/merge gate](review-merge-gate.md).
 
 Resume a pause with `iterion resume --run-id <id> --file workflow.bot --answer key=value`.
+
+### Answerer controls
+
+Five properties tune the answerer of `interaction: llm` and `llm_or_human` — on `agent`, `judge` and `human` nodes and, as defaults for the whole run, on the `workflow`. A node's own value overrides the workflow's, and with neither the default applies (the chain is node, workflow, default: a run override and the environment are not levels of it, [settings precedence](settings-precedence.md)). Presence decides, not emptiness: a written `0` is a value and lifts the ceiling.
+
+| Property | Value | Default | `0` |
+|---|---|---|---|
+| `interaction_context` | `none`, `digest` or `agent`: what the answerer knows — the questions and the system prompt, plus the node's task and the tail of its history, plus read-only tools and a fork of the node's session | `none` | — |
+| `interaction_max_depth` | integer: the longest chain of consecutive auto-answers of one node execution | `5` (the former constant) | no ceiling |
+| `interaction_max_cost_usd` | number: the spend ceiling of one answer at `interaction_context: agent` | `0.50` | no ceiling |
+| `interaction_timeout` | quoted Go duration such as `"90s"`: the time ceiling of one answer at `interaction_context: agent` | `"180s"` | `"0"` — no ceiling |
+| `on_ask_channel_missing` | `fail` or `warn`: whether an `agent` or `judge` node whose native `ask_user` channel is unavailable and whose own text names `ask_user` ends with a typed error before the CLI starts (`fail`) or runs (`warn`) | `fail` | — |
+
+The values are read literally: unlike `model:` and `interaction_model:`, none takes `{{vars.x}}`, and `interaction_timeout` does not expand `${VAR:-default}` (a run reads no environment, [ADR-132](adr/132-a-run-reads-no-environment.md)). An unreadable value is refused: a word outside `interaction_context` or `on_ask_channel_missing` (the message lists the accepted ones), a negative or fractional number, a time that is not a non-negative Go duration ([C122](references/diagnostics.md)).
+
+Two warnings guard the contract. A control written where nothing reads it — a mode other than `llm` and `llm_or_human`, a ceiling of cost or time under a context other than `agent`, a depth or a channel policy on a `human` node — draws [C359](references/diagnostics.md). An `agent` or `judge` whose prompt names `ask_user` while its effective `interaction` is `none` draws [C358](references/diagnostics.md): no `ask_user` tool is registered for it. What the engine does with each value at run time is described in [human in the loop](human-in-the-loop.md).
 
 ## Deterministic nodes
 
@@ -1195,7 +1211,7 @@ workflow review:
   reviewer -> prepare when not approved as retry(3)
 ```
 
-Workflow controls are `vars`, `attachments`, `entry`, `default_backend`, `tool_policy`, `capabilities`, `skills`, `mcp`, `budget`, `resources`, `compaction`, `interaction`, `worktree`, `compress`, `permission`, `allow`, `ask`, `deny`, and `sandbox`.
+Workflow controls are `vars`, `attachments`, `entry`, `default_backend`, `tool_policy`, `capabilities`, `skills`, `mcp`, `budget`, `resources`, `compaction`, `interaction`, `interaction_context`, `interaction_max_depth`, `interaction_max_cost_usd`, `interaction_timeout`, `on_ask_channel_missing` (the five defaults of the [answerer controls](#answerer-controls)), `worktree`, `compress`, `permission`, `allow`, `ask`, `deny`, and `sandbox`.
 
 #### Budget fields
 
