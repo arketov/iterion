@@ -688,6 +688,46 @@ ones alike. That parks the whole queue, not one feature.
       permanently failed one, which is why the packages are content-addressed
       rather than fetched-by-slug-and-version.
 
+## Checklist: answerer fields in the compiled IR — NOT YET BUMPED
+
+The bump will carry five author-declared controls of the `llm` /
+`llm_or_human` answerer ([ADR-177](adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+`interaction_context`, `interaction_max_depth`, `interaction_max_cost_usd`,
+`interaction_timeout` and `on_ask_channel_missing`, on nodes and on the
+workflow. No `RunMessage` field is added: the values ride the compiled AST in
+`ir_compiled` (or the `IRRef` blob), the same carrier as `env_expansion:` (v26)
+and `codemode:` (v31).
+
+**Why a bump.** The IR decoder is a plain `json.Unmarshal` with no
+`DisallowUnknownFields`, so a runner that predates the fields DROPS them and
+runs the node as if the author had written none: an answerer with less context
+than declared, ceilings that never apply, an `ask_user` refusal that never
+fires. The run still succeeds while doing less than its launch was configured
+to do — the shape the additive-field rule above exists for.
+
+- [ ] The compiler accepts the five fields and `SchemaVersion` rises by one in
+      the same change: no build accepts the fields while it still publishes
+      the old version.
+- [ ] `MinSchemaVersion` stays unchanged: a new runner keeps consuming every
+      message the outgoing server publishes.
+- [ ] **Runners first, then the server.** The minimum is unchanged, so the
+      runner-first precondition above holds and nothing is rejected in either
+      direction. A server-first roll stays possible under the general rules
+      above, but then every message of the new server — not only the bots that
+      declare the fields — parks on old runners, and Path A or Path B applies.
+- [ ] Publish no bot that declares the fields until every server and runner
+      replica is new. A pre-bump runner would drop them; a pre-bump server
+      rejects the `.bot` (unknown property) before anything is queued.
+- [ ] A rollback re-publishes the previous version, which the new runners
+      still accept: roll the server back first, then the runners. A run of a
+      bot that declares the fields cannot be resumed by the previous version
+      (unknown property at compile time) until the author removes them or the
+      feature returns; a run paused by an answerer escalation stays resumable.
+- [ ] Nothing else crosses the wire: the carried auto-answers live in the run's
+      checkpoint, not in the message. An older replica that rewrites the
+      checkpoint drops them, and a resume asks the answerer again, billed
+      again.
+
 ## If something went wrong
 
 - **Runs stuck `queued` after a rollout**: check the DLQ (they parked there
