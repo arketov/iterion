@@ -73,6 +73,10 @@ export default function IssueModal({ board, onSubmit, onClose, allAssignees }: P
     return "";
   }, [repoScopeEnabled, overview, activeRepo]);
   const [repoKey, setRepoKey] = useState(initialRepoKey);
+  // The connected repos may arrive after the dialog opens: follow the default.
+  useEffect(() => {
+    setRepoKey(initialRepoKey);
+  }, [initialRepoKey]);
 
   // Bots catalog. Shared zustand store — fetched once across all consumers
   // (Home, BotPicker, Inspector, Catalog manager). Loading + error
@@ -241,8 +245,7 @@ export default function IssueModal({ board, onSubmit, onClose, allAssignees }: P
             </InlineBanner>
           </div>
         )}
-        <footer className="px-4 py-2.5 border-t border-border-default flex items-center justify-between bg-surface-0">
-          <div />
+        <footer className="px-4 py-2.5 border-t border-border-default flex items-center justify-end bg-surface-0">
           <div className="flex items-center gap-2">
             <Button
               type="button"

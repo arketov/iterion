@@ -318,6 +318,7 @@ export function DescriptionField({ issue }: { issue: NativeIssue }) {
             setError(null);
           }}
           rows={8}
+          textareaLabel="Description"
           editorClassName="max-h-[40vh]"
           placeholder="Add context, repro steps, or notes…"
         />

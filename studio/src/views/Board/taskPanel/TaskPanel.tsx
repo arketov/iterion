@@ -17,7 +17,7 @@ import { useUIStore } from "@/store/ui";
 
 import { ApproveTriageView, approveTriageLabels, needsApproval } from "../ApproveTriage";
 import { isDispatchable } from "../board/boardSort";
-import { useBoardRun } from "../issueModal/LastRunSection";
+import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { DetailsTab } from "./DetailsTab";

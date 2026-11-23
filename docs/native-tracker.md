@@ -225,7 +225,12 @@ comments including the automatic ones iterion writes after each run outcome,
 the dispatcher's give-ups and launch refusals, blocker changes — and a comment
 box under the feed that warns when the text starts with a `/command`). The
 open card is in the address as `/board?issue=<id>`, the panel width is
-remembered in the browser, and `Esc` closes the panel. The rules live in
+remembered in the browser (`board.task-panel-width`, apart from the
+`/pipelines` drawer's own key), and `Esc` closes the panel. While it is open
+the panel re-reads the card every 5 s and each run it shows every period unless
+that run is `finished`, so a resume, rewind or pause done outside the studio
+shows without reopening it; the board without a panel asks for no events and no
+runs of single cards. The rules live in
 [the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
 [the panel frame](features/board-task-sidebar/screens/task-panel.md),
 [the Details tab](features/board-task-sidebar/screens/details-tab.md) and

@@ -221,7 +221,6 @@ export default function BoardView() {
   const [reloadSignal, setReloadSignal] = useState(0);
   const boardAreaRef = useRef<HTMLDivElement | null>(null);
   const lastParamRef = useRef<string | null>(null);
-  const skipPanelSelectionRef = useRef(false);
 
   const openPanel = useCallback(
     (id: string, opts?: { focusPanel?: boolean }) => {
@@ -287,7 +286,8 @@ export default function BoardView() {
   // address — makes it the ONLY selected card when the board shows it, and
   // clears the selection when the filters hide it (else Delete or ←/→ would
   // act on another card while the panel shows this one). Runs once per new
-  // value of the parameter.
+  // value of the parameter. An address that also carries `focus` selects the
+  // card of `focus` instead (the effect below), so the issue does not.
   useEffect(() => {
     if (!issueParam) {
       lastParamRef.current = null;
@@ -296,13 +296,10 @@ export default function BoardView() {
     if (!board) return;
     if (lastParamRef.current === issueParam) return;
     lastParamRef.current = issueParam;
-    if (skipPanelSelectionRef.current) {
-      skipPanelSelectionRef.current = false;
-      return;
-    }
+    if (focusFromUrl && issues.some((i) => i.id === focusFromUrl)) return;
     const match = issues.find((i) => sameIssueRef(issueParam, i.id));
     setSingleSelection(match && flatIssueIds.includes(match.id) ? match.id : null);
-  }, [issueParam, board, issues, flatIssueIds, setSingleSelection]);
+  }, [issueParam, focusFromUrl, board, issues, flatIssueIds, setSingleSelection]);
 
   // Apply the ?focus=<issueID> deep-link from the Dispatcher view's
   // retry-queue rows. Runs once after issues load so the auto-selected
@@ -315,10 +312,9 @@ export default function BoardView() {
     if (issues.length === 0) return;
     const match = issues.find((i) => i.id === focusFromUrl);
     if (!match) return;
-    if (issueParam) skipPanelSelectionRef.current = true;
     setSingleSelection(match.id);
     updateParams((p) => p.delete("focus"));
-  }, [focusFromUrl, issueParam, issues, updateParams, setSingleSelection]);
+  }, [focusFromUrl, issues, updateParams, setSingleSelection]);
 
   // Mirror eligible-state counts into the browser tab title so a pinned
   // board surfaces new ready/in-progress work without focusing the tab.
