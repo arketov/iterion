@@ -18,7 +18,10 @@ Dropping a dead field from an LLM node's input ([input-reaches-the-model.md](inp
   different readers and each gets the whole input beside its body — the
   operator reads the instructions and the pause's inbound payload, the
   stand-in model of an `llm` / `llm_or_human` gate reads the system prompt and
-  the whole input as its user message. Only a review gate's system prompt
+  the whole input as its user message (at `interaction_context: digest` that
+  message also carries the rendered instructions as a `<node_task>` block and
+  keeps the input whole in `<questions>`, so what the stand-in reads only grows).
+  Only a review gate's system prompt
   keeps the strict reading: that companion is handed the change under review
   instead (`TestAReviewCompanionReadsItsInputThroughItsSystemPromptAlone`).
   No exemption list. It reads the `input.x` spelling; `vars.x` and
@@ -54,7 +57,9 @@ this guard speaks for them — and a `with` mapping there is dead plumbing:
   node's own delegate asks questions, and ITS input is the QUESTION map
   (`ExecuteHumanLLMForInteraction`): `{{input.<question_key>}}` is the
   spelling that renders there, and the keys exist only at run time, so the
-  compiler says nothing either way.
+  compiler says nothing either way. That holds at every `interaction_context`
+  level: `digest` adds blocks to the stand-in's user message and never touches
+  its system prompt, which still renders against the question map alone.
 
 A human node's `system:`/`model:` outside `interaction: llm`/`llm_or_human`/
 `review` — and its review-gate clauses outside `interaction: review` — are
