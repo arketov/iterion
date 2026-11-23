@@ -28,6 +28,7 @@ stateDiagram-v2
 %% vocabulary: store.Interaction - Kind plus the AnsweredAt and RetiredAt stamps
     [*] --> pending: "doPause writes one record per logical loop execution - Kind blocking, await or recovery"
     [*] --> pending: "ask_user_async posts Kind async and returns at once - the run keeps executing"
+    [*] --> answered: "an llm or llm_or_human answerer returns - the engine writes Kind auto_answer already answered, masked"
     pending --> pending: "a review gate re-pauses on the SAME id and appends a companion or human turn"
     pending --> answered: "AnswerInteractionCAS - one filtered update, a second answerer gets ErrInteractionAlreadyAnswered"
     pending --> answered: "recordHumanAnswers on the resume path - AnsweredAt plus Answers, then human_answers_recorded"
@@ -40,9 +41,9 @@ stateDiagram-v2
 
 | state | what it means | code |
 | --- | --- | --- |
-| `pending` | `AnsweredAt == nil`. The four kinds are the blocking pause (`Kind` empty), `async`, `await` and `recovery` | `store.Interaction`, `ListPendingAsyncInteractions` |
-| `answered` | `AnsweredAt` and `Answers` set. A recovery answer is audit only — the node re-executes rather than taking it as output | `AnswerInteractionCAS`, `recordHumanAnswers`, `resumeFromRecoveryPause` |
-| `retired` | `RetiredAt` set by a rewind, on the `async` and blocking records of the invalidated nodes: `Service.Rewind` asks for the blocking set, so a review gate's record — `Kind` empty, told apart only by its `Turns` — is retired with them, while `await`, `recovery` and every other typed kind are left alone, carrying protocol state a retire cannot represent | `store.RetireInteractions`, `Service.Rewind` |
+| `pending` | `AnsweredAt == nil`. The kinds are the blocking pause (`Kind` empty), `async`, `await` and `recovery`; a fifth, `auto_answer`, is written already answered and is never pending | `store.Interaction`, `ListPendingAsyncInteractions` |
+| `answered` | `AnsweredAt` and `Answers` set. A recovery answer is audit only — the node re-executes rather than taking it as output. An `auto_answer` record is born answered, with its questions and answers masked, and is a journal entry the run never resumes from | `AnswerInteractionCAS`, `recordHumanAnswers`, `resumeFromRecoveryPause` |
+| `retired` | `RetiredAt` set by a rewind, on the `async`, `auto_answer` and blocking records of the invalidated nodes: `Service.Rewind` asks for the blocking set, so a review gate's record — `Kind` empty, told apart only by its `Turns` — is retired with them, while `await`, `recovery` and every other typed kind are left alone, carrying protocol state a retire cannot represent | `store.RetireInteractions`, `Service.Rewind` |
 | await wait token | not an interaction: one `AwaitAnswersWaits` entry per invocation on the run document, written only while the run is `running`, and the only persisted proof that exempts a silent run from the stall watchdog. `PauseRun` unsets them all | `store.SetAwaitAnswersWait`, `store.HasBlockingHumanWait` |
 | subbot child pointer | `Run.SubbotChildren[execKey]`: a parent re-attaches to a child paused on its own gate across a restart, and a rewind detaches the dropped nodes' children | `ReattachSubbotChild`, `detachSubbotChildren` |
 
@@ -96,7 +97,7 @@ stateDiagram-v2
 | collection | written by | what |
 | --- | --- | --- |
 | `runs` | engine, server | the status, the checkpoint and its pause pointer, `await_answers_waits`, `LastRewindAt`, `ResumeRequiresExplicit`, `SubbotChildren` |
-| `interactions` | engine, server | one record per question: `Kind`, `Questions`, `Answers`, `AnsweredAt`, `Turns`, `RetiredAt` |
+| `interactions` | engine, server | one record per question: `Kind`, `Questions`, `Answers`, `AnsweredAt`, `Turns`, `RetiredAt`, and on answerer records `question_key`, `answered_by`, `answerer_model`, `answer_cost_usd`, `context_level`, `handoff_reason` |
 | `user_messages` | server, engine | the node-scoped answer delivery, and the operator inbox a pause drains into its questions |
 | `events` | engine, server | `human_input_requested`, `run_paused`, `human_answers_recorded`, `run_resumed`, `sandbox_scratch_banked`, `sandbox_scratch_restored`, `run_rewound` |
 | `run_seq` | store | the per-run sequence every event append allocates |
