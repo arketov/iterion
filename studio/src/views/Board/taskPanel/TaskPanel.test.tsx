@@ -713,6 +713,20 @@ describe("task panel — column, 'Let's go', Delete, Approve & triage", () => {
     await waitFor(() => expect(select.value).toBe("review"));
   });
 
+  it("does not carry one issue's refusal strip over to the next issue", async () => {
+    const transition = vi.fn(async (_id: string, _to: string, reportError: (e: unknown) => void) => {
+      reportError(refusal(409, "claimed by a dispatcher"));
+      return false;
+    });
+    const { update } = mount({ transition });
+    await loaded();
+    fireEvent.change(screen.getByLabelText(/^Column/), { target: { value: "ready" } });
+    await screen.findByRole("alert");
+    update({ issueId: "native:bbbb" });
+    await screen.findByRole("heading", { level: 2, name: "Other issue" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows the board's column list in board order, the current column by name when the board lacks it", async () => {
     mount({}, issue({ state: "archived" }));
     await screen.findByDisplayValue("Fix the login");

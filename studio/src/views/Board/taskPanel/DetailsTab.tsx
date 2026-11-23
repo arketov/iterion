@@ -37,6 +37,7 @@ function ColumnPriorityRow() {
         <Select
           id={columnId}
           size="md"
+          aria-label="Column"
           value={current}
           disabled={to !== null}
           onChange={async (e) => {

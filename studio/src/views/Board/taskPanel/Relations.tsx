@@ -88,7 +88,7 @@ export function IssueLink({ id, children }: { id: string; children: React.ReactN
   return (
     <a
       href={`/board?issue=${encodeURIComponent(id)}`}
-      className="text-accent-text hover:underline break-words"
+      className="text-accent-text underline underline-offset-2 break-words"
       onClick={(e) => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();

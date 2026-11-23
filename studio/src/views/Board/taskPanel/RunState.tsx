@@ -4,6 +4,7 @@ import { forgeTeamRepoKey } from "@/api/forgeConnections";
 import type { NativeIssue } from "@/api/native";
 import LastRunOutcome, { type RunOutcomeRecord } from "@/components/shared/LastRunOutcome";
 import { LaunchFailureDetails } from "@/components/shared/LaunchFailureDetails";
+import { Select } from "@/components/ui/Select";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
 
 import { BlockHeading, FieldShell, useInstantWrite } from "./fields";
@@ -84,7 +85,7 @@ export function RunStateBlocks() {
           className="space-y-1 rounded border border-warning/40 bg-warning-soft p-2"
           data-testid="gave-up"
         >
-          <BlockHeading>Dispatcher gave up</BlockHeading>
+          <BlockHeading tone="warning">Dispatcher gave up</BlockHeading>
           <p className="text-xs text-warning-fg">
             The dispatcher gave up on this issue
             {issue.gave_up.attempts ? ` after ${issue.gave_up.attempts} attempts` : ""}.
@@ -99,7 +100,7 @@ export function RunStateBlocks() {
           className="space-y-2 rounded border border-danger/40 bg-danger-soft p-2"
           data-testid="launch-failures-section"
         >
-          <BlockHeading>Did not start</BlockHeading>
+          <BlockHeading tone="danger">Did not start</BlockHeading>
           {[...failures].reverse().map((f, i) => (
             <div
               key={`${f.at}-${f.run_id ?? ""}-${i}`}
@@ -156,9 +157,10 @@ export function RepositoryBlock() {
   const inList = repos.some((r) => forgeTeamRepoKey(r) === shown);
   return (
     <FieldShell id="task-panel-repository" label="Repository" error={error}>
-      <select
+      <Select
         id="task-panel-repository"
-        className="h-9 w-full rounded-md border border-border-control bg-surface-1 px-2.5 text-sm text-fg-default outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:opacity-60"
+        size="md"
+        aria-label="Repository"
         value={shown}
         onChange={(e) => {
           const key = e.target.value;
@@ -185,7 +187,7 @@ export function RepositoryBlock() {
         {ex && !inList && (
           <option value={serverKey}>{ex.repo} (disconnected)</option>
         )}
-      </select>
+      </Select>
     </FieldShell>
   );
 }

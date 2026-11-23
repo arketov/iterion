@@ -8,6 +8,7 @@ import {
   type NativeIssuePatch,
 } from "@/api/native";
 import { Button } from "@/components/ui/Button";
+import { ClampText } from "@/components/ui/ClampText";
 import { IconButton } from "@/components/ui/IconButton";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { ResizeSeparator } from "@/components/ui/ResizeSeparator";
@@ -240,10 +241,23 @@ export default function TaskPanel(props: TaskPanelProps) {
     [accept, markDeleted, onIssueWritten, onStaleWriteFailed],
   );
 
-  const [actionError, setActionError] = useState<string | null>(null);
+  // A refusal belongs to the issue it was made on: moving the panel to another
+  // issue must not leave the old one's red strip under the new header.
+  const [actionErrorState, setActionErrorState] = useState<{ forId: string; msg: string } | null>(
+    null,
+  );
+  const setActionError = useCallback((msg: string | null) => {
+    setActionErrorState(msg && currentIdRef.current ? { forId: currentIdRef.current, msg } : null);
+  }, []);
+  const actionError =
+    actionErrorState && actionErrorState.forId === issue?.id ? actionErrorState.msg : null;
   const [acting, setActing] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [approveError, setApproveError] = useState<string | null>(null);
+  const [approveErrorState, setApproveErrorState] = useState<{ forId: string; msg: string } | null>(
+    null,
+  );
+  const approveError =
+    approveErrorState && approveErrorState.forId === issue?.id ? approveErrorState.msg : null;
 
   const reportError = useCallback(
     (e: unknown) => {
@@ -251,7 +265,7 @@ export default function TaskPanel(props: TaskPanelProps) {
       if (refusal.kind === "deleted") markDeleted();
       else setActionError(refusal.message);
     },
-    [markDeleted],
+    [markDeleted, setActionError],
   );
 
   // The assignee suggestions: people already on the board plus every enabled
@@ -296,6 +310,7 @@ export default function TaskPanel(props: TaskPanelProps) {
     deleted,
     assigneeOptions,
     enqueue,
+    setActionError,
     onOpenIssue,
     lastRun,
     refreshSignal,
@@ -330,7 +345,7 @@ export default function TaskPanel(props: TaskPanelProps) {
   const approve = async () => {
     if (!issue || approving) return;
     setApproving(true);
-    setApproveError(null);
+    setApproveErrorState(null);
     try {
       await enqueue(issue.id, issue.title, { labels: approveTriageLabels(issue) });
       addToast(
@@ -338,7 +353,7 @@ export default function TaskPanel(props: TaskPanelProps) {
         "success",
       );
     } catch (e) {
-      setApproveError(refusalText(e));
+      setApproveErrorState({ forId: issue.id, msg: refusalText(e) });
     } finally {
       setApproving(false);
     }
@@ -393,8 +408,8 @@ export default function TaskPanel(props: TaskPanelProps) {
       <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-default px-4 py-3">
         <div className="min-w-0">
           {title ? (
-            <h2 className="truncate text-sm font-semibold text-fg-default" title={title}>
-              {title}
+            <h2 className="text-sm font-semibold text-fg-default" title={title}>
+              <ClampText text={title} focusable={false} />
             </h2>
           ) : (
             <h2 className="text-sm font-semibold text-fg-subtle" aria-busy="true">
@@ -402,7 +417,9 @@ export default function TaskPanel(props: TaskPanelProps) {
             </h2>
           )}
           {columnText && (
-            <p className="mt-0.5 truncate text-xs text-fg-subtle">{columnText}</p>
+            <p className="mt-0.5 text-xs text-fg-subtle">
+              <ClampText text={columnText} focusable={false} />
+            </p>
           )}
         </div>
         <IconButton label="Close panel" size="sm" variant="ghost" onClick={onClose}>

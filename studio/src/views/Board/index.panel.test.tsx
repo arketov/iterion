@@ -225,6 +225,19 @@ describe("board — opening the panel (FT-2)", () => {
     expect(panel.contains(document.activeElement)).toBe(false);
   });
 
+  it("a click-open after an Enter-open and an Esc does not take the focus", async () => {
+    await mountBoard();
+    fireEvent.click(cardEl("native:aaaa"), { ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: "e" });
+    const panel = await screen.findByRole("complementary", { name: "Alpha" });
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    fireEvent.click(titleBtn("Beta"));
+    const next = await screen.findByRole("complementary", { name: "Beta" });
+    expect(next.contains(document.activeElement)).toBe(false);
+  });
+
   it("Ctrl/⌘ and Shift clicks only change the selection; the panel stays on its issue", async () => {
     await mountBoard();
     fireEvent.click(titleBtn("Alpha"));

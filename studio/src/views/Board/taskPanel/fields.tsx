@@ -64,10 +64,18 @@ export function FieldShell({
 }
 
 // A heading for a block that is not one field (bot, blockers, run state…).
-export function BlockHeading({ children }: { children: ReactNode }) {
-  return (
-    <h3 className="text-micro uppercase tracking-wide text-fg-subtle">{children}</h3>
-  );
+// `tone` follows the box the heading sits in: text-fg-subtle does not hold its
+// contrast on a -soft tint, so a tinted block names its own colour.
+export function BlockHeading({
+  children,
+  tone = "default",
+}: {
+  children: ReactNode;
+  tone?: "default" | "danger" | "warning";
+}) {
+  const colour =
+    tone === "danger" ? "text-danger-fg" : tone === "warning" ? "text-warning-fg" : "text-fg-subtle";
+  return <h3 className={`text-micro uppercase tracking-wide ${colour}`}>{children}</h3>;
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +169,7 @@ export function EditableText({
         value={shown}
         placeholder={placeholder}
         list={listId}
+        aria-label={label}
         error={!!error}
         aria-describedby={error ? errorId : undefined}
         leadingIcon={prefix ? <span className="text-xs font-medium">{prefix}</span> : undefined}
@@ -433,6 +442,7 @@ function EnumFieldBlock({
         id={id}
         size="md"
         value={shown}
+        aria-label={label}
         error={!!error}
         aria-describedby={error ? errorId : undefined}
         onChange={(e) => {
@@ -470,6 +480,7 @@ function BoolFieldBlock({
         <Checkbox
           id={id}
           checked={shown}
+          aria-label={label}
           aria-describedby={error ? errorId : undefined}
           onChange={(e) => {
             const v = e.target.checked;

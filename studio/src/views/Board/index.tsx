@@ -253,6 +253,7 @@ export default function BoardView() {
   const closePanel = useCallback(() => {
     const shown = issueParam ? issues.find((i) => sameIssueRef(issueParam, i.id)) : null;
     lastParamRef.current = null;
+    setPanelFocusRequest(0);
     updateParams((p) => p.delete("issue"));
     focusCardOf(shown?.id ?? null);
   }, [issueParam, issues, updateParams, focusCardOf]);
@@ -272,6 +273,7 @@ export default function BoardView() {
   const onPanelUnavailable = useCallback(
     (reason: UnavailableReason, requested: string) => {
       lastParamRef.current = null;
+      setPanelFocusRequest(0);
       updateParams((p) => p.delete("issue"));
       setError(
         reason === "not_found"
@@ -344,6 +346,7 @@ export default function BoardView() {
     (id: string) => {
       if (!panelMatches(id)) return;
       lastParamRef.current = null;
+      setPanelFocusRequest(0);
       updateParams((p) => p.delete("issue"));
       focusCardOf(null);
     },

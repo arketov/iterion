@@ -97,7 +97,6 @@ export function BotBlock() {
 
   return (
     <div
-      aria-label="Bot"
       className="rounded border border-border-default bg-surface-1 p-2 space-y-2"
       onKeyDown={(e) => {
         // Esc reverts the part of the block the focus is in — the bot, or the
