@@ -449,6 +449,7 @@ for the length of every rolling deploy.
 | Graph/budget/artifacts | `branch_started`, `branch_finished`, `branch_abandoned`, `node_started`, `node_recovery`, `node_verified_action`, `node_finished`, `edge_selected`, `join_ready`, `budget_warning`, `budget_exceeded`, `budget_exit_grace`, `artifact_written`, `plan_written` |
 | LLM, delegation, and tools | `llm_request`, `llm_prompt`, `llm_retry`, `llm_step_finished`, `assistant_text`, `llm_compacted`, `tool_started`, `tool_called`, `tool_error`, `tool_heartbeat`, `delegate_started`, `delegate_finished`, `delegate_error`, `delegate_retry`, `delegate_stall`, `delegate_background`, `model_fallback`, `model_drift`, `model_served_via_facade` |
 | Review gate | `review_turn`, `review_verdict`, `review_merged` |
+| Answerer journal (`interaction: llm` / `llm_or_human`) | `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `ask_channel_unavailable`; an escalation is the ordinary `human_input_requested` with extra keys |
 | Sandbox/network | `sandbox_skipped`, `sandbox_floor_applied`, `sandbox_started`, `sandbox_claw_routed_via_runner`, `sandbox_host_state_mounted`, `sandbox_no_credential_warning`, `sandbox_host_binds_dropped`, `sandbox_attachments_copied`, `sandbox_user_remap`, `sandbox_uid_mismatch_warning`, `sandbox_devbox_provisioned`, `sandbox_env_denied`, `sandbox_image_env_planted`, `sandbox_network_defaulted`, `sandbox_workspace_export_failed`, `sandbox_runfiles_drain_failed`, `sandbox_scratch_banked`, `sandbox_scratch_restored`, `network_blocked`, `sandbox_build_started`, `sandbox_build_finished`, `sandbox_build_failed` |
 | Browser/preview | `preview_url_available`, `browser_screenshot`, `browser_session_started`, `browser_session_ended` |
 | Operator messages | `user_message_queued`, `user_message_delivered`, `user_message_consumed`, `user_message_cancelled` |
@@ -470,6 +471,73 @@ because branches run concurrently and one event per boundary is the honest
 audit. `iterion report` renders it, so an operator never has to open the raw
 stream to learn that a run spent past what it declared. See
 [dsl.md](dsl.md#budget-and-loop-back-edges).
+
+### Answerer journal events
+
+A node with `interaction: llm` or `llm_or_human` journals every question the
+answerer takes, next to the [interaction record](#interactions). All keys live
+in the event's `data`; they are additive, names and closed codes are the ones
+of the interaction record, and `interaction_id` names the record when it exists
+at the time of the event. Events written before the record exists (degradation,
+ceiling, channel) name the question by `question_key` instead. The decisions
+and rules are in the [feature spec](features/llm-or-human-answerer/spec/journal-events.md)
+(Russian).
+
+| Event | `data` keys |
+| --- | --- |
+| `interaction_auto_answered` | `interaction_id`, `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `questions` (masked), `answers` (masked), `answerer_model`, `answer_cost_usd`, `context_level`, `degraded_reason`?, `history_truncated`?, `history_unavailable`? |
+| `interaction_context_degraded` | `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `context_level` (always `agent`), `degraded_reason`, `backend`? |
+| `interaction_limit_exceeded` | `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `limit` (`interaction_max_depth`, `interaction_max_cost_usd` or `interaction_timeout`), `limit_value` (count, USD or seconds), `outcome` (`escalated` or `node_failed`), `answerer_model`?, `answer_cost_usd`?, `context_level`? |
+| `ask_channel_unavailable` | `backend`, `channel_case` (`no_iterion_binary`, `sandbox_endpoint_missing` or `backend_without_sync_ask`), `iteration`, `iteration_path`? |
+
+`?` marks a key that is present only when it applies; the `?` keys of
+`interaction_limit_exceeded` appear when the answerer was called. The three
+booleans of the record (`history_truncated`, `history_unavailable`) and
+`escalated_by_answerer` are written only as `true`. The cost key is
+`answer_cost_usd`, never `cost_usd` or `_cost_usd`, which cost aggregators sum:
+it is informational, the answerer's spend reaches the run's spend through the
+usual path.
+
+An escalation keeps the usual `human_input_requested` event (record first, then
+the event, then `run_paused`) and adds, on a pause an answerer handed to a
+human: `escalated_by_answerer: true`; `handoff_reason` (`answerer_failed`,
+`limit_depth`, `limit_cost` or `limit_timeout`, absent when the answerer itself
+asked for a human); `question_key` and `chain_depth`; and, when the answerer was
+called, `answerer_model`, `answer_cost_usd`, `context_level`, `degraded_reason`,
+`history_truncated`, `history_unavailable`. `iteration` is deliberately not
+added to this event (the studio keys a pause on the iteration of `node_started`).
+Every other pause keeps its payload unchanged.
+
+```jsonc
+{
+  "seq": 41,
+  "timestamp": "2026-01-01T00:01:07Z",
+  "type": "interaction_auto_answered",
+  "run_id": "run_123",
+  "node_id": "review",
+  "data": {
+    "interaction_id": "run_123_review_auto_27234dcffc6f8086",
+    "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+    "chain_depth": 0,
+    "iteration": 0,
+    "questions": { "q1": "Which branch should the fix target?" },
+    "answers": { "q1": "main" },
+    "answerer_model": "anthropic/claude-haiku-4-5",
+    "answer_cost_usd": 0.0123,
+    "context_level": "digest",
+    "history_truncated": true
+  }
+}
+```
+
+Like every event, these pass the run's secret scrubber before they are
+appended (string values in `questions` and `answers` at any depth; map keys,
+numbers and booleans are not touched). Each event also prints one run-console
+line from the scrubbed data; the console line is derived and not a stored
+record. Events are never retired by a rewind: a replayed node that asks the
+same question gets the same `question_key` and a new event after `run_rewound`.
+Old runs carry none of these events or keys, and a reader that does not know
+them ignores them.
 
 ## Artifacts
 

@@ -92,3 +92,53 @@ title: Источники ТЗ — ответчик llm_or_human
 - `iterion runs questions` показывает только ожидающие async; `iterion runs answer` отказывает записи не вида async — `pkg/cli/interactions.go:25-50`, `pkg/cli/interactions.go:74-76`; HTTP: `GET /api/runs/{id}/interactions/pending` и `POST /api/runs/{id}/interactions/{iid}/answer`, отказ записи не вида async — `pkg/server/runs.go:67-68`, `pkg/server/runs_steer.go:161-176`, `pkg/runview/service_interactions.go:62-69`, `pkg/runview/service_interactions.go:127-133`. Других HTTP-маршрутов, отдающих записи Interaction, нет (поиск по `pkg/server` и `pkg/runview`).
 - Запись паузы читают по указателю чекпоинта и берут из неё только вопросы и время запроса: интерактивный ответ CLI, JSON паузы команд `run` и `resume`, карточка конвейера, уведомление пользователю — `pkg/cli/run_outcome.go:42`, `pkg/cli/run.go:1310`, `pkg/server/pipeline_boards_projection.go:938`, `pkg/usernotify/dispatcher.go:345`.
 - `iterion inspect`: сводка записи узла содержит `id`, `requested_at`, `answered_at`, `questions`, `answers`, `error`; список записей строится по событиям захода `human_input_requested` и `human_answers_recorded` с полем `interaction_id`; текстовый вывод печатает `ID`, `Requested`, `Answered` и ключи вопросов; режим `--full` отдаёт записи целиком в JSON — `pkg/cli/inspect_node.go:89-96`, `pkg/cli/inspect_node.go:536-580`, `pkg/cli/inspect_node.go:694-712`, `pkg/cli/inspect.go:105-120`, `pkg/cli/inspect.go:219-236`; команда и секции — `docs/cli-reference.md:216-229`.
+
+## Часть 4 — журнал: события и строки run console
+
+Строки кода сняты с ветки на момент части 4.
+
+### Событие, его запись и строка консоли сегодня
+
+- Типы событий — строковые константы; рядом лежат `human_input_requested`, `run_paused`, `human_answers_recorded`, `interaction_answered`; признак `async` пишется в данные только со значением `true` и читается одним помощником — `pkg/store/event.go:70-83`, `pkg/store/event.go:1159-1170`. Конверт события: `seq`, `timestamp`, `type`, `run_id`, `branch_id` и `node_id` с `omitempty`, `data` — свободная карта, `log_offset`, `active_ms` — `pkg/store/event.go:1121-1157`.
+- Реестра «известных типов событий» нет: потребители выбирают действие по типу, неизвестный тип в списках не упоминается — `pkg/store/event.go` (константы), `pkg/alert/manager.go:505-515`, `pkg/runview/snapshot.go:648-649`.
+- Единый путь записи события: проверка области завершения, затем маскирование данных исполнителем (кроме `human_answers_recorded`), штампы `node_finished` и попытки, запись в хранилище, обратный вызов наблюдателя, строка консоли из тех же (замаскированных) данных — `pkg/runtime/engine_events.go:22-74`. Строка консоли печатается после успешной записи и выбирается по типу; у `human_input_requested` она называет только узел (`Human input requested: <узел>`), у `node_finished` — стоимость в формате `$%.4f` — `pkg/runtime/engine_events.go:102-203`.
+- Пауза: запись Interaction, затем `human_input_requested` (данные собирает сборщик паузы: вопросы и дополнения, прогон через маскирование, затем `interaction_id`), затем `run_paused`, затем атомарная запись статуса и чекпоинта — `pkg/runtime/resume.go:4161-4173`, `pkg/runtime/resume.go:4188-4303`. Дополнения паузы мидстеп-вопроса: `source` и `backend` (и `await` для await-паузы) — `pkg/runtime/resume.go:3985-3988`, `pkg/runtime/resume.go:4017-4020`; паузы human-узла несут `instructions` — `pkg/runtime/resume.go:3296-3322`; пауза восстановления несёт `recovery_code`, `recovery_reason` — `pkg/runtime/recovery_dispatch.go:174-209`; пауза ветви — `pkg/runtime/branch.go:620-636`.
+- Событие `node_started` несёт `kind`, `iteration` и, если не пуст, `iteration_path`; в ветви — те же поля — `pkg/runtime/engine_exec.go:320-336`, `pkg/runtime/branch.go:680-690`.
+- Конверт `human_input_requested` сегодня без `iteration`; студия берёт итерацию из `node_started` — `studio/src/lib/runChat/messagesFromEvents.ts:572-585`.
+
+### Маскирование
+
+- Исполнитель реализует маскирование данных события как глубокую копию со скрабом каждого строкового листа; ключи карт, числа и булевы не затрагиваются; нулевая охрана возвращает данные как есть — `pkg/backend/model/executor.go:915-921`, `pkg/backend/secretguard/secretguard.go:942-995`.
+- Скраб заменяет значения зарегистрированных секретов их именами-заместителями, а токен-подобные неизвестные места — меткой по умолчанию `[redacted]`; порог эвристики 0,7; общий высокоэнтропийный запасной вариант (оценка 0,6) исключён по умолчанию, а чистый hex длиной 32, 40 и 64 символа дополнительно исключён из него — `pkg/backend/secretguard/secretguard.go:128-131`, `pkg/backend/secretguard/secretguard.go:144-155`, `pkg/backend/secretguard/secretguard.go:827-845`, `pkg/backend/tool/privacy/detector/secret_rules.go:238-269`.
+- Единственное исключение из общего прохода — `human_answers_recorded`: его `interaction_id` ставится после узкого скраба ответов, потому что идентификатор должен пережить совпадение с зарегистрированным значением — `pkg/runtime/engine_events.go:39-45`, `pkg/runtime/resume.go:4153-4159`.
+- Строка консоли проходит ещё и маскирование логгера прогона, который подключает охрану секретов запуска; формат строки — время, символ, текст; Warn печатается с символом `⚠️` — `pkg/log/log.go:261-312`, `pkg/log/log.go:335-366`.
+- Уровень журнала по умолчанию — `info`, формат — человекочитаемый в CLI и JSON на сервере, раннере и диспетчере — `docs/observability.md:16-23`.
+
+### Хранение события
+
+- Файловое хранилище: добавление события под блокировкой записи прогона в файл событий; чтение строки ограничено 10 МиБ — `pkg/store/store_events.go:21-60`, `pkg/store/store_events.go:253-254`, `pkg/store/store.go:14`.
+- Mongo: запись документа события тем же кодеком, `seq` и время ставит хранилище; сервер читает события потоком изменений — `pkg/store/mongo/events.go:23-63`, `docs/adr/053-unified-run-streaming.md:79-93`.
+- Кодек точных записей считает `data` события свободным значением, поэтому новые ключи данных набор путей не меняют — `pkg/store/record_codec.go:41`. Формат версии 2 сегодня выключен в рабочем пути (`docs/agents/engine/run-value-formats.md:3-8`): события пишутся в прежнем формате; ТЗ от этого не зависит.
+- Строки консоли идут отдельным потоком: файл журнала прогона локально, коллекция строк журнала в облаке; запись пачки повторяется ограниченное число раз, затем пачка отбрасывается с громкой ошибкой и не останавливает прогон — `docs/adr/053-unified-run-streaming.md:52-117`, `pkg/runner/runlog_writer.go:17-30`, `pkg/runner/runlog_writer.go:232-262`.
+
+### Потребители событий
+
+- Уведомление пользователю строится из события выхода `run.paused` с `interaction_id` и из записи паузы (узел и текст `instructions` из вопросов); события `human_input_requested` оно не читает — `pkg/usernotify/dispatcher.go:187-193`, `pkg/usernotify/dispatcher.go:336-350`, `docs/notifications.md:12-23`.
+- Карточка конвейера досок читает `instructions` и `interaction_id` события `human_input_requested` и время запроса из записи — `pkg/server/pipeline_boards_progress.go:126-134`, `pkg/server/pipeline_boards_projection.go:937-982`.
+- Менеджер тревог: `human_input_requested` без `async` и `run_paused` ставят признак ожидания; любое событие, кроме `run_health` и контрольной точки рабочей копии, продвигает отметку прогресса — `pkg/alert/manager.go:441-470`, `pkg/alert/manager.go:505-515`.
+- Построитель снимка прогона: `human_input_requested` без `async` ставит выполнение узла в паузу — `pkg/runview/snapshot.go:1285-1296`.
+- `iterion inspect`: записи узла выбираются по `interaction_id` у `human_input_requested` и `human_answers_recorded`; токены и стоимость суммируются только по `node_finished`; таблица событий печатает номер, тип, узел, время — `pkg/cli/inspect_node.go:329-335`, `pkg/cli/inspect_node.go:536-553`, `pkg/cli/inspect_node.go:715-728`, `pkg/cli/inspect_node.go:750-761`. Список событий по HTTP — `GET /api/runs/{id}/events` — `pkg/server/runs.go:31`; команда читает события флагом `--events` и секцией `events` — `pkg/cli/inspect.go:21`, `docs/cli-reference.md:216-229`. `iterion runs questions` и `iterion runs answer` события не читают — `pkg/cli/interactions.go`.
+- Стоимость в событиях читается по именам `_cost_usd` (`node_finished`: `pkg/cli/report.go:666`, `pkg/server/runs_stats.go:306-312`, `pkg/runtime/engine_events.go:144`) и `cost_usd` (события шагов модели и извлечения: `pkg/backend/model/hooks.go:1379`, `pkg/backend/model/hooks.go:1449`, `pkg/backend/model/structured_extraction.go:118`, `pkg/runner/loop_metrics.go:845`, `pkg/runner/loop_extraction_metrics.go:24`).
+
+### Студия
+
+- Приём события проверяет только конверт (числовой `seq` и строковый `type`) и приводит данные к типу события; комментарий в файле: неизвестный или будущий тип деградирует до строки «сквозного» типа — `studio/src/api/runs/events.ts:513-531`. Закрытый список «сквозных» типов ведётся в лад с перечнем типов хранилища — `studio/src/api/runs/events.ts:392-401`. У `human_input_requested` открытая сигнатура данных — `studio/src/api/runs/events.ts:147-169`.
+- Редуктор состояния прогона, редуктор снимка и лента сообщений чата выбирают действие по типу и имеют ветку по умолчанию без действий; `human_input_requested` без `async` ставит выполнение узла в паузу и создаёт ожидающий вопрос; ключ вопроса — `node_id` и итерация из `node_started`, а для агентских пауз — `interaction_id` — `studio/src/store/run/reducer.ts:557-576`, `studio/src/store/run/reducer.ts:846-848`, `studio/src/lib/snapshotReducer.ts:165-176`, `studio/src/lib/runChat/messagesFromEvents.ts:528-600`, `studio/src/lib/runChat/messagesFromEvents.ts:883-885`.
+- Журнал событий: цвет бейджа по типу с запасным вариантом, предпросмотр — только ключи фиксированного списка (`model`, `reason`, `iteration`, `error`, …); раскрываемое тело есть у инструментальных событий и `run_started` — `studio/src/components/Runs/eventLog/eventModel.ts:5-49`, `studio/src/components/Runs/eventLog/eventModel.ts:94-143`, `studio/src/components/Runs/eventLog/EventRow.tsx:29-110`.
+- Вкладка паузы берёт `questions` и сообщение из `message` или `reason` данных `human_input_requested`, пропуская async — `studio/src/components/Runs/detail/PauseTab.tsx:10-45`.
+- Типы TypeScript SDK: перечень типов событий с запасным вариантом `string & {}` — `sdks/typescript/src/types.ts:93-117`.
+
+### Прочие проверенные факты
+
+- Консоль прогона показывает два потока — события и журнал; документация студии — `docs/visual-editor.md:141-169`, `docs/adr/053-unified-run-streaming.md:9-12`.
+- Диаграммы в `docs/diagrams` — виды над кодом, в настоящем времени, с проверкой инвентаря коллекций (`internal/docsguard`), а не прозы — `docs/diagrams/README.md:1-5`, `docs/diagrams/README.md:85-93`.
