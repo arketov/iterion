@@ -42,7 +42,6 @@ branch-improve-loop/plan_review	tools: bash
 branch-improve-loop/plan_revise	no `tools:` list declared on claude_code, the full native toolset
 branch-improve-loop/review	no `tools:` list declared on claude_code, the full native toolset
 branch-improve-loop/verify_build	no `tools:` list declared on claude_code, the full native toolset
-cli/dispatch_bots_default:triage	no `tools:` list declared on claude_code, the full native toolset
 copilot/copi	tools: workspace_grep, diagnostic_shell, skill, tool_search
 copilot/judge	tools: tool_search
 copilot/reflect	tools: workspace_grep, diagnostic_shell, skill, tool_search

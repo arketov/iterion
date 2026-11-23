@@ -34,8 +34,8 @@ const goldenPrefix = "../../"
 
 // skippedDirs are never walked, wherever they sit: vendored and installed
 // trees, sibling worktrees and clones, run state, test fixtures, and the
-// dispatcher catalogue's sync output (pkg/cli/templates/dispatch_bots/,
-// spliced from bots/ at build time).
+// dispatcher catalogue's sync output (a dispatch_bots/ directory, spliced
+// from bots/ at build time).
 var skippedDirs = map[string]bool{
 	".git": true, "vendor": true, "node_modules": true, ".repos": true,
 	".works": true, ".claude": true, ".iterion": true, "testdata": true,

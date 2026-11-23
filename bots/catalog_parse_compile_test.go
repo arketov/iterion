@@ -109,26 +109,18 @@ func exampleEntryFiles(t *testing.T) []string { return catalogRootFiles(t, examp
 // that root narrowed to nothing AND its floor dropped to 0: fourteen of the
 // sixteen guards over the corpus stay green; the two that redden are the
 // `bounded` census and the frozen class list, which names the five prompts
-// that left (149 against 154) — neither is a floor on the discovery itself.
-// Each floor is read against what the root CONTRIBUTES to the corpus (42, 7,
-// 18, 1, 2 — the declaration fragments already dropped) and sits under
+// that left (146 against 151) — neither is a floor on the discovery itself.
+// Each floor is read against what the root CONTRIBUTES to the corpus (43, 7,
+// 18, 2 — the declaration fragments already dropped) and sits under
 // today's count, so a workflow may be retired without touching this table
-// while a wholesale loss of its root cannot pass; the dispatcher fallback is
-// an exact path, so its floor of 1 says the file must be there.
+// while a wholesale loss of its root cannot pass.
 // catalogRootFiles is where they redden.
 var catalogRoots = []catalogRoot{
 	bundleRoot,
 	{"../examples/*.bot", 5, "the standalone examples"},
 	{"../examples/*/*.bot", 15, "the examples that ship a directory, subbot children included"},
-	{dispatchFallbackPath, 1, "the dispatcher's former `default` assignee: no longer embedded in the binary (the zero-config preset runs only a project's own bots), kept parsed until it is removed"},
 	{"../scripts/adhoc/*.bot", 1, "the operator scripts under scripts/adhoc/"},
 }
-
-// dispatchFallbackPath is the dispatcher's zero-config fallback. Shipped like
-// a bundle — compiled into every binary and run against a raw issue body —
-// it is one exact path rather than a glob, and shippedWorkflowPrefix keys its
-// nodes off this same spelling, so the root and the key cannot drift.
-const dispatchFallbackPath = "../pkg/cli/templates/dispatch_bots_default.bot"
 
 // catalogRootFiles lists what ONE root contributes to the shipped corpus — its
 // glob's matches, the declaration fragments dropped — and fails its caller
