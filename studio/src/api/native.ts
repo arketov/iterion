@@ -72,8 +72,28 @@ export interface NativeIssue {
    *  for the card's PR/CI panel + push semantics (replaces the legacy
    *  fields["forge:*"] shape). */
   external?: ExternalLink;
+  /** Parent card id (mirrors Go's parent_id). */
+  parent_id?: string;
+  /** Dispatcher give-up stamp (mirrors Go's gave_up); current only while the
+   *  card still sits in `gave_up.state` and, for a run give-up, still points
+   *  at `gave_up.run_id`. */
+  gave_up?: GiveUp;
+  /** When the card last changed column (UTC; the zero time on a card written
+   *  before the field existed). */
+  state_at?: string;
   created_at: string;
   updated_at: string;
+}
+
+// GiveUp mirrors Go's native.GiveUp: the dispatcher exhausted its attempts on
+// run_id (or never got to start one: `launch`) and moved the card to `state`.
+export interface GiveUp {
+  run_id?: string;
+  state?: string;
+  attempts?: number;
+  reason?: string;
+  launch?: boolean;
+  at?: string;
 }
 
 // LaunchFailure mirrors Go's native.LaunchFailure: one dispatch attempt that

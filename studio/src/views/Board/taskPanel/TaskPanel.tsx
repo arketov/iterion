@@ -1,0 +1,548 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
+
+import {
+  patchIssue,
+  type NativeBoard,
+  type NativeIssue,
+  type NativeIssuePatch,
+} from "@/api/native";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { InlineBanner } from "@/components/ui/InlineBanner";
+import { ResizeSeparator } from "@/components/ui/ResizeSeparator";
+import { Tabs } from "@/components/ui/Tabs";
+import { useAllBots } from "@/store/bots";
+import { useUIStore } from "@/store/ui";
+
+import { ApproveTriageView, approveTriageLabels, needsApproval } from "../ApproveTriage";
+import { isDispatchable } from "../board/boardSort";
+import { useBoardRun } from "../issueModal/LastRunSection";
+
+import { ActivityTab } from "./ActivityTab";
+import { DetailsTab } from "./DetailsTab";
+import { PanelContext, type PanelContextValue } from "./panelContext";
+import { lastRunIdOf } from "./RunState";
+import {
+  TASK_PANEL_WIDTH_DEFAULT,
+  TASK_PANEL_WIDTH_STEP,
+  TASK_PANEL_WIDTH_STEP_LARGE,
+  clampTaskPanelWidth,
+  readTaskPanelWidth,
+  taskPanelWidthBounds,
+  viewportWidth,
+  writeTaskPanelWidth,
+} from "./taskPanelWidth";
+import { useTaskPanelIssue, type UnavailableReason } from "./useTaskPanelIssue";
+import { describeWriteRefusal, refusalText } from "./writeRefusal";
+
+type PanelTab = "details" | "activity";
+
+// The selected tab lives in the page's memory only (task-panel.md, "Вкладки"):
+// it survives switching issues and closing and reopening the panel, not a page
+// reload, and is stored neither in the address nor in the browser's storage.
+let rememberedTab: PanelTab = "details";
+
+// resetTaskPanelMemory forgets the remembered tab — what a page reload does.
+export function resetTaskPanelMemory(): void {
+  rememberedTab = "details";
+}
+
+export interface TaskPanelProps {
+  /** The issue as the address spells it (a full id, a bare uuid, a prefix). */
+  issueId: string;
+  /** The board list's copy of that issue, if the board holds it. */
+  seed: NativeIssue | null;
+  board: NativeBoard;
+  /** The board's whole list, whatever the filters. */
+  boardIssues: NativeIssue[];
+  allAssignees: string[];
+  /** Counts requests to put the focus on the panel itself. */
+  focusRequest: number;
+  /** Counts the board's "Refresh" presses: the issue is re-read at once and the
+   *  blocks that do not poll (pull requests) re-read too. */
+  refreshSignal: number;
+  /** Counts the board's own writes on the issue shown (a transition by key,
+   *  drag or undo): the issue is re-read once they are done. */
+  reloadSignal: number;
+  onClose: () => void;
+  /** The first load named the issue by its full id: the address is rewritten. */
+  onResolved: (fullId: string) => void;
+  /** The address names no issue (404) or several (400). */
+  onUnavailable: (reason: UnavailableReason, requested: string) => void;
+  /** A related issue was chosen in the panel. */
+  onOpenIssue: (id: string) => void;
+  /** A write's answer — the issue, whole — reaches the board's card. */
+  onIssueWritten: (issue: NativeIssue) => void;
+  /** A write made when leaving a field was refused after the panel had
+   *  already moved to another issue: said by the board, not by a field. */
+  onStaleWriteFailed: (message: string) => void;
+  /** The same transition as a drag: optimistic card, undo history. */
+  transition: (
+    id: string,
+    to: string,
+    reportError: (e: unknown) => void,
+  ) => Promise<boolean>;
+  /** "▶ Let's go": the transition into the dispatch lane, and its message. */
+  dispatchIssue: (id: string, reportError: (e: unknown) => void) => Promise<boolean>;
+  /** Asks, deletes. Resolves false when the operator declines; throws the
+   *  request's error on a refusal. The board closes the panel on success. */
+  deleteIssue: (id: string) => Promise<boolean>;
+}
+
+export default function TaskPanel(props: TaskPanelProps) {
+  const {
+    issueId,
+    seed,
+    board,
+    boardIssues,
+    allAssignees,
+    focusRequest,
+    refreshSignal,
+    reloadSignal,
+    onClose,
+    onResolved,
+    onUnavailable,
+    onOpenIssue,
+    onIssueWritten,
+    onStaleWriteFailed,
+    transition,
+    dispatchIssue,
+    deleteIssue,
+  } = props;
+
+  const state = useTaskPanelIssue({ id: issueId, seed });
+  const { issue, phase, accept, markDeleted, refreshNow } = state;
+  const addToast = useUIStore((s) => s.addToast);
+
+  // ----- identity ---------------------------------------------------------
+  const asideRef = useRef<HTMLElement | null>(null);
+  const currentIdRef = useRef<string | null>(null);
+  currentIdRef.current = issue?.id ?? null;
+  useEffect(
+    () => () => {
+      currentIdRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (issue && issue.id !== issueId) onResolved(issue.id);
+  }, [issue, issueId, onResolved]);
+  useEffect(() => {
+    if (phase === "unavailable" && state.unavailable) {
+      onUnavailable(state.unavailable, issueId);
+    }
+  }, [phase, state.unavailable, issueId, onUnavailable]);
+
+  useEffect(() => {
+    if (focusRequest > 0) asideRef.current?.focus();
+  }, [focusRequest]);
+
+  const seenRefresh = useRef(refreshSignal + reloadSignal);
+  useEffect(() => {
+    if (seenRefresh.current === refreshSignal + reloadSignal) return;
+    seenRefresh.current = refreshSignal + reloadSignal;
+    refreshNow();
+  }, [refreshSignal, reloadSignal, refreshNow]);
+
+  // ----- width ------------------------------------------------------------
+  const [width, setWidth] = useState(() => readTaskPanelWidth());
+  const bounds = taskPanelWidthBounds(viewportWidth());
+  const commitWidth = useCallback((next: number) => {
+    const clamped = clampTaskPanelWidth(next, viewportWidth());
+    setWidth(clamped);
+    writeTaskPanelWidth(clamped);
+  }, []);
+  // Dragging the inner (left) edge: the pointer is tracked on window so a fast
+  // drag that outruns the 6 px handle keeps resizing; the panel is right-
+  // anchored, so moving LEFT widens it, and the board narrows with every move.
+  const startResize = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = width;
+      let latest = startW;
+      const onMove = (ev: PointerEvent) => {
+        latest = clampTaskPanelWidth(startW - (ev.clientX - startX), viewportWidth());
+        setWidth(latest);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        writeTaskPanelWidth(latest);
+      };
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [width],
+  );
+  // A window that shrinks below the stored width re-fits the panel WITHOUT
+  // writing the storage: the operator's own width is not the window's.
+  useEffect(() => {
+    const onResize = () => setWidth((w) => clampTaskPanelWidth(w, viewportWidth()));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // ----- tabs -------------------------------------------------------------
+  const [tab, setTabState] = useState<PanelTab>(rememberedTab);
+  const setTab = (next: PanelTab) => {
+    rememberedTab = next;
+    setTabState(next);
+  };
+  const [focusAnswer, setFocusAnswer] = useState(false);
+  const answerFocused = useCallback(() => setFocusAnswer(false), []);
+
+  // ----- the last run, read once for every reader --------------------------
+  const lastRunId = issue ? lastRunIdOf(issue) : "";
+  const runQuery = useBoardRun(lastRunId);
+  const runRecord = runQuery.data?.run;
+  const lastRun = runRecord && runRecord.id === lastRunId ? runRecord : null;
+  const waiting = lastRun?.status === "paused_waiting_human";
+
+  // ----- writes -----------------------------------------------------------
+  // Records of one panel go out one at a time, in the order of the events: an
+  // answer carries the whole issue, so a later one must never be overtaken by
+  // an earlier one. The issue a write belongs to is captured when it is made —
+  // leaving a field precedes a click on another card, so the write goes to the
+  // issue the field showed, and a refusal that arrives after the panel moved
+  // on is said by the board (the field is gone).
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueue = useCallback(
+    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> => {
+      const job = queue.current.then(async () => {
+        try {
+          const written = await patchIssue(forId, patch);
+          onIssueWritten(written);
+          if (currentIdRef.current === written.id) accept(written);
+          return written;
+        } catch (e) {
+          const refusal = describeWriteRefusal(e);
+          if (currentIdRef.current !== forId) {
+            onStaleWriteFailed(`Could not save “${title}”: ${refusal.message}`);
+            return null;
+          }
+          if (refusal.kind === "deleted") markDeleted();
+          throw e;
+        }
+      });
+      queue.current = job.then(
+        () => undefined,
+        () => undefined,
+      );
+      return job;
+    },
+    [accept, markDeleted, onIssueWritten, onStaleWriteFailed],
+  );
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+
+  const reportError = useCallback(
+    (e: unknown) => {
+      const refusal = describeWriteRefusal(e);
+      if (refusal.kind === "deleted") markDeleted();
+      else setActionError(refusal.message);
+    },
+    [markDeleted],
+  );
+
+  // The assignee suggestions: people already on the board plus every enabled
+  // catalog bot (the dispatcher routes an assignee named like a bot to it).
+  const bots = useAllBots();
+  const assigneeOptions = useMemo(() => {
+    const names = new Set(allAssignees);
+    for (const b of bots ?? []) {
+      if (b.origin !== "file" && b.enabled !== false) names.add(b.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [allAssignees, bots]);
+
+  const deleted = phase === "deleted";
+  const ctx = useMemo<PanelContextValue | null>(() => {
+    if (!issue) return null;
+    return {
+      issue,
+      board,
+      boardIssues,
+      deleted,
+      assigneeOptions,
+      write: async (patch) => {
+        await enqueue(issue.id, issue.title, patch);
+      },
+      setActionError,
+      openIssue: onOpenIssue,
+      lastRun,
+      refreshSignal,
+      changeColumn: async (to) => {
+        setActionError(null);
+        // The board re-reads the issue once the transition is done (reloadSignal).
+        const ok = await transition(issue.id, to, reportError);
+        if (ok) setActionError(null);
+        return ok;
+      },
+    };
+  }, [
+    issue,
+    board,
+    boardIssues,
+    deleted,
+    assigneeOptions,
+    enqueue,
+    onOpenIssue,
+    lastRun,
+    refreshSignal,
+    transition,
+    reportError,
+  ]);
+
+  const letsGo = async () => {
+    if (!issue || acting) return;
+    setActing(true);
+    setActionError(null);
+    try {
+      await dispatchIssue(issue.id, reportError);
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const doDelete = async () => {
+    if (!issue || acting) return;
+    setActing(true);
+    setActionError(null);
+    try {
+      await deleteIssue(issue.id);
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const approve = async () => {
+    if (!issue || approving) return;
+    setApproving(true);
+    setApproveError(null);
+    try {
+      await enqueue(issue.id, issue.title, { labels: approveTriageLabels(issue) });
+      addToast(
+        "Approved — the triage bot will stamp the handler bot on this card shortly.",
+        "success",
+      );
+    } catch (e) {
+      setApproveError(refusalText(e));
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  // ----- render -----------------------------------------------------------
+  const title = issue?.title ?? seed?.title ?? null;
+  const columnState = issue?.state ?? seed?.state ?? null;
+  const columnText = columnState
+    ? (board.states.find((s) => s.name === columnState)?.display ?? columnState)
+    : null;
+
+  return (
+    <aside
+      ref={asideRef}
+      data-task-panel
+      aria-label={title ?? "Issue"}
+      tabIndex={-1}
+      className="relative flex h-full min-h-0 max-w-full shrink-0 flex-col border-l border-border-default bg-surface-1 outline-none"
+      style={{ width }}
+      onKeyDown={(e) => {
+        // Esc closes the panel unless something inside already took it: a
+        // popup (list, dialog) closed itself and marked the event handled, or
+        // a field with an unsaved edit reverted it. The key of a portaled
+        // dialog also bubbles through the React tree: only keys that reached
+        // the panel's own DOM count.
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <ResizeSeparator
+        label="Resize task panel"
+        axes={{
+          x: {
+            value: width,
+            min: bounds.min,
+            max: bounds.max,
+            grow: "start",
+            onResize: commitWidth,
+          },
+        }}
+        step={TASK_PANEL_WIDTH_STEP}
+        bigStep={TASK_PANEL_WIDTH_STEP_LARGE}
+        onPointerResizeStart={startResize}
+        onReset={() => commitWidth(TASK_PANEL_WIDTH_DEFAULT)}
+        title="Drag to resize — ←/→ to adjust, double-click to reset"
+        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none active:bg-accent"
+      />
+
+      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-default px-4 py-3">
+        <div className="min-w-0">
+          {title ? (
+            <h2 className="truncate text-sm font-semibold text-fg-default" title={title}>
+              {title}
+            </h2>
+          ) : (
+            <h2 className="text-sm font-semibold text-fg-subtle" aria-busy="true">
+              Loading issue…
+            </h2>
+          )}
+          {columnText && (
+            <p className="mt-0.5 truncate text-xs text-fg-subtle">{columnText}</p>
+          )}
+        </div>
+        <IconButton label="Close panel" size="sm" variant="ghost" onClick={onClose}>
+          <X className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
+      </div>
+
+      {actionError && (
+        <div className="shrink-0 px-4 pt-2">
+          <InlineBanner
+            tone="danger"
+            layout="inline"
+            role="alert"
+            dismissable
+            onDismiss={() => setActionError(null)}
+          >
+            {actionError}
+          </InlineBanner>
+        </div>
+      )}
+
+      {issue && needsApproval(issue) && (
+        <div className="shrink-0 px-4 pt-2">
+          <ApproveTriageView
+            iss={issue}
+            busy={approving}
+            error={approveError}
+            onApprove={() => void approve()}
+          />
+        </div>
+      )}
+
+      {issue && waiting && (
+        <div className="shrink-0 px-4 pt-2">
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded bg-warning-soft px-2 py-1.5 text-xs text-warning-fg"
+          >
+            <span>This issue is waiting for your input.</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setTab("activity");
+                setFocusAnswer(true);
+              }}
+            >
+              Answer
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {issue && (
+        <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
+          {isDispatchable(issue.state) && (
+            <Button
+              type="button"
+              variant="success"
+              size="sm"
+              disabled={acting || deleted}
+              onClick={() => void letsGo()}
+            >
+              ▶ Let&apos;s go
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            disabled={acting || deleted}
+            onClick={() => void doDelete()}
+          >
+            Delete
+          </Button>
+        </div>
+      )}
+
+      {phase === "error" && (
+        <div className="shrink-0 px-4 pt-2">
+          <InlineBanner
+            tone="danger"
+            layout="inline"
+            action={
+              <Button size="sm" variant="secondary" onClick={state.retry}>
+                Retry
+              </Button>
+            }
+          >
+            Could not load this issue: {state.loadError}
+          </InlineBanner>
+        </div>
+      )}
+      {deleted && (
+        <div className="shrink-0 px-4 pt-2">
+          <InlineBanner tone="warning" layout="inline" role="status">
+            This issue was deleted
+          </InlineBanner>
+        </div>
+      )}
+      {state.refreshFailing && !deleted && (
+        <div className="shrink-0 px-4 pt-2">
+          <InlineBanner tone="warning" layout="inline" role="status">
+            Could not refresh — retrying.
+          </InlineBanner>
+        </div>
+      )}
+
+      {phase === "loading" && (
+        <div className="px-4 py-3 text-xs text-fg-subtle" aria-busy="true">
+          <div className="h-24 animate-pulse rounded bg-surface-2" />
+        </div>
+      )}
+
+      {ctx && (
+        <PanelContext.Provider value={ctx}>
+          <Tabs<PanelTab>
+            key={ctx.issue.id}
+            value={tab}
+            onValueChange={setTab}
+            className="mt-2 min-h-0 flex-1"
+            items={[
+              { value: "details", label: "Details" },
+              { value: "activity", label: "Activity" },
+            ]}
+            panels={{
+              details: (
+                <div className="h-full overflow-y-auto px-4 py-3">
+                  <DetailsTab />
+                </div>
+              ),
+              activity: (
+                <div className="h-full overflow-y-auto px-4 py-3">
+                  <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
+                </div>
+              ),
+            }}
+          />
+        </PanelContext.Provider>
+      )}
+    </aside>
+  );
+}

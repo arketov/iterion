@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -19,17 +19,45 @@ import { LiveDot } from "@/components/ui/LiveDot";
 import { Select } from "@/components/ui/Select";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useConfirm, type ConfirmOptions } from "@/hooks/useConfirm";
+import { ApiError } from "@/api/client";
 import { errorMessage } from "@/lib/errorHints";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { useUIStore } from "@/store/ui";
 
 import { ciRunVariant, ciTone, prStateVariant } from "./ci";
 
+// serverText is what a pull-request refusal shows: the server's own sentence,
+// not the transport's "API error <status>: …" wrapper. A forge refusal comes
+// back as a 502 with a meaningful text, so this block never goes through the
+// task panel's generic write-refusal table (details-pull-requests.md).
+function serverText(err: unknown): string {
+  if (err instanceof ApiError && err.detail) return err.detail;
+  return errorMessage(err);
+}
+
+// withServerText re-throws a failure carrying only the server's text, so
+// useAsyncAction's banner shows it.
+async function withServerText<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw new Error(serverText(e));
+  }
+}
+
 // PullRequestsSection lists the forge pull/merge requests linked to a card,
 // each with a compact CI status indicator and an expandable run list. Read-
 // only. Cloud-mode only, and rendered only when the card is forge-linked
 // (external.repo present) — so a plain native card shows nothing.
-export function PullRequestsSection({ issue }: { issue: NativeIssue }) {
+export function PullRequestsSection({
+  issue,
+  refreshSignal = 0,
+}: {
+  issue: NativeIssue;
+  /** Counts the board's "Refresh": the list is re-read when it changes (the
+   *  block has no periodic poll, so as not to spend the forge's rate limits). */
+  refreshSignal?: number;
+}) {
   const mode = useServerInfoStore((s) => s.info?.mode);
   const addToast = useUIStore((s) => s.addToast);
   const [creating, setCreating] = useState(false);
@@ -49,10 +77,19 @@ export function PullRequestsSection({ issue }: { issue: NativeIssue }) {
   // while a reload is in flight.
   const loading = pullsQuery.isFetching;
   const loadError =
-    pullsQuery.error && !loading ? errorMessage(pullsQuery.error) : null;
+    pullsQuery.error && !loading ? serverText(pullsQuery.error) : null;
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["issue-pulls", issue.id] });
+
+  const seenSignal = useRef(refreshSignal);
+  useEffect(() => {
+    if (seenSignal.current === refreshSignal) return;
+    seenSignal.current = refreshSignal;
+    if (eligible) {
+      void queryClient.invalidateQueries({ queryKey: ["issue-pulls", issue.id] });
+    }
+  }, [refreshSignal, eligible, issue.id, queryClient]);
 
   // Hide entirely for non-cloud / unlinked cards. A forge-linked card with no
   // PRs still renders so the operator can open one.
@@ -64,7 +101,7 @@ export function PullRequestsSection({ issue }: { issue: NativeIssue }) {
     <div className="rounded border border-border-default bg-surface-1 p-2 space-y-2">
       {dialog}
       <div className="flex items-center justify-between gap-2">
-        <div className="text-micro uppercase tracking-wide text-fg-subtle">Pull requests</div>
+        <h3 className="text-micro uppercase tracking-wide text-fg-subtle">Pull requests</h3>
         <button
           type="button"
           onClick={() => setCreating((v) => !v)}
@@ -130,11 +167,13 @@ function CreatePullForm({
       return;
     }
     const pr = await action.run(() =>
-      createIssuePull(issueID, {
-        source_branch: source.trim(),
-        target_branch: target.trim(),
-        draft,
-      }),
+      withServerText(() =>
+        createIssuePull(issueID, {
+          source_branch: source.trim(),
+          target_branch: target.trim(),
+          draft,
+        }),
+      ),
     );
     if (pr) await onCreated(pr);
   };
@@ -214,7 +253,7 @@ function PullRow({
     [ciQuery.data],
   );
   const ciLoading = ciQuery.isLoading;
-  const ciError = ciQuery.error ? errorMessage(ciQuery.error) : null;
+  const ciError = ciQuery.error ? serverText(ciQuery.error) : null;
 
   const toggle = () => {
     setExpanded((v) => !v);
@@ -233,7 +272,7 @@ function PullRow({
     });
     if (!ok) return;
     const merged = await mergeAction.run(() =>
-      mergeIssuePull(issueID, pr.number, { method }),
+      withServerText(() => mergeIssuePull(issueID, pr.number, { method })),
     );
     if (merged) await onMerged(merged);
   };

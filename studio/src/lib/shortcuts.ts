@@ -21,7 +21,7 @@ export const SINGLE_KEY_SHORTCUTS: SingleKeyShortcut[] = [
   { id: "shortcuts-help", key: "?", label: "Show keyboard shortcuts", surface: "window" },
   { id: "board-help", key: "?", label: "Board: show shortcuts help", surface: "board" },
   { id: "board-create", key: "c", label: "Board: create a card (n works too)", surface: "board" },
-  { id: "board-edit", key: "e", label: "Board: edit the selected card", surface: "board" },
+  { id: "board-edit", key: "e", label: "Board: open the selected card in the side panel", surface: "board" },
   { id: "board-toggle-select", key: "x", label: "Board: toggle card selection", surface: "board" },
 ];
 
