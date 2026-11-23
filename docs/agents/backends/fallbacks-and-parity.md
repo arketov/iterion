@@ -14,7 +14,14 @@ through `claw`. `on:` filters which failure routes where (default
 fall-through is deliberately **loud**: a `model_fallback` event,
 `_backend`/`_model` naming what actually *served*, and
 `_fallback_used`/`_served_by` so a deterministic gate can fail closed on
-a degraded input. THREE crossings are compile-time errors (C176): a route
+a degraded input. A route is also judged at build for the native `ask_user`
+channel when the node is an `agent`/`judge` on `interaction: llm` or
+`llm_or_human`: a route whose backend has none (`codex`/`kimi`/`grok`/
+`opencode`, or `claude_code` with no iterion binary or no sandbox endpoint)
+is announced once per visit and backend (`ask_channel_unavailable`), and
+is refused at build with `CAPABILITY_UNSUPPORTED` — handled like any
+other refused route — when the node's own text names `ask_user` and
+`on_ask_channel_missing:` is not `warn`. THREE crossings are compile-time errors (C176): a route
 that cannot enforce the node's `permission:` gate; a claw⇄CLI
 crossing on a node with an empty `tools:` list (the list inverts meaning
 across that boundary); and a **backend change on a node that keeps its
