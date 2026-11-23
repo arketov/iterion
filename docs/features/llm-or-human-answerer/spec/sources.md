@@ -302,3 +302,48 @@ title: Источники ТЗ — ответчик llm_or_human
 - Матрица возможностей backend’ов: «warned (C271, sync)» в столбце `ask_user` — `docs/backends.md:192-196`.
 - Страницы `docs/agents/backends/` о `claude_code` и хуках `ask_user` не описывают: поиск строки `ask_user` по каталогу находит только упоминание MCP-серверов в страницах о резервных маршрутах, выборе backend’а и codemode — `docs/agents/backends/fallbacks-and-parity.md:63`, `docs/agents/backends/backend-selection.md:13`, `docs/agents/backends/codemode.md:72-73`.
 - Резервные маршруты: описание «A fall-through is deliberately loud», три пересечения C176 — `docs/agents/backends/fallbacks-and-parity.md:7-33`.
+
+## Часть 7 — уровни none и digest
+
+Строки кода сняты с ветки на момент части 7. Фича в коде не реализована: сборка `digest`, чтение истории и усечение описаны как новое поведение, ниже — то, на чём они стоят сегодня.
+
+### Запрос ответчика на уровне none
+
+- Системный текст прямого вызова — отрендеренное тело промпта `SystemPrompt` узла по входу узла; сообщение пользователя — вход, сериализованный в JSON с ключами по возрастанию (после прохода границы модели по листьям); пустой вход — пустой текст и ни одного сообщения; событие промпта вызывается до сборки сообщений — `pkg/backend/model/executor_human.go:84-107`, `pkg/backend/model/executor_template.go:26-50`.
+- Для вопроса посреди шага собирается синтетический human-узел: модель `interaction_model`, системный промпт `interaction_prompt`, вход — карта вопросов с ключами, где недопустимые для имени поля символы заменены на `_`; схема — строковое поле на вопрос в порядке обхода карты (порядок не определён), для `llm_or_human` добавляется булев флаг; служебные ключи с `_` отбрасываются, кроме заданных вопросов — `pkg/backend/model/executor_human.go:188-252`, `pkg/backend/model/executor_human.go:127-130`, `pkg/backend/model/executor_human.go:283-316`.
+- У настоящего human-узла системный промпт — `system` узла; `interaction_prompt` human-узла в прямом вызове не читается; `model` и `interaction_model` записываются обе — `pkg/backend/model/executor_human.go:86-93`, `pkg/dsl/ir/compile.go:1402-1430`.
+- Прямой вызов без сообщений отвергается: нужно хотя бы одно сообщение — `pkg/backend/model/generation.go:38`, `pkg/backend/model/generation.go:612`.
+- Движок вызывает ответчика вопроса посреди шага, передавая только вопросы, которые вернул шаг, и поля interaction узла: ни задачи узла, ни истории он не передаёт — `pkg/runtime/resume.go:3538-3593`.
+- Граница модели для прямых вызовов: системный текст и каждый текстовый блок сообщений проходят проход известных значений секретов (имена-заместители) — `pkg/backend/model/model_boundary.go:77-115`, `pkg/backend/secretguard/secretguard.go:904-932`.
+- Событие промпта: поля `system_prompt` и `user_message` усекаются до 1 МБ в событии, полный текст идёт в журнал прогона, который маскирует записываемое — `pkg/backend/model/hooks.go:87`, `pkg/backend/model/hooks.go:357-381`.
+
+### Задача узла: где рендерится
+
+- Задачу `agent`/`judge` собирает сборщик задачи узла: системный текст — отрендеренное тело объявленного промпта, пользовательский — отрендеренное тело `user` или, если его нет, сериализованный вход; после этого движок подставляет напоминание о прежнем обмене и раскрывает команду рабочей копии — `pkg/backend/model/executor_build_task.go:1437-1480`, `pkg/backend/model/executor_build_task.go:1968-2039`.
+- Тексты задачи узла проходят границу модели на пути в backend: известные значения секретов становятся именами-заместителями; собственная копия исполнителя остаётся как есть — `pkg/backend/model/model_boundary.go:15-46`.
+- Инструкции human-узла рендерит движок отрендерером для оператора: ссылка, которой нет, даёт пустую строку; рендер получает карту вопросов узла и состояние прогона — `pkg/runtime/resume.go:3304-3348`, `docs/agents/bots/input-reaches-the-model.md:82-90`.
+- Прямой вызов human-узла выполняет исполнитель, у которого состояния прогона для рендера инструкций нет; движок вызывает его с входом узла — `pkg/runtime/resume.go:2981-3010`, `pkg/backend/model/executor_human.go:54-161`.
+
+### Вопрос, который вернул шаг, и источник истории
+
+- Вопрос несёт идентификатор сессии, отпечаток провайдера, обслужившего backend, снимок беседы (поле `Conversation`, у `claw` — сериализованные сообщения) и идентификатор незавершённого вызова инструмента — `pkg/backend/model/executor_retry_policy.go:193-250`; собирается без условия на режим `session:` — `pkg/backend/model/executor_build_task.go:985-1030`.
+- Беседа `claw` попадает в результат паузы из цикла инструментов; перед этим применяется сжатие по порогу окна модели узла, незавершённый вызов остаётся в окне последних сообщений; `claude_code` и `codex` беседу не отдают — `pkg/backend/model/generation.go:353-385`, `pkg/backend/model/generation_toolexec.go:772-783`, `pkg/backend/model/claw_backend.go:1141-1181`, `pkg/backend/delegate/delegate.go:2201-2208`.
+- Снимок беседы выставляет только пауза нативного `ask_user`; вопрос по запасному JSON-протоколу приходит из обычного результата узла и снимка не несёт — `pkg/backend/model/claw_backend.go:1155-1181`, `pkg/backend/model/executor_build_task.go:963-1030`; вывод о том, что у `claw` с запасным протоколом снимка нет, сделан чтением кода, прогон не выполнялся.
+- Сохранённый конверт сессии `claw`: версия, идентификатор, слот, отпечаток, сообщения; пишется упаковкой после успеха узла, сжимается до 32 000 токенов и ограничен 128 КиБ при воспроизведении — `pkg/backend/model/executor_persist.go:17-30`, `pkg/backend/model/executor_persist.go:144-170`; слот `claw` назначается только при `session: persist` — `pkg/backend/model/executor_build_task.go:1874-1880`.
+- Беседа `claw` в памяти процесса лежит под ключом слота или идентификатора узла независимо от `session:` и вытесняется при завершении узла — `pkg/backend/model/session.go:71`, `pkg/backend/model/session.go:316`, `pkg/backend/model/session.go:599-616`, `pkg/backend/model/executor_retry.go:288-293` (второй источник ТЗ не использует, ОВ-7.1).
+- Транскрипт `claude_code`: `~/.claude/projects/<ключ>/<идентификатор сессии>.jsonl` — `pkg/supervise/observer_transcript.go:12-24`, `docs/upstream/claude-code-positional-args-2-1-220.md:46-66`; существующий читатель разбирает строку как JSON, пропускает оборванные, берёт `type` (`user`, `assistant`), `uuid`, `isMeta`, `isSidechain`, `isCompactSummary`, `message.content` (строка или массив блоков `text`, `tool_use`, `tool_result` с `is_error`), отбрасывает повторы по `uuid` («resumed sessions replay history») — `pkg/supervise/observer_transcript.go:128-138`, `pkg/supervise/observer_transcript.go:178-210`, `pkg/supervise/observer_transcript.go:255-277`. Блоки `thinking` и изображения этот читатель не разбирает: ТЗ их отбрасывает; формат файла — внешний (Claude Code) и как стабильный не документирован.
+- Корень файлов сессий определяется на подпроцесс, а не окружением движка; файл сессии ищется по имени `<идентификатор>.jsonl` под корнем; пустой корень или пустой идентификатор — «нет файла» — `pkg/backend/delegate/session_root.go:9-38`, `pkg/backend/sessionpack/archive.go:222-252`, `pkg/backend/sessionpack/archive.go:277-290`.
+- В песочнице `~/.claude/projects/` привязан на запись, потому что процесс iterion вне контейнера читает те же транскрипты — `docs/sandbox.md:616-623`.
+- Читателя реплик сессий `codex`, `pi`, `kimi`, `grok`, `opencode` в iterion нет: для `codex` код знает только имя файла `rollout-*-<идентификатор>.jsonl` для упаковки — `pkg/backend/sessionpack/archive.go:240-252`, `pkg/backend/delegate/codex.go:532-560`; вывод «читателя нет» сделан поиском по коду и чтением, он не доказан прогоном.
+
+### Окно, оценка токенов, резерв ответа
+
+- Окно модели для CLI-backend’ов определяется по цепочке: запись, пришедшая с хоста, таблица оператора, таблица провайдера, сводный индекс; ноль — «не знаем», вызывающий его не угадывает; блокирующих сетевых обращений нет — `pkg/backend/model/capabilities.go:12-26`, `pkg/backend/model/capabilities.go:54-80`.
+- Таблица оператора для идентификаторов шлюза — `OPENAI_COMPATIBLE_MODELS`, поле `context_window`; неизвестное окно шлюза сжимается по порогу claw для неизвестных моделей — `docs/adr/122-gateway-models-resolved-exactly.md:39-89`.
+- Оценка запроса — сериализованные системный текст, сообщения и инструменты, три байта на токен, с запасом — `pkg/backend/model/generation_request.go:322-336`; предел выходных токенов по умолчанию 8192 — `pkg/backend/model/generation_stream.go:16-17`.
+- Прецедент «окно заявлено шире реального»: реактивное сжатие при отказе провайдера со ступенями 256 000, 128 000, 64 000, 32 000 токенов — `pkg/backend/model/generation_toolexec.go:785-800`.
+
+### Маскирование
+
+- Проход для сохраняемого текста: известные значения — имена-заместители, затем эвристика, похожие на секрет значения — метка — `pkg/backend/secretguard/secretguard.go:826-845`; переключатели `ITERION_SECRETS_REDACT` (отключает проход для сохраняемого текста), `ITERION_SECRETS_REDACT_HEURISTIC` (отключает эвристику), `ITERION_SECRETS_PLACEHOLDERS` (границу модели) — `pkg/backend/model/secretguard.go:36-40`, `pkg/backend/model/secretguard.go:318-338`.
+- Запись Interaction несёт только скаляры и закрытые коды, текста истории и задачи в ней нет — часть 3 ТЗ (`journal-record.md`, «Новые поля»); данные событий автоответа и эскалации задачи и истории не содержат — часть 4 ТЗ (`journal-events.md`).
