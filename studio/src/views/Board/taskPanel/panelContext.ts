@@ -102,7 +102,7 @@ export interface PanelContextValue {
   pollingStopped: boolean;
   /** Posts the comment (the body alone) through the frame's serial queue and
    *  its refusal table, and keeps the per-issue draft / sending / refusal state
-   *  (commentComposer.ts). Never throws: a refusal is shown by the field. */
+   *  (commentDrafts.ts). Never throws: a refusal is shown by the field. */
   sendComment: (body: string) => Promise<void>;
 }
 

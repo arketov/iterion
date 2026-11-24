@@ -23,7 +23,7 @@ import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { DetailsTab } from "./DetailsTab";
-import { commentComposer } from "./commentComposer";
+import { commentComposer } from "./commentDrafts";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
 import { lastRunIdOf } from "./RunState";

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Textarea";
 import { useServerInfoStore } from "@/store/serverInfo";
 
-import { useCommentComposer } from "./commentComposer";
+import { useCommentComposer } from "./commentDrafts";
 import { ensureFeedMemory, usePanel } from "./panelContext";
 import { slashHint } from "./slashCommand";
 
@@ -12,7 +12,7 @@ import { slashHint } from "./slashCommand";
 // "Поле комментария"): `Ctrl`/`⌘`+`Enter` or "Send" posts the text as typed,
 // an empty or blank text is not sent, the field and the button are locked
 // while the request runs. The draft is kept per issue in the page's memory
-// (commentComposer.ts); `Esc` is not handled here — it reaches the panel,
+// (commentDrafts.ts); `Esc` is not handled here — it reaches the panel,
 // which closes, and the text stays a draft. The request, the answer rule and
 // the refusal table belong to the frame (`sendComment`).
 

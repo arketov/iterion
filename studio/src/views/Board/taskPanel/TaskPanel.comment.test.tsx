@@ -8,7 +8,7 @@ import { ApiError } from "@/api/client";
 import type { IssueComment, NativeBoard, NativeIssue } from "@/api/native";
 import { useServerInfoStore } from "@/store/serverInfo";
 
-import { commentComposer, resetCommentComposer } from "./commentComposer";
+import { commentComposer, resetCommentComposer } from "./commentDrafts";
 import TaskPanel, { resetTaskPanelMemory, type TaskPanelProps } from "./TaskPanel";
 
 // The comment field of the Activity tab with the REAL panel frame
