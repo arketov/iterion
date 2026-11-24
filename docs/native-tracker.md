@@ -222,7 +222,10 @@ attempts, and the linked pull requests (cloud)) and *Activity* (the card's
 history in one feed — creation, column moves, runs (with their status, the
 console link, *View diff* and the answer form of a run waiting for input),
 comments including the automatic ones iterion writes after each run outcome,
-the dispatcher's give-ups and launch refusals, blocker changes — and a comment
+the dispatcher's give-ups and launch refusals, blocker changes — the whole
+history on one page, oldest first, scrolled to the newest entry when opened, with
+a *New activity* button when entries arrive while it is scrolled up; what you typed
+into a run's answer form is kept in the page until you send it — and a comment
 box under the feed that warns when the text starts with a `/command`). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser (`board.task-panel-width`, apart from the

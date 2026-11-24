@@ -100,7 +100,7 @@ A short-term slice on existing seams, independent of the open tensions:
   board card's Last-run panel, reusing `PauseForm` and resolving to `Resume`
   with **no source** (the server falls back to the run's persisted FilePath;
   passing the operator's editor buffer would resume an unrelated workflow)
-  ([LastRunSection.tsx](../../studio/src/views/Board/issueModal/LastRunSection.tsx)).
+  (today the run entry of the task panel's Activity tab: [RunEntry.tsx](../../studio/src/views/Board/taskPanel/RunEntry.tsx)).
 - **`board.create` MCP parity** — the `create_issue` boardop now accepts
   `bot`/`bot_args`, matching REST `POST /issues`
   ([ops.go](../../pkg/dispatcher/native/boardops/ops.go)), so a board-fed
