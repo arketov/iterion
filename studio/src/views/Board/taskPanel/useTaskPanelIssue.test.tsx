@@ -7,7 +7,7 @@ import type { NativeIssue } from "@/api/native";
 
 import { TASK_PANEL_POLL_MS, useTaskPanelIssue } from "./useTaskPanelIssue";
 
-const api = vi.hoisted(() => ({ getIssue: vi.fn() }));
+const api = vi.hoisted(() => ({ getIssue: vi.fn(), getIssueEvents: vi.fn() }));
 vi.mock("@/api/native", () => api);
 
 const issue = (partial: Partial<NativeIssue> = {}): NativeIssue => ({
@@ -45,6 +45,7 @@ function setVisibility(state: "visible" | "hidden") {
 beforeEach(() => {
   vi.useFakeTimers();
   api.getIssue.mockReset();
+  api.getIssueEvents.mockReset().mockResolvedValue([]);
   setVisibility("visible");
 });
 afterEach(() => {

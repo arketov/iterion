@@ -121,4 +121,56 @@ describe("useBoardRun — the run status polling rule", () => {
     await advance(BOARD_RUN_POLL_MS * 2);
     expect(api.getRun).not.toHaveBeenCalled();
   });
+
+  it("does not ask again for a run the store does not know (404, no retries)", async () => {
+    const { ApiError } = await import("@/api/client");
+    api.getRun.mockRejectedValue(new ApiError(404, "API error 404: run not found"));
+    mount();
+    await advance(BOARD_RUN_POLL_MS * 4);
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again every period while the first request keeps failing (status not known yet)", async () => {
+    const { ApiError } = await import("@/api/client");
+    api.getRun.mockRejectedValue(new ApiError(500, "API error 500"));
+    mount();
+    await advance(0);
+    const first = api.getRun.mock.calls.length;
+    await advance(BOARD_RUN_POLL_MS * 3);
+    expect(api.getRun.mock.calls.length).toBeGreaterThan(first);
+  });
+
+  it("reads a record once and then stands still when the panel is stopped (the issue is deleted)", async () => {
+    api.getRun.mockResolvedValue(snapshot("running"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(() => useBoardRun("run-1", { stopped: true }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await advance(0);
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+    await advance(BOARD_RUN_POLL_MS * 4);
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("two readers of one run share one request per period", async () => {
+    api.getRun.mockResolvedValue(snapshot("running"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(
+      () => {
+        useBoardRun("run-1");
+        useBoardRun("run-1");
+      },
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await advance(0);
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+    await advance(BOARD_RUN_POLL_MS);
+    expect(api.getRun).toHaveBeenCalledTimes(2);
+  });
 });

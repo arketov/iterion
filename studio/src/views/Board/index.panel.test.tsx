@@ -71,6 +71,7 @@ const api = vi.hoisted(() => ({
   getBoard: vi.fn(),
   listIssues: vi.fn(),
   getIssue: vi.fn(),
+  getIssueEvents: vi.fn(),
   patchIssue: vi.fn(),
   transitionIssue: vi.fn(),
   deleteIssue: vi.fn(),
@@ -170,6 +171,7 @@ beforeEach(() => {
   resetTaskPanelMemory();
   Object.values(api).forEach((m) => m.mockReset());
   api.getBoard.mockResolvedValue(board);
+  api.getIssueEvents.mockResolvedValue([]);
   api.listIssues.mockResolvedValue([alpha, beta, gamma]);
   api.getIssue.mockImplementation(async (id: string) => {
     const found = [alpha, beta, gamma].find((i) => i.id === id);
@@ -453,6 +455,7 @@ describe("board — the address (FT-7)", () => {
     expect(params().get("issue")).toBe("native:aaaa");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(api.getIssue).not.toHaveBeenCalled();
+    expect(api.getIssueEvents).not.toHaveBeenCalled();
   });
 });
 
@@ -463,6 +466,7 @@ describe("board — no extra requests without the panel (NFT-3)", () => {
       await Promise.resolve();
     });
     expect(api.getIssue).not.toHaveBeenCalled();
+    expect(api.getIssueEvents).not.toHaveBeenCalled();
     expect(runs.getRun).not.toHaveBeenCalled();
     expect(api.listIssues).toHaveBeenCalledTimes(1);
     expect(api.getBoard).toHaveBeenCalledTimes(1);

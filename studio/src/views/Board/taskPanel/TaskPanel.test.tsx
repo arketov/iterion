@@ -22,6 +22,7 @@ setupMatchMedia();
 
 const api = vi.hoisted(() => ({
   getIssue: vi.fn(),
+  getIssueEvents: vi.fn(),
   patchIssue: vi.fn(),
   listIssuePulls: vi.fn(),
   createIssuePull: vi.fn(),
@@ -152,6 +153,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetTaskPanelMemory();
   api.getIssue.mockReset();
+  api.getIssueEvents.mockReset().mockResolvedValue([]);
   api.patchIssue.mockReset();
   api.listIssuePulls.mockReset().mockResolvedValue([]);
   runs.getRun.mockReset().mockResolvedValue({ run: { id: "run-1", status: "finished" } });
@@ -1112,5 +1114,104 @@ describe("task panel — pull requests block", () => {
     expect(api.listIssuePulls).toHaveBeenCalledTimes(1);
     update({ refreshSignal: 1 });
     await waitFor(() => expect(api.listIssuePulls).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("task panel — the Activity feed in the frame", () => {
+  const openActivity = async () => {
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Activity" }), { button: 0 });
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    return screen.findByRole("region", { name: "Activity" });
+  };
+  const ev = (type: string, at: string, payload?: Record<string, unknown>) => ({
+    seq: 1,
+    timestamp: at,
+    type,
+    issue_id: "native:aaaa",
+    ...(payload ? { payload } : {}),
+  });
+
+  it("builds the feed from the events route, the comments and the runs, in time order", async () => {
+    api.getIssueEvents.mockResolvedValue([
+      ev("issue_created", "2026-07-13T10:00:00Z", { state: "inbox" }),
+      ev("issue_state_changed", "2026-07-13T10:01:00Z", { from: "inbox", to: "ready" }),
+      ev("issue_updated", "2026-07-13T10:02:00Z", { fields: ["title"] }),
+    ]);
+    runs.getRun.mockResolvedValue({ run: { id: "run-1", status: "finished" } });
+    mount(
+      {},
+      issue({
+        runs: [{ run_id: "run-1", at: "2026-07-13T10:03:00Z" }],
+        comments: [{ id: "c1", author: "operator", body: "ship it", created_at: "2026-07-13T10:04:00Z" }],
+      }),
+    );
+    await loaded();
+    const feed = await openActivity();
+    await waitFor(() => expect(feed.querySelectorAll("li[data-feed-entry]")).toHaveLength(4));
+    const entries = Array.from(feed.querySelectorAll("li[data-feed-entry]")).map((n) =>
+      n.getAttribute("data-feed-entry"),
+    );
+    expect(entries).toEqual(["created", "event:1", "run:run-1", "comment:c1"]);
+    expect(within(feed).getByText("Issue created in")).toBeTruthy();
+    expect(feed.textContent).toContain("Moved from Inbox to Ready");
+    expect(feed.textContent).toContain("ship it");
+    // The title edit is not an entry.
+    expect(feed.textContent).not.toMatch(/title/i);
+  });
+
+  it("asks for the events together with the issue, and not for a panel that is not open", async () => {
+    mount();
+    await loaded();
+    await waitFor(() => expect(api.getIssueEvents).toHaveBeenCalledWith("native:aaaa"));
+    expect(api.getIssueEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves an issue the feed names with the Details tab's one request per id", async () => {
+    api.getIssueEvents.mockResolvedValue([
+      ev("issue_blockers_updated", "2026-07-13T10:01:00Z", { blockers: ["native:bbbb"] }),
+    ]);
+    mount({ boardIssues: [issue()] }, issue({ blockers: ["native:bbbb"] }));
+    await loaded();
+    await screen.findByRole("link", { name: "Other issue" });
+    await openActivity();
+    expect(await screen.findByText(/Blocked by/)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "Other issue" }).length).toBeGreaterThan(0));
+    const asked = api.getIssue.mock.calls.map((c) => c[0]);
+    expect(asked.filter((id) => id === "native:bbbb")).toHaveLength(1);
+  });
+
+  it("says the history is missing when the first events request fails, keeping comments and runs, and the frame stays quiet", async () => {
+    api.getIssueEvents.mockRejectedValue(refusal(500, "journal unreadable"));
+    mount({}, issue({ comments: [{ id: "c1", author: "operator", body: "still here", created_at: "2026-07-13T10:04:00Z" }] }));
+    await loaded();
+    const feed = await openActivity();
+    expect(await screen.findByText("The event history could not be loaded — showing comments and runs only.")).toBeTruthy();
+    expect(feed.textContent).toContain("still here");
+    expect(screen.queryByText("Could not refresh — retrying.")).toBeNull();
+  });
+
+  it("is not 'deleted' when only the events route answers 404", async () => {
+    api.getIssueEvents.mockRejectedValue(refusal(404, "issue not found"));
+    mount();
+    await loaded();
+    await openActivity();
+    await screen.findByText("The event history could not be loaded — showing comments and runs only.");
+    expect(screen.queryByText("This issue was deleted")).toBeNull();
+  });
+
+  it("has no axe violations on the Activity tab", async () => {
+    runs.getRun.mockResolvedValue({ run: { id: "run-1", status: "finished" } });
+    mount({}, issue({ runs: [{ run_id: "run-1", at: "2026-07-13T10:03:00Z" }], last_run_id: "run-1" }));
+    await loaded();
+    await openActivity();
+    await screen.findByText("finished");
+    await expectNoViolationsStrict(document.body, "board task panel, Activity tab", [
+      {
+        rule: "focus-order-semantics",
+        node: "role=separator",
+        reason:
+          "the panel's width grip is a window splitter (role=separator with aria-valuenow is a widget, ARIA 1.2) — the same primitive and the same waiver as the /pipelines drawer; its keyboard contract is pinned by the width tests",
+      },
+    ]);
   });
 });
