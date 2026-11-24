@@ -16,7 +16,7 @@ import { refusalText } from "./writeRefusal";
 // asked for ONCE per opening of the issue (a 404 is "deleted", any other
 // failure shows the id as a link without a title).
 
-type Related =
+export type Related =
   | { kind: "found"; issue: NativeIssue }
   | { kind: "deleted" }
   | { kind: "unknown" }

@@ -15,7 +15,7 @@ import {
   LabelsField,
 } from "./fields";
 import { usePanel } from "./panelContext";
-import { BlockedByBlock, BlocksBlock, ParentBlock, useRelatedIssues } from "./Relations";
+import { BlockedByBlock, BlocksBlock, ParentBlock } from "./Relations";
 import { RepositoryBlock, RunStateBlocks } from "./RunState";
 
 // The Details tab (details-tab.md): the closed list of the issue's facts and
@@ -93,12 +93,15 @@ function DateRow({ label, iso }: { label: string; iso?: string }) {
 }
 
 export function DetailsTab() {
-  const { issue, board, boardIssues, deleted, write, assigneeOptions, refreshSignal } = usePanel();
-  const resolve = useRelatedIssues(
-    issue.id,
-    [...(issue.blockers ?? []), ...(issue.parent_id ? [issue.parent_id] : [])],
-    boardIssues,
-  );
+  const {
+    issue,
+    board,
+    deleted,
+    write,
+    assigneeOptions,
+    refreshSignal,
+    resolveRelated: resolve,
+  } = usePanel();
   const fields = board.fields ?? [];
   return (
     <fieldset disabled={deleted} className="m-0 min-w-0 space-y-4 border-0 p-0">

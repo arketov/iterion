@@ -63,6 +63,8 @@ export interface NativeIssue {
    *  last_run_id/last_workdir remain the single-pointer back-compat view.
    *  Absent on records written before run history was tracked. */
   runs?: RunRef[];
+  /** Append-only discussion thread, oldest first (mirrors Go's `comments`). */
+  comments?: IssueComment[];
   /** Dispatch attempts that never became a run (a lifecycle hook failed
    *  first), newest-last, kept on the card until its next successful launch
    *  — so the reason outlives the dispatcher's in-memory retry queue. */
@@ -115,6 +117,29 @@ export interface LaunchFailure {
   shell?: string;
   shell_path?: string;
   shell_source?: string;
+}
+
+// IssueComment mirrors Go's native.Comment. `episode` is the run-episode key of
+// an iterion auto-comment; only that field — never the author — says a comment
+// was written by iterion itself.
+export interface IssueComment {
+  id: string;
+  author?: string;
+  body: string;
+  created_at: string;
+  episode?: string;
+}
+
+// NativeIssueEvent is one record of the issue's event journal, as the events
+// route returns it (docs: issue-events-api). `payload` is omitted when the
+// record has no data; `seq` may repeat in old journals, so the position in the
+// response — not seq, not timestamp — is the order.
+export interface NativeIssueEvent {
+  seq: number;
+  timestamp: string;
+  type: string;
+  issue_id: string;
+  payload?: Record<string, unknown>;
 }
 
 // RunRef is one entry in an issue's run history (mirrors Go's native.RunRef).
@@ -301,6 +326,16 @@ export function createIssue(input: NativeIssueCreate): Promise<NativeIssue> {
 
 export function getIssue(id: string): Promise<NativeIssue> {
   return request(`/issues/${encodeURIComponent(id)}`);
+}
+
+// getIssueEvents reads the WHOLE journal of one issue in one response (no
+// paging, no filtering), oldest first. The array is always present; anything
+// else is treated as an empty journal.
+export async function getIssueEvents(id: string): Promise<NativeIssueEvent[]> {
+  const res = await request<{ events?: NativeIssueEvent[] | null }>(
+    `/issues/${encodeURIComponent(id)}/events`,
+  );
+  return Array.isArray(res?.events) ? res.events : [];
 }
 
 export function patchIssue(id: string, patch: NativeIssuePatch): Promise<NativeIssue> {

@@ -22,7 +22,8 @@ import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { DetailsTab } from "./DetailsTab";
-import { PanelContext, type PanelContextValue } from "./panelContext";
+import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
+import { useRelatedIssues } from "./Relations";
 import { lastRunIdOf } from "./RunState";
 import {
   TASK_PANEL_WIDTH_DEFAULT,
@@ -114,6 +115,7 @@ export default function TaskPanel(props: TaskPanelProps) {
 
   const state = useTaskPanelIssue({ id: issueId, seed });
   const { issue, phase, accept, markDeleted, refreshNow } = state;
+  const deleted = phase === "deleted";
   const addToast = useUIStore((s) => s.addToast);
 
   // ----- identity ---------------------------------------------------------
@@ -201,7 +203,7 @@ export default function TaskPanel(props: TaskPanelProps) {
 
   // ----- the last run, read once for every reader --------------------------
   const lastRunId = issue ? lastRunIdOf(issue) : "";
-  const runQuery = useBoardRun(lastRunId);
+  const runQuery = useBoardRun(lastRunId, { stopped: deleted });
   const runRecord = runQuery.data?.run;
   const lastRun = runRecord && runRecord.id === lastRunId ? runRecord : null;
   const waiting = lastRun?.status === "paused_waiting_human";
@@ -279,7 +281,33 @@ export default function TaskPanel(props: TaskPanelProps) {
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [allAssignees, bots]);
 
-  const deleted = phase === "deleted";
+  // ----- related issues, one resolver for the Details tab and the feed -----
+  // The ids the feed names (blockers of old edits, the closed blocker of an
+  // unblock record) join the Details tab's own; each id is asked for once per
+  // opening of the issue, whoever named it.
+  const [watched, setWatched] = useState<{ owner: string; refs: string[] }>({
+    owner: "",
+    refs: [],
+  });
+  const watchRelated = useCallback((refs: string[]) => {
+    const owner = currentIdRef.current ?? "";
+    setWatched((cur) => {
+      const base = cur.owner === owner ? cur.refs : [];
+      if (cur.owner === owner && refs.every((r) => base.includes(r))) return cur;
+      return { owner, refs: [...new Set([...base, ...refs])] };
+    });
+  }, []);
+  const resolveRelated = useRelatedIssues(
+    issue?.id ?? "",
+    [
+      ...(issue?.blockers ?? []),
+      ...(issue?.parent_id ? [issue.parent_id] : []),
+      ...(issue && watched.owner === issue.id ? watched.refs : []),
+    ],
+    boardIssues,
+  );
+  const feedMemory = useRef<FeedMemory | null>(null);
+
   const ctx = useMemo<PanelContextValue | null>(() => {
     if (!issue) return null;
     return {
@@ -302,6 +330,14 @@ export default function TaskPanel(props: TaskPanelProps) {
         if (ok) setActionError(null);
         return ok;
       },
+      events: state.events,
+      eventsLoaded: state.eventsLoaded,
+      eventsFailed: state.eventsFailed,
+      refreshNow,
+      resolveRelated,
+      watchRelated,
+      feedMemory,
+      pollingStopped: deleted,
     };
   }, [
     issue,
@@ -316,6 +352,12 @@ export default function TaskPanel(props: TaskPanelProps) {
     refreshSignal,
     transition,
     reportError,
+    state.events,
+    state.eventsLoaded,
+    state.eventsFailed,
+    refreshNow,
+    resolveRelated,
+    watchRelated,
   ]);
 
   const letsGo = async () => {
@@ -552,7 +594,7 @@ export default function TaskPanel(props: TaskPanelProps) {
                 </div>
               ),
               activity: (
-                <div className="h-full overflow-y-auto px-4 py-3">
+                <div className="h-full min-h-0">
                   <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
                 </div>
               ),

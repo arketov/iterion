@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
-import { getIssue, type NativeIssue } from "@/api/native";
+import {
+  getIssue,
+  getIssueEvents,
+  type NativeIssue,
+  type NativeIssueEvent,
+} from "@/api/native";
 
 import { loadErrorText } from "./writeRefusal";
 
-// The poll period of an open panel (FT-21): one request for the issue every 5 s
-// while the browser tab is visible. Counted from the end of any refresh — a
+// The poll period of an open panel (FT-21): one request for the issue and one
+// for its events every 5 s while the browser tab is visible. Counted from the end of any refresh — a
 // poll, the panel's own write, a board "Refresh" — by the browser timer.
 export const TASK_PANEL_POLL_MS = 5000;
 
@@ -31,8 +36,17 @@ export interface UseTaskPanelIssueResult {
   /** "Could not load this issue: <text>" source, in phase "error". */
   loadError: string | null;
   unavailable: UnavailableReason | null;
-  /** A refresh failed while data is shown: "Could not refresh — retrying." */
+  /** A refresh failed while data is shown: "Could not refresh — retrying." An
+   *  events failure counts once the events have loaded at least once; before
+   *  that the Activity tab says it itself (`eventsLoaded` is false). */
   refreshFailing: boolean;
+  /** The journal as the last accepted response gave it (response order);
+   *  null until the first answer. */
+  events: NativeIssueEvent[] | null;
+  /** The first answer of the events route has arrived. */
+  eventsLoaded: boolean;
+  /** The last events request failed (a later success clears it). */
+  eventsFailed: boolean;
   /** A write's response (the whole issue) is taken at once. */
   accept: (issue: NativeIssue) => void;
   /** Re-read now; the next poll is one period after it. */
@@ -49,6 +63,8 @@ interface State {
   loadError: string | null;
   unavailable: UnavailableReason | null;
   refreshFailing: boolean;
+  events: NativeIssueEvent[] | null;
+  eventsFailing: boolean;
 }
 
 const fresh = (forId: string): State => ({
@@ -58,6 +74,8 @@ const fresh = (forId: string): State => ({
   loadError: null,
   unavailable: null,
   refreshFailing: false,
+  events: null,
+  eventsFailing: false,
 });
 
 function tabHidden(): boolean {
@@ -87,6 +105,7 @@ export function useTaskPanelIssue({
   const clock = useRef(0);
   const lastWriteSeq = useRef(0);
   const acceptedSeq = useRef(0);
+  const eventsAcceptedSeq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idRef = useRef(id);
   const stateRef = useRef(state);
@@ -102,9 +121,34 @@ export function useTaskPanelIssue({
     }
   }, []);
 
+  // fetchEvents reads the whole journal. An answer is taken only when its
+  // request started after the one already taken (a late older answer must not
+  // roll the journal back); a failure keeps the events already held.
+  const fetchEvents = useCallback((forId: string, seq: number) => {
+    void getIssueEvents(forId).then(
+      (events) => {
+        if (idRef.current !== forId || seq <= eventsAcceptedSeq.current) return;
+        eventsAcceptedSeq.current = seq;
+        setState((s) =>
+          s.forId !== forId && s.issue?.id !== forId
+            ? s
+            : { ...s, events, eventsFailing: false },
+        );
+      },
+      () => {
+        if (idRef.current !== forId || seq <= eventsAcceptedSeq.current) return;
+        setState((s) =>
+          s.forId !== forId && s.issue?.id !== forId ? s : { ...s, eventsFailing: true },
+        );
+      },
+    );
+  }, []);
+
   // run is the one request path: first load, poll and refreshNow all land here.
+  // One request for the issue and one for its events — never more per period.
   const run = useCallback((forId: string) => {
     const seq = ++clock.current;
+    fetchEvents(forId, seq);
     const stale = () => seq < lastWriteSeq.current || seq <= acceptedSeq.current;
     void getIssue(forId).then(
       (iss) => {
@@ -165,7 +209,7 @@ export function useTaskPanelIssue({
         scheduleRef.current();
       },
     );
-  }, []);
+  }, [fetchEvents]);
 
   // schedule arms the next poll one period from now (never while the tab is
   // hidden, never after the issue was found deleted or failed to load).
@@ -197,6 +241,7 @@ export function useTaskPanelIssue({
     clearTimer();
     lastWriteSeq.current = 0;
     acceptedSeq.current = 0;
+    eventsAcceptedSeq.current = 0;
     const next = fresh(id);
     setState(next);
     stateRef.current = next;
@@ -234,9 +279,11 @@ export function useTaskPanelIssue({
       lastWriteSeq.current = ++clock.current;
       stateRef.current = { ...stateRef.current, issue: iss };
       setState((s) => ({ ...s, issue: iss, refreshFailing: false }));
+      // The write may have appended events (its own record): read them now.
+      fetchEvents(idRef.current, ++clock.current);
       schedule();
     },
-    [schedule],
+    [schedule, fetchEvents],
   );
 
   const refreshNow = useCallback(() => {
@@ -267,7 +314,10 @@ export function useTaskPanelIssue({
     phase: view.phase,
     loadError: view.loadError,
     unavailable: view.unavailable,
-    refreshFailing: view.refreshFailing,
+    refreshFailing: view.refreshFailing || (view.eventsFailing && view.events !== null),
+    events: view.events,
+    eventsLoaded: view.events !== null,
+    eventsFailed: view.eventsFailing,
     accept,
     refreshNow,
     markDeleted,
