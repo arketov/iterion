@@ -25,7 +25,8 @@ const runs = vi.hoisted(() => ({
   getRunChildren: vi.fn(),
   discardRunBranch: vi.fn(),
 }));
-vi.mock("@/api/runs", () => ({
+vi.mock("@/api/runs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/runs")>()),
   getRun: (...a: unknown[]) => runs.getRun(...a),
   getRunWorkflow: (...a: unknown[]) => runs.getRunWorkflow(...a),
   resumeRun: (...a: unknown[]) => runs.resumeRun(...a),
