@@ -226,7 +226,15 @@ the dispatcher's give-ups and launch refusals, blocker changes — the whole
 history on one page, oldest first, scrolled to the newest entry when opened, with
 a *New activity* button when entries arrive while it is scrolled up; what you typed
 into a run's answer form is kept in the page until you send it — and a comment
-box under the feed that warns when the text starts with a `/command`). The
+field under the feed, outside its scrolling: `Ctrl`/`⌘`+`Enter` or **Send** posts the text
+as typed (a blank text is not sent) with one `POST …/comments` request that carries the `body`
+alone; the answer replaces the card, the draft is kept per card in the page's memory only
+(it survives closing the panel and switching cards, not a reload) and `Esc` in the field
+closes the panel without erasing it; a refusal shows the panel's write-refusal text under the
+field (a busy file store says the comment may have been saved), keeps the draft and re-reads
+the card and its events before anything is sent again; a hint appears while the first
+non-blank, non-quoted line starts with `/` — locally *may launch a bot and move this issue to
+Ready*, in cloud mode *does not launch a bot*). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser (`board.task-panel-width`, apart from the
 `/pipelines` drawer's own key), and `Esc` closes the panel. While it is open
