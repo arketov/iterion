@@ -88,6 +88,7 @@ function panelValue(over: Partial<PanelContextValue> = {}): PanelContextValue {
     watchRelated: vi.fn(),
     feedMemory: { current: null },
     pollingStopped: false,
+    sendComment: vi.fn(),
     ...over,
   };
 }
@@ -732,7 +733,8 @@ describe("Activity tab — scrolling and 'New activity'", () => {
 
   it("keeps the 'New activity' container in the markup, empty, as a status region", () => {
     mountTab({ issue: issueWith(1) });
-    const status = screen.getByRole("status");
+    // The comment field's hint is a status region too, under this one.
+    const status = screen.getAllByRole("status")[0]!;
     expect(status.textContent).toBe("");
   });
 
@@ -753,7 +755,7 @@ describe("Activity tab — scrolling and 'New activity'", () => {
     expect(feed().scrollTop).toBe(0);
     const button = newActivity();
     expect(button).toBeTruthy();
-    expect(within(screen.getByRole("status")).getByRole("button", { name: "New activity" })).toBe(button);
+    expect(within(screen.getAllByRole("status")[0]!).getByRole("button", { name: "New activity" })).toBe(button);
     fireEvent.click(button!);
     expect(feed().scrollTop).toBe(1400);
     expect(newActivity()).toBeNull();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NativeBoard, NativeIssue } from "@/api/native";
@@ -96,6 +96,16 @@ const schema = {
   stale_hash: false,
 };
 
+// The answer form's own text box: the comment field is a text box too.
+const answerBox = async (): Promise<HTMLElement> => {
+  const form = await waitFor(() => {
+    const f = document.querySelector<HTMLElement>("[data-run-answer]");
+    if (!f) throw new Error("the answer form is not on screen yet");
+    return f;
+  });
+  return within(form).findByRole("textbox");
+};
+
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 function harness(qc: QueryClient, memory: { current: FeedMemory | null }) {
@@ -121,6 +131,7 @@ function harness(qc: QueryClient, memory: { current: FeedMemory | null }) {
       watchRelated: vi.fn(),
       feedMemory: memory,
       pollingStopped: false,
+      sendComment: vi.fn(),
     } satisfies PanelContextValue;
     return (
       <QueryClientProvider client={qc}>
@@ -241,7 +252,7 @@ describe("the answer form in the Activity tab", () => {
     const qc = client();
     const { tree, refreshNow } = harness(qc, { current: null });
     render(tree(issue()));
-    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "looks fine" } });
+    fireEvent.change(await answerBox(), { target: { value: "looks fine" } });
     const before = runs.getRun.mock.calls.length;
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
     await waitFor(() => expect(runs.resumeRun).toHaveBeenCalledWith("run-1", expect.objectContaining({
@@ -257,11 +268,11 @@ describe("the answer form in the Activity tab", () => {
     const qc = client();
     const { tree, refreshNow } = harness(qc, { current: null });
     render(tree(issue()));
-    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "keep me" } });
+    fireEvent.change(await answerBox(), { target: { value: "keep me" } });
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
     await waitFor(() => expect(runs.resumeRun).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("keep me");
+    expect(((await answerBox()) as HTMLTextAreaElement).value).toBe("keep me");
     expect(refreshNow).not.toHaveBeenCalled();
   });
 });
