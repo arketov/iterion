@@ -87,7 +87,11 @@ error — it is the route's and the surface's own form of nothing:
   operator-facing texts go the other way: a human node's `instructions:`, its
   `review_url` and a review gate's system prompt are rendered by
   `Engine.renderHumanInstructions`, which substitutes the empty string — the
-  same miss, silent (`TestHumanInstructionsDropAnAbsentInputToTheEmptyString`).
+  same miss, silent (`TestHumanInstructionsDropAnAbsentInputToTheEmptyString`);
+  at `interaction_context: digest` the stand-in model of that human node reads
+  this very string as the `<node_task>` block of its user message, so the empty
+  string reaches it too, while its system prompt keeps the literal
+  placeholder reading.
   Outside the prompts, a tool's `command:` hands the braces to the shell,
   while a `script:` and a connector action's `params:` read the language's
   null; a compute expression reads nil, which travels on as a null or a zero
