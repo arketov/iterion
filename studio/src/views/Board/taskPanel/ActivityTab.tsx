@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from "@/components/ui/Button";
 
 import { buildFeed, relatedRefsOf } from "./activityFeed";
+import { CommentComposer } from "./CommentComposer";
 import { FeedEntryView } from "./FeedEntries";
 import { ensureFeedMemory, usePanel } from "./panelContext";
 import { lastRunIdOf } from "./RunState";
@@ -10,7 +11,7 @@ import { lastRunIdOf } from "./RunState";
 // The Activity tab (activity-tab.md): the issue's history as one feed — the
 // event journal, the run history and the comments merged by time, the whole of
 // it on one page (no paging), oldest at the top. The feed area is the tab's
-// only scrollable area; the comment field of the next slice stands under it.
+// only scrollable area; the comment field stands under it.
 
 // The feed counts as pinned to the end while the distance to the end of the
 // scrollable area is at most this many pixels.
@@ -171,6 +172,7 @@ export function ActivityTab({
           </div>
         )}
       </div>
+      <CommentComposer />
     </div>
   );
 }

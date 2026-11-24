@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import {
+  commentIssue,
   patchIssue,
   type NativeBoard,
   type NativeIssue,
@@ -22,6 +23,7 @@ import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { DetailsTab } from "./DetailsTab";
+import { commentComposer } from "./commentComposer";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
 import { lastRunIdOf } from "./RunState";
@@ -216,9 +218,17 @@ export default function TaskPanel(props: TaskPanelProps) {
   // issue the field showed, and a refusal that arrives after the panel moved
   // on is said by the board (the field is gone).
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const runQueued = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
+    const queued = queue.current.then(job);
+    queue.current = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queued;
+  }, []);
   const enqueue = useCallback(
-    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> => {
-      const job = queue.current.then(async () => {
+    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> =>
+      runQueued(async () => {
         try {
           const written = await patchIssue(forId, patch);
           onIssueWritten(written);
@@ -233,14 +243,60 @@ export default function TaskPanel(props: TaskPanelProps) {
           if (refusal.kind === "deleted") markDeleted();
           throw e;
         }
-      });
-      queue.current = job.then(
-        () => undefined,
-        () => undefined,
-      );
-      return job;
+      }),
+    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, runQueued],
+  );
+
+  // The comment (activity-tab.md, "Поле комментария"): one request with the
+  // body alone, through the same queue. The issue and its title are captured
+  // when it starts: a send runs to its end after the panel moved to another
+  // issue or closed. Success — the answer (the issue, whole) replaces the
+  // issue and the card and the draft is gone; a refusal keeps the draft, shows
+  // the table's text under the field and re-reads the issue and its events at
+  // once (the comment may have been written). Once the panel is elsewhere a
+  // refusal is said by the board: nothing is re-read, the issue is read anew
+  // when it is opened again.
+  const sendComment = useCallback(
+    async (body: string): Promise<void> => {
+      const forId = currentIdRef.current;
+      if (!forId || !commentComposer.beginSend(forId)) return;
+      const title = issue?.title ?? "";
+      commentComposer.setError(forId, null);
+      try {
+        await runQueued(async () => {
+          try {
+            const written = await commentIssue(forId, body);
+            onIssueWritten(written);
+            commentComposer.clearDraft(forId);
+            if (currentIdRef.current === written.id) accept(written);
+          } catch (e) {
+            const refusal = describeWriteRefusal(e, { comment: true });
+            if (currentIdRef.current !== forId) {
+              onStaleWriteFailed(`Could not send the comment to “${title}”: ${refusal.message}`);
+              return;
+            }
+            if (refusal.kind === "deleted") markDeleted();
+            else {
+              commentComposer.setError(forId, refusal.message);
+              refreshNow();
+            }
+          }
+        });
+      } finally {
+        commentComposer.endSend(forId);
+      }
     },
-    [accept, markDeleted, onIssueWritten, onStaleWriteFailed],
+    [accept, issue?.title, markDeleted, onIssueWritten, onStaleWriteFailed, refreshNow, runQueued],
+  );
+
+  // The refusal under the comment field belongs to the opening of the issue:
+  // leaving it (another issue, closing the panel) forgets it.
+  const shownId = issue?.id ?? null;
+  useEffect(
+    () => () => {
+      if (shownId) commentComposer.setError(shownId, null);
+    },
+    [shownId],
   );
 
   // A refusal belongs to the issue it was made on: moving the panel to another
@@ -338,6 +394,7 @@ export default function TaskPanel(props: TaskPanelProps) {
       watchRelated,
       feedMemory,
       pollingStopped: deleted,
+      sendComment,
     };
   }, [
     issue,
@@ -358,6 +415,7 @@ export default function TaskPanel(props: TaskPanelProps) {
     refreshNow,
     resolveRelated,
     watchRelated,
+    sendComment,
   ]);
 
   const letsGo = async () => {

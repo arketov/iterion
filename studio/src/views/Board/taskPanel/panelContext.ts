@@ -100,6 +100,10 @@ export interface PanelContextValue {
   feedMemory: React.MutableRefObject<FeedMemory | null>;
   /** The issue is "deleted": run records stop being polled. */
   pollingStopped: boolean;
+  /** Posts the comment (the body alone) through the frame's serial queue and
+   *  its refusal table, and keeps the per-issue draft / sending / refusal state
+   *  (commentComposer.ts). Never throws: a refusal is shown by the field. */
+  sendComment: (body: string) => Promise<void>;
 }
 
 export const PanelContext = createContext<PanelContextValue | null>(null);
