@@ -68,6 +68,12 @@ export function gaveUpCurrent(issue: NativeIssue): boolean {
   return !!g.launch || g.run_id === lastRunIdOf(issue);
 }
 
+// The first line of the "Dispatcher gave up" block, shared with the Activity
+// feed's entry of the same name. 0 attempts counts as absent.
+export function gaveUpSentence(attempts?: number): string {
+  return `The dispatcher gave up on this issue${attempts ? ` after ${attempts} attempts` : ""}.`;
+}
+
 export function RunStateBlocks() {
   const { issue, lastRun } = usePanel();
   const outcome = lastRunRecord(issue, lastRun);
@@ -86,10 +92,7 @@ export function RunStateBlocks() {
           data-testid="gave-up"
         >
           <BlockHeading tone="warning">Dispatcher gave up</BlockHeading>
-          <p className="text-xs text-warning-fg">
-            The dispatcher gave up on this issue
-            {issue.gave_up.attempts ? ` after ${issue.gave_up.attempts} attempts` : ""}.
-          </p>
+          <p className="text-xs text-warning-fg">{gaveUpSentence(issue.gave_up.attempts)}</p>
           {issue.gave_up.reason && (
             <p className="text-xs text-fg-muted">Reason: {issue.gave_up.reason}</p>
           )}
