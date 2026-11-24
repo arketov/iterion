@@ -286,3 +286,41 @@ title: Источники ТЗ — интеграция с WEEEK
 - Проверки: приложение свежее и совпадает с регистрациями; справочник `docs/cloud-rest-api.md` ссылается только на обслуживаемые маршруты; пути `/api/…` из исходников CLI разрешаются в обслуживаемые — `pkg/server/docs_rest_inventory_test.go:1-30`, `pkg/server/docs_rest_reference_test.go:1-30`, `pkg/server/cli_route_reachability_test.go:1-45`.
 - Реестр «маршрут → типы» справочника — статичная таблица в пакете сервера, ключ — «МЕТОД путь»; тест проверяет, что каждый ключ соответствует записанному маршруту — `pkg/server/openapi_schema.go:21-80`, `pkg/server/openapi_test.go:143-168`; справочник собирается из записанных маршрутов и этого реестра — `pkg/server/openapi.go:40-124`.
 - Типизированные клиенты студии строятся над сгенерированными типами схемы; `404` на чтении привязки GitHub — «привязки нет» — `studio/src/api/boardBinding.ts:1-45`; ошибка клиента студии несёт `error_code` и структурированное тело — `studio/src/api/client.ts:539-560`, `studio/src/api/client.ts:775-810`.
+
+## Часть 9 — экран настройки в студии
+
+### Страницы доски, интеграции, доступность по режимам
+
+- Доска и её подстраницы меток и полей регистрируются по флагу сервера «нативная доска подключена»; без флага маршрут показывает стандартное «функция недоступна» — `studio/src/App.tsx:773-806`, `studio/src/App.tsx:887-901`.
+- Заголовок доски: кнопка «Refresh» и меню «Manage» с пунктами «Labels…», «Fields…», «Add column…» — `studio/src/views/Board/board/BoardHeaderActions.tsx:25-47`, `studio/src/views/Board/index.tsx:284-295`.
+- Пункты меню: `/board` доступен при подключённой нативной доске в любом режиме, `/integrations` — только в облаке с активной командой — `studio/src/components/shared/navAvailability.ts:34-36`, `studio/src/components/shared/navAvailability.ts:52-53`, `docs/studio-overview.md` (раздел «The sidebar»).
+- Страница интеграций: вкладки, среди них «Project board»; в локальном режиме вместо всех вкладок — сообщение «только облако»; без активной команды — предложение выбрать команду; в слоте заголовка справа название команды — `studio/src/views/integrations/IntegrationsPage.tsx:29-43`, `studio/src/views/integrations/IntegrationsPage.tsx:67-98`.
+- Подстраницы доски регистрируются ещё в заголовках маршрутов и в справке чата-дока, и проверка требует заголовка у каждого маршрута — `studio/src/lib/routeTitles.ts:39-41`, `studio/src/lib/chatDock/routeReference.ts:427-429`, `studio/src/__tests__/a11y/route-titles.test.ts`.
+- Запросы студии несут активную команду заголовком `X-Iterion-Team`; облачные маршруты нативной доски идут за той же проверкой входа, что остальные — `studio/src/api/client.ts:132-150`, `studio/src/api/client.ts:662-675`, `docs/native-tracker.md:306-312` (раздел «REST surface»).
+- Смена проекта в локальной студии сбрасывает хранилища студии и переходит на главную страницу — `studio/src/hooks/useProjectSwitchListener.ts:8-27`.
+- Право «управляющий командой» на клиенте — суперадминистратор, администратор или владелец команды либо организации — `studio/src/hooks/useCanManageTeam.ts:1-35`.
+- Состояния нативной доски читаются маршрутом `GET /api/v1/native/board`: список `states` с полями `name`, `display`, `terminal` — `studio/src/api/native.ts:130-155`, `studio/src/api/native.ts:387-389`.
+- Окно карточки состоит из разделов, часть которых только читает данные (последний запуск) — `studio/src/views/Board/issueModal/LastRunSection.tsx`, `studio/src/views/Board/issueModal/TicketTab.tsx`.
+
+### Образец: карточка «Project board»
+
+- Форма показывает сохранённое, пока поле не правили (значение — правка либо значение привязки); интервалы выбираются из набора (минута, 2 минуты по умолчанию, 5, 15, «выключено»); отвязка — через подтверждение — `studio/src/views/integrations/ProjectBoardTab.tsx:31-38`, `studio/src/views/integrations/ProjectBoardTab.tsx:61-80`, `studio/src/views/integrations/ProjectBoardTab.tsx:115-126`.
+- Сводка привязки GitHub: заголовок с подписью интервала справа, предупреждающие баннеры деградации и «отказанных перемещений» (`sync_conflict_reason`), список карты со значком отсутствующего столбца — `studio/src/views/integrations/ProjectBoardTab.tsx:268-358`; тот же баннер описан в `docs/github-board-sync.md:518-532`. Компонент сводки типизирован привязкой GitHub (`owner`, `number`, `status_mapping`) — `studio/src/views/integrations/ProjectBoardTab.tsx:279-283`.
+- Клиент привязки GitHub читает привязку так, что `404` значит «привязки нет», и строит путь с идентификатором команды в кодировке адреса — `studio/src/api/boardBinding.ts:22-55`.
+
+### Общие элементы студии
+
+- Баннер состояния имеет тона info, warning, danger, success; роль оповещения у danger, вежливая у остальных; цвета берутся из токенов оформления — `studio/src/components/ui/InlineBanner.tsx:7-52`.
+- Значок состояния имеет шесть вариантов (neutral, info, warning, danger, success, accent) — `studio/src/components/ui/Badge.tsx:1-30`.
+- Подсказка «?» несёт текст только заголовком и меткой, поэтому для длинного текста не годится — `studio/src/components/ui/HelpHint.tsx:1-30`.
+- Существующий опрос с периодом и без опроса в фоне — `studio/src/components/shared/CostCapBanner.tsx:23-29`.
+- Тема переключается атрибутом `data-theme`, токены цвета заданы для обеих тем — `studio/src/app.css:3-14`, `studio/src/app.css:251`, `studio/src/app.css:315`.
+- Общий текст подтверждения «Discard unsaved changes?» — `studio/src/lib/copy.ts:7-18`.
+
+### Язык интерфейса студии
+
+- Библиотеки переводов в зависимостях студии нет; все тексты экранов — английские значения в коде; общий модуль микротекстов назван единственным швом будущего перевода — `studio/package.json` (зависимости), `studio/src/lib/copy.ts:1-5`; локализация вне объёма первой версии настольной сборки — `docs/desktop-qa-checklist.md:138`.
+
+### Проверки студии
+
+- Тесты студии — `vitest` с jsdom и testing-library (`studio/package.json`, скрипт `test`); осевой прогон доступности — `studio/src/__tests__/a11y/axeHelpers.ts`, `studio/src/views/secrets.a11y.test.tsx`; исходные охранные проверки новых файлов — `studio/src/__tests__/a11y/_scanner.ts`; токены цвета — `studio/src/__tests__/a11y/css-tokens.test.ts`; размер целей нажатия — `studio/e2e/a11y/target-size.spec.ts`.
