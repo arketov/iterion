@@ -605,6 +605,70 @@ describe("Activity tab — run entries", () => {
     expect(screen.queryByText("/wt/run-1")).toBeNull();
   });
 
+  describe("the branch of a run whose worktree is gone", () => {
+    const gone = {
+      run: {
+        id: "abc",
+        status: "finished",
+        checkpoint: {},
+        worktree_available: false,
+        final_branch: "iterion/run/abc",
+      },
+      executions: [],
+      last_seq: 0,
+    };
+    const issueWithRun = () =>
+      baseIssue({ runs: [{ run_id: "abc", at: "2026-07-13T10:05:00Z", workdir: "/store/worktrees/abc" }] });
+
+    it("shows the branch instead of a dead worktree link", async () => {
+      runs.getRun.mockResolvedValue(gone);
+      mountTab({ issue: issueWithRun() });
+      const row = await screen.findByTestId("run-branch-row");
+      expect(row.textContent).toContain("iterion/run/abc");
+      expect(document.querySelector('a[href^="vscode://"]')).toBeNull();
+      expect(screen.queryByText("/store/worktrees/abc")).toBeNull();
+    });
+
+    it("keeps the VS Code link, and no branch row, while the directory exists", async () => {
+      runs.getRun.mockResolvedValue({
+        run: { id: "abc", status: "running", checkpoint: {}, worktree_available: true },
+        executions: [],
+        last_seq: 0,
+      });
+      mountTab({ issue: issueWithRun() });
+      await waitFor(() => expect(document.querySelector('a[href^="vscode://"]')).toBeTruthy());
+      expect(screen.queryByTestId("run-branch-row")).toBeNull();
+    });
+
+    it("discards the branch without force, then retries with force after the operator confirms", async () => {
+      runs.getRun.mockResolvedValue(gone);
+      runs.discardRunBranch
+        .mockRejectedValueOnce(
+          new ApiError(
+            409,
+            "API error 409: unmerged",
+            "branch_unmerged",
+            "run branch holds unmerged commits: 3 commit(s) are not in HEAD",
+          ),
+        )
+        .mockResolvedValueOnce(undefined);
+      mountTab({ issue: issueWithRun() });
+      fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(runs.discardRunBranch).toHaveBeenCalledWith("abc", { force: false }));
+      fireEvent.click(await screen.findByRole("button", { name: "Discard anyway" }));
+      await waitFor(() => expect(runs.discardRunBranch).toHaveBeenLastCalledWith("abc", { force: true }));
+    });
+
+    it("offers no Discard in cloud, where the branch row is not shown", async () => {
+      useServerInfoStore.setState({ info: { mode: "cloud" } } as never);
+      runs.getRun.mockResolvedValue(gone);
+      mountTab({ issue: issueWithRun() });
+      await screen.findByText("finished");
+      expect(screen.queryByTestId("run-branch-row")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    });
+  });
+
   it("builds the entry of an old issue from last_run_id, last, without a time", async () => {
     mountTab({
       issue: baseIssue({ last_run_id: "run-old", comments: [comment("c1", "hello")] }),
@@ -728,6 +792,22 @@ describe("Activity tab — scrolling and 'New activity'", () => {
         ev("issue_state_changed", "2026-07-13T10:02:00Z", { from: "ready", to: "review" }),
       ],
     });
+    expect(newActivity()).toBeNull();
+  });
+
+  it("follows a pinned feed to the end when the journal arrives after the issue, with no 'New activity'", () => {
+    const { update } = mountTab({ issue: issueWith(1), events: null, eventsLoaded: false });
+    expect(feed().scrollTop).toBe(1000);
+    geometry.scrollHeight = 1500;
+    update({
+      issue: issueWith(1),
+      eventsLoaded: true,
+      events: [
+        ev("issue_state_changed", "2026-07-13T10:01:00Z", { from: "inbox", to: "ready" }),
+        ev("issue_state_changed", "2026-07-13T10:02:00Z", { from: "ready", to: "review" }),
+      ],
+    });
+    expect(feed().scrollTop).toBe(1500);
     expect(newActivity()).toBeNull();
   });
 

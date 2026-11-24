@@ -79,10 +79,12 @@ export function ActivityTab({
     if (prev === null) return;
     let added = 0;
     for (const k of mem.keys) if (!prev.has(k)) added++;
-    if (!prevEventsLoaded && eventsLoaded) added = 0;
     if (added === 0) return;
+    // A pinned feed follows ANY growth to the end, the late journal included.
     if (mem.pinned) scrollToEnd(el);
-    else setShowNew(true);
+    // Entries that only appear because the journal arrived after the issue are
+    // not "new": no button for them.
+    else if (prevEventsLoaded || !eventsLoaded) setShowNew(true);
     // `identity` stands for the entries' keys.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identity, eventsLoaded]);
