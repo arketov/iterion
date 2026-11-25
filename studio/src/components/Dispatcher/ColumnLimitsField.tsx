@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
@@ -17,6 +17,7 @@ import {
   rowNotes,
   type LimitRow,
 } from "./columnLimits";
+import { EMPTY_HINTS, isOffList, offListText, type HintSource } from "./hintSource";
 
 const COLUMN_LIMITS_HINT =
   "The limit counts running cards by the column the card is taken from. " +
@@ -39,14 +40,17 @@ type PendingFocus = { row: number } | "add" | null;
 export function ColumnLimitsField({
   value,
   onChange,
-  names,
+  hints = EMPTY_HINTS,
 }: {
   /** The saved max_concurrent_by_state as read from the config. */
   value: Record<string, number> | undefined;
   /** The value of the key after a change; undefined means the key is removed. */
   onChange: (v: Record<string, number> | undefined) => void;
-  /** Column names offered as suggestions in the name fields. */
-  names?: readonly string[];
+  /**
+   * Where column names come from: offered as suggestions in the name fields and
+   * compared with each row for the "not on the board" / "not in state_mapping" label.
+   */
+  hints?: HintSource;
 }) {
   const [rows, setRows] = useState<LimitRow[]>(() => readColumnLimits(value));
   const uid = useId();
@@ -83,6 +87,8 @@ export function ColumnLimitsField({
     commit(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const notes = rowNotes(rows);
+  const hintNames = useMemo(() => new Set(hints.names), [hints.names]);
+  const offListLabel = offListText(hints);
 
   return (
     <div
@@ -110,6 +116,8 @@ export function ColumnLimitsField({
         const nameNoteIds: string[] = [];
         if (n.status === "no-name") nameNoteIds.push(`${base}-name`);
         if (n.duplicate) nameNoteIds.push(`${base}-dup`);
+        const offList = isOffList(r.name, hints, hintNames);
+        if (offList) nameNoteIds.push(`${base}-off`);
         const limitNoteId = n.status === "limit-error" ? `${base}-err` : n.zero ? `${base}-zero` : undefined;
         const trimmed = columnName(r);
         return (
@@ -121,7 +129,7 @@ export function ColumnLimitsField({
                     nameRefs.current[i] = el;
                   }}
                   size="sm"
-                  names={names}
+                  names={hints.names}
                   value={r.name}
                   aria-label={`Column name for row ${i + 1}`}
                   aria-describedby={nameNoteIds.length > 0 ? nameNoteIds.join(" ") : undefined}
@@ -165,6 +173,11 @@ export function ColumnLimitsField({
               {n.duplicate && (
                 <p id={`${base}-dup`} className="text-micro text-warning-fg">
                   {DUPLICATE_COLUMN_TEXT}
+                </p>
+              )}
+              {offList && (
+                <p id={`${base}-off`} className="text-micro text-warning-fg">
+                  {offListLabel}
                 </p>
               )}
               {n.status !== "limit-error" && n.zero && (

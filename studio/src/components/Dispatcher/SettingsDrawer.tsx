@@ -18,6 +18,8 @@ import { useAllBots, useBotsStore } from "@/store/bots";
 
 import { setAgentKey } from "./agentKeys";
 import { ColumnLimitsField } from "./ColumnLimitsField";
+import { buildHintSource, type HintSource } from "./hintSource";
+import { useBoardColumns } from "./useBoardColumns";
 
 interface Props {
   open: boolean;
@@ -57,6 +59,15 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
   const loading = loadAction.busy;
   const saving = saveAction.busy;
   const error = saveAction.error ?? loadAction.error ?? defaultsAction.error;
+  // True once the config of THIS opening has arrived (a 404 with the starter
+  // included). It is reset when the panel closes, so a re-opened panel, which
+  // still holds the previous config while the load runs, starts no board episode.
+  const [configReady, setConfigReady] = useState(false);
+  // The column suggestions. The board is asked for once per episode: panel open,
+  // config of this opening received, tracker.kind native. It has a slot of its
+  // own and feeds nothing but the suggestions and the labels.
+  const board = useBoardColumns(open && configReady && cfg?.tracker?.kind === "native");
+  const hints = useMemo(() => buildHintSource(cfg?.tracker, board), [cfg?.tracker, board]);
 
   useEffect(() => {
     if (!open) return;
@@ -67,10 +78,12 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
         setNoConfig(c === null);
         setCfg(c ?? defaultConfig());
         setFormKey((k) => k + 1);
+        setConfigReady(true);
       }
     });
     return () => {
       alive = false;
+      setConfigReady(false);
     };
     // loadAction is recreated on each render but its run/setError are
     // stable; depending only on `open` matches the prior behaviour
@@ -186,7 +199,7 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
           </InlineBanner>
         )}
 
-        {cfg && <Form key={formKey} cfg={cfg} setCfg={setCfg} />}
+        {cfg && <Form key={formKey} cfg={cfg} setCfg={setCfg} hints={hints} />}
       </div>
     </Drawer>
     {confirmDialog}
@@ -217,9 +230,11 @@ function defaultConfig(): dispatcher.DispatcherConfig {
 interface FormProps {
   cfg: dispatcher.DispatcherConfig;
   setCfg: (c: dispatcher.DispatcherConfig) => void;
+  /** Column-name suggestions, built by the panel from the tracker kind and the board. */
+  hints: HintSource;
 }
 
-function Form({ cfg, setCfg }: FormProps) {
+function Form({ cfg, setCfg, hints }: FormProps) {
   const update = <K extends keyof dispatcher.DispatcherConfig>(
     k: K,
     v: dispatcher.DispatcherConfig[K],
@@ -364,6 +379,7 @@ function Form({ cfg, setCfg }: FormProps) {
         <ColumnLimitsField
           value={cfg.agent?.max_concurrent_by_state}
           onChange={(v) => setCfg(setAgentKey(cfg, "max_concurrent_by_state", v))}
+          hints={hints}
         />
         <Field label="Max retry backoff (ms)" hint="Exponential cap. Default 300000 (5min)">
           <Input
