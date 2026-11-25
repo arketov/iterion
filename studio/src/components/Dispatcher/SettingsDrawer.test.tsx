@@ -339,3 +339,362 @@ describe("stall detection hint", () => {
     expect(description).not.toContain("Applies on save, no restart needed");
   });
 });
+
+// ── Per-column limits table (group 1 of the plan) ────────────────────────
+
+const LIMITS_GROUP = "Per-column limits";
+const LIMIT_ERROR = "row not saved: the limit must be a whole number, 0 or more";
+const NAME_REQUIRED = "row not saved: enter a column name";
+const ZERO_NOTE = "0 — dispatcher never takes cards from this column";
+const DUPLICATE = "duplicate column";
+const APPLY_PHRASE = "Applies on save, no restart needed";
+
+/** CFG-0 plus a saved max_concurrent_by_state. */
+const withLimits = (limits: Record<string, number>): DispatcherConfig => ({
+  ...copyOf(CFG_0),
+  agent: { ...CFG_0.agent, max_concurrent_by_state: limits },
+});
+
+/** Show the panel with the config the server "returned" (null: no config yet) and wait for the form. */
+async function openForm(cfg: DispatcherConfig | null): Promise<HTMLElement> {
+  api.getConfig.mockResolvedValue(cfg === null ? null : copyOf(cfg));
+  render(<SettingsDrawer open onClose={() => {}} onSaved={() => {}} />);
+  return screen.findByRole("group", { name: LIMITS_GROUP });
+}
+
+/** Save, wait for the call to settle and return the config it carried (one open, many Saves allowed). */
+async function save(): Promise<DispatcherConfig> {
+  const before = api.saveConfig.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.saveConfig).toHaveBeenCalledTimes(before + 1));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false),
+  );
+  return sentConfig(before + 1);
+}
+
+const rowCount = () => screen.queryAllByLabelText(/^Column name for row \d+$/).length;
+const nameField = (row: number) => screen.getByLabelText(`Column name for row ${row}`) as HTMLInputElement;
+const limitField = (row: number) => screen.getByLabelText(`Limit for row ${row}`) as HTMLInputElement;
+
+/** One change event of a field with the given value (not typed character by character). */
+const enter = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
+
+/** Add a row and fill it. An empty text is left untouched, like a field the operator skipped. */
+function addRow(name: string, limit: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Add column limit" }));
+  const n = rowCount();
+  if (name !== "") enter(nameField(n), name);
+  if (limit !== "") enter(limitField(n), limit);
+}
+
+const byKey = (o: Record<string, number>) =>
+  Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+/**
+ * The key of the table in a sent config: absent means the agent object has no
+ * such own property; present is compared entry by entry (an own `__proto__` key counts).
+ * The server conditions are applied to the config too.
+ */
+function expectLimits(sent: DispatcherConfig, want: Record<string, number> | undefined) {
+  if (want === undefined) {
+    expect(hasKey(sent.agent, "max_concurrent_by_state")).toBe(false);
+  } else {
+    expect(hasKey(sent.agent, "max_concurrent_by_state")).toBe(true);
+    expect(byKey(sent.agent!.max_concurrent_by_state!)).toEqual(byKey(want));
+  }
+  expectServerAccepts(sent);
+}
+
+describe("per-column limits table", () => {
+  it("TC-01 reads the rows, edits a limit, adds a row, removes a row and saves what is left", async () => {
+    await openForm(withLimits({ ready: 4, review: 1 }));
+    expect(nameField(1).value).toBe("ready");
+    expect(limitField(1).value).toBe("4");
+    expect(nameField(2).value).toBe("review");
+    expect(limitField(2).value).toBe("1");
+
+    enter(limitField(1), "3");
+    addRow("testing", "2");
+    fireEvent.click(screen.getByRole("button", { name: "Remove review" }));
+    const sent = await save();
+
+    expectLimits(sent, { ready: 3, testing: 2 });
+    expect(sent.agent!.max_concurrent).toBe(2);
+  });
+
+  it("TC-02 with every row removed the key is gone and the rest of agent stays", async () => {
+    await openForm(withLimits({ ready: 4, review: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove review" }));
+    const sent = await save();
+
+    expectLimits(sent, undefined);
+    expect(sent.agent).toEqual({ max_concurrent: 2 });
+    expect(screen.queryByText("Column")).toBeNull();
+    expect(screen.queryByText("Limit")).toBeNull();
+    const group = screen.getByRole("group", { name: LIMITS_GROUP });
+    expect(descriptionOf(group).join(" ")).toContain("A limit of 0 closes the column.");
+    expect(screen.getByRole("button", { name: "Add column limit" })).toBeTruthy();
+  });
+
+  it("TC-03 the table stands in the section between Max concurrent dispatches and Max retry backoff", async () => {
+    const group = await openForm(CFG_0);
+    const max = screen.getByRole("spinbutton", { name: "Max concurrent dispatches" });
+    const backoff = screen.getByRole("spinbutton", { name: /^Max retry backoff \(ms\)/ });
+    const stall = screen.getByText("Stall detection");
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const section = group.closest("section");
+    expect(section).not.toBeNull();
+    expect(max.closest("section")).toBe(section);
+    expect(backoff.closest("section")).toBe(section);
+    expect(section!.querySelector("h3")!.textContent).toBe("Concurrency & retry");
+    expect(follows(max, group)).toBe(true);
+    expect(follows(group, backoff)).toBe(true);
+    // The "Stall detection" section comes after the whole of this one.
+    expect(follows(backoff, stall)).toBe(true);
+    expect(stall.closest("section")).not.toBe(section);
+  });
+
+  it("TC-04 a limit of 0 is saved as 0 and explained", async () => {
+    await openForm(CFG_0);
+    addRow("a", "0");
+    expect(screen.getByText(ZERO_NOTE)).toBeTruthy();
+    expect(screen.queryByText(LIMIT_ERROR)).toBeNull();
+    const sent = await save();
+    expectLimits(sent, { a: 0 });
+    expect(sent.agent!.max_concurrent_by_state!.a).toBe(0);
+  });
+
+  it("TC-05 limits that are negative, fractional or empty are flagged and not sent", async () => {
+    await openForm(CFG_0);
+    addRow("a", "-1");
+    addRow("a", "1.5");
+    addRow("a", "");
+    addRow("b", ""); // a row with only a name typed
+    expect(screen.getAllByText(LIMIT_ERROR)).toHaveLength(4);
+    for (const n of [1, 2, 3, 4]) {
+      expect(limitField(n).getAttribute("aria-invalid")).toBe("true");
+      expect(descriptionOf(limitField(n))).toEqual([LIMIT_ERROR]);
+    }
+    const sent = await save();
+    expectLimits(sent, undefined);
+  });
+
+  const LIMIT_CASES: Array<{ entry: string; want: number | null; why: string }> = [
+    { entry: "0", want: 0, why: "0 is the zero limit" },
+    { entry: "5", want: 5, why: "5" },
+    { entry: "007", want: 7, why: "leading zeros are dropped" },
+    { entry: "9007199254740991", want: 9007199254740991, why: "the largest allowed" },
+    { entry: "9007199254740992", want: null, why: "above the largest allowed" },
+    { entry: "99999999999999999999", want: null, why: "far above the largest allowed" },
+    { entry: "", want: null, why: "empty" },
+    { entry: "   ", want: null, why: "spaces only" },
+    { entry: " 5 ", want: null, why: "spaces around a number" },
+    { entry: "-1", want: null, why: "minus sign" },
+    { entry: "-0", want: null, why: "minus zero" },
+    { entry: "+5", want: null, why: "plus sign" },
+    { entry: "1.5", want: null, why: "fraction" },
+    { entry: "1.0", want: null, why: "a number written with a point" },
+    { entry: "1e2", want: null, why: "exponent" },
+    { entry: "0x10", want: null, why: "not decimal digits" },
+  ];
+  it.each(LIMIT_CASES)("TC-06 limit entry: $why", async ({ entry, want }) => {
+    await openForm(CFG_0);
+    addRow("a", entry);
+    const sent = await save();
+    if (want === null) {
+      expectLimits(sent, undefined);
+      expect(screen.getByText(LIMIT_ERROR)).toBeTruthy();
+    } else {
+      expectLimits(sent, { a: want });
+      expect(sent.agent!.max_concurrent_by_state!.a).toBe(want);
+      expect(screen.queryByText(LIMIT_ERROR)).toBeNull();
+    }
+  });
+
+  it("TC-08 a repeated name is flagged on both rows and the last row wins; an errored row takes no part", async () => {
+    await openForm(CFG_0);
+    addRow("ready", "3");
+    addRow("ready", "5");
+    expect(screen.getAllByText(DUPLICATE)).toHaveLength(2);
+    expect(descriptionOf(nameField(1))).toEqual([DUPLICATE]);
+    expectLimits(await save(), { ready: 5 });
+
+    enter(limitField(1), "");
+    expect(screen.queryByText(DUPLICATE)).toBeNull();
+    expect(screen.getByText(LIMIT_ERROR)).toBeTruthy();
+    expectLimits(await save(), { ready: 5 });
+  });
+
+  const NAME_CASES: Array<{
+    row: string;
+    names: string[];
+    limits?: string[];
+    want: Record<string, number> | undefined;
+    unnamed?: number;
+  }> = [
+    { row: "ready", names: ["ready"], want: { ready: 1 } },
+    { row: "ready with spaces around", names: ["  ready  "], want: { ready: 1 } },
+    { row: "Ready and a separate ready", names: ["Ready", "ready"], want: { Ready: 1, ready: 1 } },
+    { row: "a b", names: ["a b"], want: { "a b": 1 } },
+    { row: "none is an ordinary name", names: ["none"], want: { none: 1 } },
+    { row: "__proto__ is an ordinary name", names: ["__proto__"], want: withOwnProtoKey(1) },
+    { row: "10 and 007", names: ["10", "007"], want: { "10": 1, "007": 1 } },
+    { row: "empty or spaces", names: ["", "   "], want: undefined, unnamed: 2 },
+    { row: "ready in two rows", names: ["ready", "ready"], limits: ["1", "2"], want: { ready: 2 } },
+  ];
+  it.each(NAME_CASES)("TC-12 column name: $row", async ({ names, limits, want, unnamed }) => {
+    await openForm(CFG_0);
+    names.forEach((name, i) => addRow(name, limits?.[i] ?? "1"));
+    const sent = await save();
+    expectLimits(sent, want);
+    expect(screen.queryAllByText(NAME_REQUIRED)).toHaveLength(unnamed ?? 0);
+    if (want && Object.prototype.hasOwnProperty.call(want, "__proto__")) {
+      expect(Object.keys(sent.agent!.max_concurrent_by_state!)).toContain("__proto__");
+    }
+  });
+
+  type Op = ["add", string, string] | ["limit", number, string] | ["remove", string];
+  const ROW_CASES: Array<{
+    rows: string;
+    initial?: Record<string, number>;
+    ops: Op[];
+    want: Record<string, number> | undefined;
+    duplicates?: number;
+    errors?: number;
+    unnamed?: number;
+  }> = [
+    {
+      rows: "ready 4 and review 1, ready set to 3, testing 2 added, review removed",
+      initial: { ready: 4, review: 1 },
+      ops: [
+        ["limit", 1, "3"],
+        ["add", "testing", "2"],
+        ["remove", "review"],
+      ],
+      want: { ready: 3, testing: 2 },
+    },
+    {
+      rows: "all rows removed",
+      initial: { ready: 4, review: 1 },
+      ops: [
+        ["remove", "ready"],
+        ["remove", "review"],
+      ],
+      want: undefined,
+    },
+    {
+      rows: "ready 3 and ready 5",
+      ops: [
+        ["add", "ready", "3"],
+        ["add", "ready", "5"],
+      ],
+      want: { ready: 5 },
+      duplicates: 2,
+    },
+    {
+      rows: "ready 3 then ready with an empty limit",
+      ops: [
+        ["add", "ready", "3"],
+        ["add", "ready", ""],
+      ],
+      want: { ready: 3 },
+      errors: 1,
+    },
+    {
+      rows: "ready with limit -1, the only row",
+      ops: [["add", "ready", "-1"]],
+      want: undefined,
+      errors: 1,
+    },
+    {
+      rows: "ready with spaces around 2, then ready 7",
+      ops: [
+        ["add", "  ready ", "2"],
+        ["add", "ready", "7"],
+      ],
+      want: { ready: 7 },
+      duplicates: 2,
+    },
+    { rows: "no name, limit 3", ops: [["add", "", "3"]], want: undefined, unnamed: 1 },
+    { rows: "a 0", ops: [["add", "a", "0"]], want: { a: 0 } },
+    { rows: "nope 2, a column that is not in any list", ops: [["add", "nope", "2"]], want: { nope: 2 } },
+    {
+      rows: "Ready 1 and ready 2",
+      ops: [
+        ["add", "Ready", "1"],
+        ["add", "ready", "2"],
+      ],
+      want: { Ready: 1, ready: 2 },
+    },
+  ];
+  it.each(ROW_CASES)(
+    "TC-13 rows together: $rows",
+    async ({ initial, ops, want, duplicates, errors, unnamed }) => {
+      await openForm(initial ? withLimits(initial) : CFG_0);
+      for (const op of ops) {
+        if (op[0] === "add") addRow(op[1], op[2]);
+        else if (op[0] === "limit") enter(limitField(op[1]), op[2]);
+        else fireEvent.click(screen.getByRole("button", { name: `Remove ${op[1]}` }));
+      }
+      const sent = await save();
+      expectLimits(sent, want);
+      expect(screen.queryAllByText(DUPLICATE)).toHaveLength(duplicates ?? 0);
+      expect(screen.queryAllByText(LIMIT_ERROR)).toHaveLength(errors ?? 0);
+      expect(screen.queryAllByText(NAME_REQUIRED)).toHaveLength(unnamed ?? 0);
+    },
+  );
+
+  it("TC-14 the table hint says how the limit is counted, and Max concurrent dispatches points at the table", async () => {
+    const group = await openForm(CFG_0);
+    expect(rowCount()).toBe(0); // the hint does not depend on there being rows
+    const hint = descriptionOf(group).join(" ");
+    for (const part of [
+      "column the card is taken from",
+      "Max concurrent dispatches",
+      "cannot exceed",
+      "no row",
+      APPLY_PHRASE,
+    ]) {
+      expect(hint).toContain(part);
+    }
+    const max = screen.getByRole("spinbutton", { name: "Max concurrent dispatches" });
+    expect(descriptionOf(max).join(" ")).toContain("per-column limits");
+    expect(descriptionOf(max).join(" ")).not.toContain(APPLY_PHRASE);
+    expect(max.getAttribute("min")).toBe("1");
+  });
+
+  it("TC-45 with no config, no agent, or an empty table, nothing is added that the operator did not set", async () => {
+    // (1) No config yet: the starter holds none of the table's key.
+    await openForm(null);
+    expectLimits(await save(), undefined);
+    cleanup();
+    api.saveConfig.mockClear();
+
+    // (2) A config without agent: Save leaves it out; a neighbour edit creates it with that key
+    // only; the table edit adds the table's key and nothing else.
+    const noAgent: DispatcherConfig = copyOf(CFG_0);
+    delete noAgent.agent;
+    await openForm(noAgent);
+    const first = await save();
+    expect(hasKey(first, "agent")).toBe(false);
+    enter(screen.getByRole("spinbutton", { name: /^Max retry backoff \(ms\)/ }), "1500");
+    const second = await save();
+    expect(Object.keys(second.agent!)).toEqual(["max_retry_backoff_ms"]);
+    addRow("a", "1");
+    const third = await save();
+    expect(Object.keys(third.agent!).sort()).toEqual(["max_concurrent_by_state", "max_retry_backoff_ms"]);
+    expectLimits(third, { a: 1 });
+    cleanup();
+    api.saveConfig.mockClear();
+
+    // (3) An empty saved object: no rows, and Save returns it as read.
+    await openForm(withLimits({}));
+    expect(rowCount()).toBe(0);
+    const sent = await save();
+    expect(hasKey(sent.agent, "max_concurrent_by_state")).toBe(true);
+    expect(sent.agent!.max_concurrent_by_state).toEqual({});
+  });
+});
