@@ -16,6 +16,9 @@ import { Combobox, type ComboboxOption } from "@/components/ui/Combobox";
 import { BOT_SOURCE_LABEL, botSource, botWorkflowPath, groupBotsBySource } from "@/lib/botOrigin";
 import { useAllBots, useBotsStore } from "@/store/bots";
 
+import { setAgentKey } from "./agentKeys";
+import { ColumnLimitsField } from "./ColumnLimitsField";
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -340,8 +343,15 @@ function Form({ cfg, setCfg }: FormProps) {
       </Section>
 
       <Section title="Concurrency & retry">
-        <Field label="Max concurrent dispatches">
+        <Field
+          label="Max concurrent dispatches"
+          controlId={MAX_CONCURRENT_ID}
+          hintId={MAX_CONCURRENT_HINT_ID}
+          hint={MAX_CONCURRENT_HINT}
+        >
           <Input
+            id={MAX_CONCURRENT_ID}
+            aria-describedby={MAX_CONCURRENT_HINT_ID}
             size="sm"
             type="number"
             min={1}
@@ -351,6 +361,10 @@ function Form({ cfg, setCfg }: FormProps) {
             }
           />
         </Field>
+        <ColumnLimitsField
+          value={cfg.agent?.max_concurrent_by_state}
+          onChange={(v) => setCfg(setAgentKey(cfg, "max_concurrent_by_state", v))}
+        />
         <Field label="Max retry backoff (ms)" hint="Exponential cap. Default 300000 (5min)">
           <Input
             size="sm"
@@ -456,6 +470,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     </section>
   );
 }
+
+const MAX_CONCURRENT_ID = "dispatcher-max-concurrent";
+const MAX_CONCURRENT_HINT_ID = "dispatcher-max-concurrent-hint";
+// A pointer to the table under the field; it carries no apply phrase.
+const MAX_CONCURRENT_HINT =
+  "How many runs the dispatcher keeps going at once, across all columns. " +
+  "To cap one column, use the per-column limits below.";
 
 const STALL_TIMEOUT_ID = "dispatcher-stall-timeout";
 const STALL_TIMEOUT_HINT_ID = "dispatcher-stall-timeout-hint";
