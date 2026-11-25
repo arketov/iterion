@@ -805,8 +805,8 @@ describe("column-name source: the board for native, state_mapping for the other 
 
   it("TC-11 label of row 10 of the table: an empty name has no label", async () => {
     await openForm(CFG_0);
-    await waitForSuggestions(BOARD_NAMES);
     addRow("", "1");
+    await waitForSuggestions(BOARD_NAMES);
     expect(screen.getByText(NAME_REQUIRED)).toBeTruthy();
     expect(screen.queryByText(OFF_BOARD)).toBeNull();
     expect(screen.queryByText(OFF_MAPPING)).toBeNull();
