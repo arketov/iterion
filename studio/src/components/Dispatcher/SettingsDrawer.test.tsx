@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DispatcherConfig } from "@/api/dispatcher";
@@ -696,5 +696,304 @@ describe("per-column limits table", () => {
     const sent = await save();
     expect(hasKey(sent.agent, "max_concurrent_by_state")).toBe(true);
     expect(sent.agent!.max_concurrent_by_state).toEqual({});
+  });
+});
+
+// ── Column-name source and the board (group 2 of the plan, labels of FT-4) ──
+
+const OFF_BOARD = "not on the board";
+const OFF_MAPPING = "not in state_mapping";
+
+type TrackerOf = DispatcherConfig["tracker"];
+
+/** A `state_mapping` object with the given keys. */
+const mappingOf = (keys: string[]) =>
+  Object.fromEntries(keys.map((k) => [k, { labels_include: [k] }]));
+
+/** A tracker of the given kind; for an external kind its block carries the `state_mapping` keys. */
+function trackerOf(kind: string, keys?: string[]): TrackerOf {
+  const external = kind === "github" || kind === "forgejo" || kind === "gitlab";
+  const block = {
+    host: "https://tracker.example",
+    repo: "o/r",
+    ...(keys ? { state_mapping: mappingOf(keys) } : {}),
+  };
+  return (external ? { kind, [kind]: block } : { kind }) as unknown as TrackerOf;
+}
+
+/** CFG-0 on the given tracker, with the given saved column limits. */
+const cfgOn = (tracker: TrackerOf, limits?: Record<string, number>): DispatcherConfig => ({
+  ...copyOf(CFG_0),
+  tracker,
+  agent: { ...CFG_0.agent, ...(limits ? { max_concurrent_by_state: limits } : {}) },
+});
+
+const boardCalls = () => nativeApi.getBoard.mock.calls.length;
+const waitForBoardCalls = (n: number) => waitFor(() => expect(boardCalls()).toBe(n));
+/** Wait until the suggestion list of the first name field holds exactly these names. */
+const waitForSuggestions = (names: string[]) =>
+  waitFor(() => expect(suggestionsOf(nameField(1))).toEqual(names));
+const noBanner = () => {
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("loading…")).toBeNull();
+};
+/** The tracker kind select: the one `<select>` that offers "native", whatever kind it shows now. */
+const kindSelect = () =>
+  screen
+    .getAllByRole("combobox")
+    .find(
+      (el): el is HTMLSelectElement =>
+        el instanceof HTMLSelectElement && Array.from(el.options).some((o) => o.value === "native"),
+    )!;
+const switchKind = (kind: string) => fireEvent.change(kindSelect(), { target: { value: kind } });
+
+describe("column-name source: the board for native, state_mapping for the other trackers", () => {
+  it("TC-09 a name that is not on the board gets the label and is still saved", async () => {
+    await openForm(CFG_0);
+    addRow("nope", "2");
+    expect(await screen.findByText(OFF_BOARD)).toBeTruthy();
+    expect(descriptionOf(nameField(1))).toEqual([OFF_BOARD]);
+    expect(nameField(1).getAttribute("aria-invalid")).toBeNull();
+    const sent = await save();
+    expectLimits(sent, { nope: 2 });
+  });
+
+  it.each([
+    { mode: "refused", arrange: boardRefuses },
+    { mode: "never answers", arrange: boardNeverSettles },
+  ])("TC-10 with no suggestion list ($mode) there is no label, and the row is saved", async ({ arrange }) => {
+    arrange();
+    await openForm(CFG_0);
+    await waitForBoardCalls(1);
+    addRow("nope", "2");
+    const sent = await save();
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+    expectLimits(sent, { nope: 2 });
+  });
+
+  // Rows of the table "Метки строки лимита" of spec/column-source.md; the row
+  // number is in the title. Rows 5, 10, 11 and 12 are the special ones below.
+  const GH_MAP = ["todo", "doing"];
+  const BOARD_NAMES = ["ready", "review", "done"];
+  const LABEL_CASES: Array<{
+    row: number;
+    cfg: () => DispatcherConfig;
+    expected: string | null;
+    wait: string[];
+  }> = [
+    { row: 1, cfg: () => cfgOn(trackerOf("native"), { ready: 1 }), expected: null, wait: BOARD_NAMES },
+    { row: 2, cfg: () => cfgOn(trackerOf("native"), { nope: 1 }), expected: OFF_BOARD, wait: BOARD_NAMES },
+    { row: 3, cfg: () => cfgOn(trackerOf("native"), { Ready: 1 }), expected: OFF_BOARD, wait: BOARD_NAMES },
+    { row: 4, cfg: () => cfgOn(trackerOf("native"), { " ready ": 1 }), expected: null, wait: BOARD_NAMES },
+    { row: 6, cfg: () => cfgOn(trackerOf("github", GH_MAP), { todo: 1 }), expected: null, wait: GH_MAP },
+    { row: 7, cfg: () => cfgOn(trackerOf("github", GH_MAP), { nope: 1 }), expected: OFF_MAPPING, wait: GH_MAP },
+    { row: 8, cfg: () => cfgOn(trackerOf("github", []), { nope: 1 }), expected: null, wait: [] },
+    { row: 9, cfg: () => cfgOn(trackerOf(""), { nope: 1 }), expected: null, wait: [] },
+  ];
+  it.each(LABEL_CASES)("TC-11 label of row $row of the table", async ({ cfg, expected, wait }) => {
+    await openForm(cfg());
+    await waitForSuggestions(wait);
+    if (expected === null) {
+      expect(screen.queryByText(OFF_BOARD)).toBeNull();
+      expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+    } else {
+      expect(screen.getAllByText(expected)).toHaveLength(1);
+      expect(screen.queryByText(expected === OFF_BOARD ? OFF_MAPPING : OFF_BOARD)).toBeNull();
+    }
+  });
+
+  it("TC-11 label of row 10 of the table: an empty name has no label", async () => {
+    await openForm(CFG_0);
+    await waitForSuggestions(BOARD_NAMES);
+    addRow("", "1");
+    expect(screen.getByText(NAME_REQUIRED)).toBeTruthy();
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+  });
+
+  it.each([
+    { mode: "(a) the request never answers", arrange: boardNeverSettles },
+    { mode: "(b) the request is refused", arrange: boardRefuses },
+  ])("TC-11 label of row 5 of the table $mode: no list, no label", async ({ arrange }) => {
+    arrange();
+    await openForm(cfgOn(trackerOf("native"), { nope: 1 }));
+    await waitForBoardCalls(1);
+    expect(suggestionsOf(nameField(1))).toEqual([]);
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+  });
+
+  it("TC-11 label of row 11 of the table: the kind switched to github with no state_mapping leaves no label", async () => {
+    const tracker = { kind: "native", github: { repo: "o/r" } } as TrackerOf;
+    await openForm(cfgOn(tracker, { ready: 1 }));
+    await waitForSuggestions(BOARD_NAMES);
+    switchKind("github");
+    await waitForSuggestions([]);
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+    expect(boardCalls()).toBe(1);
+  });
+
+  it("TC-11 label of row 12 of the table: the kind switched to github whose state_mapping lacks the name labels it", async () => {
+    const tracker = {
+      kind: "native",
+      github: { repo: "o/r", state_mapping: mappingOf(["todo"]) },
+    } as TrackerOf;
+    await openForm(cfgOn(tracker, { ready: 1 }));
+    await waitForSuggestions(BOARD_NAMES);
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    switchKind("github");
+    await waitForSuggestions(["todo"]);
+    expect(screen.getByText(OFF_MAPPING)).toBeTruthy();
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+  });
+
+  it("TC-15 on native the suggestions are the columns of the board, in its order, from one request", async () => {
+    await openForm(withLimits({ ready: 1 }));
+    await waitForSuggestions(BOARD_NAMES);
+    expect(boardCalls()).toBe(1);
+  });
+
+  it.each(["github", "forgejo", "gitlab"] as const)(
+    "TC-16 on %s the suggestions are the keys of that tracker's state_mapping and the board is not asked",
+    async (kind) => {
+      const tracker = trackerOf(kind, ["todo", "doing"]) as unknown as Record<string, unknown>;
+      // Blocks of the other kinds stay in the config and are not read.
+      for (const other of ["github", "forgejo", "gitlab"]) {
+        if (other !== kind) tracker[other] = { host: "h", repo: "r", state_mapping: mappingOf(["other"]) };
+      }
+      await openForm(cfgOn(tracker as unknown as TrackerOf, { todo: 1 }));
+      expect(suggestionsOf(nameField(1))).toEqual(["todo", "doing"]);
+      expect(boardCalls()).toBe(0);
+    },
+  );
+
+  it.each([
+    { what: "empty", kind: "" },
+    { what: "unknown", kind: "bogus" },
+  ])("TC-17 a $what tracker kind has no suggestions, no board request, and rows are added and saved", async ({ kind }) => {
+    await openForm(cfgOn(trackerOf(kind)));
+    addRow("a", "1");
+    expect(suggestionsOf(nameField(1))).toEqual([]);
+    const sent = await save();
+    expect(boardCalls()).toBe(0);
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+    expectLimits(sent, { a: 1 });
+  });
+
+  it("TC-18 a refused board leaves the form open and saveable, with no suggestions and no banner", async () => {
+    boardRefuses();
+    await openForm(withLimits({ ready: 2 }));
+    await waitForBoardCalls(1);
+    enter(limitField(1), "3");
+    const sent = await save();
+    expect(suggestionsOf(nameField(1))).toEqual([]);
+    noBanner();
+    expectLimits(sent, { ready: 3 });
+  });
+
+  it("TC-19 a board that never answers does not hold the form or Save", async () => {
+    boardNeverSettles();
+    await openForm(withLimits({ ready: 2 }));
+    await waitForBoardCalls(1);
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
+    enter(limitField(1), "3");
+    const sent = await save();
+    expect(suggestionsOf(nameField(1))).toEqual([]);
+    noBanner();
+    expectLimits(sent, { ready: 3 });
+  });
+
+  it("TC-20 an answer that comes after the operator's edits keeps them and only adds suggestions and labels", async () => {
+    const board = boardControlled();
+    await openForm(withLimits({ ready: 2 }));
+    await waitForBoardCalls(1);
+    enter(limitField(1), "5");
+    addRow("nope", "1");
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    await act(async () => board.resolve(0, BRD_3));
+    expect(await screen.findByText(OFF_BOARD)).toBeTruthy();
+    expect(suggestionsOf(nameField(1))).toEqual(BOARD_NAMES);
+    expect(limitField(1).value).toBe("5");
+    expect(nameField(2).value).toBe("nope");
+    enter(limitField(2), "2");
+    const sent = await save();
+    expectLimits(sent, { ready: 5, nope: 2 });
+  });
+
+  it("TC-21 switching the kind before the answer discards the answer and a return to native asks again", async () => {
+    const board = boardControlled();
+    const tracker = {
+      kind: "native",
+      github: { repo: "o/r", state_mapping: mappingOf(["todo"]) },
+    } as TrackerOf;
+    await openForm(cfgOn(tracker, { ready: 1 }));
+    await waitForBoardCalls(1);
+    switchKind("github");
+    await waitForSuggestions(["todo"]);
+    await act(async () => board.resolve(0, BRD_3));
+    expect(suggestionsOf(nameField(1))).toEqual(["todo"]);
+    expect(screen.getByText(OFF_MAPPING)).toBeTruthy();
+    expect(screen.queryByText(OFF_BOARD)).toBeNull();
+    expect(boardCalls()).toBe(1);
+
+    switchKind("native");
+    await waitForBoardCalls(2);
+    expect(suggestionsOf(nameField(1))).toEqual([]);
+    await act(async () => board.resolve(1, BRD_3));
+    await waitForSuggestions(BOARD_NAMES);
+    expect(boardCalls()).toBe(2);
+  });
+
+  it("TC-22 closing the panel before the answer discards the answer and a re-opened panel asks again", async () => {
+    const board = boardControlled();
+    api.getConfig.mockResolvedValue(copyOf(withLimits({ ready: 1 })));
+    const panel = (open: boolean) => <SettingsDrawer open={open} onClose={() => {}} onSaved={() => {}} />;
+    const view = render(panel(true));
+    await screen.findByRole("group", { name: LIMITS_GROUP });
+    await waitForBoardCalls(1);
+
+    view.rerender(panel(false));
+    await act(async () => board.resolve(0, BRD_3));
+    noBanner();
+    expect(boardCalls()).toBe(1);
+
+    view.rerender(panel(true));
+    await waitForBoardCalls(2);
+    expect(api.getConfig).toHaveBeenCalledTimes(2);
+    expect(suggestionsOf(await screen.findByLabelText("Column name for row 1"))).toEqual([]);
+    noBanner();
+    await act(async () => board.resolve(1, BRD_3));
+    await waitForSuggestions(BOARD_NAMES);
+    expect(boardCalls()).toBe(2);
+  });
+
+  it("TC-44 hand-written table entries come back as read, the labels are shown, and a table edit drops only the bad entry", async () => {
+    const handWritten = { " ready ": 2, ready: 7, bad: -1, ghost: 3, done: 0 };
+    await openForm(withLimits(handWritten));
+    await waitForSuggestions(BOARD_NAMES);
+
+    expect(nameField(1).value).toBe(" ready ");
+    expect(descriptionOf(limitField(3))).toEqual([LIMIT_ERROR]);
+    expect(descriptionOf(nameField(4))).toEqual([OFF_BOARD]);
+    expect(descriptionOf(limitField(5))).toEqual([ZERO_NOTE]);
+    expect(nameField(5).getAttribute("aria-describedby")).toBeNull();
+
+    // Table untouched: both Saves send the entries as read, the second with the edited neighbour.
+    const first = await save();
+    expect(first).toEqual(withLimits(handWritten));
+    enter(screen.getByRole("spinbutton", { name: /^Max retry backoff \(ms\)/ }), "1500");
+    const second = await save();
+    expect(second).toEqual({
+      ...withLimits(handWritten),
+      agent: { ...withLimits(handWritten).agent, max_retry_backoff_ms: 1500 },
+    });
+
+    // Table edited: names merge after trimming, the bad entry is gone, the off-board and zero entries stay.
+    addRow("a", "1");
+    const third = await save();
+    expectLimits(third, { ready: 7, ghost: 3, done: 0, a: 1 });
   });
 });
