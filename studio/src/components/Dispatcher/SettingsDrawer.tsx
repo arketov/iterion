@@ -19,7 +19,9 @@ import { useAllBots, useBotsStore } from "@/store/bots";
 import { setAgentKey } from "./agentKeys";
 import { ColumnLimitsField } from "./ColumnLimitsField";
 import { MaxAttemptsField } from "./MaxAttemptsField";
+import { StateField } from "./StateField";
 import { buildHintSource, type HintSource } from "./hintSource";
+import { completedStateWarning, completedStateWarningText } from "./stateFields";
 import { useBoardColumns } from "./useBoardColumns";
 
 interface Props {
@@ -240,6 +242,9 @@ function Form({ cfg, setCfg, hints }: FormProps) {
     k: K,
     v: dispatcher.DispatcherConfig[K],
   ) => setCfg({ ...cfg, [k]: v });
+  // The completed_state warning reads the working config, not the editors: it
+  // is current after every change event and an untouched field counts as read.
+  const completedWarning = completedStateWarning(cfg.tracker?.kind, hints, cfg.agent);
 
   return (
     <div className="space-y-6">
@@ -397,6 +402,30 @@ function Form({ cfg, setCfg, hints }: FormProps) {
           value={cfg.agent?.max_attempts}
           onChange={(v) => setCfg(setAgentKey(cfg, "max_attempts", v))}
         />
+        <div role="group" aria-labelledby={CARD_STATES_ID} className="space-y-3">
+          <h4 id={CARD_STATES_ID} className="text-xs font-semibold text-fg-default">
+            Card states
+          </h4>
+          <StateField
+            stateKey="running_state"
+            value={cfg.agent?.running_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "running_state", v))}
+            hints={hints}
+          />
+          <StateField
+            stateKey="completed_state"
+            value={cfg.agent?.completed_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "completed_state", v))}
+            hints={hints}
+            warning={completedWarning === null ? null : completedStateWarningText(completedWarning)}
+          />
+          <StateField
+            stateKey="failed_state"
+            value={cfg.agent?.failed_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "failed_state", v))}
+            hints={hints}
+          />
+        </div>
       </Section>
 
       <Section title="Workspace">
@@ -491,6 +520,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     </section>
   );
 }
+
+const CARD_STATES_ID = "dispatcher-card-states";
 
 const MAX_CONCURRENT_ID = "dispatcher-max-concurrent";
 const MAX_CONCURRENT_HINT_ID = "dispatcher-max-concurrent-hint";
