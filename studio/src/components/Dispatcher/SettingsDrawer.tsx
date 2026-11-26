@@ -18,6 +18,7 @@ import { useAllBots, useBotsStore } from "@/store/bots";
 
 import { setAgentKey } from "./agentKeys";
 import { ColumnLimitsField } from "./ColumnLimitsField";
+import { MaxAttemptsField } from "./MaxAttemptsField";
 import { buildHintSource, type HintSource } from "./hintSource";
 import { useBoardColumns } from "./useBoardColumns";
 
@@ -392,6 +393,10 @@ function Form({ cfg, setCfg, hints }: FormProps) {
             }
           />
         </Field>
+        <MaxAttemptsField
+          value={cfg.agent?.max_attempts}
+          onChange={(v) => setCfg(setAgentKey(cfg, "max_attempts", v))}
+        />
       </Section>
 
       <Section title="Workspace">
@@ -756,7 +761,7 @@ function AssigneeDispatchField({
  * next to it and the hint, with `hintId`, stands outside it. The control
  * points at the hint itself through `aria-describedby`.
  */
-function Field({
+export function Field({
   label,
   hint,
   hintId,
