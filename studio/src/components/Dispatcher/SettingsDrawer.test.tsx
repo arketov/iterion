@@ -1144,3 +1144,319 @@ describe("max attempts", () => {
     expect(descriptionOf(attemptsField()).join(" ")).toContain("failed state");
   });
 });
+
+// ── Card states and the completed_state warning (group 4 of the plan) ────
+
+type StateKeyName = "running_state" | "completed_state" | "failed_state";
+interface StateSpec {
+  key: StateKeyName;
+  label: string;
+  noun: string;
+  placeholder: string;
+  meaning: string;
+}
+const STATES: StateSpec[] = [
+  { key: "running_state", label: "Running state", noun: "running state", placeholder: "in_progress", meaning: "stays in its queue column" },
+  { key: "completed_state", label: "Completed state", noun: "completed state", placeholder: "review", meaning: "not moved after a successful run" },
+  { key: "failed_state", label: "Failed state", noun: "failed state", placeholder: "blocked", meaning: "retries continue without limit" },
+];
+const [RUNNING, COMPLETED, FAILED] = STATES as [StateSpec, StateSpec, StateSpec];
+
+const stateText = (s: StateSpec) => screen.getByLabelText(s.label) as HTMLInputElement;
+const noneBox = (s: StateSpec) =>
+  screen.getByRole("checkbox", { name: `none (disabled) for ${s.noun}` }) as HTMLInputElement;
+const WARNING_TEXT = /takes cards from/;
+const warningNode = () => screen.queryByText(WARNING_TEXT);
+
+/** CFG-0 plus the given saved values of the state keys (a key left out stays missing). */
+const withStates = (values: Partial<Record<StateKeyName, unknown>>): DispatcherConfig => ({
+  ...copyOf(CFG_0),
+  agent: { ...CFG_0.agent, ...(values as Record<string, string>) },
+});
+
+/** Wait until the suggestion list of the Completed state field holds exactly these names. */
+const waitForStateSuggestions = (names: string[]) =>
+  waitFor(() => expect(suggestionsOf(stateText(COMPLETED))).toEqual(names));
+const namesOf = (board: NativeBoard) => board.states.map((s) => s.name);
+
+describe("card states", () => {
+  it("shows the three fields in a group named Card states, after Max attempts", async () => {
+    await openForm(CFG_0);
+    const group = screen.getByRole("group", { name: "Card states" });
+    for (const s of STATES) {
+      expect(group.contains(stateText(s))).toBe(true);
+      expect(group.contains(noneBox(s))).toBe(true);
+    }
+    // Max attempts stands before the group in the section.
+    const attempts = attemptsField();
+    expect(attempts.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(group.contains(attempts)).toBe(false);
+  });
+
+  // The rows of the table "Как читаются сохранённые значения" for the control
+  // "Поле состояния": what is saved, and the editor after the build.
+  const READ_CASES: Array<{ why: string; saved: unknown; text: string; none: boolean; keyKept: boolean }> = [
+    { why: "no key is an empty field", saved: undefined, text: "", none: false, keyKept: false },
+    { why: "an empty string is an empty field", saved: "", text: "", none: false, keyKept: true },
+    { why: "none turns the box on and leaves the text empty", saved: "none", text: "", none: true, keyKept: true },
+    { why: "a name is shown as written", saved: "testing", text: "testing", none: false, keyKept: true },
+    { why: "spaces around a name are not trimmed", saved: "  testing ", text: "  testing ", none: false, keyKept: true },
+    { why: "None is an ordinary name", saved: "None", text: "None", none: false, keyKept: true },
+    { why: "a number is an empty field", saved: 5, text: "", none: false, keyKept: true },
+    { why: "null is an empty field", saved: null, text: "", none: false, keyKept: true },
+    { why: "true is an empty field", saved: true, text: "", none: false, keyKept: true },
+  ];
+  const READ_ROWS = STATES.flatMap((s) => READ_CASES.map((c) => ({ ...c, s })));
+  it.each(READ_ROWS)("TC-28 reads $s.key: $why", async ({ s, saved: value, text, none, keyKept }) => {
+    const cfg = value === undefined ? copyOf(CFG_0) : withStates({ [s.key]: value } as Partial<Record<StateKeyName, unknown>>);
+    await openForm(cfg);
+    expect(stateText(s).value).toBe(text);
+    expect(noneBox(s).checked).toBe(none);
+    expect(stateText(s).disabled).toBe(none);
+    // Untouched: Save hands the value back as read, "" and none included.
+    const sent = await save();
+    expect(sent).toEqual(cfg);
+    expect(hasKey(sent.agent, s.key)).toBe(keyKept);
+    if (keyKept) expect((sent.agent as Record<string, unknown>)[s.key]).toEqual(value);
+  });
+
+  it("TC-29 a column picked from the suggestions is saved, and clearing the field removes the key", async () => {
+    boardAnswers(BRD_A);
+    await openForm(withStates({ completed_state: "review" }));
+    await waitForStateSuggestions(namesOf(BRD_A));
+    expect(suggestionsOf(stateText(COMPLETED))).toContain("testing");
+    // A pick is the same change event as typing.
+    enter(stateText(COMPLETED), "testing");
+    expect((await save()).agent!.completed_state).toBe("testing");
+
+    enter(stateText(COMPLETED), "");
+    const cleared = await save();
+    expect(hasKey(cleared.agent, "completed_state")).toBe(false);
+    expect(cleared.agent!.max_concurrent).toBe(2);
+  });
+
+  // The rows of the table "Поля состояний": the text, whether the box is on,
+  // and the key that follows. The steps lead to the state of the row.
+  const TEXT_CASES: Array<{ why: string; steps: (s: StateSpec) => void; want: string | null }> = [
+    { why: "testing", steps: (s) => enter(stateText(s), "testing"), want: "testing" },
+    { why: "spaces around the name are trimmed", steps: (s) => enter(stateText(s), "  testing "), want: "testing" },
+    { why: "the case is kept", steps: (s) => enter(stateText(s), "Testing"), want: "Testing" },
+    { why: "an inner space is kept", steps: (s) => enter(stateText(s), "a b"), want: "a b" },
+    { why: "none typed as text is none", steps: (s) => enter(stateText(s), "none"), want: "none" },
+    { why: "None stays None", steps: (s) => enter(stateText(s), "None"), want: "None" },
+    {
+      why: "an emptied field has no key",
+      steps: (s) => {
+        enter(stateText(s), "x");
+        enter(stateText(s), "");
+      },
+      want: null,
+    },
+    {
+      why: "only spaces have no key",
+      steps: (s) => {
+        enter(stateText(s), "x");
+        enter(stateText(s), "   ");
+      },
+      want: null,
+    },
+    {
+      why: "the box on writes none whatever the text",
+      steps: (s) => {
+        enter(stateText(s), "x");
+        fireEvent.click(noneBox(s));
+      },
+      want: "none",
+    },
+    {
+      why: "the text comes back when the box goes off",
+      steps: (s) => {
+        enter(stateText(s), "x");
+        fireEvent.click(noneBox(s));
+        fireEvent.click(noneBox(s));
+      },
+      want: "x",
+    },
+  ];
+  const TEXT_ROWS = STATES.flatMap((s) => TEXT_CASES.map((c) => ({ ...c, s })));
+  it.each(TEXT_ROWS)("TC-30 $s.key: $why", async ({ s, steps, want }) => {
+    await openForm(CFG_0);
+    steps(s);
+    const sent = await save();
+    if (want === null) {
+      expect(hasKey(sent.agent, s.key)).toBe(false);
+    } else {
+      expect((sent.agent as Record<string, unknown>)[s.key]).toBe(want);
+    }
+    // Only the key of the edited field is written; no other state key appears.
+    for (const other of STATES) {
+      if (other.key !== s.key) expect(hasKey(sent.agent, other.key)).toBe(false);
+    }
+    expect(sent.agent!.max_concurrent).toBe(2);
+    expectServerAccepts(sent);
+  });
+
+  it("TC-31 the placeholders are the server defaults and go away with none (disabled)", async () => {
+    await openForm(CFG_0);
+    for (const s of STATES) expect(stateText(s).getAttribute("placeholder")).toBe(s.placeholder);
+    fireEvent.click(noneBox(RUNNING));
+    expect(stateText(RUNNING).value).toBe("");
+    expect(stateText(RUNNING).disabled).toBe(true);
+    expect(stateText(RUNNING).getAttribute("placeholder")).toBeNull();
+    // The other two fields are not touched by it.
+    expect(stateText(COMPLETED).getAttribute("placeholder")).toBe("review");
+    expect(stateText(FAILED).getAttribute("placeholder")).toBe("blocked");
+  });
+
+  it.each(STATES)("TC-32 the hint of $label says what none means for it and is its description", async (s) => {
+    await openForm(CFG_0);
+    const description = descriptionOf(stateText(s)).join(" ");
+    expect(description).toContain("none (disabled)");
+    expect(description).toContain(s.meaning);
+    expect(description).toContain(APPLY_PHRASE);
+    // The hint is not part of the name: the label alone finds the field.
+    expect(screen.getByLabelText(s.label)).toBe(stateText(s));
+    // The hint stays when the box is on.
+    fireEvent.click(noneBox(s));
+    expect(descriptionOf(stateText(s)).join(" ")).toContain(s.meaning);
+  });
+
+  it("TC-32 the apply phrase stands in the hints of the table, Max attempts and the three states, five times", async () => {
+    await openForm(CFG_0);
+    const holders = [
+      screen.getByRole("group", { name: LIMITS_GROUP }),
+      attemptsField(),
+      ...STATES.map(stateText),
+    ];
+    const hits = holders.filter((el) => descriptionOf(el).join(" ").includes(APPLY_PHRASE));
+    expect(hits).toHaveLength(5);
+  });
+});
+
+describe("completed_state warning", () => {
+  type Mode = "a" | "b";
+  const BOTH: Mode[] = ["a", "b"];
+  // The rows of the table "Таблица случаев" of spec/column-source.md; the row
+  // number is in the title. Rows 13 and 15 are the special ones below.
+  const CASES: Array<{
+    row: number;
+    kind: "native" | "github";
+    board: NativeBoard;
+    completed: string | null;
+    running: string | null;
+    warn: boolean;
+    modes?: Mode[];
+  }> = [
+    { row: 1, kind: "native", board: BRD_A, completed: null, running: null, warn: false },
+    { row: 2, kind: "native", board: BRD_B, completed: null, running: null, warn: true },
+    { row: 3, kind: "native", board: BRD_B, completed: "review", running: null, warn: true },
+    { row: 4, kind: "native", board: BRD_A, completed: "ready", running: null, warn: true },
+    { row: 5, kind: "native", board: BRD_A, completed: "in_progress", running: null, warn: false },
+    { row: 6, kind: "native", board: BRD_A, completed: "in_progress", running: "none", warn: true },
+    { row: 7, kind: "native", board: BRD_B, completed: null, running: "review", warn: false },
+    { row: 8, kind: "native", board: BRD_B, completed: "none", running: null, warn: false },
+    { row: 9, kind: "native", board: BRD_B, completed: "none", running: "none", warn: false },
+    { row: 10, kind: "native", board: BRD_A, completed: "testing", running: null, warn: false },
+    { row: 11, kind: "native", board: BRD_A, completed: "wrapup", running: null, warn: true },
+    { row: 12, kind: "native", board: BRD_A, completed: "Ready", running: null, warn: false },
+    { row: 14, kind: "github", board: BRD_A, completed: "review", running: null, warn: false },
+    // The saved config holds `ready` and the field is not touched: what goes to the config counts.
+    { row: 16, kind: "native", board: BRD_A, completed: "ready", running: null, warn: true, modes: ["a"] },
+  ];
+  const ROWS = CASES.flatMap((c) => (c.modes ?? BOTH).map((mode) => ({ ...c, mode })));
+
+  it.each(ROWS)("TC-33 row $row, way ($mode): the warning shows $warn", async ({ kind, board, completed, running, warn, mode }) => {
+    boardAnswers(board);
+    const tracker = kind === "native" ? trackerOf("native") : trackerOf("github", ["review"]);
+    const savedStates: Record<string, string> = {};
+    if (mode === "a") {
+      // (a) the config holds the values, the fields are not touched. "Empty" is no key.
+      if (completed !== null) savedStates.completed_state = completed;
+      if (running !== null) savedStates.running_state = running;
+    } else {
+      // (b) the config holds another name, the operator then enters the values.
+      savedStates.completed_state = "testing";
+      savedStates.running_state = "testing";
+    }
+    await openForm({ ...withStates(savedStates), tracker });
+    await waitForStateSuggestions(kind === "native" ? namesOf(board) : ["review"]);
+    if (mode === "b") {
+      for (const [s, value] of [[COMPLETED, completed], [RUNNING, running]] as const) {
+        if (value === "none") fireEvent.click(noneBox(s));
+        else enter(stateText(s), value ?? "");
+      }
+    }
+    expect(screen.queryAllByText(WARNING_TEXT)).toHaveLength(warn ? 1 : 0);
+  });
+
+  it.each([
+    { mode: "(a) the request never answers", arrange: boardNeverSettles },
+    { mode: "(b) the request is refused", arrange: boardRefuses },
+  ])("TC-33 row 13 $mode: the board is not loaded, no warning", async ({ arrange }) => {
+    arrange();
+    await openForm(withStates({ completed_state: "ready" }));
+    await waitForBoardCalls(1);
+    expect(suggestionsOf(stateText(COMPLETED))).toEqual([]);
+    expect(warningNode()).toBeNull();
+  });
+
+  it("TC-33 row 15 the kind switched to gitlab and back: no warning until the second answer comes", async () => {
+    const board = boardControlled();
+    const tracker = {
+      kind: "native",
+      gitlab: { host: "https://gitlab.example", repo: "o/r" },
+    } as TrackerOf;
+    await openForm({ ...withStates({ completed_state: "ready" }), tracker });
+    await waitForBoardCalls(1);
+    expect(warningNode()).toBeNull();
+    await act(async () => board.resolve(0, BRD_A));
+    await waitForStateSuggestions(namesOf(BRD_A));
+    expect(warningNode()).not.toBeNull();
+
+    switchKind("gitlab");
+    expect(warningNode()).toBeNull();
+    switchKind("native");
+    await waitForBoardCalls(2);
+    expect(warningNode()).toBeNull();
+    await act(async () => board.resolve(1, BRD_A));
+    await waitForStateSuggestions(namesOf(BRD_A));
+    expect(warningNode()).not.toBeNull();
+    expect(boardCalls()).toBe(2);
+  });
+
+  it("TC-34 the warning does not stop Save and the value is not changed", async () => {
+    boardAnswers(BRD_B);
+    await openForm(CFG_0);
+    expect(await screen.findByText(WARNING_TEXT)).toBeTruthy();
+    const sent = await save();
+    expect(api.saveConfig).toHaveBeenCalledTimes(1);
+    expect(hasKey(sent.agent, "completed_state")).toBe(false);
+    expect(sent).toEqual(CFG_0);
+  });
+
+  it("TC-35 the text names the effective column, is the first description of the field and goes with none (disabled)", async () => {
+    boardAnswers(BRD_B);
+    await openForm(CFG_0);
+    const warning = await screen.findByText(WARNING_TEXT);
+    expect(warning.textContent).toContain("“review”");
+    expect(warning.textContent).toContain("another column and back");
+    // Not a live region: it changes with every keystroke.
+    expect(warning.getAttribute("role")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The field has no error mark: a warning does not forbid Save.
+    expect(stateText(COMPLETED).getAttribute("aria-invalid")).toBeNull();
+
+    const description = descriptionOf(stateText(COMPLETED));
+    expect(description).toHaveLength(2);
+    expect(description[0]).toBe(warning.textContent);
+    expect(description[1]).toContain(APPLY_PHRASE);
+
+    // The text follows the effective value: a typed name replaces the default.
+    enter(stateText(COMPLETED), "ready");
+    expect(screen.getByText(WARNING_TEXT).textContent).toContain("“ready”");
+
+    fireEvent.click(noneBox(COMPLETED));
+    expect(warningNode()).toBeNull();
+    expect(descriptionOf(stateText(COMPLETED))).toHaveLength(1);
+  });
+});
