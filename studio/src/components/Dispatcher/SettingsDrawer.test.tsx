@@ -997,3 +997,150 @@ describe("column-name source: the board for native, state_mapping for the other 
     expectLimits(third, { ready: 7, ghost: 3, done: 0, a: 1 });
   });
 });
+
+// ── Max attempts (group 3 of the plan) ───────────────────────────────────
+
+const attemptsField = () => screen.getByRole("spinbutton", { name: "Max attempts" }) as HTMLInputElement;
+const noLimitBox = () => screen.getByRole("checkbox", { name: "No limit" }) as HTMLInputElement;
+
+/** CFG-0 plus a saved max_attempts; the value is any JSON, as a hand-written config may hold. */
+const withAttempts = (value: unknown): DispatcherConfig => ({
+  ...copyOf(CFG_0),
+  agent: { ...CFG_0.agent, max_attempts: value as number },
+});
+
+describe("max attempts", () => {
+  it("TC-07 the min attributes: the table limit 0, Max attempts 1, Max concurrent dispatches 1", async () => {
+    await openForm(withLimits({ ready: 1 }));
+    const limit = limitField(1);
+    const max = screen.getByRole("spinbutton", { name: "Max concurrent dispatches" }) as HTMLInputElement;
+    expect(limit.type).toBe("number");
+    expect(limit.getAttribute("min")).toBe("0");
+    expect(max.getAttribute("min")).toBe("1");
+    expect(attemptsField().type).toBe("number");
+    expect(attemptsField().getAttribute("min")).toBe("1");
+  });
+
+  // The rows of the table "Как читаются сохранённые значения" for the control "Max attempts".
+  const READ_CASES: Array<{ why: string; saved: unknown; text: string; noLimit: boolean }> = [
+    { why: "no key is an empty field", saved: undefined, text: "", noLimit: false },
+    { why: "0 is an empty field", saved: 0, text: "", noLimit: false },
+    { why: "a negative number turns No limit on", saved: -1, text: "", noLimit: true },
+    { why: "another negative number turns No limit on", saved: -3, text: "", noLimit: true },
+    { why: "1 is the number", saved: 1, text: "1", noLimit: false },
+    { why: "10 is the number", saved: 10, text: "10", noLimit: false },
+    { why: "the largest whole number is the number", saved: 9007199254740991, text: "9007199254740991", noLimit: false },
+    { why: "a fraction is an empty field", saved: 1.5, text: "", noLimit: false },
+    { why: "a value above the limit is an empty field", saved: 9007199254740992, text: "", noLimit: false },
+    { why: "a string is an empty field", saved: "five", text: "", noLimit: false },
+    { why: "null is an empty field", saved: null, text: "", noLimit: false },
+  ];
+  it.each(READ_CASES)("TC-23 reads the saved value: $why", async ({ saved: value, text, noLimit }) => {
+    const cfg = value === undefined ? copyOf(CFG_0) : withAttempts(value);
+    await openForm(cfg);
+    expect(attemptsField().value).toBe(text);
+    expect(noLimitBox().checked).toBe(noLimit);
+    expect(attemptsField().disabled).toBe(noLimit);
+    // Untouched: Save hands the value back as read, a 0 stays 0 and a missing key stays missing.
+    const sent = await save();
+    expect(sent).toEqual(cfg);
+    expect(hasKey(sent.agent, "max_attempts")).toBe(value !== undefined);
+  });
+
+  it("TC-24 typing a number, switching No limit on and clearing the field give 5, -1 and no key", async () => {
+    await openForm(CFG_0);
+    enter(attemptsField(), "5");
+    const first = await save();
+    expect(first.agent!.max_attempts).toBe(5);
+    expect(first.agent!.max_concurrent).toBe(2);
+
+    fireEvent.click(noLimitBox());
+    expect((await save()).agent!.max_attempts).toBe(-1);
+
+    fireEvent.click(noLimitBox());
+    enter(attemptsField(), "");
+    const third = await save();
+    expect(hasKey(third.agent, "max_attempts")).toBe(false);
+    expect(third.agent).toEqual({ max_concurrent: 2 });
+  });
+
+  // The rows of the table "Max attempts" except the last three (TC-26): what is
+  // typed with No limit off, and the key that follows.
+  const ENTRY_CASES: Array<{ entry: string; want: number | null; why: string }> = [
+    { entry: "5", want: 5, why: "5" },
+    { entry: "10", want: 10, why: "10, the server default, is written explicitly" },
+    { entry: "1", want: 1, why: "1" },
+    { entry: "007", want: 7, why: "leading zeros are dropped" },
+    { entry: "", want: null, why: "an emptied field" },
+    { entry: "0", want: null, why: "0" },
+    { entry: "00", want: null, why: "00" },
+    { entry: "-3", want: null, why: "a negative number is not No limit" },
+    { entry: "1.5", want: null, why: "a fraction" },
+    { entry: "1.0", want: null, why: "a number written with a point" },
+    { entry: "1e1", want: null, why: "an exponent" },
+    { entry: "+2", want: null, why: "a plus sign" },
+    { entry: " 4 ", want: null, why: "spaces around the number" },
+    { entry: "9007199254740991", want: 9007199254740991, why: "the largest whole number" },
+    { entry: "9007199254740992", want: null, why: "one above the largest whole number" },
+  ];
+  it.each(ENTRY_CASES)("TC-25 entry: $why", async ({ entry, want }) => {
+    await openForm(CFG_0);
+    // A valid number first, so that a text the number field turns into an empty one is a real change.
+    if (entry !== "5") enter(attemptsField(), "5");
+    enter(attemptsField(), entry);
+    const sent = await save();
+    if (want === null) {
+      expect(hasKey(sent.agent, "max_attempts")).toBe(false);
+    } else {
+      expect(sent.agent!.max_attempts).toBe(want);
+    }
+    // No label, no error: only the hint describes the field.
+    expect(attemptsField().getAttribute("aria-invalid")).toBeNull();
+    expect(descriptionOf(attemptsField())).toHaveLength(1);
+    expect(sent.agent!.max_concurrent).toBe(2);
+  });
+
+  it("TC-26 a typed number comes back when No limit is switched off again", async () => {
+    await openForm(CFG_0);
+    enter(attemptsField(), "5");
+    fireEvent.click(noLimitBox());
+    fireEvent.click(noLimitBox());
+    expect(attemptsField().value).toBe("5");
+    expect((await save()).agent!.max_attempts).toBe(5);
+  });
+
+  it("TC-26 an empty field stays empty and sends no key after No limit goes on and off", async () => {
+    await openForm(CFG_0);
+    fireEvent.click(noLimitBox());
+    fireEvent.click(noLimitBox());
+    expect(attemptsField().value).toBe("");
+    const sent = await save();
+    expect(hasKey(sent.agent, "max_attempts")).toBe(false);
+  });
+
+  it("TC-26 with No limit on the field is inactive, empty and without a placeholder, and the key is -1", async () => {
+    await openForm(CFG_0);
+    enter(attemptsField(), "7");
+    fireEvent.click(noLimitBox());
+    expect(noLimitBox().checked).toBe(true);
+    expect(attemptsField().disabled).toBe(true);
+    expect(attemptsField().value).toBe("");
+    expect(attemptsField().getAttribute("placeholder")).toBeNull();
+    expect((await save()).agent!.max_attempts).toBe(-1);
+  });
+
+  it("TC-27 the hint says what happens when attempts run out and is the field's description; the placeholder is 10", async () => {
+    await openForm(CFG_0);
+    const description = descriptionOf(attemptsField()).join(" ");
+    expect(description).toContain("failed state");
+    expect(description).toContain("none");
+    expect(description).toContain(APPLY_PHRASE);
+    // The hint is not part of the name.
+    expect(screen.queryByRole("spinbutton", { name: "Max attempts" })).toBe(attemptsField());
+    expect(attemptsField().getAttribute("placeholder")).toBe("10");
+    expect(noLimitBox().checked).toBe(false);
+    // The hint stays when No limit is on.
+    fireEvent.click(noLimitBox());
+    expect(descriptionOf(attemptsField()).join(" ")).toContain("failed state");
+  });
+});
