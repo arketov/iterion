@@ -324,3 +324,23 @@ title: Источники ТЗ — интеграция с WEEEK
 ### Проверки студии
 
 - Тесты студии — `vitest` с jsdom и testing-library (`studio/package.json`, скрипт `test`); осевой прогон доступности — `studio/src/__tests__/a11y/axeHelpers.ts`, `studio/src/views/secrets.a11y.test.tsx`; исходные охранные проверки новых файлов — `studio/src/__tests__/a11y/_scanner.ts`; токены цвета — `studio/src/__tests__/a11y/css-tokens.test.ts`; размер целей нажатия — `studio/e2e/a11y/target-size.spec.ts`.
+
+## Часть 10 — тестовая стратегия
+
+### Запуск тестов и непрерывная сборка
+
+- `task test` запускает `go test` по `./...` без `-short` с лимитом 1200 секунд на пакет; `task check` включает `test`, `studio:check`, `gen:check` и `lint`, но не `test:race` — `Taskfile.yml` (цели `test`, `check`, `test:race`); `AGENTS.md`, раздел «Setup and the gate you owe».
+- Ни одно задание непрерывной сборки не передаёт `-short` — `.github/workflows/tests.yml`.
+- Задания `test-unit` и `race-shard` берут пакеты `./...` (без пакета `e2e` и пакета песочницы Kubernetes) и раскладывают их по шардам по таблице весов — `.github/workflows/tests.yml`, `scripts/ci/test-shards-weights.tsv`.
+- Задание `mongo-conformance` выполняет только перечисленные в нём деревья пакетов, а существующий тест соответствия красит сборку, если пакет, чьи тесты читают `ITERION_TEST_MONGO_URI`, в списке отсутствует — `docs/development.md`, раздел «Running the Mongo conformance harness locally»; `pkg/store/mongo` (тест соответствия списка).
+- Локальная цель `task ci:mongo-conformance` берёт список из самого задания, а не повторяет его — `Taskfile.yml`, `docs/development.md` (тот же раздел).
+- Mongo-запуск набора привязки доски GitHub пропускается с сообщением, когда `ITERION_TEST_MONGO_URI` не задана; набор — одна функция над реализацией хранилища — `pkg/forge` (тесты хранилища привязки доски).
+
+### Правила тестов репозитория
+
+- Два слоя доказательства: детерминированный бесплатный на каждый пуш и живой платный (расход на модели), которого не несёт ни одно задание; тест называется тем, что его мутация краснит — `docs/agents/testing/testing.md`, раздел «The proof discipline».
+- Платформенный пропуск требует причины; фиксированные границы времени судят запуск процессов, а не работу — `docs/agents/testing/windows-host.md`.
+- Границы времени, покрасневшие на нагруженном исполнителе, пересматриваются по отношению к ловимой регрессии — `docs/agents/testing/load-margins.md`; реестр нестабильных тестов — `docs/agents/testing/flakes.md`.
+- Golden-файл в `testdata` пакета сравнивается по умолчанию и переписывается только флагом запуска этого пакета — `pkg/server/cloudpublisher` (тесты маршрутизации).
+- Охранник слоёв судит прямые импорты рабочих файлов `pkg` и `internal`, содержит правило «ни один пакет `pkg` не импортирует `pkg/server`» и закрепляет число срабатываний правил и число принятых исключений — `internal/layerguard`.
+- `task gen:check` проверяет свежесть карт, справочника OpenAPI с типами студии, приложения со списком маршрутов, версии чарта и общих навыков — `Taskfile.yml`.
