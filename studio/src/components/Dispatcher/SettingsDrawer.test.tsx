@@ -229,10 +229,26 @@ async function openAndSave(): Promise<DispatcherConfig> {
 }
 
 describe("SettingsDrawer saves what it shows and what it does not show", () => {
-  it("keeps require_assignee, bots.paths, assignee_dispatch and the fields without a control", async () => {
-    api.getConfig.mockResolvedValue(structuredClone(saved));
-    const sent = await openAndSave();
-    expect(sent).toEqual(saved);
+  it("TC-39 keeps require_assignee, bots.paths, assignee_dispatch and the fields without a control", async () => {
+    await openForm(CFG_1);
+    // `running_state: "none"` is shown, not changed: the box is on and the text field is inactive.
+    const none = screen.getByRole("checkbox", { name: "none (disabled) for running state" }) as HTMLInputElement;
+    expect(none.checked).toBe(true);
+    expect((screen.getByLabelText("Running state") as HTMLInputElement).disabled).toBe(true);
+
+    // Nothing was edited: the first Save hands CFG-1 back strictly (an undefined value would not pass).
+    const first = await save();
+    expect(first).toStrictEqual(CFG_1);
+    expect(first.agent!.max_concurrent_by_state).toStrictEqual({ ghost: 3, review: 0 });
+    expect(first.agent!.max_attempts).toBe(-1);
+    expect(first.agent!.running_state).toBe("none");
+    expect(first.agent!.merged_state).toBe("merged");
+    expect(first.agent).toHaveProperty("future_knob", "keep-me");
+    expect(first.tracker.gitlab!.token).toBe("***");
+
+    // A second Save in the same opening sends the same config.
+    const second = await save();
+    expect(second).toStrictEqual(CFG_1);
   });
 
   it("shows require_assignee as a checkbox and saves the toggle", async () => {
@@ -1458,5 +1474,229 @@ describe("completed_state warning", () => {
     fireEvent.click(noneBox(COMPLETED));
     expect(warningNode()).toBeNull();
     expect(descriptionOf(stateText(COMPLETED))).toHaveLength(1);
+  });
+});
+
+// ── Applying without a restart (group 5 of the plan) ─────────────────────
+
+/** How many times a text occurs in everything the form shows (case-insensitive for a pattern). */
+const occurrences = (text: string, needle: string | RegExp): number =>
+  needle instanceof RegExp
+    ? (text.match(new RegExp(needle.source, "gi")) ?? []).length
+    : text.split(needle).length - 1;
+const pageText = () => document.body.textContent ?? "";
+
+const backoffField = () => screen.getByRole("spinbutton", { name: /^Max retry backoff \(ms\)/ });
+
+describe("applying without a restart", () => {
+  it("TC-36 the apply phrase stands in exactly five descriptions and nowhere else on the form", async () => {
+    await openForm(CFG_0);
+    const withPhrase: Array<[string, HTMLElement]> = [
+      ["the table", screen.getByRole("group", { name: LIMITS_GROUP })],
+      ["Max attempts", attemptsField()],
+      ["Running state", stateText(RUNNING)],
+      ["Completed state", stateText(COMPLETED)],
+      ["Failed state", stateText(FAILED)],
+    ];
+    for (const [what, field] of withPhrase) {
+      expect(descriptionOf(field).join(" "), what).toContain(APPLY_PHRASE);
+    }
+    const without: Array<[string, HTMLElement]> = [
+      ["Max concurrent dispatches", screen.getByRole("spinbutton", { name: "Max concurrent dispatches" })],
+      ["Max retry backoff (ms)", backoffField()],
+      ["Timeout (ms)", screen.getByRole("spinbutton", { name: "Timeout (ms)" })],
+    ];
+    for (const [what, field] of without) {
+      expect(descriptionOf(field).join(" "), what).not.toContain(APPLY_PHRASE);
+    }
+    expect(occurrences(pageText(), APPLY_PHRASE)).toBe(5);
+  });
+
+  it("TC-37 a server refusal at Save shows the banner, keeps the form and its rows, and a second Save sends the same config", async () => {
+    api.saveConfig.mockRejectedValue(new Error("max_concurrent_by_state[ready] must be >= 0"));
+    await openForm(withLimits({ ready: 2 }));
+    const limit = limitField(1);
+    enter(limit, "3");
+
+    const first = await save();
+    expect((await screen.findByRole("alert")).textContent).toContain("max_concurrent_by_state[ready] must be >= 0");
+    // The form was not rebuilt: the very same field stands there with the edited value.
+    expect(limitField(1)).toBe(limit);
+    expect(nameField(1).value).toBe("ready");
+    expect(limit.value).toBe("3");
+    expect(rowCount()).toBe(1);
+    expectLimits(first, { ready: 3 });
+
+    const second = await save();
+    expect(second).toStrictEqual(first);
+    expect((await screen.findByRole("alert")).textContent).toContain("must be >= 0");
+    expect(limitField(1).value).toBe("3");
+  });
+
+  it("TC-38 editing the new fields and saving brings no request to restart", async () => {
+    await openForm(CFG_0);
+    const before = occurrences(pageText(), /restart/);
+    expect(before).toBeGreaterThan(0);
+
+    addRow("testing", "2");
+    enter(attemptsField(), "5");
+    for (const s of STATES) enter(stateText(s), "testing");
+    const sent = await save();
+
+    expect(api.saveConfig).toHaveBeenCalledTimes(1);
+    expect(sent.agent!.max_attempts).toBe(5);
+    expect(occurrences(pageText(), /restart/)).toBe(before);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+// ── Saving what the form does not change (group 6 of the plan) ───────────
+
+/** A copy of a fixture with its `agent` changed: keys set, or removed when the value is undefined. */
+function agentOf(cfg: DispatcherConfig, changes: Record<string, unknown>): DispatcherConfig {
+  const next = copyOf(cfg);
+  const agent = next.agent as Record<string, unknown>;
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === undefined) delete agent[k];
+    else agent[k] = v;
+  }
+  return next;
+}
+
+describe("saving what the form does not change", () => {
+  it("TC-40 on a native tracker the off-board label is shown and does not reach the saved config", async () => {
+    await openForm(CFG_2);
+    await waitFor(() => expect(descriptionOf(nameField(1))).toEqual([OFF_BOARD]));
+    expect(nameField(1).value).toBe("ghost");
+    const sent = await save();
+    expect(sent).toStrictEqual(CFG_2);
+    expect(JSON.stringify(sent)).not.toContain(OFF_BOARD);
+  });
+
+  it('TC-41 max_attempts: 0 and completed_state: "" go back as written (gitlab, no board)', async () => {
+    await openForm(CFG_3);
+    expect(attemptsField().value).toBe("");
+    expect(stateText(COMPLETED).value).toBe("");
+    const sent = await save();
+    expect(sent).toStrictEqual(CFG_3);
+    expect(hasKey(sent.agent, "max_attempts")).toBe(true);
+    expect(sent.agent!.max_attempts).toBe(0);
+    expect(hasKey(sent.agent, "completed_state")).toBe(true);
+    expect(sent.agent!.completed_state).toBe("");
+    expect(boardCalls()).toBe(0);
+  });
+
+  it('TC-41 max_attempts: 0 and completed_state: "" go back as written (native: the warning shows and does not stop Save)', async () => {
+    boardAnswers(BRD_B);
+    await openForm(CFG_4);
+    expect(await screen.findByText(WARNING_TEXT)).toBeTruthy();
+    expect(attemptsField().value).toBe("");
+    expect(stateText(COMPLETED).value).toBe("");
+    const sent = await save();
+    expect(sent).toStrictEqual(CFG_4);
+    expect(sent.agent!.max_attempts).toBe(0);
+    expect(sent.agent!.completed_state).toBe("");
+    expect(screen.getByText(WARNING_TEXT)).toBeTruthy();
+  });
+
+  it.each([
+    { cfg: "CFG-1", fixture: CFG_1 },
+    { cfg: "CFG-3", fixture: CFG_3 },
+  ])("TC-42 editing only Max retry backoff leaves every other key of $cfg as read", async ({ fixture }) => {
+    await openForm(fixture);
+    enter(backoffField(), "1500");
+    const sent = await save();
+    expect(sent).toStrictEqual(agentOf(fixture, { max_retry_backoff_ms: 1500 }));
+    // The hand-written values the form shows differently are among the untouched ones.
+    expect(sent.agent!.max_attempts).toBe(fixture.agent!.max_attempts);
+    expect(sent.agent!.running_state).toBe("none");
+    expect(sent.agent!.max_concurrent_by_state).toStrictEqual({ ghost: 3, review: 0 });
+    expect(sent.agent!.merged_state).toBe("merged");
+    expect(sent.agent).toHaveProperty("future_knob", "keep-me");
+    expect(sent.tracker.gitlab!.token).toBe("***");
+    expect(hasKey(sent.agent, "completed_state")).toBe(hasKey(fixture.agent, "completed_state"));
+    expect(sent.agent!.completed_state).toBe(fixture.agent!.completed_state);
+  });
+
+  describe("TC-43 the first edit recomputes only its own control", () => {
+    it("CFG-3, Max attempts: typing 5 and clearing removes the key", async () => {
+      await openForm(CFG_3);
+      enter(attemptsField(), "5");
+      enter(attemptsField(), "");
+      const sent = await save();
+      expect(hasKey(sent.agent, "max_attempts")).toBe(false);
+      expect(sent).toStrictEqual(agentOf(CFG_3, { max_attempts: undefined }));
+    });
+
+    it("CFG-1, Max attempts: switching No limit off over an empty field removes the key", async () => {
+      await openForm(CFG_1);
+      expect(noLimitBox().checked).toBe(true);
+      fireEvent.click(noLimitBox());
+      const sent = await save();
+      expect(hasKey(sent.agent, "max_attempts")).toBe(false);
+      expect(sent).toStrictEqual(agentOf(CFG_1, { max_attempts: undefined }));
+    });
+
+    it("CFG-1, Running state: switching none (disabled) off over an empty text removes the key", async () => {
+      await openForm(CFG_1);
+      expect(noneBox(RUNNING).checked).toBe(true);
+      fireEvent.click(noneBox(RUNNING));
+      const sent = await save();
+      expect(hasKey(sent.agent, "running_state")).toBe(false);
+      expect(sent).toStrictEqual(agentOf(CFG_1, { running_state: undefined }));
+    });
+
+    it("CFG-3, Completed state: typing testing writes it, clearing removes the key", async () => {
+      await openForm(CFG_3);
+      enter(stateText(COMPLETED), "testing");
+      const typed = await save();
+      expect(typed).toStrictEqual(agentOf(CFG_3, { completed_state: "testing" }));
+      enter(stateText(COMPLETED), "");
+      const cleared = await save();
+      expect(hasKey(cleared.agent, "completed_state")).toBe(false);
+      expect(cleared).toStrictEqual(agentOf(CFG_3, { completed_state: undefined }));
+    });
+  });
+
+  it("TC-46 a refused reset to default settings leaves the form as it was and Save sends its rows", async () => {
+    api.applyDefaults.mockRejectedValue(new Error("reset refused by the server"));
+    await openForm(withLimits({ ready: 4 }));
+    const limit = limitField(1);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reset to default settings" }));
+    expect(await screen.findByText("Reset dispatcher settings?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("reset refused by the server");
+    expect(api.applyDefaults).toHaveBeenCalledTimes(1);
+    // Not rebuilt: the same field, the same row.
+    expect(limitField(1)).toBe(limit);
+    expect(nameField(1).value).toBe("ready");
+    expect(limit.value).toBe("4");
+    expect(rowCount()).toBe(1);
+
+    const sent = await save();
+    expectLimits(sent, { ready: 4 });
+  });
+
+  it("TC-47 a re-opened panel builds the form again from a new load, and asks the board again", async () => {
+    const cfg = withLimits({ ready: 4 });
+    api.getConfig.mockImplementation(async () => copyOf(cfg));
+    const view = render(<SettingsDrawer open onClose={() => {}} onSaved={() => {}} />);
+    await screen.findByRole("group", { name: LIMITS_GROUP });
+    await waitForBoardCalls(1);
+    enter(limitField(1), "9");
+    expect(limitField(1).value).toBe("9");
+
+    // Closed without Save.
+    view.rerender(<SettingsDrawer open={false} onClose={() => {}} onSaved={() => {}} />);
+    expect(screen.queryByRole("group", { name: LIMITS_GROUP })).toBeNull();
+
+    view.rerender(<SettingsDrawer open onClose={() => {}} onSaved={() => {}} />);
+    await waitFor(() => expect(limitField(1).value).toBe("4"));
+    expect(api.getConfig).toHaveBeenCalledTimes(2);
+    await waitForBoardCalls(2);
+    expect(api.saveConfig).not.toHaveBeenCalled();
   });
 });
