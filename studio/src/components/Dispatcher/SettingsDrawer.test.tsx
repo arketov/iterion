@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DispatcherConfig } from "@/api/dispatcher";
 import type { NativeBoard, NativeState } from "@/api/native";
@@ -1878,6 +1878,22 @@ describe("accessibility of the new controls", () => {
 });
 
 describe("focus and keyboard", () => {
+  // Tab onto a button with a tooltip opens it, and Radix positioning needs
+  // ResizeObserver, which jsdom lacks.
+  beforeAll(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
   /** The focus is inside the table group: not on the document, not outside the form. */
   const expectFocusInTable = () => {
     const active = document.activeElement;
