@@ -289,8 +289,8 @@ title: Экран настройки синхронизации с WEEEK в ст
 ### Интервал
 
 1. Выпадающий список значений: 1 минута (минимум), 2 минуты (по умолчанию), 5, 15, 30 и 60 минут. Нижняя граница 1 минута (ФТ-12) обеспечена составом списка; произвольного ввода нет.
-2. Сохранённое значение вне набора (его задали через CLI или REST: любые секунды не меньше 60) показывается отдельным первым пунктом `interval.current` и остаётся выбранным, пока оператор его не сменит: экран не округляет и не теряет принятое значение. Набор значений — удобство студии, а не предел: CLI и REST принимают любое целое не меньше 60 секунд (ОВ-9.4).
-3. Подсказка `interval.hint`: изменение в одной системе доходит до другой при ближайшем проходе, то есть не позже интервала плюс время прохода (ФТ-6). Если сервер всё же вернул `interval_too_short` (гонка с другим клиентом), нарушение показывается у поля.
+2. Сохранённое значение вне набора (его задали через CLI или REST: целое число секунд от 60 до 315360000, пределы — [модель данных](data-model.md), «Правила проверки») показывается отдельным первым пунктом `interval.current` и остаётся выбранным, пока оператор его не сменит: экран не округляет и не теряет принятое значение. Набор значений — удобство студии, а не предел: CLI и REST принимают любое целое число секунд от 60 до 315360000 (ОВ-9.4).
+3. Подсказка `interval.hint`: изменение в одной системе доходит до другой при ближайшем проходе, то есть не позже интервала плюс время прохода (ФТ-6). Если сервер всё же вернул `interval_too_short` или `interval_too_long` (набор студии их исключает, так что причина — рассинхрон версий клиента и сервера), нарушение показывается у поля интервала.
 
 ## Блок «Действия»
 
@@ -510,10 +510,11 @@ sequenceDiagram
 
 ### Нарушения настроек
 
-Тело `validation_failed` несёт список нарушений ([контракты](contracts.md), «Сохранение настроек»); экран показывает `error.validation` с числом и каждое нарушение — у поля по пути (`project_id`, `board_id`, `interval_seconds`, `entry_state`, `mapping[i].state`, `mapping[i].column_id`). Нарушения, которые экран ловит сам (`state_duplicated`, `column_duplicated`, `interval_too_short`), он показывает своими текстами ещё до отправки. Из остальных четыре, названные в задаче оператора («столбец пропал», «проект или доска недоступны»), имеют свои тексты:
+Тело `validation_failed` несёт список нарушений ([контракты](contracts.md), «Сохранение настроек»); экран показывает `error.validation` с числом и каждое нарушение — у поля по пути (`project_id`, `board_id`, `interval_seconds`, `entry_state`, `mapping[i].state`, `mapping[i].column_id`). Нарушения, которые экран ловит сам (`state_duplicated`, `column_duplicated`), он показывает своими текстами ещё до отправки. `interval_too_short` и `interval_too_long` экран получает от сервера, только если набор значений студии разошёлся с серверной проверкой: тогда нарушение стоит у поля интервала (`interval_too_long` — со своим текстом из таблицы ниже). Из остальных четыре, названные в задаче оператора («столбец пропал», «проект или доска недоступны»), имеют свои тексты:
 
 | Код нарушения | Ключ |
 |---|---|
+| `interval_too_long` | `violation.interval_too_long` |
 | `project_not_found` | `violation.project_not_found` |
 | `board_not_in_project` | `violation.board_not_in_project` |
 | `column_not_on_board` | `violation.column_not_on_board` |
@@ -932,6 +933,7 @@ sequenceDiagram
 | `error.bindingExists` | This team already has a WEEEK binding. The screen was refreshed: your input is kept, and saving applies it to the existing binding. | У этой команды уже есть привязка WEEEK. Экран обновлён: введённое сохранено, сохранение применит его к существующей привязке. |
 | `error.network` | The server could not be reached. The action may have been applied: the status is being reloaded. | Сервер недоступен. Действие могло примениться: состояние перечитывается. |
 | `error.unknownCode` | {message} | {message} |
+| `violation.interval_too_long` | The interval is above the server limit of 315360000 seconds. | Интервал больше серверного предела в 315360000 секунд. |
 | `violation.project_not_found` | The selected project is not in the list of projects for this token. | Выбранного проекта нет в списке проектов этого токена. |
 | `violation.board_not_in_project` | The selected board is not in the selected project. | Выбранной доски нет в выбранном проекте. |
 | `violation.column_not_on_board` | Column {column} is not on the selected board. | Столбца {column} нет на выбранной доске. |
