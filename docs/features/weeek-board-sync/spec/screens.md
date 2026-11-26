@@ -202,7 +202,7 @@ title: Экран настройки синхронизации с WEEEK в ст
 | `contract_violation` | `problem.bad_response` |
 | `write_unconfirmed` | `problem.write_unconfirmed` |
 | `board_unavailable` | `problem.board_unavailable` |
-| `client_misconfigured` | `problem.address_mismatch` |
+| `client_misconfigured` | `problem.client_misconfigured` |
 | `token_not_set` | `problem.token_not_set` |
 | `token_unreadable` | `problem.token_unreadable` |
 | `secrets_unavailable` | `problem.secrets_unavailable` |
@@ -914,7 +914,8 @@ sequenceDiagram
 | `problem.bad_response` | Unexpected response. WEEEK answered in a way the sync cannot use. | Ответ не по контракту. WEEEK ответил так, что синхронизация не может использовать ответ. |
 | `problem.write_unconfirmed` | Write not confirmed. The change was not visible in WEEEK when read back. | Запись в WEEEK не подтверждена. Изменение не видно в WEEEK при чтении после записи. |
 | `problem.board_unavailable` | The selected project or board is no longer available in WEEEK. | Выбранного проекта или доски больше нет в WEEEK. |
-| `problem.address_mismatch` | Client misconfigured. The WEEEK API address differs from the one the token was saved for: save the token again. | Ошибка настройки клиента. Адрес API WEEEK не совпадает с тем, для которого сохранён токен: сохраните токен заново. |
+| `problem.address_mismatch` | The WEEEK API address differs from the one the token was saved for: save the token again. | Адрес API WEEEK не совпадает с тем, для которого сохранён токен: сохраните токен заново. |
+| `problem.client_misconfigured` | Client misconfigured. The sync could not send the request: the WEEEK API address, the token's saved address or a sync environment variable of the server is wrong; the error message names which. | Ошибка настройки клиента. Синхронизация не смогла отправить запрос: неверен адрес API WEEEK, сохранённый для токена адрес или переменная окружения сервера; какая именно — названо в сообщении ошибки. |
 | `problem.token_not_set` | No WEEEK token is saved for this team: save one first. | Для этой команды не сохранён токен WEEEK: сначала сохраните токен. |
 | `problem.token_unreadable` | The saved token cannot be opened: save it again. | Сохранённый токен не открывается: сохраните его заново. |
 | `problem.secrets_unavailable` | The secret store is unavailable: try again later. | Хранилище секретов недоступно: повторите позже. |

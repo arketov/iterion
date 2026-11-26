@@ -501,7 +501,7 @@ stateDiagram-v2
 | `contract_violation` | ответ не по контракту | разбор, 3xx (часть 3) | да | Error |
 | `write_unconfirmed` | запись в WEEEK не подтверждена | часть 3 и часть 5 | да | Warn |
 | `board_unavailable` | проект или доска недоступны | успешный ответ без них (часть 3, «Снимок доски») | да | Warn |
-| `client_misconfigured` | ошибка настройки клиента | адрес, замок, недопустимый токен, отказ защиты адресов, неверное значение `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` или `ITERION_WEEEK_RETRY_MAX_PAUSE_SECONDS` (часть 3, раздел «Повтор после ошибки и пауза») | нет | Warn, повтор — Info |
+| `client_misconfigured` | ошибка настройки клиента | адрес, замок, недопустимый токен, отказ защиты адресов, неверное значение `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` или `ITERION_WEEEK_RETRY_MAX_PAUSE_SECONDS` (часть 3, раздел «Тайм-аут»; раздел «Повтор после ошибки и пауза» этого документа) | нет | Warn, повтор — Info |
 | `token_not_set` | токен не задан | часть 2 | нет | Warn, повтор — Info |
 | `token_unreadable` | токен не открывается | часть 2 | нет | Warn, повтор — Info |
 | `secrets_unavailable` | хранилище секретов недоступно | часть 2 | нет | Warn, повтор — Info |
