@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DispatcherConfig } from "@/api/dispatcher";
@@ -392,6 +393,16 @@ async function save(): Promise<DispatcherConfig> {
 const rowCount = () => screen.queryAllByLabelText(/^Column name for row \d+$/).length;
 const nameField = (row: number) => screen.getByLabelText(`Column name for row ${row}`) as HTMLInputElement;
 const limitField = (row: number) => screen.getByLabelText(`Limit for row ${row}`) as HTMLInputElement;
+
+/**
+ * Start over inside one test: drop what is rendered and forget the calls made so
+ * far, so a case that covers several values opens a fresh form for each.
+ */
+function freshForm() {
+  cleanup();
+  api.saveConfig.mockClear();
+  nativeApi.getBoard.mockClear();
+}
 
 /** One change event of a field with the given value (not typed character by character). */
 const enter = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
@@ -828,16 +839,16 @@ describe("column-name source: the board for native, state_mapping for the other 
     expect(screen.queryByText(OFF_MAPPING)).toBeNull();
   });
 
-  it.each([
-    { mode: "(a) the request never answers", arrange: boardNeverSettles },
-    { mode: "(b) the request is refused", arrange: boardRefuses },
-  ])("TC-11 label of row 5 of the table $mode: no list, no label", async ({ arrange }) => {
-    arrange();
-    await openForm(cfgOn(trackerOf("native"), { nope: 1 }));
-    await waitForBoardCalls(1);
-    expect(suggestionsOf(nameField(1))).toEqual([]);
-    expect(screen.queryByText(OFF_BOARD)).toBeNull();
-    expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+  it("TC-11 label of row 5 of the table: no list, no label while the request never answers, or after it is refused", async () => {
+    for (const arrange of [boardNeverSettles, boardRefuses]) {
+      freshForm();
+      arrange();
+      await openForm(cfgOn(trackerOf("native"), { nope: 1 }));
+      await waitForBoardCalls(1);
+      expect(suggestionsOf(nameField(1))).toEqual([]);
+      expect(screen.queryByText(OFF_BOARD)).toBeNull();
+      expect(screen.queryByText(OFF_MAPPING)).toBeNull();
+    }
   });
 
   it("TC-11 label of row 11 of the table: the kind switched to github with no state_mapping leaves no label", async () => {
@@ -1037,30 +1048,38 @@ describe("max attempts", () => {
     expect(attemptsField().getAttribute("min")).toBe("1");
   });
 
-  // The rows of the table "Как читаются сохранённые значения" for the control "Max attempts".
-  const READ_CASES: Array<{ why: string; saved: unknown; text: string; noLimit: boolean }> = [
-    { why: "no key is an empty field", saved: undefined, text: "", noLimit: false },
-    { why: "0 is an empty field", saved: 0, text: "", noLimit: false },
-    { why: "a negative number turns No limit on", saved: -1, text: "", noLimit: true },
-    { why: "another negative number turns No limit on", saved: -3, text: "", noLimit: true },
-    { why: "1 is the number", saved: 1, text: "1", noLimit: false },
-    { why: "10 is the number", saved: 10, text: "10", noLimit: false },
-    { why: "the largest whole number is the number", saved: 9007199254740991, text: "9007199254740991", noLimit: false },
-    { why: "a fraction is an empty field", saved: 1.5, text: "", noLimit: false },
-    { why: "a value above the limit is an empty field", saved: 9007199254740992, text: "", noLimit: false },
-    { why: "a string is an empty field", saved: "five", text: "", noLimit: false },
-    { why: "null is an empty field", saved: null, text: "", noLimit: false },
+  // The four rows of the table "Как читаются сохранённые значения" for the control
+  // "Max attempts": one case per row, every value the row covers is read in turn.
+  type AttemptsRead = { saved: unknown; text: string; noLimit: boolean };
+  const empty = (saved: unknown): AttemptsRead => ({ saved, text: "", noLimit: false });
+  const READ_CASES: Array<{ row: string; values: AttemptsRead[] }> = [
+    { row: "no key or 0 is an empty field", values: [empty(undefined), empty(0)] },
+    {
+      row: "a negative number turns No limit on",
+      values: [-1, -3].map((saved) => ({ saved, text: "", noLimit: true })),
+    },
+    {
+      row: "a whole number from 1 up to the largest is shown as written",
+      values: [1, 10, 9007199254740991].map((saved) => ({ saved, text: String(saved), noLimit: false })),
+    },
+    {
+      row: "a fraction, a non-number or a value above the limit is an empty field",
+      values: [empty(1.5), empty(9007199254740992), empty("five"), empty(null)],
+    },
   ];
-  it.each(READ_CASES)("TC-23 reads the saved value: $why", async ({ saved: value, text, noLimit }) => {
-    const cfg = value === undefined ? copyOf(CFG_0) : withAttempts(value);
-    await openForm(cfg);
-    expect(attemptsField().value).toBe(text);
-    expect(noLimitBox().checked).toBe(noLimit);
-    expect(attemptsField().disabled).toBe(noLimit);
-    // Untouched: Save hands the value back as read, a 0 stays 0 and a missing key stays missing.
-    const sent = await save();
-    expect(sent).toEqual(cfg);
-    expect(hasKey(sent.agent, "max_attempts")).toBe(value !== undefined);
+  it.each(READ_CASES)("TC-23 reads the saved value: $row", async ({ values }) => {
+    for (const { saved: value, text, noLimit } of values) {
+      freshForm();
+      const cfg = value === undefined ? copyOf(CFG_0) : withAttempts(value);
+      await openForm(cfg);
+      expect(attemptsField().value, String(value)).toBe(text);
+      expect(noLimitBox().checked, String(value)).toBe(noLimit);
+      expect(attemptsField().disabled, String(value)).toBe(noLimit);
+      // Untouched: Save hands the value back as read, a 0 stays 0 and a missing key stays missing.
+      const sent = await save();
+      expect(sent, String(value)).toEqual(cfg);
+      expect(hasKey(sent.agent, "max_attempts"), String(value)).toBe(value !== undefined);
+    }
   });
 
   it("TC-24 typing a number, switching No limit on and clearing the field give 5, -1 and no key", async () => {
@@ -1081,39 +1100,39 @@ describe("max attempts", () => {
   });
 
   // The rows of the table "Max attempts" except the last three (TC-26): what is
-  // typed with No limit off, and the key that follows.
-  const ENTRY_CASES: Array<{ entry: string; want: number | null; why: string }> = [
-    { entry: "5", want: 5, why: "5" },
-    { entry: "10", want: 10, why: "10, the server default, is written explicitly" },
-    { entry: "1", want: 1, why: "1" },
-    { entry: "007", want: 7, why: "leading zeros are dropped" },
-    { entry: "", want: null, why: "an emptied field" },
-    { entry: "0", want: null, why: "0" },
-    { entry: "00", want: null, why: "00" },
-    { entry: "-3", want: null, why: "a negative number is not No limit" },
-    { entry: "1.5", want: null, why: "a fraction" },
-    { entry: "1.0", want: null, why: "a number written with a point" },
-    { entry: "1e1", want: null, why: "an exponent" },
-    { entry: "+2", want: null, why: "a plus sign" },
-    { entry: " 4 ", want: null, why: "spaces around the number" },
-    { entry: "9007199254740991", want: 9007199254740991, why: "the largest whole number" },
-    { entry: "9007199254740992", want: null, why: "one above the largest whole number" },
+  // typed with No limit off, and the key that follows. One case per row; a row
+  // with a list of entries checks them in turn, each with its own Save.
+  const noKey = (...entries: string[]) => entries.map((entry) => ({ entry, want: null }));
+  const ENTRY_CASES: Array<{ row: string; entries: Array<{ entry: string; want: number | null }> }> = [
+    { row: "5", entries: [{ entry: "5", want: 5 }] },
+    { row: "10, the server default, is written explicitly", entries: [{ entry: "10", want: 10 }] },
+    { row: "1", entries: [{ entry: "1", want: 1 }] },
+    { row: "leading zeros are dropped", entries: [{ entry: "007", want: 7 }] },
+    { row: "an emptied field has no key", entries: noKey("") },
+    { row: "0 and 00 have no key", entries: noKey("0", "00") },
+    { row: "a negative number is not No limit", entries: noKey("-3") },
+    { row: "a fraction, a point, an exponent, a plus sign or spaces have no key", entries: noKey("1.5", "1.0", "1e1", "+2", " 4 ") },
+    { row: "the largest whole number", entries: [{ entry: "9007199254740991", want: 9007199254740991 }] },
+    { row: "one above the largest whole number has no key", entries: noKey("9007199254740992") },
   ];
-  it.each(ENTRY_CASES)("TC-25 entry: $why", async ({ entry, want }) => {
-    await openForm(CFG_0);
-    // A valid number first, so that a text the number field turns into an empty one is a real change.
-    if (entry !== "5") enter(attemptsField(), "5");
-    enter(attemptsField(), entry);
-    const sent = await save();
-    if (want === null) {
-      expect(hasKey(sent.agent, "max_attempts")).toBe(false);
-    } else {
-      expect(sent.agent!.max_attempts).toBe(want);
+  it.each(ENTRY_CASES)("TC-25 entry: $row", async ({ entries }) => {
+    for (const { entry, want } of entries) {
+      freshForm();
+      await openForm(CFG_0);
+      // A valid number first, so that a text the number field turns into an empty one is a real change.
+      if (entry !== "5") enter(attemptsField(), "5");
+      enter(attemptsField(), entry);
+      const sent = await save();
+      if (want === null) {
+        expect(hasKey(sent.agent, "max_attempts"), JSON.stringify(entry)).toBe(false);
+      } else {
+        expect(sent.agent!.max_attempts, entry).toBe(want);
+      }
+      // No label, no error: only the hint describes the field.
+      expect(attemptsField().getAttribute("aria-invalid")).toBeNull();
+      expect(descriptionOf(attemptsField())).toHaveLength(1);
+      expect(sent.agent!.max_concurrent).toBe(2);
     }
-    // No label, no error: only the hint describes the field.
-    expect(attemptsField().getAttribute("aria-invalid")).toBeNull();
-    expect(descriptionOf(attemptsField())).toHaveLength(1);
-    expect(sent.agent!.max_concurrent).toBe(2);
   });
 
   it("TC-26 a typed number comes back when No limit is switched off again", async () => {
@@ -1211,29 +1230,39 @@ describe("card states", () => {
 
   // The rows of the table "Как читаются сохранённые значения" for the control
   // "Поле состояния": what is saved, and the editor after the build.
-  const READ_CASES: Array<{ why: string; saved: unknown; text: string; none: boolean; keyKept: boolean }> = [
-    { why: "no key is an empty field", saved: undefined, text: "", none: false, keyKept: false },
-    { why: "an empty string is an empty field", saved: "", text: "", none: false, keyKept: true },
-    { why: "none turns the box on and leaves the text empty", saved: "none", text: "", none: true, keyKept: true },
-    { why: "a name is shown as written", saved: "testing", text: "testing", none: false, keyKept: true },
-    { why: "spaces around a name are not trimmed", saved: "  testing ", text: "  testing ", none: false, keyKept: true },
-    { why: "None is an ordinary name", saved: "None", text: "None", none: false, keyKept: true },
-    { why: "a number is an empty field", saved: 5, text: "", none: false, keyKept: true },
-    { why: "null is an empty field", saved: null, text: "", none: false, keyKept: true },
-    { why: "true is an empty field", saved: true, text: "", none: false, keyKept: true },
+  // The four rows of the table for the control: one case per row; every value the
+  // row covers is read for each of the three keys in turn.
+  type StateRead = { saved: unknown; text: string; none: boolean; keyKept: boolean };
+  const plain = (saved: unknown): StateRead => ({ saved, text: "", none: false, keyKept: true });
+  const READ_CASES: Array<{ row: string; values: StateRead[] }> = [
+    {
+      row: "no key or an empty string is an empty field",
+      values: [{ saved: undefined, text: "", none: false, keyKept: false }, plain("")],
+    },
+    { row: "none turns the box on and leaves the text empty", values: [{ saved: "none", text: "", none: true, keyKept: true }] },
+    {
+      row: "any other string is shown as written, without trimming",
+      values: ["testing", "  testing ", "None"].map((saved) => ({ saved, text: saved, none: false, keyKept: true })),
+    },
+    { row: "a non-string is an empty field", values: [plain(5), plain(null), plain(true)] },
   ];
-  const READ_ROWS = STATES.flatMap((s) => READ_CASES.map((c) => ({ ...c, s })));
-  it.each(READ_ROWS)("TC-28 reads $s.key: $why", async ({ s, saved: value, text, none, keyKept }) => {
-    const cfg = value === undefined ? copyOf(CFG_0) : withStates({ [s.key]: value } as Partial<Record<StateKeyName, unknown>>);
-    await openForm(cfg);
-    expect(stateText(s).value).toBe(text);
-    expect(noneBox(s).checked).toBe(none);
-    expect(stateText(s).disabled).toBe(none);
-    // Untouched: Save hands the value back as read, "" and none included.
-    const sent = await save();
-    expect(sent).toEqual(cfg);
-    expect(hasKey(sent.agent, s.key)).toBe(keyKept);
-    if (keyKept) expect((sent.agent as Record<string, unknown>)[s.key]).toEqual(value);
+  it.each(READ_CASES)("TC-28 reads a state field: $row", async ({ values }) => {
+    for (const s of STATES) {
+      for (const { saved: value, text, none, keyKept } of values) {
+        freshForm();
+        const label = `${s.key} ${JSON.stringify(value) ?? "no key"}`;
+        const cfg = value === undefined ? copyOf(CFG_0) : withStates({ [s.key]: value } as Partial<Record<StateKeyName, unknown>>);
+        await openForm(cfg);
+        expect(stateText(s).value, label).toBe(text);
+        expect(noneBox(s).checked, label).toBe(none);
+        expect(stateText(s).disabled, label).toBe(none);
+        // Untouched: Save hands the value back as read, "" and none included.
+        const sent = await save();
+        expect(sent, label).toEqual(cfg);
+        expect(hasKey(sent.agent, s.key), label).toBe(keyKept);
+        if (keyKept) expect((sent.agent as Record<string, unknown>)[s.key], label).toEqual(value);
+      }
+    }
   });
 
   it("TC-29 a column picked from the suggestions is saved, and clearing the field removes the key", async () => {
@@ -1294,22 +1323,25 @@ describe("card states", () => {
       want: "x",
     },
   ];
-  const TEXT_ROWS = STATES.flatMap((s) => TEXT_CASES.map((c) => ({ ...c, s })));
-  it.each(TEXT_ROWS)("TC-30 $s.key: $why", async ({ s, steps, want }) => {
-    await openForm(CFG_0);
-    steps(s);
-    const sent = await save();
-    if (want === null) {
-      expect(hasKey(sent.agent, s.key)).toBe(false);
-    } else {
-      expect((sent.agent as Record<string, unknown>)[s.key]).toBe(want);
+  // One case per row; the row is carried out on each of the three fields in turn.
+  it.each(TEXT_CASES)("TC-30 state field: $why", async ({ steps, want }) => {
+    for (const s of STATES) {
+      freshForm();
+      await openForm(CFG_0);
+      steps(s);
+      const sent = await save();
+      if (want === null) {
+        expect(hasKey(sent.agent, s.key), s.key).toBe(false);
+      } else {
+        expect((sent.agent as Record<string, unknown>)[s.key], s.key).toBe(want);
+      }
+      // Only the key of the edited field is written; no other state key appears.
+      for (const other of STATES) {
+        if (other.key !== s.key) expect(hasKey(sent.agent, other.key), `${s.key} / ${other.key}`).toBe(false);
+      }
+      expect(sent.agent!.max_concurrent).toBe(2);
+      expectServerAccepts(sent);
     }
-    // Only the key of the edited field is written; no other state key appears.
-    for (const other of STATES) {
-      if (other.key !== s.key) expect(hasKey(sent.agent, other.key)).toBe(false);
-    }
-    expect(sent.agent!.max_concurrent).toBe(2);
-    expectServerAccepts(sent);
   });
 
   it("TC-31 the placeholders are the server defaults and go away with none (disabled)", async () => {
@@ -1379,41 +1411,44 @@ describe("completed_state warning", () => {
     // The saved config holds `ready` and the field is not touched: what goes to the config counts.
     { row: 16, kind: "native", board: BRD_A, completed: "ready", running: null, warn: true, modes: ["a"] },
   ];
-  const ROWS = CASES.flatMap((c) => (c.modes ?? BOTH).map((mode) => ({ ...c, mode })));
 
-  it.each(ROWS)("TC-33 row $row, way ($mode): the warning shows $warn", async ({ kind, board, completed, running, warn, mode }) => {
-    boardAnswers(board);
-    const tracker = kind === "native" ? trackerOf("native") : trackerOf("github", ["review"]);
-    const savedStates: Record<string, string> = {};
-    if (mode === "a") {
-      // (a) the config holds the values, the fields are not touched. "Empty" is no key.
-      if (completed !== null) savedStates.completed_state = completed;
-      if (running !== null) savedStates.running_state = running;
-    } else {
-      // (b) the config holds another name, the operator then enters the values.
-      savedStates.completed_state = "testing";
-      savedStates.running_state = "testing";
-    }
-    await openForm({ ...withStates(savedStates), tracker });
-    await waitForStateSuggestions(kind === "native" ? namesOf(board) : ["review"]);
-    if (mode === "b") {
-      for (const [s, value] of [[COMPLETED, completed], [RUNNING, running]] as const) {
-        if (value === "none") fireEvent.click(noneBox(s));
-        else enter(stateText(s), value ?? "");
+  // One case per row; both ways — (a) the config holds the values, (b) the operator enters them — run inside it.
+  it.each(CASES)("TC-33 row $row: the warning shows $warn", async ({ kind, board, completed, running, warn, modes }) => {
+    for (const mode of modes ?? BOTH) {
+      freshForm();
+      boardAnswers(board);
+      const tracker = kind === "native" ? trackerOf("native") : trackerOf("github", ["review"]);
+      const savedStates: Record<string, string> = {};
+      if (mode === "a") {
+        // (a) the config holds the values, the fields are not touched. "Empty" is no key.
+        if (completed !== null) savedStates.completed_state = completed;
+        if (running !== null) savedStates.running_state = running;
+      } else {
+        // (b) the config holds another name, the operator then enters the values.
+        savedStates.completed_state = "testing";
+        savedStates.running_state = "testing";
       }
+      await openForm({ ...withStates(savedStates), tracker });
+      await waitForStateSuggestions(kind === "native" ? namesOf(board) : ["review"]);
+      if (mode === "b") {
+        for (const [s, value] of [[COMPLETED, completed], [RUNNING, running]] as const) {
+          if (value === "none") fireEvent.click(noneBox(s));
+          else enter(stateText(s), value ?? "");
+        }
+      }
+      expect(screen.queryAllByText(WARNING_TEXT), `way (${mode})`).toHaveLength(warn ? 1 : 0);
     }
-    expect(screen.queryAllByText(WARNING_TEXT)).toHaveLength(warn ? 1 : 0);
   });
 
-  it.each([
-    { mode: "(a) the request never answers", arrange: boardNeverSettles },
-    { mode: "(b) the request is refused", arrange: boardRefuses },
-  ])("TC-33 row 13 $mode: the board is not loaded, no warning", async ({ arrange }) => {
-    arrange();
-    await openForm(withStates({ completed_state: "ready" }));
-    await waitForBoardCalls(1);
-    expect(suggestionsOf(stateText(COMPLETED))).toEqual([]);
-    expect(warningNode()).toBeNull();
+  it("TC-33 row 13 the board is not loaded, no warning: the request never answers, or is refused", async () => {
+    for (const arrange of [boardNeverSettles, boardRefuses]) {
+      freshForm();
+      arrange();
+      await openForm(withStates({ completed_state: "ready" }));
+      await waitForBoardCalls(1);
+      expect(suggestionsOf(stateText(COMPLETED))).toEqual([]);
+      expect(warningNode()).toBeNull();
+    }
   });
 
   it("TC-33 row 15 the kind switched to gitlab and back: no warning until the second answer comes", async () => {
@@ -1700,5 +1735,300 @@ describe("saving what the form does not change", () => {
     expect(api.getConfig).toHaveBeenCalledTimes(2);
     await waitForBoardCalls(2);
     expect(api.saveConfig).not.toHaveBeenCalled();
+  });
+});
+
+// ── Accessibility and keyboard (group 8 of the plan) ─────────────────────
+
+/** Every element a field points at through `aria-describedby` must exist and carry text. */
+function expectEveryDescriptionResolves() {
+  const described = Array.from(document.querySelectorAll<HTMLElement>("[aria-describedby]"));
+  expect(described.length).toBeGreaterThan(0);
+  for (const el of described) expect(descriptionOf(el).length).toBeGreaterThan(0);
+}
+
+/** The elements a field's `aria-describedby` names, in the order given. */
+function describingElements(field: HTMLElement): HTMLElement[] {
+  return (field.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)!);
+}
+
+/** Not a live region: neither the element nor anything around it is an alert or a status. */
+function expectNoLiveRegion(el: HTMLElement) {
+  expect(el.getAttribute("role")).toBeNull();
+  expect(el.closest('[role="alert"], [role="status"]')).toBeNull();
+}
+
+const addButton = () => screen.getByRole("button", { name: "Add column limit" });
+
+describe("accessibility of the new controls", () => {
+  it("TC-49 every new control has an accessible name; rows are named by number or by column", async () => {
+    const group = await openForm(withLimits({ ready: 4 }));
+    expect(group).toBe(screen.getByRole("group", { name: LIMITS_GROUP }));
+    expect(screen.getByRole("group", { name: "Card states" })).toBeTruthy();
+    // A string name is matched whole: a hint folded into the name would not be found.
+    expect(screen.getByRole("spinbutton", { name: "Max concurrent dispatches" })).toBeTruthy();
+    expect(screen.getByLabelText("Column name for row 1")).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "Limit for row 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove ready" })).toBeTruthy();
+    expect(addButton()).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "Max attempts" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "No limit" })).toBeTruthy();
+    for (const s of STATES) {
+      expect(screen.getByLabelText(s.label), s.label).toBeTruthy();
+      expect(screen.getByRole("checkbox", { name: `none (disabled) for ${s.noun}` }), s.noun).toBeTruthy();
+    }
+
+    // Two added, still empty rows are told apart by their number.
+    cleanup();
+    await openForm(CFG_0);
+    fireEvent.click(addButton());
+    fireEvent.click(addButton());
+    expect(screen.getByLabelText("Column name for row 1")).toBeTruthy();
+    expect(screen.getByLabelText("Column name for row 2")).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "Limit for row 2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove row 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove row 2" })).toBeTruthy();
+
+    // Two rows with the same column name give two buttons with the same name, one per row.
+    cleanup();
+    await openForm(withLimits({ ready: 4 }));
+    addRow("ready", "5");
+    expect(screen.getAllByRole("button", { name: "Remove ready" })).toHaveLength(2);
+  });
+
+  it("TC-50 the controls are native: buttons, checkboxes and inputs, and no tabindex above zero", async () => {
+    await openForm(withLimits({ ready: 4 }));
+    const isInput = (el: HTMLElement, type: string) =>
+      el.tagName === "INPUT" && (el as HTMLInputElement).type === type;
+
+    expect(addButton().tagName).toBe("BUTTON");
+    expect(screen.getByRole("button", { name: "Remove ready" }).tagName).toBe("BUTTON");
+    expect(isInput(noLimitBox(), "checkbox")).toBe(true);
+    for (const s of STATES) expect(isInput(noneBox(s), "checkbox"), s.noun).toBe(true);
+
+    expect(isInput(nameField(1), "text")).toBe(true);
+    expect(isInput(limitField(1), "number")).toBe(true);
+    expect(isInput(attemptsField(), "number")).toBe(true);
+    for (const s of STATES) expect(isInput(stateText(s), "text"), s.label).toBe(true);
+
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("[tabindex]"))) {
+      expect(el.tabIndex, el.outerHTML).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it("TC-51 each description points at an existing text, and only a saved-row error marks a field invalid", async () => {
+    await openForm(withLimits({ nope: 2, ready: 3 }));
+    addRow("ready", "5");
+    addRow("a", "");
+    addRow("b", "0");
+    addRow("", "7");
+    // Rows: 1 nope 2, 2 ready 3, 3 ready 5, 4 a (no limit), 5 b 0, 6 no name, limit 7.
+    await waitFor(() => expect(descriptionOf(nameField(1))).toEqual([OFF_BOARD]));
+
+    expect(limitField(1).hasAttribute("aria-describedby")).toBe(false);
+    expect(descriptionOf(nameField(2))).toEqual([DUPLICATE]);
+    expect(descriptionOf(nameField(3))).toEqual([DUPLICATE]);
+    expect(descriptionOf(nameField(4))).toEqual([OFF_BOARD]);
+    expect(descriptionOf(limitField(4))).toEqual([LIMIT_ERROR]);
+    expect(descriptionOf(nameField(5))).toEqual([OFF_BOARD]);
+    expect(descriptionOf(limitField(5))).toEqual([ZERO_NOTE]);
+    expect(descriptionOf(nameField(6))).toEqual([NAME_REQUIRED]);
+    expect(limitField(6).hasAttribute("aria-describedby")).toBe(false);
+    expectEveryDescriptionResolves();
+
+    // Only the fields whose row is "not saved: …" are marked invalid; duplicate, label and zero note are not.
+    const invalid = new Set<HTMLElement>([limitField(4), nameField(6)]);
+    for (let row = 1; row <= 6; row++) {
+      for (const field of [nameField(row), limitField(row)]) {
+        expect(field.getAttribute("aria-invalid"), field.getAttribute("aria-label") ?? "").toBe(
+          invalid.has(field) ? "true" : null,
+        );
+      }
+    }
+
+    // None of the row messages is a live region.
+    const rowMessages = [1, 2, 3, 4, 5, 6].flatMap((row) => [
+      ...describingElements(nameField(row)),
+      ...describingElements(limitField(row)),
+    ]);
+    expect(rowMessages).toHaveLength(8);
+    rowMessages.forEach(expectNoLiveRegion);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("TC-51 the completed_state warning is described before the hint, carries no error mark and is not a live region", async () => {
+    boardAnswers(BRD_B);
+    await openForm(CFG_0);
+    const warning = await screen.findByText(WARNING_TEXT);
+    const completed = stateText(COMPLETED);
+
+    const description = descriptionOf(completed);
+    expect(description).toHaveLength(2);
+    expect(description[0]).toBe(warning.textContent);
+    expect(description[1]).toContain(APPLY_PHRASE);
+    expect(describingElements(completed)[0]).toBe(warning);
+    expect(completed.getAttribute("aria-invalid")).toBeNull();
+    expectNoLiveRegion(warning);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectEveryDescriptionResolves();
+  });
+});
+
+describe("focus and keyboard", () => {
+  /** The focus is inside the table group: not on the document, not outside the form. */
+  const expectFocusInTable = () => {
+    const active = document.activeElement;
+    expect(active).not.toBe(document.body);
+    expect(screen.getByRole("group", { name: LIMITS_GROUP }).contains(active)).toBe(true);
+  };
+
+  it("TC-52 after a row is added or removed the focus stays in the form, on the row that took the place", async () => {
+    await openForm(withLimits({ a: 1, b: 2, c: 3 }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove b" }));
+    expect(rowCount()).toBe(2);
+    expect(document.activeElement).toBe(nameField(2));
+    expect(nameField(2).value).toBe("c");
+    expectFocusInTable();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove c" }));
+    expect(rowCount()).toBe(1);
+    expect(document.activeElement).toBe(nameField(1));
+    expect(nameField(1).value).toBe("a");
+    expectFocusInTable();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+    expect(rowCount()).toBe(0);
+    expect(document.activeElement).toBe(addButton());
+    expectFocusInTable();
+
+    fireEvent.click(addButton());
+    expect(rowCount()).toBe(1);
+    expect(document.activeElement).toBe(nameField(1));
+    expect(nameField(1).value).toBe("");
+    expectFocusInTable();
+  });
+
+  /** Tab from `from` until `until` has the focus (or the guard runs out); returns the stops by the names in `known`. */
+  async function tabStops(
+    user: ReturnType<typeof userEvent.setup>,
+    from: HTMLElement,
+    until: HTMLElement,
+    known: Array<[string, HTMLElement]>,
+  ): Promise<string[]> {
+    act(() => from.focus());
+    const stops: string[] = [];
+    for (let i = 0; i < 40 && document.activeElement !== until; i++) {
+      await user.tab();
+      const el = document.activeElement as HTMLElement;
+      stops.push(known.find(([, e]) => e === el)?.[0] ?? `unexpected <${el.tagName.toLowerCase()} ${el.id}>`);
+    }
+    return stops;
+  }
+
+  const rowStops = (row: number, column: string): Array<[string, HTMLElement]> => [
+    [`Column name for row ${row}`, nameField(row)],
+    [`Limit for row ${row}`, limitField(row)],
+    [`Remove ${column}`, screen.getByRole("button", { name: `Remove ${column}` })],
+  ];
+  const concurrentField = () => screen.getByRole("spinbutton", { name: "Max concurrent dispatches" });
+
+  it("TC-53 Tab walks the section in its order: the rows, Add column limit, backoff, attempts, No limit, the three states", async () => {
+    const user = userEvent.setup();
+    await openForm(withLimits({ a: 1, b: 2 }));
+    const known: Array<[string, HTMLElement]> = [
+      ...rowStops(1, "a"),
+      ...rowStops(2, "b"),
+      ["Add column limit", addButton()],
+      ["Max retry backoff (ms)", backoffField()],
+      ["Max attempts", attemptsField()],
+      ["No limit", noLimitBox()],
+      ...STATES.flatMap((s): Array<[string, HTMLElement]> => [
+        [s.label, stateText(s)],
+        [`none (disabled) for ${s.noun}`, noneBox(s)],
+      ]),
+    ];
+    expect(await tabStops(user, concurrentField(), noneBox(FAILED), known)).toEqual(known.map(([name]) => name));
+  });
+
+  it("TC-53 with No limit and none (disabled) on, the inactive fields drop out of the order", async () => {
+    const user = userEvent.setup();
+    const cfg = withLimits({ a: 1, b: 2 });
+    cfg.agent = { ...cfg.agent, max_attempts: -1, failed_state: "none" };
+    await openForm(cfg);
+    expect(noLimitBox().checked).toBe(true);
+    expect(noneBox(FAILED).checked).toBe(true);
+    // The inactive "Max attempts" and "Failed state" are not among the stops.
+    expect(attemptsField().disabled).toBe(true);
+    expect(stateText(FAILED).disabled).toBe(true);
+
+    const known: Array<[string, HTMLElement]> = [
+      ...rowStops(1, "a"),
+      ...rowStops(2, "b"),
+      ["Add column limit", addButton()],
+      ["Max retry backoff (ms)", backoffField()],
+      ["No limit", noLimitBox()],
+      [RUNNING.label, stateText(RUNNING)],
+      [`none (disabled) for ${RUNNING.noun}`, noneBox(RUNNING)],
+      [COMPLETED.label, stateText(COMPLETED)],
+      [`none (disabled) for ${COMPLETED.noun}`, noneBox(COMPLETED)],
+      [`none (disabled) for ${FAILED.noun}`, noneBox(FAILED)],
+    ];
+    expect(await tabStops(user, concurrentField(), noneBox(FAILED), known)).toEqual(known.map(([name]) => name));
+  });
+
+  it("TC-54 the whole keyboard scenario: add a row, fill it, remove it, switch No limit on and off", async () => {
+    // No pointer and no click sent by hand: Enter and Space reach the controls only through the keyboard.
+    const user = userEvent.setup();
+    await openForm(CFG_0);
+    const focusable = document.querySelectorAll("input, button, select, textarea, a[href]").length;
+
+    // 1. Tab until the focus is on "Add column limit"; Enter adds row 1 and moves the focus into its name.
+    const add = addButton();
+    let tabs = 0;
+    while (document.activeElement !== add && tabs < focusable) {
+      await user.tab();
+      tabs++;
+    }
+    expect(document.activeElement).toBe(add);
+    await user.keyboard("{Enter}");
+    expect(rowCount()).toBe(1);
+    expect(document.activeElement).toBe(nameField(1));
+
+    // 2. Type the name, Tab to the limit, type 2; the next Tab leads to "Remove testing".
+    await user.keyboard("testing");
+    expect(nameField(1).value).toBe("testing");
+    await user.tab();
+    expect(document.activeElement).toBe(limitField(1));
+    await user.keyboard("2");
+    expect(limitField(1).value).toBe("2");
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove testing" }));
+
+    // 3. Enter on "Remove testing": the table is empty, the focus is on "Add column limit", inside the form.
+    await user.keyboard("{Enter}");
+    expect(rowCount()).toBe(0);
+    expect(document.activeElement).toBe(addButton());
+    expectFocusInTable();
+
+    // 4. Tab to "No limit" through the backoff and the attempts fields; Space switches it on.
+    await user.tab();
+    expect(document.activeElement).toBe(backoffField());
+    await user.tab();
+    expect(document.activeElement).toBe(attemptsField());
+    await user.tab();
+    expect(document.activeElement).toBe(noLimitBox());
+    await user.keyboard(" ");
+    expect(noLimitBox().checked).toBe(true);
+    expect(attemptsField().disabled).toBe(true);
+
+    // 5. A second Space switches it off; the focus stays on the box and the field is active again.
+    await user.keyboard(" ");
+    expect(noLimitBox().checked).toBe(false);
+    expect(document.activeElement).toBe(noLimitBox());
+    expect(attemptsField().disabled).toBe(false);
   });
 });
