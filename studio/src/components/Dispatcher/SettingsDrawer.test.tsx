@@ -1588,16 +1588,18 @@ describe("saving what the form does not change", () => {
   });
 
   it('TC-41 max_attempts: 0 and completed_state: "" go back as written (native: the warning shows and does not stop Save)', async () => {
+    // The saved `review: 0` row has a note that also says "takes cards from": match the warning alone.
+    const warning = /is a column the dispatcher takes cards from/;
     boardAnswers(BRD_B);
     await openForm(CFG_4);
-    expect(await screen.findByText(WARNING_TEXT)).toBeTruthy();
+    expect(await screen.findByText(warning)).toBeTruthy();
     expect(attemptsField().value).toBe("");
     expect(stateText(COMPLETED).value).toBe("");
     const sent = await save();
     expect(sent).toStrictEqual(CFG_4);
     expect(sent.agent!.max_attempts).toBe(0);
     expect(sent.agent!.completed_state).toBe("");
-    expect(screen.getByText(WARNING_TEXT)).toBeTruthy();
+    expect(screen.getByText(warning)).toBeTruthy();
   });
 
   it.each([
