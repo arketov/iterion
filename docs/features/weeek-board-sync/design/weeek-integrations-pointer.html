@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Integrations: Project board pointer - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Covers: ФТ-2; ТЗ: spec/screens.md (раздел «Точки входа и связь с доской», строка integrations.pointer) -->
+<meta name="mockup-states" content="default,empty">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="weeek-sync.css">
+<style>
+/* Page chrome of the MOCKUP: the language button. Not part of the product UI. */
+.mk-bar #mk-lang { min-width: 34px; }
+</style>
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-lang" aria-label="Interface language: English (switch to Russian)">EN</button><button type="button" id="mk-theme">Theme</button></div>
+<div class="app">
+<aside class="sidebar" aria-label="Primary">
+  <div class="sb-brand"><span class="sb-mark" aria-hidden="true"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><span class="sb-word">Iterion<span class="sb-caret" aria-hidden="true"></span></span><button type="button" class="sb-fold" aria-label="Collapse sidebar"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg></button></div>
+  <div class="sb-ctx"><div class="sb-sw"><span>Acme Platform</span><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div><div class="sb-sw"><span>acme/billing-api</span><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>
+  <nav class="sb-nav" aria-label="Primary navigation"><div class="nav-g"><ul><li><a class="nav-i" href="#" title="Home"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Home</span></a></li><li><a class="nav-i" href="#" title="What's Next"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span>What's Next</span></a></li><li><a class="nav-i" href="#" title="Editor"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>Editor</span></a></li><li><a class="nav-i" href="#" title="Runs"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg><span>Runs</span></a></li><li><a class="nav-i" href="#" title="Bots"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg><span>Bots</span></a></li></ul></div><div class="nav-g"><div class="nav-cap" id="nav-g1">Operate</div><ul aria-labelledby="nav-g1"><li><a class="nav-i" href="weeek-board-entry.html#state=board" title="Board"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg><span>Board</span></a></li><li><a class="nav-i" href="#" title="Pipelines"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"/><rect x="2" y="10" width="20" height="5" rx="1"/><rect x="2" y="17" width="20" height="4" rx="1"/></svg><span>Pipelines</span></a></li><li><a class="nav-i" href="#" title="Dispatcher"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg><span>Dispatcher</span></a></li><li><a class="nav-i" href="#" title="Automations"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Automations</span></a></li><li><a class="nav-i" href="#" title="Sources"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Sources</span></a></li></ul></div><div class="nav-g"><div class="nav-cap" id="nav-g2">Extend</div><ul aria-labelledby="nav-g2"><li><a class="nav-i" href="#" title="Marketplace"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span>Marketplace</span></a></li><li><a class="nav-i" href="#" title="Plugins"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.4 14.9C20.2 16.4 21 17 21 18a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h4a2 2 0 1 1 4 0h4a3 3 0 0 1 3 3v4a2 2 0 1 0 0 4Z"/></svg><span>Plugins</span></a></li><li><a class="nav-i" href="#" title="Skills"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span>Skills</span></a></li></ul></div><div class="nav-g"><div class="nav-cap" id="nav-g3">Manage</div><ul aria-labelledby="nav-g3"><li><a class="nav-i" href="#" title="Config editor"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5z"/><path d="M14 2v6h6"/></svg><span>Config editor</span></a></li><li><a class="nav-i" href="#" title="Secrets"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Secrets</span></a></li><li><a class="nav-i" href="weeek-board-entry.html#state=integrations" aria-current="page" title="Integrations"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><path d="M8 12h8"/></svg><span>Integrations</span></a></li></ul></div></nav>
+  <div class="sb-foot"><a href="#" aria-label="Sitemap"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6v15l6-3 6 3 6-3V3l-6 3-6-3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg><span>Sitemap</span></a><button type="button" aria-label="Open settings"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button></div>
+</aside>
+<div class="col">
+<header class="hdr"><div class="hdr-l"><span class="crumb"><strong>Integrations</strong></span></div><div class="hdr-r"><span class="muted" style="font-size:var(--text-body)">Platform</span><button type="button" class="team-chip" aria-label="Account menu"><span class="avatar" aria-hidden="true">AK</span></button></div></header>
+<main class="mk-stage" id="main-content">
+<div class="pg" style="max-width:72rem"><h1 class="sr-only">Integrations</h1><div class="itabs"><div class="side-wrap"><nav class="side" aria-label="Integrations sections"><a href="#">Connections</a><a href="#">Model providers</a><a href="#" aria-current="page">Project board</a></nav></div><div class="stack" style="gap:16px">
+<div><h2 style="font-size:var(--text-title);font-weight:500">Project board</h2><p class="micro muted">Bind a GitHub Projects v2 board and its <code>Status</code> column becomes two-way with this team's kanban columns; <code>Area</code>, <code>Mode</code> and <code>Priority</code> land on cards as <code>area:</code> / <code>mode:</code> / <code>prio:</code> labels. Cards themselves come from the repositories' issue sync — the board hydrates them, it never creates them.</p></div>
+<div data-show="default"><div class="bn bn-info" role="status" aria-live="polite" id="ptr"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b"><span data-ru="Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → <a href=&quot;weeek-sync.html#state=default&quot;>«Синхронизация с WEEEK»</a>.">To sync a WEEEK board with the native board instead, open Board → Manage → <a href="weeek-sync.html#state=default">WEEEK sync</a>.</span></div></div></div><div data-show="empty"><div class="bn bn-info" role="status" aria-live="polite" id="ptr"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b"><span data-ru="Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → <a href=&quot;weeek-sync.html#state=default&quot;>«Синхронизация с WEEEK»</a>.">To sync a WEEEK board with the native board instead, open Board → Manage → <a href="weeek-sync.html#state=default">WEEEK sync</a>.</span></div></div></div>
+<div data-show="default"><section class="card" aria-labelledby="gh-h"><div class="card-h"><h2 id="gh-h">Delivery roadmap</h2><span class="cap">reconciles every 120s</span></div>
+<div><p class="sub">Status map</p><ul class="map"><li><span>Todo</span><span class="ar" aria-hidden="true">→</span><code>ready</code></li><li><span>Doing</span><span class="ar" aria-hidden="true">→</span><code>in_progress</code></li><li><span>Shipped</span><span class="ar" aria-hidden="true">→</span><code>done</code></li></ul></div></section></div>
+<div data-show="empty"><div class="bn bn-info" role="status" aria-live="polite"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b">No project board is bound. A team admin can bind one.</div></div></div>
+</div></div></div>
+</main>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = (document.querySelector('meta[name="mockup-states"]').content || 'default').split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  var langBtn = document.getElementById('mk-lang');
+  var lang = 'en';
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s + (lang === 'ru' ? '&lang=ru' : ''); });
+    bar.appendChild(b);
+  });
+  function setLang(l) {
+    lang = l; root.lang = l;
+    document.querySelectorAll('[data-ru]').forEach(function (e) {
+      if (e.dataset.en === undefined) e.dataset.en = e.innerHTML;
+      e.innerHTML = l === 'ru' ? e.dataset.ru : e.dataset.en;
+    });
+    [['data-ru-aria', 'aria-label'], ['data-ru-ph', 'placeholder']].forEach(function (p) {
+      document.querySelectorAll('[' + p[0] + ']').forEach(function (e) {
+        var k = 'en' + p[0];
+        if (e.dataset[k] === undefined) e.dataset[k] = e.getAttribute(p[1]) || '';
+        e.setAttribute(p[1], l === 'ru' ? e.getAttribute(p[0]) : e.dataset[k]);
+      });
+    });
+    langBtn.textContent = l.toUpperCase();
+    langBtn.setAttribute('aria-label', l === 'ru' ? 'Interface language: Russian (switch to English)' : 'Interface language: English (switch to Russian)');
+  }
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+    var l = /lang=(ru|en)/.exec(location.hash);
+    setLang(l ? l[1] : lang);
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  langBtn.addEventListener('click', function () {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m ? m[1] : states[0];
+    location.hash = 'state=' + s + (lang === 'ru' ? '' : '&lang=ru');
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href="#"], a[data-scroll]');
+    if (!a) return;
+    ev.preventDefault();
+    if (a.dataset.scroll) { var t = document.getElementById(a.dataset.scroll); if (t) t.scrollIntoView({ block: 'center' }); }
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>
