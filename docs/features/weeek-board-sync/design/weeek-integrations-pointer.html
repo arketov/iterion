@@ -5,7 +5,7 @@
 <title>Integrations: Project board pointer - mockup</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Covers: ФТ-2; ТЗ: spec/screens.md (раздел «Точки входа и связь с доской», строка integrations.pointer) -->
-<meta name="mockup-states" content="default,empty">
+<meta name="mockup-states" content="default">
 <link rel="stylesheet" href="studio-tokens.css">
 <link rel="stylesheet" href="weeek-sync.css">
 <style>
@@ -27,10 +27,10 @@
 <main class="mk-stage" id="main-content">
 <div class="pg" style="max-width:72rem"><h1 class="sr-only">Integrations</h1><div class="itabs"><div class="side-wrap"><nav class="side" aria-label="Integrations sections"><a href="#">Connections</a><a href="#">Model providers</a><a href="#" aria-current="page">Project board</a></nav></div><div class="stack" style="gap:16px">
 <div><h2 style="font-size:var(--text-title);font-weight:500">Project board</h2><p class="micro muted">Bind a GitHub Projects v2 board and its <code>Status</code> column becomes two-way with this team's kanban columns; <code>Area</code>, <code>Mode</code> and <code>Priority</code> land on cards as <code>area:</code> / <code>mode:</code> / <code>prio:</code> labels. Cards themselves come from the repositories' issue sync — the board hydrates them, it never creates them.</p></div>
-<div data-show="default"><div class="bn bn-info" role="status" aria-live="polite" id="ptr"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b"><span data-ru="Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → <a href=&quot;weeek-sync.html#state=default&quot;>«Синхронизация с WEEEK»</a>.">To sync a WEEEK board with the native board instead, open Board → Manage → <a href="weeek-sync.html#state=default">WEEEK sync</a>.</span></div></div></div><div data-show="empty"><div class="bn bn-info" role="status" aria-live="polite" id="ptr"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b"><span data-ru="Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → <a href=&quot;weeek-sync.html#state=default&quot;>«Синхронизация с WEEEK»</a>.">To sync a WEEEK board with the native board instead, open Board → Manage → <a href="weeek-sync.html#state=default">WEEEK sync</a>.</span></div></div></div>
+<div data-show="default"><div class="bn bn-info" role="status" aria-live="polite" id="ptr"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b"><span data-ru="Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → <a href=&quot;weeek-sync.html#state=default&quot;>«Синхронизация с WEEEK»</a>.">To sync a WEEEK board with the native board instead, open Board → Manage → <a href="weeek-sync.html#state=default">WEEEK sync</a>.</span></div></div></div>
 <div data-show="default"><section class="card" aria-labelledby="gh-h"><div class="card-h"><h2 id="gh-h">Delivery roadmap</h2><span class="cap">reconciles every 120s</span></div>
 <div><p class="sub">Status map</p><ul class="map"><li><span>Todo</span><span class="ar" aria-hidden="true">→</span><code>ready</code></li><li><span>Doing</span><span class="ar" aria-hidden="true">→</span><code>in_progress</code></li><li><span>Shipped</span><span class="ar" aria-hidden="true">→</span><code>done</code></li></ul></div></section></div>
-<div data-show="empty"><div class="bn bn-info" role="status" aria-live="polite"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b">No project board is bound. A team admin can bind one.</div></div></div>
+<div class="m-specimen" aria-label="Mockup: no GitHub binding"><span class="m-cap">Mockup · a team without a GitHub board binding sees the same pointer under this line</span><div class="bn bn-info" role="status" aria-live="polite"><svg class="ic ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn-b">No project board is bound. A team admin can bind one.</div></div></div>
 </div></div></div>
 </main>
 </div>
@@ -73,6 +73,10 @@
     bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
     var l = /lang=(ru|en)/.exec(location.hash);
     setLang(l ? l[1] : lang);
+    var vis = document.querySelector('[data-show]:not([hidden])[data-scrollto]');
+    var st = document.getElementById('main-content');
+    if (vis && st) { var t = document.getElementById(vis.dataset.scrollto); if (t) st.scrollTop = t.getBoundingClientRect().top - st.getBoundingClientRect().top + st.scrollTop - 12; }
+    else if (st) st.scrollTop = 0;
   }
   document.getElementById('mk-theme').addEventListener('click', function () {
     root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
