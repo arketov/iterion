@@ -321,9 +321,9 @@
       if (e.dataset.en === undefined) e.dataset.en = e.innerHTML;
       e.innerHTML = l === 'ru' ? e.dataset.ru : e.dataset.en;
     });
-    [['data-ru-aria', 'aria-label'], ['data-ru-ph', 'placeholder']].forEach(function (p) {
+    [['data-ru-aria', 'aria-label', 'enAria'], ['data-ru-ph', 'placeholder', 'enPh']].forEach(function (p) {
       document.querySelectorAll('[' + p[0] + ']').forEach(function (e) {
-        var k = 'en' + p[0];
+        var k = p[2];
         if (e.dataset[k] === undefined) e.dataset[k] = e.getAttribute(p[1]) || '';
         e.setAttribute(p[1], l === 'ru' ? e.getAttribute(p[0]) : e.dataset[k]);
       });
