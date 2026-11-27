@@ -102,8 +102,18 @@ func TestLockWait_Spellings(t *testing.T) {
 }
 
 func TestUnreadableLockWaitFallsBackToTheDefaultAndSaysSoOnce(t *testing.T) {
+	root := t.TempDir()
+	// Opening a root with no board.json writes the default board, and that
+	// write is the first to read the setting — before a test can swap the
+	// logger in. Open and close once so the store under test starts on a
+	// root whose board already exists and says nothing at open.
+	if first, err := NewStore(root); err != nil {
+		t.Fatalf("NewStore: %v", err)
+	} else if err := first.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 	t.Setenv(LockWaitEnv, "soon")
-	s := newLockedStore(t, t.TempDir())
+	s := newLockedStore(t, root)
 	logs := logCapture(t, s)
 	for i := 0; i < 3; i++ {
 		if _, err := s.Create(Issue{Title: fmt.Sprintf("card %d", i)}); err != nil {
