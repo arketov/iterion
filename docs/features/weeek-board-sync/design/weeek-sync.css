@@ -75,7 +75,7 @@ code { font-size: var(--text-caption); }
 .card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .card-h h2 { font-size: var(--text-title); font-weight: 500; }
 .card-h .cap { font-size: var(--text-body); color: var(--color-fg-muted); }
-.card.is-blocked { opacity: 0.85; }
+.card.is-blocked > .card-h h2 { color: var(--color-fg-muted); }
 .sub { font-size: var(--text-body); color: var(--color-fg-muted); margin-bottom: 4px; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -84,7 +84,8 @@ code { font-size: var(--text-caption); }
 .subtle { color: var(--color-fg-subtle); }
 .micro { font-size: var(--text-micro); }
 .cap-s { font-size: var(--text-caption); }
-.is-history { opacity: 0.75; }
+.is-history, .is-history p { color: var(--color-fg-muted); }
+.is-history .counter .n, .is-history .counter .l { color: var(--color-fg-muted); }
 .wrap { overflow-wrap: anywhere; min-width: 0; }
 
 /* ---- Status list ---- */
@@ -110,11 +111,11 @@ code { font-size: var(--text-caption); }
 .bn-warning { background: var(--color-warning-soft); color: var(--color-warning-fg); border-color: color-mix(in srgb, var(--color-warning) 40%, transparent); }
 .bn-danger { background: var(--color-danger-soft); color: var(--color-danger-fg); border-color: color-mix(in srgb, var(--color-danger) 40%, transparent); }
 .bn-success { background: var(--color-success-soft); color: var(--color-success-fg); border-color: color-mix(in srgb, var(--color-success) 40%, transparent); }
-.bn .sec { display: block; margin-top: 4px; opacity: 0.9; }
+.bn .sec { display: block; margin-top: 4px; }
 .bn details { margin-top: 4px; }
 .bn summary { cursor: pointer; font-weight: 500; }
 .bn details ul { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 9rem; overflow: auto; padding-right: 4px; }
-.bn .detail { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: var(--text-caption); opacity: 0.85; }
+.bn .detail { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: var(--text-caption); }
 
 /* ---- Buttons ---- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; font-size: var(--text-body); font-weight: 500; border: 1px solid transparent; border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-fg-default); cursor: pointer; user-select: none; text-decoration: none; transition: background-color var(--motion-fast); white-space: nowrap; }
