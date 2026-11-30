@@ -631,6 +631,14 @@ The full binding resolution chain (user > binding > team) and what
 `allowed_hosts` enforces is in
 [secrets-reference.md](secrets-reference.md).
 
+One row in the team's secret list is not yours to bind: `weeek:token` is the
+sealed API token of the team's WEEEK board-sync integration. It is created,
+replaced and deleted through that integration, shows in the list without a
+last-4 tail or fingerprint, and is locked to the WEEEK API host. Do not bind
+it to a bot; deleting the team's WEEEK binding deletes it. After a server-key
+rotation it no longer opens — enter the token again, like every other sealed
+secret.
+
 #### Binding a context document to a bot
 
 A binding of **kind `context`** ties REFERENCE MATERIAL — not a

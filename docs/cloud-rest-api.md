@@ -422,6 +422,15 @@ Sources:
 [pkg/server/bot_bindings_routes.go](../pkg/server/bot_bindings_routes.go).
 Full semantics in [secrets-reference.md](secrets-reference.md).
 
+The team's secret list can contain one row named `weeek:token` (id
+`weeek-token:<team id>`). It is the sealed WEEEK API token owned by the
+WEEEK board-sync integration (`pkg/weeek/token`): an ordinary generic secret
+locked to the WEEEK API host through `allowed_hosts`, listed without `last4`
+or `fingerprint`. The colon makes the name impossible to create or declare
+through these routes, so it cannot be bound to a bot by name; do not bind its
+id to a bot by hand. Replace or delete the token through the integration, not
+through these routes.
+
 ## Team bot sources (cloud bot editing)
 
 Team-authored bot bundles — the writable, tenant-scoped store the studio
