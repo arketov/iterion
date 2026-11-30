@@ -381,6 +381,69 @@
         ],
         "type": "object"
       },
+      "BoardLink": {
+        "properties": {
+          "blocker_placed": {
+            "type": "boolean"
+          },
+          "board_id": {
+            "type": "integer"
+          },
+          "column_id": {
+            "type": "integer"
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "conflict": {
+            "$ref": "#/components/schemas/BoardLinkConflict"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "parent_task_id": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "board_id",
+          "task_id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "BoardLinkConflict": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "column_id": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "BotRoles": {
         "properties": {
           "brancher": {
@@ -2205,6 +2268,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "board_link": {
+            "$ref": "#/components/schemas/BoardLink"
           },
           "body": {
             "type": "string"

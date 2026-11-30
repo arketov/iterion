@@ -7361,6 +7361,25 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        BoardLink: {
+            blocker_placed?: boolean;
+            board_id: number;
+            column_id?: number;
+            completed?: boolean;
+            conflict?: components["schemas"]["BoardLinkConflict"];
+            kind: string;
+            parent_task_id?: number;
+            state: string;
+            task_id: number;
+        };
+        BoardLinkConflict: {
+            /** Format: date-time */
+            at?: string;
+            column_id?: number;
+            from: string;
+            reason?: string;
+            to: string;
+        };
         BotRoles: {
             brancher?: string;
             implementer?: string;
@@ -7963,6 +7982,7 @@ export interface components {
             assignee?: string;
             awaiting_input?: boolean;
             blockers?: string[];
+            board_link?: components["schemas"]["BoardLink"];
             body?: string;
             bot?: string;
             bot_args?: {
