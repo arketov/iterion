@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"strings"
 	"testing"
 
 	"github.com/arketov/iterion/pkg/secrets"
@@ -60,10 +59,11 @@ func (tm *TokenManager) Replace(t testing.TB, value string) {
 }
 
 // ContainsToken reports whether s carries the token value in a form the
-// masking knows: the scanner of the token-leak tests. It needs a negative
-// control (a string that does carry it) to mean anything.
+// masking knows: the scanner of the token-leak tests. A text that was already
+// masked carries nothing (it holds the mask, not the value). It needs a
+// negative control (a string that does carry it) to mean anything.
 func ContainsToken(s, value string) bool {
 	r := token.NewRedactor()
 	r.Add(value)
-	return strings.Contains(r.Redact(s), token.Mask)
+	return r.Redact(s) != s
 }

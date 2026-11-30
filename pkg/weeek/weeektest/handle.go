@@ -282,6 +282,16 @@ func failReply(status int, message string, errs map[string][]string) *Reply {
 }
 
 func (w *World) decideLocked(req Req, rt route, chosen *Rule) *Reply {
+	rp := w.answerLocked(req, rt, chosen)
+	// An abort cuts the answer whatever it was (a 401 included): the state was
+	// served as usual, the connection is closed instead of delivering it.
+	if rt.known && chosen != nil && chosen.Action.kind == actAbort {
+		rp.Abort, rp.AbortAfter = true, chosen.Action.abortAfter
+	}
+	return rp
+}
+
+func (w *World) answerLocked(req Req, rt route, chosen *Rule) *Reply {
 	if !rt.known {
 		return failReply(http.StatusNotFound, "Not found", nil)
 	}
@@ -316,9 +326,6 @@ func (w *World) decideLocked(req Req, rt route, chosen *Rule) *Reply {
 		rp = w.serveTask(rt.taskID, chosen)
 	default:
 		rp = w.serveWrite(rt, req.Body, chosen)
-	}
-	if chosen != nil && chosen.Action.kind == actAbort {
-		rp.Abort, rp.AbortAfter = true, chosen.Action.abortAfter
 	}
 	return rp
 }
