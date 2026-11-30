@@ -44,6 +44,47 @@ one record to `events.jsonl`. The event types are:
 `issue_blockers_updated`, `issue_unblocked`, `issue_gave_up`,
 `board_updated`, `label_rename`, `label_merge`, `label_delete`.
 
+**External board link (`board_link`).** A card may carry one optional,
+additive field that an integration writes to record which task of which
+external board the card mirrors, and the values both sides last agreed on:
+`kind` (the integration, 1–32 characters of `a-z`, `0-9`, `_`, `-`),
+`board_id`, `task_id`, `state`, and the optional `column_id`, `completed`,
+`conflict` (the last move the integration could not apply: `from`, `to`,
+`column_id`, `reason`, `at`), `parent_task_id` and `blocker_placed`. The
+identifiers are integers from 1 to 9007199254740991 (a missing optional one is
+0 and is not written). It is generic — shared code never reads or compares
+`kind` — and it is not `external`, which belongs to the forges (one per card,
+replaced whole, read by the PR/CI panel and the forge sync). It lives in the
+card's file (`board_link`) and in the card's Mongo document (`issue.boardlink`,
+nested keys the lowercased names without underscores: `boardid`, `taskid`,
+`columnid`, `parenttaskid`, `blockerplaced`, identifiers stored as int64). A
+card without it reads exactly as before; no migration or index is needed. A
+build that does not know the field still reads the card: Mongo writes only the
+keys the build knows, so the link survives its updates; the file store rewrites
+the card file and drops the link. Both stores apply the same checks on write
+(`kind` per its rule, identifiers in range, `state` non-empty — a refused link
+refuses the whole write) and deep-copy the link. Writing a link equal to the
+stored one (every field but `conflict.at`) changes nothing: the card is not
+rewritten, `updated_at` does not move and no event is emitted; a real change
+is one `issue_updated` event naming `board_link`. Only an integration writes
+it: the REST create and patch bodies do not declare the field, so a client
+cannot set, change or clear it (a request carrying it is handled as a request
+without it, like any unknown body field), and reads return it (`Issue` in
+[openapi.json](../openapi.json)). It dies with the card.
+
+**Move reasons.** A state move may carry a descriptive `state_reason` — shown
+on the card, in the `issue_state_changed` event and in a trigger's payload,
+and erased by the card's next move. The descriptive reasons are `unblocked`,
+`run_finished`, `run_failed`, `launch_given_up`, `weeek_completed` and
+`weeek_moved` (declared in
+[`pkg/dispatcher/tracker`](../pkg/dispatcher/tracker/tracker.go)); the last
+two are the WEEEK board sync's. The *machine* reasons are an explicit
+enumeration (`tracker.IsMachineReason`: `watchdog`, `state_rename`,
+`state_delete`, `field_rename`, `field_delete`, `unlaunchable`,
+`launch_refused`) and the descriptive ones are not in it, so a move carrying
+one fires triggers like a person's move and the card does not read as moved by
+a machine.
+
 The dispatcher stamps every issue it processes with `last_run_id`
 (the run that handled it) + `last_workdir` (the worktree path on
 the host) when the run finishes — success, failure, or cancel. The
@@ -733,6 +774,22 @@ Terminal board states are **sinks**: `SetState` refuses to leave one
 (`tracker.ErrTerminalStateExit`, which wraps `ErrTransitionRejected`).
 `Reopen(id, toState)` is the one sanctioned exit (operator surfaces);
 `SetStateFrom(id, from, to)` is the CAS move for automated writers.
+
+An automated writer that mirrors an external board needs the move to check
+the source state *and* say why, so the contract also has
+`SetStateFromReason(id, from, to, reason)` (both stores; an empty reason is
+exactly `SetStateFrom`). It is one write that: lands only if the card is
+still in `from` (otherwise `changed=false` — nothing written, no event, the
+card returned as it stands, so an operator's move wins over a stale fact);
+refuses a terminal `from` toward a working state with
+`tracker.ErrTerminalStateExit` whatever the card reads (the sink guard has no
+exemption for automation; terminal-to-terminal stays an ordinary refiling);
+stamps `reason` as the card's `state_reason` and on the event — a plain string
+the store never interprets, one of the descriptive reasons above; and, for a
+move into `done`, runs the same cascade as any close (the card's blockers are
+satisfied and dependents parked in `waiting_deps` are promoted with the
+`unblocked` reason). Leaving a terminal state stays the operator's `Reopen`,
+which carries no reason and does not check the source state.
 
 To plug it into the dispatcher's `Tracker` interface:
 
