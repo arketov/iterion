@@ -32,6 +32,11 @@ pnpm` works without enable).
 
 ## Build and checks
 
+The Go test tasks default to a 20-minute **per-package** timeout. On a loaded
+machine, `ITERION_TEST_TIMEOUT=40m devbox run -- task ci:gate` extends the
+budget for `test`, `test:verbose`, `test:race` and `test:e2e` without skipping
+tests. The same override applies through `task check`.
+
 ```bash
 task build             # build studio, sync embedded dispatcher bots, then ./iterion
 task lint              # go fmt (REWRITES source) + go vet + golangci-lint
@@ -40,6 +45,7 @@ task test              # all Go unit tests
 task test:e2e          # deterministic/stub E2E suite
 task test:goldens      # recorded bot-schema/invariant replays; no credentials
 task studio:check      # ESLint + TypeScript + Vitest
+task vuln              # govulncheck over the Go module — reachable CVEs only; needs the network
 task check             # lint + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
 ```
 

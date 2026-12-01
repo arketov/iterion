@@ -41,7 +41,10 @@ const (
 	// MintAccessToken is the team and org switches: an access token
 	// re-scoped from the presented one.
 	MintAccessToken Mint = "an access token"
-	// MintPAT is POST /api/me/tokens.
+	// MintPAT is POST /api/me/tokens, and the two acts that put a personal
+	// access token back in its owner's hands: POST
+	// /api/me/tokens/{id}/regenerate (a replacement minted) and POST
+	// /api/me/tokens/{id}/enable (a disabled token re-armed).
 	MintPAT Mint = "a personal access token"
 	// MintWSTicket is POST /api/ws/ticket, and the redemption of the ticket
 	// it minted, which re-asks the question for the credential that minted
@@ -64,7 +67,9 @@ const (
 	// POST /api/orgs/{id}/provision-approvals/{approval_id}/approve, which
 	// replays that enable), a config share-link token (POST
 	// /api/teams/{id}/config-shares and its rotate), a team invitation token
-	// (POST /api/teams/{id}/invitations, POST /api/orgs/{id}/invitations).
+	// handed back to the minter (POST /api/teams/{id}/invitations, POST
+	// /api/orgs/{id}/invitations, from a session — a personal access token
+	// mints MintEmailedInvitation there instead).
 	// None of them authenticates AS the account, but each opens a door that
 	// stays open after the minter's session is gone — a delivery channel that
 	// launches runs, a public read of the team's configuration, a
@@ -77,15 +82,27 @@ const (
 	// the verdict in the context they are called with
 	// (RequireMintVerdict — a mint without one refuses), the verdict is
 	// stamped only where the chokepoint granted (pkg/server's
-	// derivation_gate.go), and pkg/server's
+	// derivation_gate.go), and internal/sweep/mintchokepoint's
 	// TestEveryTeamTokenMintPrimitiveDemandsTheVerdict reads the demand in
 	// each primitive's own body while
 	// TestEveryMintPrimitiveCallerLivesInTheGuardsGraph fails on a caller
 	// the guards do not read.
 	MintTeamToken Mint = "a team token (webhook, share link or invitation)"
+	// MintEmailedInvitation is an invitation whose token only its address's
+	// mailbox receives (Service.CreateEmailedInvitation, the
+	// invitation routes when a personal access token presents itself): the
+	// minting credential gets the row and never the token, accepting it is
+	// bound to the address, and it lives no longer than the credential
+	// (expiry capped, and an accept refuses it once the credential no longer
+	// stands — Invitation.MintedWith). It is the one team-scoped mint a
+	// personal access token makes — it hands its holder nothing that
+	// outlives it — while the rank caps every invitation answers stay where
+	// they are (ADR-174).
+	MintEmailedInvitation Mint = "an invitation delivered by email only"
 	// ChangeCredential is a route that changes or removes a credential of
 	// the presented credential's account: POST /api/me/password, POST
-	// /api/me/sessions/revoke-all, DELETE /api/me/tokens/{id}, DELETE
+	// /api/me/sessions/revoke-all, DELETE /api/me/tokens/{id}, POST
+	// /api/me/tokens/{id}/disable, POST /api/me/tokens/{id}/purge, DELETE
 	// /api/me/sso/links/{provider}/{subject}.
 	ChangeCredential Mint = "a change of the account's credentials"
 	// ChangeSignIn is a route that changes how an org's accounts sign in:
@@ -129,7 +146,8 @@ type Derivation struct {
 }
 
 // PATState answers whether the personal access token id still authenticates
-// at now: its row exists, is not revoked and has not expired. An error is a
+// at now: its row exists, is not revoked nor disabled and has not expired
+// (pat.Token.Usable). An error is a
 // read that did not complete.
 type PATState func(ctx context.Context, id string, now time.Time) (usable bool, err error)
 
@@ -147,12 +165,14 @@ func (s *Service) SetPATState(fn PATState) { s.patState = fn }
 // password change (sessionRefusal), a session a revocation covers: its
 // lineage signed out or reuse-revoked, its account signed out everywhere or
 // its password changed (SessionStore.SessionRevoked) — a personal access
-// token whose row is revoked, expired or gone, and a presented credential
+// token whose row is revoked, disabled, expired or gone, and a presented credential
 // past its own expiry; and it refuses, whatever the account's state, what the
 // presented kind may never do (ErrNotDerivable): a personal access token
-// mints no credential of its own account but a WS ticket — it is pinned to its
-// team and to its own expiry, and a switch, a child token, an SSO link or a
-// password would escape both — a WS ticket mints nothing, and an access token
+// mints no credential of its own account but a WS ticket, nor a team token
+// but an invitation delivered by email only (MintEmailedInvitation) — it is
+// pinned to its team and to its own expiry, and a switch, a child token, an
+// SSO link, a password or a token handed back to it would escape both — a WS
+// ticket mints nothing, and an access token
 // that names no session links no SSO identity.
 //
 // An access token that names no session (minted before access tokens named
@@ -172,7 +192,7 @@ func (s *Service) CheckDerivation(ctx context.Context, presented Identity, mint 
 		}
 	case CredentialPAT:
 		switch mint {
-		case MintWSTicket, ChangeCredential, ChangeSignIn, ExercisePlatformAuthority:
+		case MintWSTicket, MintEmailedInvitation, ChangeCredential, ChangeSignIn, ExercisePlatformAuthority:
 		default:
 			return Derivation{}, notDerivable{msg: "a personal access token cannot mint another credential: sign in to mint one"}
 		}
@@ -292,7 +312,7 @@ func (s *Service) standing(ctx context.Context, presented Identity) (identity.Us
 			return identity.User{}, fmt.Errorf("auth: read the personal access token %s: %w", presented.CredentialID, err)
 		}
 		if !usable {
-			return identity.User{}, fmt.Errorf("%w: the personal access token is revoked or expired", ErrTokenRevoked)
+			return identity.User{}, fmt.Errorf("%w: the personal access token is revoked, disabled or expired", ErrTokenRevoked)
 		}
 	}
 	return u, nil

@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/backend/delegate/claudesdk"
 	"github.com/arketov/iterion/pkg/backend/secretguard"
 	"github.com/arketov/iterion/pkg/backend/thinktokens"
 	"github.com/arketov/iterion/pkg/backend/tooldisplay"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
 	"github.com/arketov/iterion/pkg/usagecap"
 
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -476,6 +478,18 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 	currentTimeout := coldTimeout
 	idle := time.NewTimer(currentTimeout)
 	defer idle.Stop()
+	// The host's sleep total when the watchdogs last looked: on Windows a Go
+	// timer also counts sleep, so a watchdog that fires right after a wake
+	// re-arms instead of killing a session that was merely suspended.
+	sleepMark := activeclock.Suspended()
+	sleptSinceMark := func() bool {
+		s := activeclock.Suspended()
+		if s-sleepMark >= 30*time.Second {
+			sleepMark = s
+			return true
+		}
+		return false
+	}
 
 	// Deadlock guard (see defaultOrchStallTimeout): blockingCalls holds the
 	// main agent's TaskOutput/Monitor calls still waiting for their result
@@ -850,6 +864,12 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 			if currentTimeout <= 0 {
 				continue
 			}
+			if sleptSinceMark() {
+				b.Logger.Info("[%s#%d/claude-code] 💤 the host slept — the silence watchdog restarts its %s window", task.NodeID, task.Iteration, currentTimeout)
+				idle.Reset(currentTimeout)
+				resetProgress()
+				continue
+			}
 			if recovering {
 				// The interrupt did not close the turn: the CLI is wedged
 				// past what the control protocol can reach. Abort for retry.
@@ -901,6 +921,11 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 			return bg.final(), meta, fmt.Errorf("claude session idle for %s (%s phase) — aborting (set %s to extend, or 0 to disable)", currentTimeout, phase, envHint)
 		case <-progressC:
 			if genericSuspended {
+				continue
+			}
+			if sleptSinceMark() {
+				b.Logger.Info("[%s#%d/claude-code] 💤 the host slept — the no-progress watchdog restarts its %s window", task.NodeID, task.Iteration, noProgress)
+				progressTimer.Reset(noProgress)
 				continue
 			}
 			// The session kept talking (idle timer never fired) but made no
@@ -1621,7 +1646,8 @@ func RateLimitedFromRefusal(provider, detail string, now time.Time) *ErrRateLimi
 // relents on a clock nobody announced. Read from the refusal's own words
 // (ErrRateLimited.Detail, or the rendering of a refusal whose type did not
 // survive) through the definitions classifyRateLimit files those refusals
-// under, so the two cannot disagree.
+// under, so the two cannot disagree. A provider's typed budget refusal
+// (api.RefusalBudget, SpendCeilingRefusal) is a spend ceiling by its type.
 func IsAccountRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -1633,6 +1659,9 @@ func IsAccountRefusal(err error) bool {
 			return false
 		}
 		text = rl.Detail
+	}
+	if api.RefusalOf(err) == api.RefusalBudget {
+		return true
 	}
 	lower := strings.ToLower(text)
 	return isAccountRefusalText(lower) || isSpendLimitText(lower)
@@ -1651,15 +1680,18 @@ func isAccountRefusalText(lower string) bool {
 }
 
 // isSpendLimitText reports whether already-lowercased text carries the
-// account spend-ceiling shape. One definition, shared by the classifier
-// and the flattened-error fallback for the same reason as its siblings.
+// account spend-ceiling shape: the signals above, or a provider budget
+// refusal in the words the provider classifier reads (api.ClassifyRefusal —
+// a gateway budget whose type a %v hop flattened). One definition, shared by
+// the classifier and the flattened-error fallback for the same reason as its
+// siblings.
 func isSpendLimitText(lower string) bool {
 	for _, sig := range spendLimitSignals {
 		if strings.Contains(lower, sig) {
 			return true
 		}
 	}
-	return false
+	return api.ClassifyRefusal(0, lower, "") == api.RefusalBudget
 }
 
 // isUsageWindowText reports whether already-lowercased text carries one of the

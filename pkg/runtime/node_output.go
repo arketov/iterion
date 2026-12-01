@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/backend/cost"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
@@ -357,7 +358,9 @@ func (e *Engine) outputCorrectionContext(ctx context.Context, rs *runState, node
 	if parentDeadline, ok := ctx.Deadline(); ok && !deadline.Before(parentDeadline) {
 		budgetDeadline = false
 	}
-	boundedCtx, cancel := context.WithDeadline(ctx, deadline)
+	// Awake time, not wall time: see activeclock (a host sleep must not
+	// expire the budget).
+	boundedCtx, cancel := activeclock.WithTimeout(ctx, remaining)
 	return boundedCtx, cancel, budgetDeadline, nil
 }
 

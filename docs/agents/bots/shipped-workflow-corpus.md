@@ -8,7 +8,7 @@ spell it a second way.
 
 The walk is every workflow this repository ships, and the package has ONE
 definition of that — `catalogWorkflowFiles`, the table of roots in
-`bots/catalog_parse_compile_test.go` the parse/compile gate already read —
+`internal/sweep/catalogcorpus/catalog_parse_compile_test.go` the parse/compile gate already read —
 with nothing the engine routes left outside it unnamed:
 
 - every `*.bot` of every bundle under `bots/`, not just each `main.bot`,
@@ -39,7 +39,7 @@ That table of globs is not the same thing as what the engine ROUTES:
 `filepath.WalkDir` at unbounded depth, pruning hidden directories,
 `node_modules`, `testdata`, nested git checkouts, a bot's `lib/` fragments and
 the inside of a bundle (the one rule the Project files list shares,
-[ADR-173](../../adr/173-one-walk-rule-for-the-bot-catalog-and-project-lists.md)).
+[ADR-178](../../adr/178-one-walk-rule-for-the-bot-catalog-and-project-lists.md)).
 So `examples/a/b/c.bot` is routable and matches no root, while the twelve
 parser fixtures under `bots/testdata/` are NOT routable: `routableNonWorkflows`
 holds only `examples/cursors/cursors.bot`.

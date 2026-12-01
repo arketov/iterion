@@ -1,7 +1,7 @@
 # The untrusted-input boundary class, frozen: every acting prompt of the
 # catalogue and the reason it is in the class, one `<bundle>/<node><TAB>reason`
 # line per reason. Generated, never hand-edited — the generator is in
-# bots/untrusted_input_members_test.go, run by `task bots:boundary:gen`.
+# internal/sweep/catalogcorpus/untrusted_input_members_test.go, run by `task bots:boundary:gen`.
 #
 # A prompt in this list owes its system prompt the UNTRUSTED INPUT BOUNDARY
 # paragraph (docs/agents/bots/untrusted-input.md).
@@ -133,6 +133,7 @@ review-pr/reviewer_alternate	tools: bash
 review-pr/reviewer_glance	tools: bash
 rgaa-audit/adjudicate	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
 rgaa-audit/refute	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
+rgaa-review/adjudicate	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
 scripts/adhoc/whats-next-prompts-review:review_prompts	tools: bash
 scripts/adhoc/whats-next-skills-gen:generate_skills	tools: bash, write_file
 sec-audit-deps/enumerate_deps	tools: bash

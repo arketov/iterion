@@ -133,6 +133,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/fleet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/admin/fleet */
+        get: operations["getAdminFleet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/forge/oauth-apps": {
         parameters: {
             query?: never;
@@ -206,6 +223,26 @@ export interface paths {
         head?: never;
         /** PATCH /api/admin/llm/api-keys/{key_id} */
         patch: operations["patchAdminLlmApiKeysByKeyId"];
+        trace?: never;
+    };
+    "/api/admin/llm/gateway-alive-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/admin/llm/gateway-alive-runs
+         * @description Super-admin only. Per gateway host (sorted), the alive subbot trees (the iterion_gateway_alive_runs gauge) and alive runs (the run-admission ledger's count) holding its capacity subject gw:<host>, all teams together; the trees alive on the host whose subjects do not name it (unnamed_trees: the host read from the key row each stamped fingerprint names, never from content_boundary.gateway_host; a subbot child judged with its tree); per bot of the tree's root, its trees; and the trees that sealed a gateway key whose host cannot be read (unresolved_trees). Counts and bot ids only. Observe-only: nothing is reserved on a gateway.
+         */
+        get: operations["getAdminLlmGatewayAliveRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/llm/oauth/connections": {
@@ -1890,7 +1927,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /api/me/tokens */
+        /**
+         * GET /api/me/tokens
+         * @description List the caller's tokens, never their plaintext. Live and disabled tokens by default; revoked and expired ones — which never authenticate again — only with include_revoked.
+         */
         get: operations["getMeTokens"];
         put?: never;
         /** POST /api/me/tokens */
@@ -1913,8 +1953,99 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** DELETE /api/me/tokens/{token_id} */
+        /**
+         * DELETE /api/me/tokens/{token_id}
+         * @description Revoke a token. 204 when the revoke ended nothing; 200 naming the pending invitations the token had emailed (ADR-174), now revoked, with invitations_error when the sweep could not take every one out — re-issuing the revoke finishes it.
+         */
         delete: operations["deleteMeTokensByTokenId"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/tokens/{token_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/tokens/{token_id}/disable
+         * @description Suspend a token: it authenticates nothing and the invitations it emailed are refused at accept until it is enabled — they are not swept. Idempotent: a disabled token keeps its first instant. Owner or super-admin.
+         */
+        post: operations["postMeTokensByTokenIdDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/tokens/{token_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/tokens/{token_id}/enable
+         * @description Lift a disable: the token authenticates again and the invitations it emailed stand again. Owner only, from a session (a personal access token is refused 403). Idempotent.
+         */
+        post: operations["postMeTokensByTokenIdEnable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/tokens/{token_id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/tokens/{token_id}/purge
+         * @description Remove the row of a REVOKED token; its audit lines stay (pat.purged is written). It finishes the revoke's invitation sweep first: 204 when that ended nothing, 200 naming what it ended, 409 pat_sweep_unfinished keeping the row when the sweep could not finish — its body names what it did end (invitations_revoked, invitations_error), and re-issuing the purge finishes it. 204 for a token already gone. Owner or super-admin.
+         */
+        post: operations["postMeTokensByTokenIdPurge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/tokens/{token_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/tokens/{token_id}/regenerate
+         * @description Replace a token by a new one with the same name, team pin and expiry instant (clamped to ITERION_PAT_MAX_TTL), its plaintext shown once, then revoke the replaced token as DELETE does: the pending invitations it emailed end and are named. Owner only, from a session (a personal access token is refused 403). The replacement is minted first: when the revoke then fails, the answer still carries the replacement, with revoke_error saying the replaced token still authenticates.
+         */
+        post: operations["postMeTokensByTokenIdRegenerate"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5131,6 +5262,46 @@ export interface paths {
         patch: operations["patchTeamsByIdForgeRepoBotsByIntegrationId"];
         trace?: never;
     };
+    "/api/teams/{id}/forge/repo-bots/{integration_id}/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** PUT /api/teams/{id}/forge/repo-bots/{integration_id}/routing */
+        put: operations["putTeamsByIdForgeRepoBotsByIntegrationIdRouting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/forge/repo-bots/{integration_id}/subscriptions/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/forge/repo-bots/{integration_id}/subscriptions/sync */
+        post: operations["postTeamsByIdForgeRepoBotsByIntegrationIdSubscriptionsSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/forge/repos": {
         parameters: {
             query?: never;
@@ -7795,6 +7966,7 @@ export interface components {
             context_window: number;
             credential_provider: string;
             credential_source?: string;
+            image_input?: boolean;
             input_cost_per_m?: number;
             max_output_tokens?: number;
             model: string;
@@ -7883,6 +8055,18 @@ export interface components {
             };
             timeout: number;
             type: string;
+        };
+        FleetMember: {
+            build: string;
+            draining: boolean;
+            epoch: number;
+            instance: string;
+            pool?: string;
+            role: string;
+            /** Format: date-time */
+            seen_at: string;
+            /** Format: date-time */
+            started_at: string;
         };
         ForgeConnection: {
             /** Format: date-time */
@@ -8075,7 +8259,9 @@ export interface components {
         };
         Matcher: {
             actions?: string[];
+            added_labels?: string[];
             authors?: string[];
+            exclude_added_labels?: string[];
             kinds?: string[];
             labels?: string[];
             repos?: string[];
@@ -8685,6 +8871,7 @@ export interface components {
         Spec: {
             cache_read_cost_per_m?: number;
             context_window?: number;
+            image_input?: boolean;
             input_cost_per_m?: number;
             max_output_tokens?: number;
             output_cost_per_m?: number;
@@ -8715,10 +8902,12 @@ export interface components {
             created_at: string;
             created_by?: string;
             cron?: string;
+            disabled_reason?: string;
             enabled: boolean;
             filters?: {
                 [key: string]: string[];
             };
+            forge_binding?: string;
             guard?: string;
             guard_timeout?: string;
             guard_var?: string;
@@ -8741,6 +8930,7 @@ export interface components {
             max_concurrent?: number;
             mode?: string;
             no_live_run?: string;
+            opens_mr?: boolean;
             origin?: string;
             overlap?: string;
             poll_query?: {
@@ -8748,6 +8938,7 @@ export interface components {
             };
             poller?: string;
             poller_since?: number;
+            projection_digest?: string;
             repo?: string;
             retry_jitter?: string;
             retry_max_attempts?: number;
@@ -8790,6 +8981,8 @@ export interface components {
         Token: {
             /** Format: date-time */
             created_at: string;
+            /** Format: date-time */
+            disabled_at?: string;
             /** Format: date-time */
             expires_at?: string;
             fingerprint?: string;
@@ -8975,6 +9168,15 @@ export interface components {
             sessions_deleted: number;
             sso_links_removed: number;
             user: components["schemas"]["UserView"];
+        };
+        adminFleetFloorView: {
+            build: string;
+            sources: string[];
+            unchecked?: string[];
+        };
+        adminFleetView: {
+            floor: components["schemas"]["adminFleetFloorView"];
+            members: components["schemas"]["FleetMember"][];
         };
         adminForgeOAuthAppReq: {
             client_id: string;
@@ -9390,6 +9592,24 @@ export interface components {
             sync_issues_enabled: boolean;
             web_url?: string;
         };
+        gatewayAliveRunsView: {
+            hosts: components["schemas"]["gatewayHostAliveRuns"][];
+            /** Format: date-time */
+            read_at: string;
+            unresolved_trees: number;
+        };
+        gatewayBotAliveTrees: {
+            alive_trees: number;
+            bot_id: string;
+        };
+        gatewayHostAliveRuns: {
+            alive_runs: number;
+            alive_trees: number;
+            bots: components["schemas"]["gatewayBotAliveTrees"][];
+            host: string;
+            subject: string;
+            unnamed_trees: number;
+        };
         launchBudgetSpec: {
             max_cost_usd?: number;
             max_duration?: string;
@@ -9414,6 +9634,7 @@ export interface components {
         };
         modelCapabilitiesResponse: {
             context_window: number;
+            image_input?: boolean;
             input_cost_per_m: number;
             max_output_tokens: number;
             model: string;
@@ -9486,6 +9707,21 @@ export interface components {
         passwordResetConfirmReq: {
             password: string;
             token: string;
+        };
+        patRegeneratedView: {
+            invitations_error?: string;
+            invitations_revoked: components["schemas"]["revokedInvitationView"][];
+            invitations_revoked_elsewhere?: number;
+            org_id?: string;
+            pat: components["schemas"]["Token"];
+            replaced: string;
+            revoke_error?: string;
+            token: string;
+        };
+        patRevokedView: {
+            invitations_error?: string;
+            invitations_revoked: components["schemas"]["revokedInvitationView"][];
+            invitations_revoked_elsewhere?: number;
         };
         pipelineBoardReadyRequest: {
             ready: boolean;
@@ -9791,6 +10027,12 @@ export interface components {
             force?: boolean;
             source?: string;
             timeout?: string;
+        };
+        revokedInvitationView: {
+            email: string;
+            id: string;
+            role: string;
+            team_id: string;
         };
         routingPolicyView: {
             origin: string;
@@ -10241,6 +10483,40 @@ export interface operations {
             };
         };
     };
+    getAdminFleet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["adminFleetView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getAdminForgeOauthApps: {
         parameters: {
             query?: never;
@@ -10476,6 +10752,54 @@ export interface operations {
             };
             /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAdminLlmGatewayAliveRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["gatewayAliveRunsView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The alive runs or the key rows could not be read */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description run_store_without_alive_capacity_listing or api_key_store_without_gateway_key_lookup: the instance does not host the reading */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11409,6 +11733,13 @@ export interface operations {
                     "application/json": components["schemas"]["adminRunsResponse"];
                 };
             };
+            /** @description Malformed limit, since or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
             401: {
                 headers: {
@@ -11418,6 +11749,13 @@ export interface operations {
             };
             /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown org_id */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13670,7 +14008,10 @@ export interface operations {
     };
     getMeTokens: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description List the revoked and expired tokens too (1/true). A value that is not a boolean is refused with 400. */
+                include_revoked?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13742,6 +14083,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["patRevokedView"];
+                };
+            };
+            /** @description The revoke ended no invitation: no body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
             401: {
                 headers: {
@@ -13751,6 +14108,206 @@ export interface operations {
             };
             /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postMeTokensByTokenIdDisable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Token"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such token */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The token is revoked (pat_revoked) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postMeTokensByTokenIdEnable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Token"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such token */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The token is revoked (pat_revoked): a revocation is final */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postMeTokensByTokenIdPurge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["patRevokedView"];
+                };
+            };
+            /** @description Purged, and the sweep ended no invitation: no body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The token is not revoked (pat_not_revoked): revoke it first; or the invitation sweep could not finish (pat_sweep_unfinished): the row is kept, the body names what ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postMeTokensByTokenIdRegenerate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["patRegeneratedView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such token */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The token is revoked (pat_revoked — also when another call retired it during this regenerate: the replacement is then revoked and nothing is handed over) or expired (pat_expired), pins no team while the caller is not a super-admin (pat_unpinned), or is pinned to a team its owner holds no membership in (pat_pin_unreachable) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18563,6 +19120,48 @@ export interface operations {
             };
             /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putTeamsByIdForgeRepoBotsByIntegrationIdRouting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdForgeRepoBotsByIntegrationIdSubscriptionsSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

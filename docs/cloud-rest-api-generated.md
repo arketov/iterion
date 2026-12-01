@@ -56,6 +56,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `DELETE` | `/api/admin/dlq/{seq}` | platform admin | no |
 | `GET` | `/api/admin/dlq/{seq}` | platform admin | no |
 | `POST` | `/api/admin/dlq/{seq}/replay` | platform admin | no |
+| `GET` | `/api/admin/fleet` | platform admin | yes |
 | `GET` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `POST` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `DELETE` | `/api/admin/forge/oauth-apps/{app_id}` | platform admin | yes |
@@ -63,6 +64,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `POST` | `/api/admin/llm/api-keys` | platform admin | yes |
 | `DELETE` | `/api/admin/llm/api-keys/{key_id}` | platform admin | yes |
 | `PATCH` | `/api/admin/llm/api-keys/{key_id}` | platform admin | yes |
+| `GET` | `/api/admin/llm/gateway-alive-runs` | platform admin | yes |
 | `GET` | `/api/admin/llm/oauth/connections` | platform admin | yes |
 | `DELETE` | `/api/admin/llm/oauth/{kind}` | platform admin | yes |
 | `PATCH` | `/api/admin/llm/oauth/{kind}` | platform admin | yes |
@@ -324,6 +326,10 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `GET` | `/api/me/tokens` | session | yes |
 | `POST` | `/api/me/tokens` | session | yes |
 | `DELETE` | `/api/me/tokens/{token_id}` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/disable` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/enable` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/purge` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/regenerate` | session | yes |
 
 ## `/api/memory` family
 
@@ -691,6 +697,8 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `GET` | `/api/teams/{id}/forge/repo-bots/preview` | session | yes |
 | `DELETE` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | session | yes |
 | `PATCH` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | session | yes |
+| `PUT` | `/api/teams/{id}/forge/repo-bots/{integration_id}/routing` | session | yes |
+| `POST` | `/api/teams/{id}/forge/repo-bots/{integration_id}/subscriptions/sync` | session | yes |
 | `GET` | `/api/teams/{id}/forge/repos` | session | yes |
 | `POST` | `/api/teams/{id}/forge/repos` | session | yes |
 | `GET` | `/api/teams/{id}/intakes` | session | yes |

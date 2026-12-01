@@ -289,6 +289,8 @@ func (s *Server) routes() {
 	if s.forgeOrchestrator != nil && s.authSvc != nil {
 		s.registerForgeRoutes()
 		s.registerForgeProvisioningRoutes()
+		// The forge routing switch and the subscription sync (ADR-172).
+		s.registerForgeRoutingRoutes()
 		// Org ex-ante approval queue over provisioning (handlers are
 		// nil-safe when no approval store is wired).
 		s.registerForgeApprovalRoutes()
@@ -375,6 +377,11 @@ func (s *Server) routes() {
 	// (api-keys need the BYOK store, oauth the forfait store).
 	s.registerAdminLLMRoutes()
 
+	// Shared-gateway status (super-admin, ADR-167 T2): per gateway host, the
+	// alive runs and trees holding its capacity subject, and the trees on it
+	// whose subjects do not name it.
+	s.registerGatewayAliveRunsRoutes()
+
 	// Platform forge OAuth apps (super-admin): one registration of a forge
 	// instance's application serves every team's connect flow.
 	s.registerAdminForgeRoutes()
@@ -386,6 +393,10 @@ func (s *Server) routes() {
 	// Usage-window readings (super-admin): clear one credential's stored
 	// readings after a provider reset the ledger cannot see.
 	s.registerAdminUsageReadingsRoutes()
+
+	// The fleet registry (super-admin): every live server and runner, and
+	// the engine floor a bot push is held against.
+	s.registerAdminFleetRoutes()
 
 	// Platform bot overrides (super-admin): the DB-backed form of the baked
 	// bot catalog, so iterating on a native bot needs no image rollout.

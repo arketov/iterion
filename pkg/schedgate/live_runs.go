@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/store"
 )
@@ -67,7 +68,8 @@ func LiveAndStaleRunsForSchedule(ctx context.Context, s ScheduleRunLister, sched
 		if r.Status.IsTerminal() {
 			continue
 		}
-		if staleAfter > 0 && r.Status == store.RunStatusRunning && now.Sub(r.UpdatedAt) > staleAfter {
+		// A silence that spans a host sleep counts from the wake (activeclock).
+		if staleAfter > 0 && r.Status == store.RunStatusRunning && activeclock.SilenceSince(r.UpdatedAt, now) > staleAfter {
 			stale = append(stale, id)
 			continue
 		}

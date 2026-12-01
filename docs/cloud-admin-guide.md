@@ -148,7 +148,8 @@ run of every team the org still lists — a team deleted through the team
 door took no runs with it, and the purge no longer sees them
 ([flow-org-team-lifecycle.md](diagrams/flow-org-team-lifecycle.md)) — one
 by one through the run store, with the objects it owns in the bucket (`artifacts/`, `attachments/`, `tools/`,
-`ir/<run>.json` and the bundle snapshots `ir/<run>-bundle-<digest>.json`,
+the IR objects `ir/<run>-bundle-ir-<digest>-<nonce>.json` (compiled IRs),
+`ir/<run>-bundle-<digest>.json` (bundle snapshots) and the legacy `ir/<run>.json`,
 `sessions/`, `runfiles/` under the run id); then every team-scoped
 and org-scoped Mongo collection, the audit rows keyed by the org AND by
 each of its teams, the org's sealed credentials and routing policies; then
@@ -223,7 +224,7 @@ call sites for the full list):
 > · `secret.created` · `secret.updated` · `secret.deleted`
 > · `binding.created` · `binding.updated` · `binding.deleted`
 > · `webhook.created` · `webhook.updated` · `webhook.rotated` · `webhook.deleted`
-> · `pat.created` · `pat.revoked`
+> · `pat.created` · `pat.revoked` · `pat.disabled` · `pat.enabled` · `pat.purged`
 > · `dlq.replayed` · `dlq.discarded`
 > · `auth.login.succeeded` · `auth.login.failed`
 > · `run.launched` · `run.forked` · `run.deleted` · `run.retry.*`
@@ -301,16 +302,18 @@ exchange, an error the IdP returned — writes no row: it names no subject,
 and the server's `Warn` log is its trace; the login-CSRF guard
 (`agent_binding`) is the exception and is recorded.
 
-**What the recorded IP is, and what bounds a flood.** No deployment
-setting yet trusts a forwarded header: the server's trusted-proxy list is
-wired to no chart value or environment variable (#2673). The recorded IP
-is therefore the immediate peer's address **and port** — behind an
-ingress, the ingress pod's — and the per-IP rate-limit bucket is keyed on
-that same value, so it is per TCP connection rather than per client. What
-bounds the rows today, per route: `POST /api/auth/login` and
+**What the recorded IP is, and what bounds a flood.** The recorded IP is
+the client the server can name, never with its port: a forwarded header is
+read only from a peer inside `ITERION_AUTH_TRUSTED_PROXY_CIDRS` (chart
+`config.auth.trustedProxyCidrs`, the private ranges by default), otherwise
+the socket's address ([trusted proxies](environment-variables.md#trusted-proxies-server)).
+The per-IP rate-limit bucket keys on that same address, widened to its /64
+for IPv6. With no trusted range behind an ingress, that address is the
+ingress pod's, and the whole instance shares one bucket. What bounds the
+rows, per route: `POST /api/auth/login` and
 `POST /api/auth/password/change` also limit per attempted address (burst
 5, 5/min), so one address cannot be hammered faster than that, but
-attempts spread over many addresses and fresh connections are not bounded;
+attempts spread over many client addresses are not bounded;
 `POST /api/auth/password/reset/confirm` and
 `POST /api/auth/desktop/exchange` have the per-IP bucket only;
 `POST /api/auth/register` its own (burst 3); the OIDC callback has no
@@ -387,7 +390,10 @@ A replay is only a delivery, so it is refused (409, the copy kept) when a
 runner would drop the message on admission: the run cancelled, finished,
 failed, waiting for an answer, rewound for an explicit resume, queued again
 since the message was published, or parked on a code no redelivery changes —
-`DLQ_PARKED` included, the code every park writes. A parked run is recovered
+`DLQ_PARKED` included, the code every park writes. A message that carries its
+admission's capacity places (`capacity.holds`) is also refused on an
+operator-paused run (the pause released them) and on a run whose retry is armed
+(the retry sweeper resumes it). A parked run is recovered
 by **resuming** it (`POST /api/runs/{id}/resume`, `iterion remote runs
 resume`), which re-queues it as a new attempt at the current schema version;
 discard the parked copy afterwards. The refusal names the way out.
@@ -736,7 +742,12 @@ UI path: `/teams/<id>` → Team access → "Invite a member".
 When SMTP is configured, the new member receives an email with a link
 to `${PUBLIC_URL}/invitations/accept?token=…` (the SPA accept page,
 which resolves the token via `GET /api/auth/invitations/lookup`) and
-creates an account from there. Without SMTP, the in-band response token
+creates an account from there: the sign-up form shows the team, org,
+roles and inviter and locks the email to the invited address. In
+invite-only sign-up mode the registration accepts the invitation and
+lands the new account on the team it joined; in open sign-up mode the
+registration does not consume it, and the account lands on the accept
+page, where one click joins the team. Without SMTP, the in-band response token
 must be sent to them out-of-band (email / chat / SMS).
 
 Invitations expire in 7 days; revoke with

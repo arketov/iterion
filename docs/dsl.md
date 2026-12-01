@@ -471,6 +471,12 @@ without a size is not finite: any `subagents_*` line without
 the reserve. Beside `mode: off` the reserve arms nothing as written
 (**C357**), the reach **C348** names for the bounds.
 
+A permission gate judges the program itself: under `permission: deny` or
+`ask`, the `codemode` tool needs an allow rule like any tool, or every
+program is refused (deny) or pauses the run (ask) — **C358** warns at compile
+time. Listing `"codemode"` in `allow:` widens nothing the rules do not already
+allow: each call a program makes is judged one by one, by the same gate.
+
 Use `store_entries` and `store_bytes` in the **workflow** `codemode:` block,
 not on an agent or judge. They bound the bank shared by all codemode programs
 in the run: 32 keys and 131072 bytes of UTF-8 keys plus stored JSON by default,
@@ -1381,6 +1387,19 @@ never refused by a rule stricter than the one that admitted it. What the
 second path still catches is a node whose **own** spend carries the run
 past `cap × (1+ratio)`: it completes, and the run then ends. The grace
 buys the node its chance to deliver, not immunity from the ceiling.
+
+**Nodes that cannot spend model money skip both gates.** `tool`, `compute`
+and the terminal `done` / `fail` nodes start even at or past 90% of the cap
+and past 100% of it: refusing them saves nothing and only loses work the run
+has already paid for (a review approved at $19.03 of a $20 cap must still be
+able to post its comment and hand over). `agent`, `judge`, `router`, `human`
+and `subbot` nodes stay gated exactly as described here. Two limits: inside a
+parallel / fan-out branch the old behaviour is kept for every node, and a
+`tool` node that itself calls a model (a script launching a CLI, say) bypasses
+the gate — keeping such a node cheap is the bot author's responsibility. The
+spend such a node reports is still booked after it runs. The daily spend cap
+is a separate check and is unchanged; a `max_duration` already past 100% is
+still refused by the second duration check at node start (graced as above).
 
 The grace only exists **past** the cap. The separate 90% hard limit, which
 refuses to start a new node while an axis sits in `[90%, 100%)` to bound
