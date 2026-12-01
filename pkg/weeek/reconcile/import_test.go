@@ -466,12 +466,14 @@ func TestImport_SubtasksAreOrdinaryCardsAndACompletedSubtaskGetsNone(t *testing.
 	}
 	for _, id := range []int64{13, 14} {
 		c := h.cardOf(id)
-		if c.BoardLink.ParentTaskID != 10 || c.ParentID != "" || len(c.Blockers) != 0 || c.BoardLink.BlockerPlaced {
+		if c.BoardLink.ParentTaskID != 10 || c.ParentID != "" || len(c.Blockers) != 0 || !c.BoardLink.BlockerPlaced {
 			t.Errorf("subtask %d: parent_task_id %d, parent_id %q, blockers %v, placed %v",
 				id, c.BoardLink.ParentTaskID, c.ParentID, c.Blockers, c.BoardLink.BlockerPlaced)
 		}
 	}
-	if p := h.cardOf(10); p.BoardLink.ParentTaskID != 0 || len(p.Blockers) != 0 {
+	// The parent is another card; its subtasks block it (ФТ-19), the completed
+	// one has no card and so no blocker.
+	if p := h.cardOf(10); p.BoardLink.ParentTaskID != 0 || p.ParentID != "" || !equalStrings(p.Blockers, ids(13, 14)) {
 		t.Errorf("the parent: %+v", p)
 	}
 }
@@ -483,9 +485,14 @@ func TestImport_ACardOfAParentIsCreatedBeforeTheCardsOfItsSubtasks(t *testing.T)
 	rb := h.recorded()
 	h.pass(h.reconciler())
 
-	want := make([]string, 0, 4)
+	want := make([]string, 0, 7)
 	for _, id := range ids(20, 10, 15, 25) {
 		want = append(want, "create:"+id)
+	}
+	// After the creation: the blockers of the parent in one write, then the flag
+	// of each of its subtasks.
+	for _, id := range ids(20, 10, 25) {
+		want = append(want, "update:"+id)
 	}
 	if !equalStrings(rb.ops, want) {
 		t.Fatalf("order of creation:\n got  %v\n want %v", rb.ops, want)
@@ -652,7 +659,8 @@ func TestImport_ALostLinkIsRestoredWithoutADuplicateAndWithoutAWriteToWEEEK(t *t
 	for task, want := range map[int64]*native.BoardLink{
 		1: {Kind: "weeek", BoardID: bid, TaskID: 1, State: "ready", ColumnID: colTodo},
 		2: {Kind: "weeek", BoardID: bid, TaskID: 2, State: "review", ColumnID: colTodo, Completed: true},
-		3: {Kind: "weeek", BoardID: bid, TaskID: 3, State: "inbox", ColumnID: colDone, ParentTaskID: 1},
+		// The subtask of a restored parent is linked in the same pass: the flag is set.
+		3: {Kind: "weeek", BoardID: bid, TaskID: 3, State: "inbox", ColumnID: colDone, ParentTaskID: 1, BlockerPlaced: true},
 	} {
 		c := h.cardOf(task)
 		if !c.BoardLink.Equal(want) {
@@ -670,8 +678,13 @@ func TestImport_ALostLinkIsRestoredWithoutADuplicateAndWithoutAWriteToWEEEK(t *t
 			t.Errorf("the restore made %s", op)
 		}
 	}
-	if len(rb.ops) != 3 {
-		t.Errorf("%d writes, want 3 (one per restored link)", len(rb.ops))
+	// Three restored links, then the blocker of the parent and the flag of its
+	// subtask.
+	if len(rb.ops) != 5 {
+		t.Errorf("%d writes, want 5 (three restored links, a blocker, a flag)", len(rb.ops))
+	}
+	if p := h.cardOf(1); !equalStrings(p.Blockers, ids(3)) {
+		t.Errorf("blockers of the restored parent: %v", p.Blockers)
 	}
 }
 
@@ -765,11 +778,20 @@ func TestImport_TheFlagsOfTheSubtasksOfARecreatedParentAreDroppedBeforeItsCardIs
 	if rep.Stats.Created != 1 {
 		t.Fatalf("created %d, want 1", rep.Stats.Created)
 	}
-	want := []string{"update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "create:" + CardID(teamKey, bid, 10)}
+	// The flags drop first, the parent is created, and only then the blockers of
+	// the new card are written and the subtasks are flagged again.
+	want := []string{
+		"update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "create:" + CardID(teamKey, bid, 10),
+		"update:" + CardID(teamKey, bid, 10), "update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "update:" + CardID(teamKey, bid, 14),
+	}
 	if !equalStrings(rb.ops, want) {
 		t.Fatalf("writes:\n got  %v\n want %v", rb.ops, want)
 	}
-	for task, placed := range map[int64]bool{11: false, 12: false, 13: true, 14: false} {
+	if p := h.cardOf(10); !equalStrings(p.Blockers, ids(11, 12, 14)) {
+		t.Fatalf("blockers of the recreated parent: %v", p.Blockers)
+	}
+	// 13 has another parent whose card is not there: it keeps its flag and waits.
+	for task, placed := range map[int64]bool{11: true, 12: true, 13: true, 14: true} {
 		c := h.cardOf(task)
 		if c.BoardLink.BlockerPlaced != placed || c.BoardLink.ParentTaskID == 0 || c.BoardLink.State != "inbox" {
 			t.Errorf("link of subtask %d: %+v", task, c.BoardLink)
