@@ -21,6 +21,11 @@ type recordingMux struct {
 	*http.ServeMux
 	mu     sync.Mutex
 	routes []RouteInfo
+	// docs are the descriptions of the types of routes a family hands over
+	// with its registration (a registrar outside this package), keyed
+	// "METHOD /pattern" like routeSchemas. The reference adds them to its own
+	// registry; this package never names their types.
+	docs map[string]routeOp
 }
 
 // RouteInfo is a single recorded route: an HTTP method (empty = any) and the
@@ -42,6 +47,28 @@ func (m *recordingMux) Handle(pattern string, h http.Handler) {
 func (m *recordingMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
 	m.record(pattern)
 	m.ServeMux.HandleFunc(pattern, h)
+}
+
+// document stores the description of the types of one route (see docs).
+func (m *recordingMux) document(pattern string, op routeOp) {
+	method, path := splitRoutePattern(pattern)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.docs == nil {
+		m.docs = map[string]routeOp{}
+	}
+	m.docs[method+" "+path] = op
+}
+
+// documented returns a copy of the descriptions the registrars handed over.
+func (m *recordingMux) documented() map[string]routeOp {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]routeOp, len(m.docs))
+	for k, v := range m.docs {
+		out[k] = v
+	}
+	return out
 }
 
 // record splits a "METHOD /path" pattern (method optional) and stores it.

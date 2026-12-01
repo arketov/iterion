@@ -64,24 +64,37 @@ func RegistrarSource(t testing.TB, path string) (string, int) {
 	return code, len(registrationCalls.FindAllString(code, -1))
 }
 
-// ServerSourceRoutes derives every route pkg/server registers as a literal
-// pattern, from the non-test sources of root/pkg/server.
+// serverRegistrarDirs are the directories, relative to the module root, whose
+// non-test sources hold the literal registrations of the server: pkg/server
+// itself and the package of the handlers of the integration whose registrar
+// the server mounts (the handlers live outside pkg/server so that the shared
+// code names the integration at one point only). pkg/server's own generator
+// of the REST annex reads the same list.
+var serverRegistrarDirs = []string{
+	filepath.Join("pkg", "server"),
+	filepath.Join("pkg", "weeek", "api"),
+}
+
+// ServerSourceRoutes derives every route the server registers as a literal
+// pattern, from the non-test sources of its registrar directories.
 func ServerSourceRoutes(t testing.TB, root string) []Route {
 	t.Helper()
-	dir := filepath.Join(root, "pkg", "server")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read the server package: %v", err)
-	}
 	var out []Route
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
+	for _, rel := range serverRegistrarDirs {
+		dir := filepath.Join(root, rel)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("read the registrar package %s: %v", rel, err)
 		}
-		code, _ := RegistrarSource(t, filepath.Join(dir, name))
-		for _, m := range serverRegistration.FindAllStringSubmatch(code, -1) {
-			out = append(out, Route{Method: m[1], Pattern: m[2]})
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			code, _ := RegistrarSource(t, filepath.Join(dir, name))
+			for _, m := range serverRegistration.FindAllStringSubmatch(code, -1) {
+				out = append(out, Route{Method: m[1], Pattern: m[2]})
+			}
 		}
 	}
 	if len(out) < serverSourceFloor {

@@ -23,8 +23,9 @@ import (
 // cannot fail guards nothing.
 //
 //	О4  the graph of imports (НФТ-4)
-//	О5  the word "weeek" outside pkg/weeek (НФТ-4, ФТ-12); here the part without
-//	    the routes — the list of the places of connection, closed
+//	О5  the word "weeek" outside pkg/weeek (НФТ-4, ФТ-12): the list of the
+//	    places of connection, closed, with the readers of the registrations
+//	О7  the routes of the integration are exactly R1…R10, no webhook (ФТ-12)
 //	О6  no second error tracker (НФТ-6)
 
 const modulePath = "github.com/arketov/iterion"
@@ -242,14 +243,21 @@ func TestGuardO4_TheCheckSeesEachKindOfViolation(t *testing.T) {
 // ---- О5 (without the routes): the word "weeek" outside pkg/weeek ----
 
 // weeekPlaces is the closed list of the files outside pkg/weeek where the
-// working Go code may name the integration: the points of connection 1, 2, 4
-// and 5 ("Что подключается в общем коде") and the two constants of the move
-// reasons. The routes and the commands (points 3 and 6) join the list with the
-// parts that add them.
+// working Go code may name the integration: the points of connection 1, 2, 3,
+// 4 and 5 ("Что подключается в общем коде"), the two constants of the move
+// reasons, and the two readers of the registrations of the routes (the
+// directories they read and the memory store that lets the reference see the
+// routes without a network). The commands (point 6) join the list with the
+// part that adds them.
 var weeekPlaces = map[string]string{
 	"pkg/server/server_config.go":       "point 1: the field of the binding store",
 	"pkg/server/server_lifecycle.go":    "point 2: the call that starts the worker, in both launch paths",
 	"pkg/server/weeek_sync.go":          "point 2: the start of the worker",
+	"pkg/server/server_routes.go":       "point 3: the one call that mounts the routes, in both modes",
+	"pkg/server/weeek_routes.go":        "point 3: the mounting of the routes and the registrar of their types for the reference",
+	"pkg/server/openapi_spec.go":        "the memory store of the bindings in the build of the reference without a network",
+	"pkg/server/rest_inventory.go":      "reader of registrations: the directories the generator of the annex reads",
+	"internal/routescan/routescan.go":   "reader of registrations: the directories of the tests of the reference and of the CLI paths",
 	"pkg/cli/studio.go":                 "point 5: the file store beside the board of the local studio",
 	"pkg/cli/workspace_studio.go":       "point 5: the same, per project of the workspace host",
 	"cmd/iterion/server.go":             "points 1 and 4: the Mongo store, its schema and the field of the cloud",

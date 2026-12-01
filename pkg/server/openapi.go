@@ -41,6 +41,11 @@ func (s *Server) buildOpenAPI() map[string]any {
 	paths := map[string]any{}
 	gen := newSchemaGen()
 	schemas := routeSchemas()
+	// The families whose registrar hands the description of their types over
+	// with the registration add it to the registry here.
+	for k, v := range s.mux.documented() {
+		schemas[k] = v
+	}
 	for _, rt := range s.mux.Routes() {
 		if !strings.HasPrefix(rt.Pattern, "/api/") {
 			continue
@@ -117,7 +122,13 @@ func (s *Server) buildOpenAPI() map[string]any {
 						responses = map[string]any{}
 					}
 					for code, description := range rs.errors {
-						responses[strconv.Itoa(code)] = map[string]any{"description": description}
+						entry := map[string]any{"description": description}
+						if rs.errorBody != nil {
+							entry["content"] = map[string]any{
+								"application/json": map[string]any{"schema": gen.schema(rs.errorBody)},
+							}
+						}
+						responses[strconv.Itoa(code)] = entry
 					}
 					op["responses"] = responses
 				}

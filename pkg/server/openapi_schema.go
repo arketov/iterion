@@ -41,6 +41,9 @@ type routeOp struct {
 	// false document: a client built from it silently gets the weaker
 	// behaviour. Declare one here whenever a handler's decision depends on it.
 	query []queryParam
+	// errorBody is a zero value of the body of the error answers of the route;
+	// nil leaves them described by their status alone.
+	errorBody any
 }
 
 // queryParam is one declared query parameter of a route.
@@ -842,7 +845,9 @@ func (g *schemaGen) collectFields(t reflect.Type, props map[string]any, required
 		}
 		props[name] = g.schemaForType(f.Type)
 		// Required = no omitempty and not a pointer (pointers are optional).
-		if !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Pointer {
+		// A pointer is optional unless the field says it is always present (a
+		// nullable value the answer always carries: `openapi:"required"`).
+		if !strings.Contains(opts, "omitempty") && (f.Type.Kind() != reflect.Pointer || f.Tag.Get("openapi") == "required") {
 			*required = append(*required, name)
 		}
 	}

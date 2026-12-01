@@ -305,6 +305,10 @@ func (s *Server) routes() {
 		s.registerBoardBindingRoutes()
 	}
 
+	// The REST of the WEEEK board binding: one call, in both modes (the cloud
+	// block above is not its gate) and only with a binding store.
+	s.registerWeeekRoutes()
+
 	// Connector connections (ADR-098, #2759): tenant-scoped CRUD over
 	// pkg/connection. Needs the store (Mongo twin in cloud), the catalog the
 	// credential is pinned against, the sealer, and the auth stack — which is
