@@ -77,7 +77,7 @@ func compact(t *testing.T, body string) string {
 // document is distinct and known.
 func (r *rig) step() { r.clock.Advance(time.Minute) }
 
-// settingsG2 is the binding of the examples of the contract, with names.
+// createG2 creates the binding of the examples of the contract, with names.
 func (r *rig) createG2() {
 	r.t.Helper()
 	if _, err := r.bindings.Create(bg, r.key(), binding.Settings{
