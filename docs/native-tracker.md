@@ -769,7 +769,18 @@ an operator clicking "add") uses the **same** contract:
   description are copied once; **no labels are set and no trust label**
   (`triage:auto` / `needs:approval`) — WEEEK has no author classification for
   the forge gate, and a card in `ready` without a bot stays plain board
-  content until an operator labels it. Subtasks are ordinary separate cards.
+  content until an operator labels it. Subtasks are ordinary separate cards,
+  but each one is also added to the `blockers` of the card of its parent task
+  (the last step of the import, after the cards exist): the parent is not
+  admitted by `CanLaunch` until every subtask card is `done`. The sync only
+  **appends** to the list — it re-reads it fresh, never removes or reorders an
+  entry, and does not set `parent_id` — so the blockers of the integration and
+  the ones an operator adds by hand **coexist** in one list. A link is placed
+  once (the `blocker_placed` flag on the subtask's link): a blocker the
+  operator removes does not come back. A link that would close a cycle
+  (`ValidateBlockers`) is skipped and counted in the `blocker_skips` readout
+  of the binding's last pass. The parent's state is never changed by the link;
+  parking it in `waiting_deps` and moving it back stays the board's own rule.
 
 ## Programmatic access
 
