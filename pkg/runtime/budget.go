@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/store"
@@ -145,8 +146,8 @@ func newSharedBudget(b *ir.Budget, logger *iterlog.Logger) *SharedBudget {
 		maxDuration:     maxDur,
 		capImposed:      b.CapImposed,
 		ceiling:         ceiling,
-		startedAt:       time.Now(),
-		now:             time.Now,
+		startedAt:       activeclock.Now(),
+		now:             activeclock.Now,
 		warningsEmitted: make(map[string]bool),
 	}
 }
@@ -156,10 +157,12 @@ func (b *SharedBudget) elapsed() time.Duration {
 	return b.clockNow().Sub(b.startedAt)
 }
 
-// clockNow reads the budget's clock.
+// clockNow reads the budget's clock: by default activeclock.Now, which does
+// not advance while the host sleeps (on Windows time.Now's monotonic clock
+// does, and a laptop that slept overnight failed every run on max_duration).
 func (b *SharedBudget) clockNow() time.Time {
 	if b.now == nil {
-		return time.Now()
+		return activeclock.Now()
 	}
 	return b.now()
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/botregistry"
 	"github.com/arketov/iterion/pkg/clock"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
@@ -212,7 +213,9 @@ func (c *Dispatcher) reconcileStalled(ctx context.Context, cfg *Config) {
 		// LastEventAt and the synchronously-updated atomic heartbeat.
 		// The atomic prevents false stall when cmdEvents are queued
 		// in c.cmds behind a slow tick (was a 2026-05-21 dogfood bug).
-		if now.Sub(r.lastEventTime()) <= timeout {
+		// A silence that spans a host sleep counts from the wake: a laptop
+		// that slept overnight is not a stalled run (activeclock).
+		if activeclock.SilenceSince(r.lastEventTime(), now) <= timeout {
 			continue
 		}
 		rows = append(rows, stalledRow{id, r})

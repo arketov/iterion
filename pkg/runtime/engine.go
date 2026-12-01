@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/backend/recipe"
@@ -1091,7 +1092,7 @@ func (e *Engine) newRunState(runID string, inputs map[string]any) *runState {
 	// the workflow declares no budget — ActiveElapsed then returns 0.
 	if e.correctionProtocolCapable() {
 		if rs.budget == nil {
-			rs.budget = &SharedBudget{logger: e.logger, startedAt: time.Now(), warningsEmitted: map[string]bool{}}
+			rs.budget = &SharedBudget{logger: e.logger, startedAt: activeclock.Now(), warningsEmitted: map[string]bool{}}
 		}
 		rs.correctionAccounts, _ = newCorrectionAccounts(rs.budget, nil)
 	}
