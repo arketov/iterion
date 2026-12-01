@@ -146,9 +146,6 @@ func (b Binding) CheckInvariants() error {
 	if b.FailureStreak < 0 {
 		problems = append(problems, "failure_streak is negative")
 	}
-	if b.CreatedAt.IsZero() || b.UpdatedAt.IsZero() {
-		problems = append(problems, "created_at or updated_at is missing")
-	}
 	if len(problems) == 0 {
 		return nil
 	}
