@@ -633,7 +633,7 @@ board and one board of a WEEEK workspace. The sync rules and the runbook:
 [pkg/weeek/api](../pkg/weeek/api/) and mount through `pkg/server` with one
 call, **in both modes** (unlike the GitHub board binding above, which mounts
 only inside the cloud block): the same paths and bodies in the cloud and in a
-local studio.
+local studio. The CLI twin of these routes is `iterion remote weeek` ([cloud-cli.md](cloud-cli.md#bind-the-team-to-a-weeek-board)); `iterion weeek` runs the same operations with no server.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|

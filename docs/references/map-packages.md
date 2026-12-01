@@ -199,7 +199,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/claw/pkg/permissions` | re-exports the internal permissions package via type aliases so external consumers (e.g. | — |
 | `pkg/claw/pkg/runtime` | re-exports selected provider factory functions from claw-code-go's internal runtime. | — |
 | `pkg/claw/plugin` | Package plugin: remote marketplace fetch + verify. | `Plugin` |
-| `pkg/cli` | implements the iterion command-line interface. | `ReliabilityRunSource` |
+| `pkg/cli` | implements the iterion command-line interface. | `ReliabilityRunSource`, `WeeekBackend` |
 | `pkg/clock` | provides a small Clock abstraction so time-dependent logic (notably the per-day spend-cap reset) can be driven by a fake clock in tests. | `Clock` |
 | `pkg/cloud/metrics` | centralises the Prometheus metrics exposed by the cloud-mode iterion server and runner pods. | — |
 | `pkg/cloud/orgsweep` | nightly-purges organizations that were soft-deleted (Status == pending_deletion) once their grace window (Org.PurgeAfter) has elapsed. | `RunStore` |

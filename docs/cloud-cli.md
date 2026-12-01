@@ -186,6 +186,7 @@ the staging step alone and prints the upload id.
 | `marketplace` | `list · get · download · submit · install · uninstall · moderation` |
 | `issues` | `list · get · create · update · delete · transition · comment · push · pulls` |
 | `labels` / `board` | `list · rename · merge · delete` / `get · set · bind · show · unbind` |
+| `weeek` | `show [--check] · token set [--from-env VAR] · projects · boards --project · columns --board · bind · update · enable · disable · unbind --yes` — the team's binding to a WEEEK board over the routes `/api/teams/{id}/weeek-binding`; see [Bind the team to a WEEEK board](#bind-the-team-to-a-weeek-board). The local twin is `iterion weeek` ([cli-reference.md](cli-reference.md#iterion-weeek)). |
 | `dispatcher` | `status · state · start · stop · pause · resume · refresh · reload · config · issue · cancel` |
 | `triggers` | `list · get · create · update · delete · emit` |
 | `schedules` | `list · create · update · delete` (team-scoped, cloud recurring bots; `update <id> --data` is the PATCH — a field left out is kept; `key_overrides` pins a BYOK key per provider, see [scheduling.md](scheduling.md#notes--limits)) |
@@ -235,6 +236,58 @@ the server runs elected per tenant. Full runbook, incl. the permissions the
 credential needs and what the sync deliberately refuses to do:
 [github-board-sync.md](github-board-sync.md).
 
+### Bind the team to a WEEEK board
+
+Syncs one board of a WEEEK project with the team's native board: new WEEEK tasks
+become cards, moves go both ways along a map "native state ↔ WEEEK column", and
+a task done in WEEEK first is forced to `done`. It is off until you enable it,
+needs the admin or owner role of the team (`show` needs membership), and is
+independent of the GitHub project board above.
+
+```sh
+printf '%s' "$WEEEK_TOKEN" | iterion remote weeek token set   # checked against WEEEK, then saved sealed
+iterion remote weeek projects
+iterion remote weeek boards --project 101
+iterion remote weeek columns --board 202                      # ids and names
+iterion remote weeek bind --project 101 --board 202 \
+  --map backlog=301 --map ready=302 --map in_progress=303 --map done=304
+iterion remote weeek enable
+iterion remote weeek show --check || echo "needs attention: $?"
+```
+
+- `bind` creates the binding **off**. `--map STATE=COLUMN_ID` repeats, one row of
+  the map each (a column is an identifier; `columns` prints names beside them);
+  `--entry-state` is the native state of a card created from a task (default
+  `inbox`); `--interval` is a duration of whole seconds, at least a minute
+  (default `2m`). Values `0` and `off` do not switch the sync off: `0` is sent
+  and refused (`interval_too_short`); use `disable`.
+- `update` reads the state, replaces only the settings its flags name and sends
+  all of them. `--map` replaces the whole map, `--no-map` clears it, both
+  together is an input error, and changing `--project` or `--board` needs one of
+  the two: the map of the previous board is never carried over silently.
+- `enable` also resumes a suspended binding; `disable` keeps cards and links.
+  `unbind` deletes the token and the binding and needs `--yes`.
+- `show --check` exits `3` when the binding is suspended, in pass error or
+  degraded (the output is printed first); a binding that is off or waiting for
+  its first pass needs no attention.
+- `token set` takes the token from the hidden prompt, from the standard input
+  when it is not a terminal, or from `--from-env VAR` — never from an argument
+  or a flag (see [Secrets hygiene](#secrets-hygiene)). It prints the warning that
+  writes to WEEEK are made on behalf of the token's creator to the standard
+  error, so `--json` stays parseable.
+- Exit codes: `0` done; `1` any failure (a server error, a network failure, a
+  flag or an argument that does not parse); `2` an input error found by the
+  command (`--interval`, `--map`, an identifier, `unbind` without `--yes`, an
+  empty token variable); `3` only `show --check`. `--json` prints the state
+  document (the server's body, unchanged), the list bodies of `projects`,
+  `boards` and `columns`, `{"deleted": true}` for `unbind`; a refusal with
+  violations (`validation_failed`) prints the server's error body and exits `1`.
+
+Without a server, `iterion weeek …` runs the same commands over the project's own
+stores (`--store-dir`, binding key `local`):
+[cli-reference.md](cli-reference.md#iterion-weeek).
+REST reference of the routes and error codes: [cloud-rest-api.md](cloud-rest-api.md).
+
 ### Give a bot account the iterion-bot avatar
 
 A GitLab group/project access token's bot user gets the mascot avatar at
@@ -271,7 +324,11 @@ team is resolved by the normal remote-team precedence.
 
 Secret **values** are never taken as command arguments (argv leaks via
 process lists). `secrets set`, `secrets rotate` and `api-keys create`
-read the value from `--from-env VAR`, `--from-file path`, or stdin:
+read the value from `--from-env VAR`, `--from-file path`, or stdin. So does
+`weeek token set` (and its local twin `iterion weeek token set`): the hidden
+prompt of a terminal, a standard input that is not a terminal, or `--from-env
+VAR`; a token typed as an argument or a flag is refused, and no message repeats
+it:
 
 ```sh
 printf '%s' "$GITLAB_TOKEN" | iterion remote secrets set gitlab-token
