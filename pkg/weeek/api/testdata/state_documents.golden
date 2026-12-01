@@ -1,0 +1,30 @@
+## no binding, no token
+{"token_set":false,"binding":null}
+
+## no binding, token set
+{"token_set":true,"binding":null}
+
+## readout disabled
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}
+
+## readout waiting
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"waiting","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout ok: the example after a pass
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"ok","failure_streak":0,"last_pass":{"started_at":"2026-03-01T10:02:00.000Z","finished_at":"2026-03-01T10:02:01.500Z","outcome":"ok","counters":{"created":2,"moved":1,"forced_done":0,"conflicts":0,"refused":0,"errors":0}},"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout pass_error: a pause, a streak and an unconfirmed write
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"pass_error","retry_not_before":"2026-03-01T10:04:00.000Z","failure_streak":1,"last_pass":{"started_at":"2026-03-01T10:02:00.000Z","finished_at":"2026-03-01T10:02:01.500Z","outcome":"error","counters":{"created":0,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":1}},"last_error":{"class":"weeek_unavailable","message":"WEEEK: WEEEK is unavailable (GET /tm/tasks, HTTP 503)","at":"2026-03-01T10:02:01.500Z"},"unconfirmed":{"streak":2},"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout suspended, reason token: the example with a degraded row and a refused move
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"suspended","suspended":{"reason":"token","since":"2026-03-01T10:03:00.000Z"},"failure_streak":1,"last_pass":{"started_at":"2026-03-01T10:02:00.000Z","finished_at":"2026-03-01T10:02:01.500Z","outcome":"error","counters":{"created":0,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":1}},"last_error":{"class":"token_rejected","message":"WEEEK did not accept the token (HTTP 401)","at":"2026-03-01T10:02:01.500Z"},"degraded":{"rows":[{"state":"backlog","column_id":301,"reason":"column_missing","column_name":"Backlog","affected":3,"since":"2026-03-01T10:02:00.000Z"}]},"cards_with_conflict":1,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout suspended, reason board_unavailable
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"suspended","suspended":{"reason":"board_unavailable","since":"2026-03-01T10:02:00.000Z"},"failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout suspended, reason write_unconfirmed
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"suspended","suspended":{"reason":"write_unconfirmed","since":"2026-03-01T10:02:00.000Z"},"failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## readout ok with the skipped blocker links and a degraded entry state
+{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"ok","failure_streak":0,"last_pass":{"started_at":"2026-03-01T10:02:00.000Z","finished_at":"2026-03-01T10:02:01.500Z","outcome":"ok","counters":{"created":0,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":0},"blocker_skips":{"total":2,"items":[{"task_id":11,"parent_task_id":10,"reason":"cycle"}]}},"degraded":{"entry":{"reason":"state_missing","since":"2026-03-01T10:02:00.000Z"}},"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
