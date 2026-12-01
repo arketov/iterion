@@ -42,7 +42,11 @@ the owner string, release after a panic or a stop, the scan warning) is
 
 `pkg/weeek/worker/testdata/pass_lines.golden` holds the log line of a pass for
 `ok`, `cut`, `error` with its class, `suspended` and the `repeat` of a class that
-made no request. The passes are real; `took` is stable because the pass measures
+made no request, and for the passes of the status: `created` (the import made the
+card), `moved` (a card moved in iterion projected into WEEEK: `to_weeek=1`, one
+write and one confirming read in `requests`), `unconfirmed` (WEEEK accepted the
+write and changed nothing: `class=write_unconfirmed`) and `suspended_unconfirmed`
+(the third such pass in a row). The passes are real; `took` is stable because the pass measures
 its duration on the replica's clock, which the test controls. Regenerate only
 after a deliberate change, with `go test ./pkg/weeek/worker -run
 TestPassLines_MatchGoldenG1 -update-weeek-worker-golden`, and change the spec's
@@ -64,3 +68,33 @@ A guard proves an absence, so each has a check over a list of files and a
 A new point of connection (REST routes, CLI commands, the openapi list) joins
 `weeekPlaces` in the same change that adds it; the list is the single source of
 what the guard allows, and the test names every file it finds outside it.
+
+### The guard of the idle pass (О3) and the rollback check (Пв6)
+
+| Test | What it keeps | Where |
+|---|---|---|
+| О3 `TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard` | one pair of every kind of divergence the status table resolves (rows С-1, С-2, С-5…С-13, with and without a column), then a hundred passes over the state it left: 0 writes and 0 task reads in the fake journal, 0 writes through the counting native store, the board byte-identical, every counter zero but `unchanged`, no refusal line logged again (negative controls: the first pass over the same state writes, and so does a pass after one new divergence); and `TestGuardO3_AHundredPassesAfterTheImport…` — after an import of 5 open tasks (2 subtasks) a hundred passes create no card, write nothing and leave the blockers as they were (control: the first pass creates the cards, a new task creates one more) | `pkg/weeek/reconcile/guard_noop_test.go` |
+| Пв6 `TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks` | a server without the integration while the binding stays enabled writes nothing; the return continues from the agreed values of the links: sides unchanged — 0 writes, one card moved in iterion meanwhile — exactly its two writes and one confirming read, then rest | `pkg/weeek/status_service_test.go` |
+
+The status itself is layer П over the fake server, the real local board and the
+real client: `status_pass_test.go` (stage A, the rows that write nothing to
+WEEEK) and `stageb_pass_test.go` (stage B: the order of the two writes — the flag
+is set last and cleared first —, the one confirming read, the partial failure, a
+write WEEEK accepts and does not apply, the alignment after a refused exit, the
+reopened card closed again on the values after the write).
+
+## The load test of НФТ-7 (`pkg/weeek/load_test.go`)
+
+The real worker and pass over the real local board store and the binding file,
+against the fake server with a **real** 200 ms delay per request, 1000 open
+tasks. Scenario A: a first pass over tasks without cards — 13 requests (3 lists,
+10 pages), 1000 cards created. Scenario B: 1000 linked cards, 100 moved in
+iterion — 213 requests (13 reads, 100 writes, 100 confirming reads). Both: at most
+120 s on the real monotonic clock from the claim to the written result, at most one
+request in flight, the journal equal to the calculation and to the `requests=` of
+the pass line. They run in `task test` without `-short` (B takes about 45 s) and
+are skipped under `-short`; under `-race` they keep the same limit. The 120 s
+guard a regression of the order "requests became parallel-waiting or quadratic",
+so a red result is re-priced by [the load-margin rules](load-margins.md), not
+widened blindly. The package's row in `scripts/ci/test-shards-weights.tsv` carries
+their weight.
