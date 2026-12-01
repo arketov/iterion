@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/pkg/weeek/binding"
 	"github.com/arketov/iterion/pkg/weeek/reconcile"
 	"github.com/arketov/iterion/pkg/weeek/token"
 	"github.com/arketov/iterion/pkg/weeek/weeektest"
@@ -17,6 +18,9 @@ import (
 var updateGolden = flag.Bool("update-weeek-worker-golden", false, "rewrite testdata/pass_lines.golden after a deliberate change of the line of the pass")
 
 const goldenPath = "testdata/pass_lines.golden"
+
+// columnDoing is the column the map of the status passes gives to in_progress.
+const columnDoing = int64(102)
 
 // Г1: the line of the log of a pass, byte for byte, for every outcome the
 // architecture spec gives ("Строка прохода"): ok, cut, error with its class,
@@ -99,6 +103,15 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 		wd := newWorld(t, memoryPair)
 		wd.createBinding(teamOne, boardA)
 		wd.steps = reconcile.PassSteps()
+		// A third column, mapped to in_progress: a card moved there is a
+		// projection of exactly one write, the column (a move to done would
+		// also set the flag, and an applied flag changes the next plan).
+		wd.weeek.AddColumn(weeektest.ColumnSpec{ID: columnDoing, BoardID: boardA, Name: "Doing"})
+		set := binding.SettingsOf(wd.record(teamOne))
+		set.Mapping = append(set.Mapping, binding.MapRow{State: "in_progress", ColumnID: columnDoing})
+		if _, err := wd.a.UpdateSettings(wd.ctx, teamOne, set); err != nil {
+			t.Fatalf("update the map: %v", err)
+		}
 		r := wd.replica("replica-a", wd.a)
 		seen := 0
 		for i := 1; i <= passes; i++ {
@@ -126,25 +139,25 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 			t.Fatal("the token is in the log")
 		}
 	}
-	// The card of the task of the first pass, moved to done in iterion.
-	moveToDone := func(wd *world) {
+	// The card of the task of the first pass, moved to in_progress in iterion.
+	moveToDoing := func(wd *world) {
 		t.Helper()
-		if _, err := wd.board.SetState(reconcile.CardID(teamOne, boardA, 5001), "done"); err != nil {
-			t.Fatalf("move the card to done: %v", err)
+		if _, err := wd.board.SetState(reconcile.CardID(teamOne, boardA, 5001), "in_progress"); err != nil {
+			t.Fatalf("move the card to in_progress: %v", err)
 		}
 	}
 	// created, then moved: the import creates the card, and the move of the
-	// card to done is projected with its two writes and one confirming read.
+	// card is projected with its one write and one confirming read.
 	multi(2, map[int]string{1: "created", 2: "moved"}, func(wd *world, done int) {
 		if done == 1 {
-			moveToDone(wd)
+			moveToDoing(wd)
 		}
 	})
 	// unconfirmed: WEEEK answers the write with success and changes nothing;
 	// the third pass in a row with the same write suspends the binding.
 	multi(4, map[int]string{2: "unconfirmed", 4: "suspended_unconfirmed"}, func(wd *world, done int) {
 		if done == 1 {
-			moveToDone(wd)
+			moveToDoing(wd)
 			wd.weeek.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/board-column", Action: weeektest.NoChange()})
 		}
 	})
