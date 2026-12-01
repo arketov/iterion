@@ -144,14 +144,16 @@ func (m *Memory) Snapshot(ctx context.Context, projectID, boardID int64) (client
 	if err != nil {
 		return client.Snapshot{}, err
 	}
-	if !hasProject(projects, projectID) {
+	projectName, ok := projectNameOf(projects, projectID)
+	if !ok {
 		return client.Snapshot{Outcome: client.SnapshotProjectMissing}, nil
 	}
 	boards, err := m.Boards(ctx, projectID)
 	if err != nil {
 		return client.Snapshot{}, err
 	}
-	if !hasBoard(boards, boardID) {
+	boardName, ok := boardNameOf(boards, boardID)
+	if !ok {
 		return client.Snapshot{Outcome: client.SnapshotBoardMissing}, nil
 	}
 	columns, err := m.Columns(ctx, boardID)
@@ -190,25 +192,25 @@ func (m *Memory) Snapshot(ctx context.Context, projectID, boardID int64) (client
 		}
 		offset += len(page.Tasks)
 	}
-	return client.Snapshot{Outcome: client.SnapshotOK, Columns: columns, Tasks: tasks}, nil
+	return client.Snapshot{Outcome: client.SnapshotOK, ProjectName: projectName, BoardName: boardName, Columns: columns, Tasks: tasks}, nil
 }
 
-func hasProject(ps []client.Project, id int64) bool {
+func projectNameOf(ps []client.Project, id int64) (string, bool) {
 	for _, p := range ps {
 		if p.ID == id {
-			return true
+			return p.Name, true
 		}
 	}
-	return false
+	return "", false
 }
 
-func hasBoard(bs []client.Board, id int64) bool {
+func boardNameOf(bs []client.Board, id int64) (string, bool) {
 	for _, b := range bs {
 		if b.ID == id {
-			return true
+			return b.Name, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func (m *Memory) write(ctx context.Context, taskID int64, suffix string, body []byte) error {

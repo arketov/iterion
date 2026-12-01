@@ -89,9 +89,10 @@ func (c *Client) Snapshot(ctx context.Context, projectID, boardID int64) (Snapsh
 		return Snapshot{}, err
 	}
 	found := false
+	var projectName, boardName string
 	for _, p := range projects {
 		if p.ID == projectID {
-			found = true
+			found, projectName = true, p.Name
 			break
 		}
 	}
@@ -105,7 +106,7 @@ func (c *Client) Snapshot(ctx context.Context, projectID, boardID int64) (Snapsh
 	found = false
 	for _, b := range boards {
 		if b.ID == boardID {
-			found = true
+			found, boardName = true, b.Name
 			break
 		}
 	}
@@ -120,7 +121,7 @@ func (c *Client) Snapshot(ctx context.Context, projectID, boardID int64) (Snapsh
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Outcome: SnapshotOK, Columns: columns, Tasks: tasks, Skipped: skipped}, nil
+	return Snapshot{Outcome: SnapshotOK, ProjectName: projectName, BoardName: boardName, Columns: columns, Tasks: tasks, Skipped: skipped}, nil
 }
 
 // walkTasks reads the tasks of a board page by page (call 5, GET /tm/tasks).

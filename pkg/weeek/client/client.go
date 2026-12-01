@@ -112,9 +112,15 @@ const (
 // Snapshot is the result of one read of the board for a pass.
 type Snapshot struct {
 	Outcome SnapshotOutcome
-	Columns []Column
-	Tasks   []Task
-	Skipped []SkippedTask
+	// ProjectName and BoardName are the names of the project and of the board
+	// as the successful list answers gave them (a display cache; the pass
+	// refreshes the names of the binding from them). Empty unless Outcome is
+	// SnapshotOK.
+	ProjectName string
+	BoardName   string
+	Columns     []Column
+	Tasks       []Task
+	Skipped     []SkippedTask
 }
 
 // API is the set of operations the pass and the settings screen depend on
