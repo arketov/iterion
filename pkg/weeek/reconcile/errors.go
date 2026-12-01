@@ -56,6 +56,11 @@ const (
 	textRetryPauseConfig = "the value of " + EnvRetryMaxPause + " is not a whole number of seconds from 1 to 315360000"
 )
 
+// ErrDeadline is what a step returns when it found the deadline of the pass
+// behind it by the clock of the replica before it started a write: the pass is
+// truncated, not failed (the same end as the context's own deadline).
+var ErrDeadline = errors.New("the pass deadline came")
+
 // passError is the error that ends a pass: a class, a fixed text, and what
 // the log may know besides.
 type passError struct {

@@ -392,7 +392,7 @@ func (n *run) endingOf(err error) ending {
 	if n.parent.Err() != nil {
 		return ending{kind: endCancel}
 	}
-	if isContextEnd(err) && n.pctx.Err() != nil {
+	if (isContextEnd(err) && n.pctx.Err() != nil) || errors.Is(err, ErrDeadline) {
 		return n.deadlineEnding()
 	}
 	return ending{kind: endError, err: classify(err)}

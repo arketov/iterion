@@ -72,6 +72,16 @@ type Pass struct {
 	// Log is the logger of the pass (masks the known token value).
 	Log *log.Logger
 
+	// Cards are the cards of the native board, read at P4 in one list. P6
+	// plans over them; it re-reads the list only when Wrote says P5 changed
+	// the board.
+	Cards []*native.Issue
+	// Wrote says P5 wrote to the native board (a card was created, a link was
+	// restored or a flag was dropped).
+	Wrote bool
+	// imp is what P4 worked out for P5: the classes of the tasks.
+	imp *importPlan
+
 	// Stats are the counters of the pass.
 	Stats Stats
 	// BlockerSkips is the readout of skipped blocker links (P5); nil when the
