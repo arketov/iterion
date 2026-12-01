@@ -386,6 +386,7 @@ dispatcher routes on it), never the persona.
 | Green Room | `review-env` | operate |
 | Revi | `review-pr` | verify |
 | Acci | `rgaa-audit` | verify |
+| Inclusion | `rgaa-review` | verify |
 | Depsy | `sec-audit-deps` | verify |
 | Seki | `sec-audit-source` | verify |
 | Renovacy | `secured-renovacy` | harden |
@@ -687,6 +688,31 @@ re-grounds every entry and the stale ones go back to the agents.
 - **Capabilities**: board.create, board.read
 - **Path**: `bots/rgaa-audit/main.bot`
 
+### `rgaa-review` — Inclusion
+
+Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to
+its diff so it costs a few criteria, not a whole audit. The pinned
+ultra11y engine audits the changed interface files (tsx, jsx, html, vue,
+svelte, astro, css, scss), restricts its adjudication worklist to the
+criteria the change can affect, and one read-only agent rules on those;
+the engine's fold refuses any unjustified verdict. The engine's findings
+on the changed lines and the non-conformities the fold accepted are
+posted as inline review comments, with a French summary and an
+informational `inclusion/rgaa` commit status. A diff that touches no
+interface file is answered without any model call.
+
+- **Use when**:
+  Use on a pull request whose change touches a user interface, to catch
+  the accessibility regressions it introduces before merge — RGAA criteria
+  named per comment, anchored file:line, with the engine's remediation.
+  It reviews the CHANGE, never the whole application: for a dated
+  conformance report of the full product use Acci (rgaa-audit). It reports
+  and never fixes, and its status is advisory, not a merge gate.
+- **Triggers**: rgaa-review, inclusion, a11y-review, accessibility-review
+- **Tags**: a11y, read-only
+- **Vars**: `base_ref` (string), `engine_sha256` (string), `engine_size` (int), `engine_version` (string), `exclude_globs` (string), `force_jsx` (bool), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_criteria` (int), `package_dir` (string), `pr_review_mode` (string), `pr_url` (string), `run_dir` (string), `scope_notes` (string), `workspace_dir` (string)
+- **Path**: `bots/rgaa-review/main.bot`
+
 ### `sec-audit-deps` — Depsy
 
 Universal supply-chain malware auditor. Enumerates installed
@@ -897,7 +923,7 @@ audit ran and the build is green before anything is committed.
   review-pr), and not for proactively opening update PRs (that is
   Renovacy / secured-renovacy).
 - **Tags**: deps, security, ships-code
-- **Vars**: `arm_automerge` (bool), `automerge_method` (string), `automerge_on_unstable` (string), `automerge_settle_s` (int), `base_ref` (string), `carry_max_age_h` (int), `continuity` (bool), `forge_delivery_preflight_url` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `max_fix_iterations` (int), `post_to_board` (bool), `pr_author` (string), `pr_url` (string), `respect_human_arming` (bool), `scope_notes` (string), `scratch_dir` (string), `verify_timeout_s` (int), `workspace_dir` (string)
+- **Vars**: `arm_automerge` (bool), `automerge_method` (string), `automerge_on_unstable` (string), `automerge_settle_s` (int), `base_ref` (string), `carry_max_age_h` (int), `continuity` (bool), `forge_delivery_preflight_url` (string), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `max_fix_iterations` (int), `post_to_board` (bool), `pr_author` (string), `pr_url` (string), `respect_human_arming` (bool), `scope_notes` (string), `scratch_dir` (string), `verify_cgroup_root` (string), `verify_cpus` (int), `verify_mem_per_job_mib` (int), `verify_timeout_s` (int), `workspace_dir` (string)
 - **Path**: `bots/dep-update-guard/main.bot`
 
 ### `e2e-coverage` — Endy

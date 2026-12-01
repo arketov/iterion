@@ -148,7 +148,8 @@ run of every team the org still lists — a team deleted through the team
 door took no runs with it, and the purge no longer sees them
 ([flow-org-team-lifecycle.md](diagrams/flow-org-team-lifecycle.md)) — one
 by one through the run store, with the objects it owns in the bucket (`artifacts/`, `attachments/`, `tools/`,
-`ir/<run>.json` and the bundle snapshots `ir/<run>-bundle-<digest>.json`,
+the IR objects `ir/<run>-bundle-ir-<digest>-<nonce>.json` (compiled IRs),
+`ir/<run>-bundle-<digest>.json` (bundle snapshots) and the legacy `ir/<run>.json`,
 `sessions/`, `runfiles/` under the run id); then every team-scoped
 and org-scoped Mongo collection, the audit rows keyed by the org AND by
 each of its teams, the org's sealed credentials and routing policies; then
@@ -223,7 +224,7 @@ call sites for the full list):
 > · `secret.created` · `secret.updated` · `secret.deleted`
 > · `binding.created` · `binding.updated` · `binding.deleted`
 > · `webhook.created` · `webhook.updated` · `webhook.rotated` · `webhook.deleted`
-> · `pat.created` · `pat.revoked`
+> · `pat.created` · `pat.revoked` · `pat.disabled` · `pat.enabled` · `pat.purged`
 > · `dlq.replayed` · `dlq.discarded`
 > · `auth.login.succeeded` · `auth.login.failed`
 > · `run.launched` · `run.forked` · `run.deleted` · `run.retry.*`
@@ -389,7 +390,10 @@ A replay is only a delivery, so it is refused (409, the copy kept) when a
 runner would drop the message on admission: the run cancelled, finished,
 failed, waiting for an answer, rewound for an explicit resume, queued again
 since the message was published, or parked on a code no redelivery changes —
-`DLQ_PARKED` included, the code every park writes. A parked run is recovered
+`DLQ_PARKED` included, the code every park writes. A message that carries its
+admission's capacity places (`capacity.holds`) is also refused on an
+operator-paused run (the pause released them) and on a run whose retry is armed
+(the retry sweeper resumes it). A parked run is recovered
 by **resuming** it (`POST /api/runs/{id}/resume`, `iterion remote runs
 resume`), which re-queues it as a new attempt at the current schema version;
 discard the parked copy afterwards. The refusal names the way out.
@@ -730,7 +734,12 @@ UI path: `/teams/<id>` → Team access → "Invite a member".
 When SMTP is configured, the new member receives an email with a link
 to `${PUBLIC_URL}/invitations/accept?token=…` (the SPA accept page,
 which resolves the token via `GET /api/auth/invitations/lookup`) and
-creates an account from there. Without SMTP, the in-band response token
+creates an account from there: the sign-up form shows the team, org,
+roles and inviter and locks the email to the invited address. In
+invite-only sign-up mode the registration accepts the invitation and
+lands the new account on the team it joined; in open sign-up mode the
+registration does not consume it, and the account lands on the accept
+page, where one click joins the team. Without SMTP, the in-band response token
 must be sent to them out-of-band (email / chat / SMS).
 
 Invitations expire in 7 days; revoke with

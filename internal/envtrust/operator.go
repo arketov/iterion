@@ -76,6 +76,11 @@ var operatorInfraPrefixes = []string{
 	// The merge-gate sweep's cadence: the server's net under the lossy
 	// outcome event, and what it spends of the forge's request budget.
 	"ITERION_GATE_SWEEP_",
+	// How long a run paused for a human may hold its merge-gate claim before
+	// the server answers it (pkg/server/forge_gate_paused.go): a bound on the
+	// server's repair of a required check, which a bot that lifted it would use
+	// to keep its own PR's check pending.
+	"ITERION_GATE_PAUSE_",
 	// The org purge's knobs: the run batch paces the nightly sweep of the
 	// process, and the force-sweep list lifts the guard that keeps an org's
 	// Mongo rows while one of its runs could not be deleted.
@@ -161,9 +166,15 @@ var operatorInfraNames = map[string]bool{
 	// posture — how much replay a crash may lose on a fan-out. It
 	// configures the process, never a bot's run.
 	"ITERION_PARALLEL_SAVE_WINDOW": true,
-	"ITERION_BIN":                  true,
-	"ITERION_PI_BIN":               true,
-	"ITERION_OPENCODE_BIN":         true,
+	// The capacity transit's length (ADR-167 T4a): how long a runner pod
+	// holds a run's capacity places while the queue redelivers it. The
+	// runner's own posture, read at its boot, never a bot's run. The name
+	// is pkg/store's RedeliveryHoldTTLEnv, spelled out for the same reason
+	// as the pin list above.
+	"ITERION_REDELIVERY_HOLD_TTL": true,
+	"ITERION_BIN":                 true,
+	"ITERION_PI_BIN":              true,
+	"ITERION_OPENCODE_BIN":        true,
 	// The opencode argv dialect (#2915): =1 makes the engine speak the 1.x
 	// argv to the host's CLI. It configures the process against the binary
 	// the operator installed, never a bot's run.

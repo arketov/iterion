@@ -48,7 +48,7 @@ point at an untrusted tree; the bot points it at the engine's own package.
 The dependency closure is pinned at install time by the lockfile, not at
 load time.
 
-## Contract facts the tests pin (ultra11y 9.6.6)
+## Contract facts the tests pin (ultra11y 9.7.0)
 
 - `verify --apply` folds **partially by default**: every accepted verdict
   lands, refusals named in `issues` / `rejectedCriteria` (each line opens
@@ -153,6 +153,13 @@ protocols in the briefs, and (9.6.5) distinct no-page labels in the report
 and a French default fix text, and (9.6.6) axe-core's own French locale
 under `--lang fr` — rendered findings' messages are French, their identity
 unchanged. The tests passed unchanged.
+Version 9.7.0 adds `verify --manual --since` and file-scoped `review.json`
+(SocialGouv/ultra11y#240). rgaa-audit uses no diff flags: its worklist is
+unchanged. Inclusion's real-engine tests cover scoped worklists, Unicode,
+leading dashes and forced JSX. Findings outside added lines remain visible
+as unattributed (deletions can break unchanged anchors), with an incomplete
+status; paths the engine's Git parser loses fail closed. See
+[Inclusion's scope contract](../../../bots/rgaa-review/README.md#scope-integrity).
 The workflow retains its count/rate comparison, relevance gate, literal
 citation restoration and once-only mutation records. They provide independent
 checks and preserve replay behavior; historical defect tests are not treated
@@ -171,7 +178,7 @@ under devbox, `devbox run -- bash -c 'cd scripts/ultra11y-engine && npm …'`:
 `devbox run` otherwise executes at the project root, where npm reads the
 pnpm workspace links and arborist crashes), move the runner image's
 `ARG ULTRA11Y_VERSION` and the bot's `engine_*` defaults (asserted equal by
-`bots/rgaa_audit_engine_pin_test.go`), run `task test:contract:rgaa`, and
+`internal/sweep/sandboximages/rgaa_audit_engine_pin_test.go`), run `task test:contract:rgaa`, and
 read every red subtest as a contract change to carry into the bot —
 including a `known_upstream_defect_…` subtest going red, which is good news
 to act on.

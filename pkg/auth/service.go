@@ -2285,6 +2285,38 @@ func (s *Service) AcceptInvitationForExistingUser(ctx context.Context, userID, t
 	return mb, nil
 }
 
+// GrantOfOwnAcceptedInvitation answers the team grant userID holds through
+// the invitation token names, when that invitation was accepted BY userID:
+// the acceptee opening the same link again is shown the team it joined
+// instead of a refusal. ok is false for every other case — an invitation not
+// accepted yet, accepted by another account, or whose grant was removed
+// since — so the caller answers what it would have answered without it, and
+// nobody but the acceptee learns where the invitation led. It writes
+// nothing: the invitation stays spent.
+func (s *Service) GrantOfOwnAcceptedInvitation(ctx context.Context, userID, token string) (mb identity.Membership, ok bool, err error) {
+	if userID == "" || token == "" {
+		return identity.Membership{}, false, nil
+	}
+	inv, err := s.store.GetInvitationByTokenHash(ctx, hashInvitationToken(token))
+	if errors.Is(err, identity.ErrNotFound) {
+		return identity.Membership{}, false, nil
+	}
+	if err != nil {
+		return identity.Membership{}, false, err
+	}
+	if inv.AcceptedAt == nil || inv.AcceptedBy != userID {
+		return identity.Membership{}, false, nil
+	}
+	mb, err = s.store.GetMembership(ctx, userID, inv.TeamID)
+	if errors.Is(err, identity.ErrNotFound) {
+		return identity.Membership{}, false, nil
+	}
+	if err != nil {
+		return identity.Membership{}, false, err
+	}
+	return mb, true, nil
+}
+
 // Store returns the underlying identity store. Server handlers
 // reach for it to perform read-only joins (e.g. resolving team
 // names from membership rows) without proxying every accessor
@@ -2642,15 +2674,18 @@ var ErrInvitationNeedsEmail = errors.New("auth: this instance sends no email, so
 
 // ErrInvitationCredentialGone refuses the accept of an invitation whose
 // minting personal access token no longer stands (Invitation.MintedWith):
-// revoked, expired, its row gone, or its account disabled, erased or pending
-// a password change. What a token sent ends with it.
-var ErrInvitationCredentialGone = errors.New("auth: the personal access token that sent this invitation does not stand (revoked or expired, or its owner's account is not active right now): ask the person who invited you for a new invitation, or to put their account back in order")
+// revoked, disabled, expired, its row gone, or its account disabled, erased
+// or pending a password change. What a token sent ends with it — or, while
+// the token is only disabled, is refused until it is enabled again. The
+// message names no account state (it says "suspended" for a disabled token):
+// whoever holds the link learns that it does not stand, nothing more.
+var ErrInvitationCredentialGone = errors.New("auth: the personal access token that sent this invitation does not stand (revoked, suspended or expired, or its owner's account is not active right now): ask the person who invited you for a new invitation, or to put their token or account back in order")
 
 // mintingCredentialStands answers whether the personal access token that
 // minted inv (Invitation.MintedWith) still stands, by the reading every
 // request it presents is held to (standing): nil for an invitation a session
 // minted, ErrInvitationCredentialGone for a token that does not stand — its
-// row revoked, expired or gone (ErrTokenRevoked), its account gone
+// row revoked, disabled, expired or gone (ErrTokenRevoked), its account gone
 // (ErrSessionNotFound), disabled or erased (ErrAccountDisabled, which an
 // erased account answers too) or pending a password change
 // (ErrSessionRevoked) — and the read's own error when its standing could not

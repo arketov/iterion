@@ -56,6 +56,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `DELETE` | `/api/admin/dlq/{seq}` | platform admin | no |
 | `GET` | `/api/admin/dlq/{seq}` | platform admin | no |
 | `POST` | `/api/admin/dlq/{seq}/replay` | platform admin | no |
+| `GET` | `/api/admin/fleet` | platform admin | yes |
 | `GET` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `POST` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `DELETE` | `/api/admin/forge/oauth-apps/{app_id}` | platform admin | yes |
@@ -325,6 +326,10 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `GET` | `/api/me/tokens` | session | yes |
 | `POST` | `/api/me/tokens` | session | yes |
 | `DELETE` | `/api/me/tokens/{token_id}` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/disable` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/enable` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/purge` | session | yes |
+| `POST` | `/api/me/tokens/{token_id}/regenerate` | session | yes |
 
 ## `/api/memory` family
 

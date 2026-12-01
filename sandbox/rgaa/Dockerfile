@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.26@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # iterion-sandbox-rgaa — the rgaa capability class (#2632, decision (a)):
 # everything iterion-sandbox-browser carries (Chromium + Playwright MCP,
@@ -14,7 +14,7 @@
 # The bot fingerprints the engine before running it (size + sha256 of
 # scripts/ultra11y.mjs, against bots/rgaa-audit/ultra11y.pin), so the pin
 # baked here MUST equal the bot's: a drifted image is a refused engine, not
-# a faster one. bots/rgaa_audit_sandbox_rgaa_image_test.go holds the two
+# a faster one. internal/sweep/sandboximages/rgaa_audit_sandbox_rgaa_image_test.go holds the two
 # together; renovate moves them in one PR via the comment below. The
 # bot's per-run `npm install` fallback stays until the bot opts in.
 #
@@ -22,7 +22,7 @@
 # sandbox-images.yml) with the freshly-built browser-base; the default is
 # the published one for local rebuilds.
 
-ARG BASE=ghcr.io/socialgouv/iterion-sandbox-browser-base:edge
+ARG BASE=ghcr.io/socialgouv/iterion-sandbox-browser-base:edge@sha256:587df0492e268fd78fd250f004074704be02731b597f1336c656ecc4880967c6
 FROM ${BASE}
 
 USER root
@@ -30,7 +30,7 @@ USER root
 # ultra11y, globally so the bot's npm-global resolution arm (`npm root -g`)
 # finds it without a per-run install.
 # renovate: datasource=npm depName=ultra11y versioning=npm
-ARG ULTRA11Y_VERSION=9.6.6
+ARG ULTRA11Y_VERSION=9.7.0
 RUN --mount=type=cache,target=/root/.npm \
     npm install -g "ultra11y@${ULTRA11Y_VERSION}"
 

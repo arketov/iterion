@@ -52,7 +52,13 @@ func (s *Store) CreateChildRun(ctx context.Context, id, workflowName, parentRunI
 // not-found, never a leak. Refuses documents written by a future
 // schema version (plan §D.5).
 func (s *Store) LoadRun(ctx context.Context, id string) (*store.Run, error) {
-	r, err := s.loadRunValueRecord(ctx, id, options.FindOne().SetProjection(bson.M{codemodeScratchField: 0}))
+	return s.loadRunFrom(ctx, s.runs, id)
+}
+
+// loadRunFrom is LoadRun on a clone of the runs collection — the ledger's
+// judgments read the primary (primaryRuns) whatever the URI prefers.
+func (s *Store) loadRunFrom(ctx context.Context, runs *mongo.Collection, id string) (*store.Run, error) {
+	r, err := s.loadRunValueRecordFrom(ctx, runs, id, options.FindOne().SetProjection(bson.M{codemodeScratchField: 0}))
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +79,23 @@ var _ store.RunListingStore = (*Store)(nil)
 // it. Same tenant filter and the same deleted / schema-version refusals as
 // LoadRun: a projection must not become a second, laxer door.
 func (s *Store) LoadRunForListing(ctx context.Context, id string) (*store.Run, error) {
-	r, err := s.loadRunValueRecord(ctx, id,
-		options.FindOne().SetProjection(bson.M{"workflow_source": 0, "workflow_sources": 0, codemodeScratchField: 0}))
+	r, err := s.loadRunValueRecord(ctx, id, options.FindOne().SetProjection(listingProjection()))
 	if err != nil {
 		return nil, err
 	}
+	return listingRecord(id, r)
+}
+
+// listingProjection leaves out of a listing read the fields no listing reads:
+// the recorded workflow source and the codemode scratch.
+func listingProjection() bson.M {
+	return bson.M{"workflow_source": 0, "workflow_sources": 0, codemodeScratchField: 0}
+}
+
+// listingRecord applies LoadRun's deleted / schema-version refusals to a
+// decoded listing record and marks it projected. Shared by the per-id and the
+// window listing, so neither is a laxer door than LoadRun.
+func listingRecord(id string, r store.Run) (*store.Run, error) {
 	if r.DeletedAt != nil {
 		return nil, fmt.Errorf("store/mongo: run %s: %w", id, store.ErrRunDeleted)
 	}
@@ -327,6 +345,13 @@ func writeOnceString(field, incoming string) bson.M {
 }
 
 func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
+	return s.saveRun(ctx, r, nil)
+}
+
+// saveRun is SaveRun, and with a park SaveParkedLaunchRun: the same
+// replacement with the park's retry armed and its continuation in a second
+// stage of the one update.
+func (s *Store) saveRun(ctx context.Context, r *store.Run, park *store.CapacityPark) error {
 	if _, err := store.CheckRunFormatReplacement(ctx, r, r); err != nil {
 		return err
 	}
@@ -389,9 +414,17 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 			MergeStatus    store.MergeStatus `bson:"merge_status"`
 			MergeClaimedAt time.Time         `bson:"merge_claimed_at"`
 			SchemaVersion  int               `bson:"v"`
+			RetryState     struct {
+				Attempts int `bson:"attempts"`
+			} `bson:"retry_state"`
 		}
 		if err := bson.Unmarshal(previousRaw, &cur); err != nil {
 			return err
+		}
+		// The budget is read on the pre-image the final write is fenced to
+		// (its version), so the check and the write are one decision.
+		if park != nil && park.Charge && cur.RetryState.Attempts >= park.MaxAttempts {
+			return fmt.Errorf("store/mongo: park run %s: %d of %d attempts spent: %w", r.ID, cur.RetryState.Attempts, park.MaxAttempts, store.ErrCapacityParkBudgetSpent)
 		}
 		formatPreimage = &store.Run{ID: r.ID, FormatVersion: cur.FormatVersion, BirthID: cur.BirthID, DataProtocol: header.Protocol}
 		if r.BirthID != "" && r.BirthID != cur.BirthID {
@@ -464,6 +497,8 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	}
 	delete(doc, "outcome_seq")
 	delete(doc, "continuation_state")
+	delete(doc, "continuation_until")
+	delete(doc, frozenProgramField)
 	delete(doc, "failure_code")
 	delete(doc, "pre_engine_refusal")
 	delete(doc, resumePauseHandoffField)
@@ -479,6 +514,12 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	delete(doc, "trust")
 	delete(doc, "repo_sha_expected")
 	delete(doc, "fork_author_subject")
+	if park != nil {
+		// The retry state is the armings' (retryArmingSet), never the
+		// saver's: the persisted one is kept and the park's arming lands on
+		// it.
+		delete(doc, retryStateField)
+	}
 	doc["version"] = r.CASVersion + 1
 	terminalInc := 0
 	switch r.Status {
@@ -489,12 +530,21 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	// brand-new document written directly in a terminal status would
 	// count an episode on Mongo and none on FS.
 	statusChanged := bson.M{"$ne": bson.A{bson.M{"$ifNull": bson.A{"$status", r.Status}}, r.Status}}
+	// A birth is the insert-only upsert below: no stored row, version 0. It
+	// is not a transition (statusChanged stays false on it, so no episode is
+	// counted and no continuation survives), but it owns what the run is
+	// born with, as the FS twin's create branch does: the document's own
+	// failure code and a fresh execution epoch. Every other computed field
+	// already resolves on the empty pre-image to what that branch writes.
+	birth := formatPreimage == nil && r.CASVersion == 0
+	bornOrChanged := bson.M{"$or": bson.A{birth, statusChanged}}
 	seqBase := bson.M{"$ifNull": bson.A{"$outcome_seq", 0}}
 	// The document's own (normalized) failure code lands on a status
 	// CHANGE — a transition through SaveRun owns its cause (the
-	// publisher rollback re-stamps the prior one this way). On a
-	// same-status save the persisted value wins: a stale copy must not
-	// erase what a park wrote meanwhile.
+	// publisher rollback re-stamps the prior one this way) — and on a
+	// birth: a launch parked on CRED_SLOT_WAIT, a run `iterion migrate
+	// to-cloud` copies. On a same-status save the persisted value wins:
+	// a stale copy must not erase what a park wrote meanwhile.
 	var docCode any = "$$REMOVE"
 	if r.FailureCode != "" {
 		docCode = bson.M{"$literal": string(r.FailureCode)}
@@ -523,13 +573,20 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		"tool_approval_claim":      bson.M{"$cond": bson.A{bson.M{"$and": bson.A{bson.M{"$eq": bson.A{"$status", store.RunStatusRunning}}, r.Status == store.RunStatusRunning}}, bson.M{"$ifNull": bson.A{"$tool_approval_claim", "$$REMOVE"}}, "$$REMOVE"}},
 		"pre_engine_refusal":       bson.M{"$cond": bson.A{keepRefusal, "$pre_engine_refusal", "$$REMOVE"}},
 		"error":                    bson.M{"$cond": bson.A{keepRefusal, "$pre_engine_refusal.message", docError}},
-		"execution_epoch": executionEpochExpr(bson.M{"$or": bson.A{statusChanged,
+		"execution_epoch": executionEpochExpr(bson.M{"$or": bson.A{bornOrChanged,
 			bson.M{"$and": bson.A{bson.M{"$eq": bson.A{"$status", string(store.RunStatusQueued)}}, r.Status == store.RunStatusQueued,
 				bson.M{"$ne": bson.A{bson.M{"$ifNull": bson.A{"$queued_at", nil}}, bson.M{"$literal": r.QueuedAt}}}}},
 		}}),
 		"outcome_seq":        bson.M{"$cond": bson.A{statusChanged, bson.M{"$add": bson.A{seqBase, terminalInc}}, seqBase}},
 		"continuation_state": bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$continuation_state", "$$REMOVE"}}}},
-		"failure_code":       bson.M{"$cond": bson.A{statusChanged, docCode, bson.M{"$ifNull": bson.A{"$failure_code", "$$REMOVE"}}}},
+		// The transit instant is the continuation's: kept and cleared with it.
+		"continuation_until": bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$continuation_until", "$$REMOVE"}}}},
+		"failure_code":       bson.M{"$cond": bson.A{bornOrChanged, docCode, bson.M{"$ifNull": bson.A{"$failure_code", "$$REMOVE"}}}},
+		// The frozen program is a park's (ParkRunOnCapacity,
+		// SetRunFrozenProgram), bound to the attempt it parked: a saver's copy
+		// never writes it, and the stored one survives the save whatever the
+		// copy carries.
+		frozenProgramField: bson.M{"$ifNull": bson.A{"$" + frozenProgramField, "$$REMOVE"}},
 		// The launch-frozen contract is IMMUTABLE: once persisted it
 		// wins over whatever the saver carries (a stale full-document
 		// save, or a binary too old to know the field, must not drop
@@ -566,6 +623,9 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		// Only the persisted marker has authority across metadata saves.
 		computed[resumePauseHandoffField] = bson.M{"$ifNull": bson.A{"$" + resumePauseHandoffField, "$$REMOVE"}}
 	}
+	if park != nil {
+		computed[retryStateField] = bson.M{"$ifNull": bson.A{"$" + retryStateField, "$$REMOVE"}}
+	}
 	// $literal shields the document from aggregation-expression
 	// evaluation: without it, any string VALUE starting with "$" is
 	// parsed as a field path (silently dropped or substituted by
@@ -576,6 +636,15 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	// stored pre-image.
 	pipeline := mongo.Pipeline{
 		{{Key: "$replaceWith", Value: bson.M{"$mergeObjects": bson.A{computed, bson.M{"$literal": doc}}}}},
+	}
+	if park != nil {
+		// The park's arming reads the replaced document — its stamp is this
+		// launch's — in the same write. The park states its code itself: the
+		// computed failure_code above keeps a create's code only on a status
+		// change, and a parked launch is born failed_resumable.
+		armed := retryArmingSet(park.RetryAfter, time.Time{}, park.Reason, string(park.Code), park.Charge, r.UpdatedAt)
+		armed["failure_code"] = bson.M{"$literal": string(park.Code)}
+		pipeline = append(pipeline, bson.D{{Key: "$set", Value: armed}})
 	}
 	filter := notDeleted(withTenantFilter(ctx, bson.M{"_id": r.ID}))
 	f, err := store.NormalizeValueFormat(r.FormatVersion)
@@ -588,7 +657,6 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	} else {
 		filter["version"] = r.CASVersion
 	}
-	birth := formatPreimage == nil && r.CASVersion == 0
 	// The same preimage/version CAS owns birth identity preservation. Do not
 	// backfill a historical absence, or accept an incoming caller identity.
 	birthID := ""
@@ -763,15 +831,16 @@ func (s *Store) watchedIssues(ctx context.Context, runID string) ([]string, erro
 	return doc.Watched, nil
 }
 
-// ListRuns returns every run id sorted by created_at ascending. The
-// caller filters in higher layers (runview.Service.List). Tenant
-// scope is enforced when ctx carries a tenant_id.
+// ListRuns returns every run id sorted by created_at ascending. Tenant scope
+// is enforced when ctx carries a tenant_id.
 //
-// It is a COLLECTION SCAN with an in-memory sort: the tombstone predicate
-// matches no index and nothing orders the whole collection by created_at.
-// At ten thousand runs of ~140 KB that is seven seconds of mongod CPU per
-// call, which is why no periodic worker may call it (store.RunStore.ListRuns,
-// #2636) — a sweep asks an indexed question instead (listRunIDsBy).
+// Its cost follows the collection, not the answer: the tombstone predicate
+// matches no index, so the read walks every run document — unscoped, through
+// created_id_desc backwards, which hands the order back without an in-memory
+// sort. That is why no periodic worker may call it (store.RunStore.ListRuns,
+// #2636) — a sweep asks an indexed question instead (listRunIDsBy) — and why
+// the run listings ask ListRunWindow, which answers a page with one bounded
+// read.
 func (s *Store) ListRuns(ctx context.Context) ([]string, error) {
 	cur, err := s.runs.Find(
 		ctx,
@@ -1193,65 +1262,6 @@ func (s *Store) SetRunnerVersion(ctx context.Context, id, version string) error 
 	return nil
 }
 
-// ObservedRunnerBuilds returns the distinct iterion builds that have EXECUTED
-// a run since `since`, newest first — the fleet's build, read from what the
-// fleet itself stamped (Run.RunnerVersion) rather than from a channel an
-// operator has to keep true.
-//
-// It exists because the server and the runners are two deployments that move
-// independently: the server follows a moving tag, each runner is pinned by
-// digest. Nothing else on the server can answer "what engine will actually
-// evaluate this bot" — its own appinfo answers for the wrong half.
-//
-// CROSS-TENANT by construction, and deliberately NOT routed through
-// withTenantFilter: the fleet is one fleet, so the answer must not depend on
-// the scope the caller happens to sit in. The platform-bot push handler
-// re-scopes its request to the `platform:` sentinel tenant, under which no run
-// has ever existed — a tenant-scoped read there returns nothing, and the push
-// guard reads nothing as "could not check" and lets every push through. That
-// silent blindness is the failure class this method was added to close.
-//
-// It is not a tenancy hole: what leaves is a set of BUILD STRINGS, deployment
-// configuration the server already publishes on /healthz — no run id, no
-// tenant, no payload.
-//
-// Bounded by `limit` and index-backed by `updated_desc`; the returned set is a
-// SAMPLE of the fleet, never a proof that no older pod exists.
-func (s *Store) ObservedRunnerBuilds(ctx context.Context, since time.Time, limit int) ([]string, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	filter := bson.M{
-		"runner_version": bson.M{"$exists": true, "$ne": ""},
-		"updated_at":     bson.M{"$gte": since},
-	}
-	cur, err := s.runs.Find(ctx, filter,
-		options.Find().
-			SetProjection(bson.M{"_id": 0, "runner_version": 1}).
-			SetSort(bson.M{"updated_at": -1}).
-			SetLimit(int64(limit)))
-	if err != nil {
-		return nil, fmt.Errorf("store/mongo: list observed runner builds: %w", err)
-	}
-	defer cur.Close(ctx)
-	var rows []struct {
-		RunnerVersion string `bson:"runner_version"`
-	}
-	if err := cur.All(ctx, &rows); err != nil {
-		return nil, fmt.Errorf("store/mongo: decode observed runner builds: %w", err)
-	}
-	seen := make(map[string]bool, len(rows))
-	out := make([]string, 0, 4)
-	for _, r := range rows {
-		if r.RunnerVersion == "" || seen[r.RunnerVersion] {
-			continue
-		}
-		seen[r.RunnerVersion] = true
-		out = append(out, r.RunnerVersion)
-	}
-	return out, nil
-}
-
 // SetRunBudgetSnapshot persists the effective caps (see store.RunStore).
 // Granular $set (with $unset for nil), like SetRunBudgetOverrides, so the
 // status transition a resume just applied stays intact.
@@ -1273,56 +1283,96 @@ func (s *Store) SetRunBudgetSnapshot(ctx context.Context, id string, b *store.Ru
 	return nil
 }
 
-// CountAliveRunsWithCredFingerprint counts queued/running runs stamped with
-// fingerprint — a credential's, or a capacity subject — model-idle or not
-// (see store.RunStore): the query form of store.Run.SpendsCredential.
-// Deliberately NO tenant filter — a platform key and a shared gateway serve
-// every tenant on one ceiling.
+// CountAliveRunsWithCredFingerprint counts the runs that hold fingerprint —
+// a credential's, or a capacity subject — now: queued, running or in their
+// redelivery transit, model-idle or not (see store.RunStore): the query form
+// of store.Run.SpendsCredential. Deliberately NO tenant filter — a platform
+// key and a shared gateway serve every tenant on one ceiling.
 func (s *Store) CountAliveRunsWithCredFingerprint(ctx context.Context, fingerprint, excludeRunID string) (int, error) {
 	if fingerprint == "" {
 		return 0, nil
 	}
-	n, err := s.runs.CountDocuments(ctx, spendsCredentialFilter(fingerprint, excludeRunID))
+	n, err := s.runs.CountDocuments(ctx, spendsCredentialFilter(fingerprint, excludeRunID, time.Now()))
 	if err != nil {
 		return 0, fmt.Errorf("store/mongo: count runs by cred fingerprint: %w", err)
 	}
 	return int(n), nil
 }
 
-// holdingStatuses is the query form of store.RunStatus.HoldsCredentialSlot:
-// the statuses whose runs hold the credentials and capacity subjects their
-// stamp names. Derived from store.AllRunStatuses, never spelled here, and
-// read by every filter that mirrors the holder predicate
-// (spendsCredentialFilter, ListAliveRunsForCapacity), so they move together.
-func holdingStatuses() []string {
+// holdsCapacityBranches is the query form of store.Run.HoldsCapacity at now,
+// one branch per arm: a status that holds (store.RunStatus.HoldsCredentialSlot,
+// derived from store.AllRunStatuses, never spelled here), and the redelivery
+// transit whose instant is still ahead (store.Run.InCapacityTransit). Read by
+// every filter that mirrors the holder predicate (spendsCredentialFilter,
+// ListAliveRunsForCapacity), so they move together. The transit branch names
+// the partial filter of the capacity_transit index, which serves it.
+func holdsCapacityBranches(now time.Time) []bson.M {
 	holding := make([]string, 0, 2)
 	for _, st := range store.AllRunStatuses {
 		if st.HoldsCredentialSlot() {
 			holding = append(holding, string(st))
 		}
 	}
-	return holding
+	return []bson.M{
+		{"status": bson.M{"$in": holding}},
+		{
+			"status":             string(store.RunStatusFailedResumable),
+			"continuation_state": string(store.ContinuationRedeliveryPending),
+			"continuation_until": bson.M{"$gt": now.UTC()},
+		},
+	}
+}
+
+// rootedHolderFilter is the top-level $or of every holder branch crossed with
+// every alternative clause, each branch carrying the common clauses itself:
+// a rooted $or, which the planner serves branch by branch, each from its own
+// index — nested under a conjunction, the transit branch falls back to the
+// status index or a scan.
+func rootedHolderFilter(alternatives []bson.M, now time.Time, common bson.M) bson.M {
+	var branches bson.A
+	for _, alt := range alternatives {
+		for _, holder := range holdsCapacityBranches(now) {
+			branch := bson.M{}
+			for k, v := range common {
+				branch[k] = v
+			}
+			for k, v := range alt {
+				branch[k] = v
+			}
+			for k, v := range holder {
+				branch[k] = v
+			}
+			branches = append(branches, branch)
+		}
+	}
+	return bson.M{"$or": branches}
 }
 
 // spendsCredentialFilter selects the runs that spend the credential with this
-// fingerprint, or the capacity subject of that name, excludeRunID aside: the
-// query form of store.Run.SpendsCredential, read by the alive-run count and,
-// narrowed (credSlotAdoptableFilter), by the slot ledger's adoption. The two
-// arms of the $or are the predicate's two stamps; the namespaces are
-// disjoint, so a value matches one arm at most. No tenant filter — a
-// platform key and a shared gateway serve every tenant on one cap.
-func spendsCredentialFilter(fingerprint, excludeRunID string) bson.M {
-	filter := notDeleted(bson.M{
-		"$or": bson.A{
-			bson.M{"cred_fingerprints": fingerprint},
-			bson.M{"capacity_subjects": fingerprint},
-		},
-		"status": bson.M{"$in": holdingStatuses()},
-	})
+// fingerprint, or the capacity subject of that name, at now, excludeRunID
+// aside: the query form of store.Run.SpendsCredential, read by the alive-run
+// count and, narrowed (credSlotAdoptableFilter), by the slot ledger's
+// adoption. Four branches: the predicate's two stamps (the namespaces are
+// disjoint, so a value matches one at most) by its two holder arms. No tenant
+// filter — a platform key and a shared gateway serve every tenant on one cap.
+func spendsCredentialFilter(fingerprint, excludeRunID string, now time.Time) bson.M {
+	return spendsCredentialFilterWith(fingerprint, excludeRunID, now, nil)
+}
+
+// spendsCredentialFilterWith is spendsCredentialFilter with extra clauses
+// every branch carries.
+func spendsCredentialFilterWith(fingerprint, excludeRunID string, now time.Time, extra bson.M) bson.M {
+	common := notDeleted(bson.M{})
 	if excludeRunID != "" {
-		filter["_id"] = bson.M{"$ne": excludeRunID}
+		common["_id"] = bson.M{"$ne": excludeRunID}
 	}
-	return filter
+	for k, v := range extra {
+		common[k] = v
+	}
+	return rootedHolderFilter([]bson.M{
+		{"cred_fingerprints": fingerprint},
+		{"capacity_subjects": fingerprint},
+	}, now, common)
 }
 
 func (s *Store) PatchRunSteering(ctx context.Context, id string, loopOverrides map[string]int, budgetRaises *store.RunBudgetRaises) error {
@@ -1399,7 +1449,9 @@ func (s *Store) RecordNodeServed(ctx context.Context, id, nodeID string, served 
 //   - continuation_state is preserved on a same-status rewrite unless
 //     the writer states one (an untyped rewrite of an already-parked
 //     run must not erase a live retry_armed), and cleared on a genuine
-//     state change without a statement.
+//     state change without a statement. continuation_until follows it:
+//     written with a stated redelivery_pending that carries one, removed
+//     by any other statement.
 //
 // Free-text values ride under $literal — in a pipeline stage a string
 // value is an EXPRESSION, and an operator-supplied error message
@@ -1508,11 +1560,18 @@ func statusTransitionSet(status store.RunStatus, runErr string, meta store.RunOu
 		set["outcome_seq"] = bson.M{"$cond": bson.A{statusChanged,
 			bson.M{"$add": bson.A{seqBase, 1}}, seqBase}}
 	}
-	if meta.Continuation != "" {
+	switch {
+	case meta.Continuation == store.ContinuationRedeliveryPending && !meta.ContinuationUntil.IsZero():
 		set["continuation_state"] = bson.M{"$literal": string(meta.Continuation)}
-	} else {
+		set["continuation_until"] = store.TransitInstant(meta.ContinuationUntil)
+	case meta.Continuation != "":
+		set["continuation_state"] = bson.M{"$literal": string(meta.Continuation)}
+		set["continuation_until"] = "$$REMOVE"
+	default:
 		set["continuation_state"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE",
 			bson.M{"$ifNull": bson.A{"$continuation_state", "$$REMOVE"}}}}
+		set["continuation_until"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE",
+			bson.M{"$ifNull": bson.A{"$continuation_until", "$$REMOVE"}}}}
 	}
 	// A `final` continuation says nobody on the platform owns the run's
 	// future; an armed retry says the sweeper does. The two cannot both
@@ -1905,6 +1964,7 @@ type queuedFlipPriorDoc struct {
 	EndReason         store.RunEndReason         `bson:"end_reason"`
 	OutcomeSeq        int64                      `bson:"outcome_seq"`
 	ContinuationState store.ContinuationState    `bson:"continuation_state"`
+	ContinuationUntil *time.Time                 `bson:"continuation_until"`
 	FinishedAt        *time.Time                 `bson:"finished_at"`
 	WorkflowSource    string                     `bson:"workflow_source"`
 	WorkflowSources   []store.WorkflowSourceFile `bson:"workflow_sources"`
@@ -1951,7 +2011,7 @@ func (s *Store) flipToQueued(ctx context.Context, id string, from store.RunStatu
 	opts := options.FindOneAndUpdate().
 		SetReturnDocument(options.Before).
 		SetProjection(bson.M{"status": 1, "queued_at": 1, "error": 1, "failure_code": 1, "end_reason": 1,
-			"outcome_seq": 1, "continuation_state": 1, "finished_at": 1,
+			"outcome_seq": 1, "continuation_state": 1, "continuation_until": 1, "finished_at": 1,
 			"workflow_source": 1, "workflow_sources": 1, "workflow_hash": 1})
 	var before queuedFlipPriorDoc
 	metadataResult, err := s.findOneAndUpdateRunMetadata(ctx, id, filter, versionRunUpdate(statusTransitionPipeline(set)), opts)
@@ -2002,6 +2062,7 @@ func (s *Store) RevertQueuedFlip(ctx context.Context, id string, flip store.Queu
 	field("end_reason", prior.EndReason, prior.EndReason == "")
 	field("outcome_seq", prior.OutcomeSeq, prior.OutcomeSeq == 0)
 	field("continuation_state", prior.ContinuationState, prior.ContinuationState == "")
+	field("continuation_until", prior.ContinuationUntil, prior.ContinuationUntil == nil)
 	field("finished_at", prior.FinishedAt, prior.FinishedAt == nil)
 	field("workflow_source", prior.WorkflowSource, prior.WorkflowSource == "")
 	field("workflow_sources", prior.WorkflowSources, len(prior.WorkflowSources) == 0)
@@ -2118,7 +2179,7 @@ func (s *Store) PauseRun(ctx context.Context, id string, cp *store.Checkpoint) e
 		set := bson.M{"status": string(store.RunStatusPausedWaitingHuman), "checkpoint": bson.M{"$literal": whole}, "updated_at": now,
 			"version":         bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$version", 0}}, 1}},
 			"execution_epoch": executionEpochExpr(bson.M{"$ne": bson.A{"$status", string(store.RunStatusPausedWaitingHuman)}}),
-			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "await_answers_waits": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
+			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "continuation_until": "$$REMOVE", "await_answers_waits": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
 		// A fresh exact pause re-arms the approval cycle: its own claim/spend
 		// identity is the durable continuation of the cycle it replaces, so a
 		// marker an earlier ambiguous dispatch left (the force-resume path)

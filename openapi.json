@@ -1898,6 +1898,46 @@
         ],
         "type": "object"
       },
+      "FleetMember": {
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "epoch": {
+            "type": "integer"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "pool": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "instance",
+          "build",
+          "epoch",
+          "draining",
+          "started_at",
+          "seen_at"
+        ],
+        "type": "object"
+      },
       "ForgeConnection": {
         "properties": {
           "access_token_expires_at": {
@@ -4840,6 +4880,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "disabled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -5493,6 +5537,48 @@
           "run_notes_reattributed",
           "config_share_deliveries_scrubbed",
           "audit_events_scrubbed"
+        ],
+        "type": "object"
+      },
+      "adminFleetFloorView": {
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unchecked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "build",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "adminFleetView": {
+        "properties": {
+          "floor": {
+            "$ref": "#/components/schemas/adminFleetFloorView"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/FleetMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "floor"
         ],
         "type": "object"
       },
@@ -7330,6 +7416,44 @@
         ],
         "type": "object"
       },
+      "patRegeneratedView": {
+        "properties": {
+          "invitations_error": {
+            "type": "string"
+          },
+          "invitations_revoked": {
+            "items": {
+              "$ref": "#/components/schemas/revokedInvitationView"
+            },
+            "type": "array"
+          },
+          "invitations_revoked_elsewhere": {
+            "type": "integer"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "pat": {
+            "$ref": "#/components/schemas/Token"
+          },
+          "replaced": {
+            "type": "string"
+          },
+          "revoke_error": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pat",
+          "token",
+          "replaced",
+          "invitations_revoked"
+        ],
+        "type": "object"
+      },
       "patRevokedView": {
         "properties": {
           "invitations_error": {
@@ -9133,6 +9257,33 @@
         ]
       }
     },
+    "/api/admin/fleet": {
+      "get": {
+        "operationId": "getAdminFleet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/adminFleetView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "GET /api/admin/fleet",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/forge/oauth-apps": {
       "get": {
         "operationId": "getAdminForgeOauthApps",
@@ -10289,11 +10440,17 @@
             },
             "description": "OK"
           },
+          "400": {
+            "description": "Malformed limit, since or cursor"
+          },
           "401": {
             "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
           },
           "403": {
             "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "404": {
+            "description": "Unknown org_id"
           },
           "500": {
             "description": "Run store unavailable"
@@ -12383,7 +12540,19 @@
     },
     "/api/me/tokens": {
       "get": {
+        "description": "List the caller's tokens, never their plaintext. Live and disabled tokens by default; revoked and expired ones — which never authenticate again — only with include_revoked.",
         "operationId": "getMeTokens",
+        "parameters": [
+          {
+            "description": "List the revoked and expired tokens too (1/true). A value that is not a boolean is refused with 400.",
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -12500,6 +12669,182 @@
           }
         }
       ]
+    },
+    "/api/me/tokens/{token_id}/disable": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Suspend a token: it authenticates nothing and the invitations it emailed are refused at accept until it is enabled — they are not swept. Idempotent: a disabled token keeps its first instant. Owner or super-admin.",
+        "operationId": "postMeTokensByTokenIdDisable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "404": {
+            "description": "No such token"
+          },
+          "409": {
+            "description": "The token is revoked (pat_revoked)"
+          }
+        },
+        "summary": "POST /api/me/tokens/{token_id}/disable",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/tokens/{token_id}/enable": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Lift a disable: the token authenticates again and the invitations it emailed stand again. Owner only, from a session (a personal access token is refused 403). Idempotent.",
+        "operationId": "postMeTokensByTokenIdEnable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "404": {
+            "description": "No such token"
+          },
+          "409": {
+            "description": "The token is revoked (pat_revoked): a revocation is final"
+          }
+        },
+        "summary": "POST /api/me/tokens/{token_id}/enable",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/tokens/{token_id}/purge": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Remove the row of a REVOKED token; its audit lines stay (pat.purged is written). It finishes the revoke's invitation sweep first: 204 when that ended nothing, 200 naming what it ended, 409 pat_sweep_unfinished keeping the row when the sweep could not finish — its body names what it did end (invitations_revoked, invitations_error), and re-issuing the purge finishes it. 204 for a token already gone. Owner or super-admin.",
+        "operationId": "postMeTokensByTokenIdPurge",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patRevokedView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "Purged, and the sweep ended no invitation: no body"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "409": {
+            "description": "The token is not revoked (pat_not_revoked): revoke it first; or the invitation sweep could not finish (pat_sweep_unfinished): the row is kept, the body names what ended"
+          }
+        },
+        "summary": "POST /api/me/tokens/{token_id}/purge",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/tokens/{token_id}/regenerate": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Replace a token by a new one with the same name, team pin and expiry instant (clamped to ITERION_PAT_MAX_TTL), its plaintext shown once, then revoke the replaced token as DELETE does: the pending invitations it emailed end and are named. Owner only, from a session (a personal access token is refused 403). The replacement is minted first: when the revoke then fails, the answer still carries the replacement, with revoke_error saying the replaced token still authenticates.",
+        "operationId": "postMeTokensByTokenIdRegenerate",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patRegeneratedView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "404": {
+            "description": "No such token"
+          },
+          "409": {
+            "description": "The token is revoked (pat_revoked — also when another call retired it during this regenerate: the replacement is then revoked and nothing is handed over) or expired (pat_expired), pins no team while the caller is not a super-admin (pat_unpinned), or is pinned to a team its owner holds no membership in (pat_pin_unreachable)"
+          }
+        },
+        "summary": "POST /api/me/tokens/{token_id}/regenerate",
+        "tags": [
+          "me"
+        ]
+      }
     },
     "/api/memory/doc": {
       "delete": {

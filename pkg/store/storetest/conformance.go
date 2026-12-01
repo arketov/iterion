@@ -66,6 +66,7 @@ func RunWithOpts(t *testing.T, factory Factory, opts Opts) {
 	t.Run("ForkSuppliedInputsRoundTrip", func(t *testing.T) { testForkSuppliedInputsRoundTrip(t, factory(t)) })
 	t.Run("OutcomeSeqAndTypedCauses", func(t *testing.T) { testOutcomeSeqAndTypedCauses(t, factory(t)) })
 	t.Run("SaveRunHostileValues", func(t *testing.T) { testSaveRunHostileValues(t, factory(t)) })
+	t.Run("SaveRunBirth", func(t *testing.T) { testSaveRunBirth(t, factory(t)) })
 	t.Run("RoutingPolicyImmutable", func(t *testing.T) { testRoutingPolicyImmutable(t, factory(t)) })
 	t.Run("OutputsSurviveTerminal", func(t *testing.T) { testOutputsSurviveTerminal(t, factory(t)) })
 	t.Run("SessionLedgerSurvivesTheFailureCheckpoint", func(t *testing.T) { testSessionLedgerSurvivesTheFailureCheckpoint(t, factory(t)) })
@@ -115,6 +116,12 @@ func RunWithOpts(t *testing.T, factory Factory, opts Opts) {
 	t.Run("CapacitySubjectStampRoundTrip", func(t *testing.T) { testCapacitySubjectStampRoundTrip(t, factory(t)) })
 	t.Run("AliveCapacityListing", func(t *testing.T) { testAliveCapacityListing(t, factory(t)) })
 	t.Run("AliveCapacityListingMirrorsTheCount", func(t *testing.T) { testAliveCapacityListingMirrorsTheCount(t, factory(t)) })
+	t.Run("CapacityTransitHolder", func(t *testing.T) { testCapacityTransitHolder(t, factory(t)) })
+	t.Run("CapacityTransitIsAdopted", func(t *testing.T) { testCapacityTransitIsAdopted(t, factory(t)) })
+	t.Run("ReassertCredSlot", func(t *testing.T) { testReassertCredSlot(t, factory(t)) })
+	t.Run("ReserveWritesAdmittedAt", func(t *testing.T) { testReserveWritesAdmittedAt(t, factory(t)) })
+	t.Run("CapacityTransitBeginEnd", func(t *testing.T) { testCapacityTransitBeginEnd(t, factory(t)) })
+	t.Run("ContinuationUntilFollowsTheWriters", func(t *testing.T) { testContinuationUntilFollowsTheWriters(t, factory(t)) })
 	t.Run("SetRunBudgetOverrides", func(t *testing.T) { testSetRunBudgetOverrides(t, factory(t)) })
 	t.Run("SetRunnerVersion", func(t *testing.T) { testSetRunnerVersion(t, factory(t)) })
 	t.Run("SetRunBudgetSnapshot", func(t *testing.T) { testSetRunBudgetSnapshot(t, factory(t)) })
@@ -3538,8 +3545,8 @@ func testSaveRunHostileValues(t *testing.T, s store.RunStore) {
 	}
 
 	// An upsert-create directly in a terminal status is NOT an episode:
-	// nothing transitioned, the document was born that way (fork seeds
-	// cancelled children through SaveRun on a run that does not exist).
+	// nothing transitioned, the document was born that way (a parked
+	// launch, a migrated run; testSaveRunBirth covers every status).
 	born := *got
 	born.ID = "run-born-terminal"
 	born.CASVersion = 0

@@ -86,7 +86,13 @@ func (s *Store) CreateRunWithValueFormat(ctx context.Context, spec store.RunCrea
 	return r, nil
 }
 func (s *Store) loadRunValueRecord(ctx context.Context, id string, opts ...options.Lister[options.FindOneOptions]) (store.Run, error) {
-	result := s.runs.FindOne(ctx, withTenantFilter(ctx, bson.M{"_id": id}), opts...)
+	return s.loadRunValueRecordFrom(ctx, s.runs, id, opts...)
+}
+
+// loadRunValueRecordFrom is loadRunValueRecord on a clone of the runs
+// collection — one with its own read preference.
+func (s *Store) loadRunValueRecordFrom(ctx context.Context, runs *mongo.Collection, id string, opts ...options.Lister[options.FindOneOptions]) (store.Run, error) {
+	result := runs.FindOne(ctx, withTenantFilter(ctx, bson.M{"_id": id}), opts...)
 	raw, err := result.Raw()
 	if err != nil {
 		if err == mongo.ErrNoDocuments {
@@ -94,6 +100,17 @@ func (s *Store) loadRunValueRecord(ctx context.Context, id string, opts ...optio
 		}
 		return store.Run{}, err
 	}
+	return decodeRunValueRecord(ctx, id, raw, result.Decode)
+}
+
+// decodeRunValueRecord is the one decode every run read crosses, whether the
+// document came from a single FindOne or from a listing cursor: value format,
+// data header, storage and binding checks, the strict tenant rule and its
+// observation (checkRunDocumentTenant), then the legacy registry
+// (decodeLegacy, the reader's own Decode, so the client's registry applies) or
+// the exact codec. A listing that decoded more laxly than LoadRun would be a
+// second door into the same documents.
+func decodeRunValueRecord(ctx context.Context, id string, raw bson.Raw, decodeLegacy func(any) error) (store.Run, error) {
 	// The document is already read: a failure to decode it answers the same
 	// on every re-read, so it is reported as ErrRunMetadataUndecodable.
 	f, err := store.RunValueFormatFromBSON(ctx, raw)
@@ -114,12 +131,12 @@ func (s *Store) loadRunValueRecord(ctx context.Context, id string, opts ...optio
 		return store.Run{}, err
 	}
 	if err := checkRunDocumentTenant(ctx, raw); err != nil {
-		return store.Run{}, err
+		return store.Run{}, fmt.Errorf("store/mongo: run %s: %w", id, err)
 	}
 
 	var r store.Run
 	if f == store.LegacyValueFormat {
-		err = result.Decode(&r)
+		err = decodeLegacy(&r)
 	} else {
 		var codecErr error
 		codec, codecErr := store.ExactRecordCodec(store.ExactRun)

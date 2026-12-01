@@ -182,6 +182,23 @@ vars:
   ## (exit 124) with whatever output the script produced first -- never as a
   ## crashed node.
   verify_timeout_s: int = 1200
+  ## The CPU budget verify.sh is held to: verify_run refuses a script forcing
+  ## GOMAXPROCS, go -p, GOFLAGS -p or a test -parallel above it, and exports
+  ## GOMAXPROCS=<budget> as the script's default. 0 reads it from the sandbox
+  ## (cgroup v2 cpu.max, then v1 cfs quota, then nproc). Set it when the
+  ## sandbox pod carries a CPU request but no limit: no quota is readable
+  ## then, and nproc is the node's CPU count, not what the pod was granted.
+  verify_cpus: int = 0
+  ## Where verify_run reads the cgroup CPU quota from. The kernel's mount
+  ## point; a host mounting cgroupfs elsewhere, or a test, points it there.
+  verify_cgroup_root: string = "/sys/fs/cgroup"
+  ## The memory one parallel verify job is allowed, in MiB. The CPU budget is
+  ## also capped at the cgroup memory limit divided by it (v2 memory.max, v1
+  ## memory.limit_in_bytes), so a sandbox with no CPU limit and an 8Gi memory
+  ## limit still holds a forced GOMAXPROCS=16 to 4: a Go package compile or a
+  ## test-binary link of a large module needs on the order of 1-2 GiB. 0 turns
+  ## the memory cap off; verify_cpus, when set, wins over both.
+  verify_mem_per_job_mib: int = 2048
 
 secrets:
   ## Forge API token, mounted read-only as a FILE (path/env only, never
@@ -244,7 +261,7 @@ prompt security_audit_system:
          - a compromised-maintainer / unexpected-author signal where the
            ecosystem exposes it.
        Treat the CURRENT pin too: if the OLD version is flagged
-       malicious, surface it in `summary`, the one field a safe
+       malicious, surface it in `summary`, the prose a safe
        verdict's comment carries (an auto-bump out of a compromised pin
        can mask an incident); it does not by itself block the new
        version.
@@ -288,7 +305,32 @@ prompt security_audit_system:
        release that fixes it and whether the bump's own source
        (registry, nixpkgs channel, image tag) already ships that
        release, so a human can take it.
-    4. VERDICT (`verdict`):
+    4. EXCLUSIONS — a finding that holds nothing and is still reported.
+       A vulnerability advisory (never a malware, typosquat, yanked or
+       compromise signal of step 2) is EXCLUDED when EVERY location it
+       was found at is either:
+         - covered by an exclusion the repository DECLARES for its own
+           scanners, applied to the scan kind it is declared for. Read
+           the declarations from the BASE revision (`git show
+           "$(git merge-base <base> HEAD)":<path>`), never from the PR
+           head: the bump's author writes the head, and an exclusion
+           the bump adds would whitelist the bump itself. The playbook
+           lists where declarations live; or
+         - inside a source tree carried as data that nothing installs
+           or builds from — the lockfile of a bundled source checkout,
+           such as a package collection's recipes. The playbook says per
+           stack how to prove it; a tree you cannot prove uninstalled is
+           installed.
+       One location outside every exclusion keeps the advisory in its
+       set. Scan WITHOUT the exclusions applied (no skip flag, no
+       ignore file handed to the scanner), then classify: a finding a
+       skip flag dropped is a finding nobody reported. An excluded
+       advisory counts in no set of step 3 and never decides the
+       verdict; it goes in `excluded_findings`, one entry each:
+       "<id> <package>@<version> — <every path it was found at> — <the
+       exclusion and the file declaring it, or why that tree is not
+       installed>".
+    5. VERDICT (`verdict`):
          - "malicious"  — a credible malware / compromise signal on the
                           new version. Hard stop, no alignment.
          - "suspicious" — a HIGH/CRITICAL CVE the bump INTRODUCES, OR a
@@ -322,7 +364,7 @@ prompt security_audit_system:
   default to "suspicious" rather than a hollow "safe".
 
   Emit `audit_output`: verdict, cves (RESOLVED / INTRODUCED / REMAINING,
-  prefixed),
+  prefixed), excluded_findings (step 4, each with where and why),
   malware_signals, blockers (concrete reasons when not safe), summary,
   auditors_consulted.
 
@@ -468,8 +510,14 @@ prompt verify_system:
   2. Write an executable POSIX-sh script to
      `{{vars.scratch_dir}}/verify.sh` (out-of-tree — `mkdir -p` it
      first; NEVER write into the PR checkout) that runs the build plus
-     the test subset touching the bumped surface first, then the fuller
-     fast suite, exiting non-zero on any failure.
+     the tests the bump reaches, exiting non-zero on any failure. Scope
+     and size it per the `verify-build` skill section 1e: no shipped
+     package imports the bumped module (prove it) → build + vet + the
+     vendor/tidy check, and the summary says the suite was not owed;
+     otherwise the tests of the packages importing it; the whole suite
+     only for a toolchain or a widely imported module. Never force a
+     parallelism above the sandbox's CPUs (GOMAXPROCS, -p, -parallel —
+     CI runners are bigger): verify_run refuses it.
   3. PRE-EXISTING failures: scope the script so a red BASE tree cannot
      absorb the verdict — the gate must measure the bump + alignment,
      not historic debt. List anything you scoped out in your summary.
@@ -643,7 +691,7 @@ schema continuity_input:
   degraded: bool
 
 ## What the gate history says about this head's change. At most one of
-## carry / already_gated is true; neither means the full audit.
+## carry / already_gated / carry_hold is true; none means the full audit.
 schema continuity_output:
   ## carry: an eligible green verdict, younger than carry_max_age_h, was
   ## about the identical change on another head, and no verdict about that
@@ -652,6 +700,11 @@ schema continuity_output:
   ## already_gated: this head itself carries an eligible green verdict whose
   ## original audit is younger than carry_max_age_h.
   already_gated: bool
+  ## carry_hold: no green can be carried, and an eligible hold_security of
+  ## this App's, younger than carry_max_age_h, is on record for the identical
+  ## change, every verdict on it hold_security and every stamp red. The hold
+  ## is re-published on this head, origin travelling, with no LLM call.
+  carry_hold: bool
   ## gated_verdict: on already_gated, the verdict this head carries (clean,
   ## committed or carried); empty otherwise.
   gated_verdict: string
@@ -676,6 +729,11 @@ schema audit_input:
 schema audit_output:
   verdict: string [enum: "safe", "suspicious", "malicious"]
   cves: string[]
+  ## Vulnerability advisories set aside by a scanner exclusion the base
+  ## declares, or found only in a source tree nothing installs: each with
+  ## where it was found and why it does not hold. Rendered on every verdict
+  ## the audit reaches, so a set-aside finding is never a silent one.
+  excluded_findings: string[]
   malware_signals: string[]
   blockers: string[]
   auditors_consulted: string[]
@@ -817,6 +875,7 @@ schema feedback_input:
   verdict: string
   audit_summary: string
   cves: string
+  excluded_findings: string
   malware_signals: string
   align_summary: string
   validate_summary: string
@@ -1097,11 +1156,20 @@ print(json.dumps({'is_empty': len(files)==0 and not degraded, 'dep_files': dep,
 ## REQUIRES other than the gate on this head (the check rollup): the forge
 ## then holds the merge to it. Without one, the full audit builds the head.
 ##
-## Its two answers are mutually exclusive. `carry` publishes the verdict
-## `carried` on this head; `already_gated` renews the arming only. Neither
-## path holds a node that can call a model
-## (dep_update_guard_continuity_test.go walks them with the engine's own
-## predicate).
+## When no green can be carried, the change's own supply-chain hold can:
+## `carry_hold` re-publishes hold_security on this head, its origin and
+## origin_at the original audit's. A red is fail-closed — the gate it paints
+## refuses the merge by itself — so it needs no required check, where a
+## carried green needs one to be built; it needs everything else a carry
+## needs (this App's unedited verdict and stamp, no foreign stamp, the
+## history read whole, the age bound), and unanimity the other way: every
+## verdict on the change hold_security, every stamp red.
+##
+## Its three answers are mutually exclusive. `carry` publishes the verdict
+## `carried` on this head; `carry_hold` publishes the carried hold;
+## `already_gated` renews the arming only. No path holds a node that can
+## call a model (dep_update_guard_continuity_test.go walks them with the
+## engine's own predicate).
 tool continuity:
   script: |
     import calendar, json, os, re, time, urllib.request, urllib.error
@@ -1216,10 +1284,10 @@ tool continuity:
     def s(x):
         return (x or "").strip() if isinstance(x, str) else ("" if x is None else str(x).strip())
 
-    def out(reason, carry=False, already=False, origin="", origin_at="", change_id="", gated=""):
-        print(json.dumps({"carry": bool(carry), "already_gated": bool(already), "gated_verdict": gated,
-                          "origin_sha": origin, "origin_at": origin_at, "change_id": change_id,
-                          "reason": reason}))
+    def out(reason, carry=False, already=False, origin="", origin_at="", change_id="", gated="", hold=False):
+        print(json.dumps({"carry": bool(carry), "already_gated": bool(already), "carry_hold": bool(hold),
+                          "gated_verdict": gated, "origin_sha": origin, "origin_at": origin_at,
+                          "change_id": change_id, "reason": reason}))
         raise SystemExit(0)
 
     head = s(head_sha).lower()
@@ -1307,8 +1375,18 @@ tool continuity:
     # never paints over one). eligible lists this App's unedited green
     # verdicts on the change whose status — written by this App — the forge
     # holds green, stamped with the change and linking that review.
-    def gate_history(call, gql, owner, repo, num, pid, gctx, head):
+    #
+    # want="hold" asks the mirror question: may this change's supply-chain
+    # hold be carried onto `head`? Same reading, same edit and foreign-stamp
+    # vetoes; unanimity then runs the other way — every verdict on the change
+    # must be hold_security and every status stamped with it red — and
+    # eligible lists this App's unedited holds whose status, written by this
+    # App, the forge holds red, stamped with the change and linking that
+    # review. A red on the head vetoes nothing here: a hold paints red.
+    def gate_history(call, gql, owner, repo, num, pid, gctx, head, want="green"):
         green = ("clean", "committed", "carried")
+        carryable = ("hold_security",) if want == "hold" else green
+        settled = "failure" if want == "hold" else "success"
         marker = re.compile(r"<!-- vetty-gate/v1 sha=([0-9a-f]{40}) id=(pid1:[0-9a-f]{24}) verdict=([a-z_]+) "
                             r"origin=([0-9a-f]{40}) origin_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) -->")
         pages = 10
@@ -1363,8 +1441,14 @@ tool continuity:
                       key=lambda k: (k["sha"], k["verdict"], k["origin_at"], k["origin"], k["url"]))
         # Unanimity: one verdict on this change that is not green vetoes every
         # carry, whatever greens sit beside it. It covers the hold whose gate
-        # the server refused because the head moved under it.
-        held = [k for k in same if k["verdict"] not in green]
+        # the server refused because the head moved under it. A hold is
+        # carried under the mirror rule: every verdict on the change is the
+        # supply-chain hold, so a green beside it, or a hold about the build,
+        # is a disagreement only a full audit settles.
+        held = [k for k in same if k["verdict"] not in carryable]
+        if held and want == "hold":
+            return ("a verdict on this same change (" + pid + ") is " + held[0]["verdict"] + " on " +
+                    held[0]["sha"][:12] + ", and a hold is carried only when every verdict on it is hold_security"), []
         if held:
             return ("a verdict on this same change (" + pid + ") holds: " + held[0]["verdict"] + " on " +
                     held[0]["sha"][:12] + ", and a carry needs every verdict on it green"), []
@@ -1406,9 +1490,9 @@ tool continuity:
                 continue
             state = text(st.get("state")) or "unset"
             stamped = text(st.get("description")).endswith(stamp)
-            if stamped and state != "success":
+            if stamped and state != settled:
                 return "the " + gctx + " status on " + sha[:12] + " for this same change (" + pid + ") is " + state, []
-            if sha == head and state not in ("success", "pending"):
+            if want != "hold" and sha == head and state not in ("success", "pending"):
                 return "the " + gctx + " status on this head (" + sha[:12] + ") is " + state + ", and a carry never paints over it", []
             if stamped:
                 who = written_by(sha, st)
@@ -1420,8 +1504,8 @@ tool continuity:
                             "source, and a foreign one vetoes"), []
         def eligible(k):
             st = statuses.get(k["sha"])
-            return (k["own"] and k["verdict"] in green and st is not None and bool(k["url"])
-                    and text(st.get("state")) == "success" and text(st.get("description")).endswith(stamp)
+            return (k["own"] and k["verdict"] in carryable and st is not None and bool(k["url"])
+                    and text(st.get("state")) == settled and text(st.get("description")).endswith(stamp)
                     and text(st.get("target_url")) == k["url"])
         return "", [k for k in same if eligible(k)]
     # <<< vetty-gate-history/v1
@@ -1429,41 +1513,96 @@ tool continuity:
     # Byte-identical in `continuity`, `post_feedback` and `arm_automerge`
     # (dep_update_guard_continuity_test.go pins the three copies). The check
     # rollup of the pull request's head, read with GraphQL — `gql(query,
-    # variables)` returns the data and raises on a failed read — as (required,
-    # optional, passing): the names of the contexts not passing on `pin`,
-    # split by whether the base requires them for this pull request, and the
-    # names of the required ones that pass. None when the rollup is about
-    # another commit than `pin`, runs past one page, or carries a context
-    # whose kind or requiredness it does not state: what cannot be read whole
+    # variables)` returns the data and raises on a failed read, a field the
+    # token may not read included — as (required, optional, passing): the
+    # names of the contexts not passing on `pin`, split by whether the base
+    # requires them for this pull request, and the names of the required ones
+    # that pass. None when the rollup cannot be read whole: a page about
+    # another commit than `pin` or than the first page (the head moved
+    # mid-read), a page that does not say whether another follows or names
+    # no next one, more than `pages` pages of 100 contexts, or a context whose
+    # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
+    #
+    # The query asks only what the run token reads: CheckRun, its checkSuite
+    # and the suite's app are Checks (read), StatusContext is Commit statuses
+    # (read). checkSuite.workflowRun would need Actions (read), which the run
+    # token never carries, and GitHub refuses the read on a private
+    # repository.
+    #
+    # A commit can carry several runs of one check: a rerun, or a suite
+    # superseded by a later trigger and cancelled. GitHub holds a required
+    # check to the newest run of its name, so each slot (app, name) is judged
+    # by its newest run alone; a run of the same name from another app is a
+    # check of its own and must pass too. Runs of one name from several
+    # workflows of one app share their slot: for a check the base requires,
+    # that is GitHub's own reading; for one it does not, it changes only the
+    # names the optional list carries, and that list decides nothing. Newest
+    # is the greatest run databaseId: check run ids grow with creation across
+    # suites and attempts, whereas a rerun stays in its suite (whose createdAt
+    # is the first attempt's) and copies the startedAt of the jobs it does not
+    # rerun. A queued rerun already has its id, so it wins and reads as
+    # pending. A run alone in its slot needs no order; a slot of several runs
+    # where one has a missing or malformed app or id, or two share an id (a
+    # run served on two pages included), makes the rollup unreadable.
     def check_rollup(gql, owner, repo, num, pin):
+        pages = 20
         def text(x):
             return x.strip() if isinstance(x, str) else ""
-        q = ("query(@owner: String!, @name: String!, @number: Int!) { "
+        q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename "
+             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
-             "... on CheckRun { name status conclusion isRequired(pullRequestNumber: @number) } "
+             "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
+             "checkSuite { app { databaseId } } } "
              "} } } } } } } } }").replace("@", chr(36))
-        data = gql(q, {"owner": owner, "name": repo, "number": int(num)})
-        nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-        if len(nodes) != 1 or not isinstance(nodes[0], dict):
-            return None
-        commit = nodes[0].get("commit") or {}
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
-        oid, want = text(commit.get("oid")).lower(), text(pin).lower()
-        n = min(len(oid), len(want))
-        if n < 7 or oid[:n] != want[:n]:
+        want = text(pin).lower()
+        listed, first, after = [], None, None
+        for _ in range(pages):
+            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                return None
+            commit = nodes[0]["commit"]
+            oid = text(commit.get("oid")).lower()
+            n = min(len(oid), len(want))
+            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                return None
+            first = oid
+            rollup = commit.get("statusCheckRollup")
+            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                return None
+            listed.extend(contexts["nodes"])
+            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+            more, after = info.get("hasNextPage"), info.get("endCursor")
+            if more is False:
+                break
+            if more is not True or not text(after):
+                return None
+        else:
             return None
-        contexts = (commit.get("statusCheckRollup") or {}).get("contexts") or {}
-        if (contexts.get("pageInfo") or {}).get("hasNextPage") or not isinstance(contexts.get("nodes"), list):
-            return None
-        required, optional, passing = [], [], []
-        for c in contexts["nodes"]:
+        judged, slots = [], {}
+        for c in listed:
             if not isinstance(c, dict):
                 return None
+            if text(c.get("__typename")) != "CheckRun":
+                judged.append(c)
+                continue
+            suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
+            app = suite.get("app") if isinstance(suite.get("app"), dict) else {}
+            ids = [i if type(i) is int else None for i in (app.get("databaseId"), c.get("databaseId"))]
+            slots.setdefault((ids[0], text(c.get("name"))), []).append((None not in ids, ids[1], c))
+        for runs in slots.values():
+            if len(runs) > 1 and (not all(r[0] for r in runs) or len({r[1] for r in runs}) < len(runs)):
+                return None
+            judged.append(max(runs, key=lambda r: r[1])[2])
+        required, optional, passing = [], [], []
+        for c in judged:
             kind = text(c.get("__typename"))
             if kind == "StatusContext":
                 name, ok = text(c.get("context")), text(c.get("state")).upper() == "SUCCESS"
@@ -1518,27 +1657,70 @@ tool continuity:
         if forge_base != s(base_ref):
             out("the pull request targets " + (forge_base or "(no base)") + ", not " + s(base_ref) + ": " + FULL,
                 change_id=pid)
-        veto, good = gate_history(call, gql, owner, repo, num, pid, gctx, head)
+        # Every reuse of a verdict — renewing the arming on this head's own
+        # green, carrying one onto it, carrying a hold — is bounded by the age
+        # of the ORIGINAL audit: an advisory published, withdrawn or fixed
+        # after it is owed a fresh look.
+        limit = float(max_age_h or 0)
+        now = time.time()
+        def young(ks):
+            fresh = []
+            for k in ks:
+                try:
+                    age_h = (now - epoch(k["origin_at"])) / 3600.0
+                except (ValueError, OverflowError):
+                    continue
+                if -1.0 <= age_h <= limit:
+                    fresh.append(k)
+            return fresh
+        # The green and the hold questions are judged over ONE reading: the
+        # first records every answer the forge gave, the second is served
+        # those answers and asks the forge only what the first never did, so
+        # both describe the same snapshot of the history.
+        memo = {}
+        def record(fn):
+            def read(*args):
+                got = fn(*args)
+                memo[(fn.__name__, json.dumps(args, sort_keys=True))] = got
+                return got
+            return read
+        def replay(fn):
+            def read(*args):
+                key = (fn.__name__, json.dumps(args, sort_keys=True))
+                return memo[key] if key in memo else fn(*args)
+            return read
+        veto, good = gate_history(record(call), record(gql), owner, repo, num, pid, gctx, head)
         if veto:
-            out(veto + ": " + FULL, change_id=pid)
+            # No green can be carried. The change's own supply-chain hold
+            # can: a red is fail-closed, so it is carried with no LLM call and
+            # no required check — the gate it paints refuses the merge by
+            # itself. Only hold_security travels: it is a verdict about the
+            # change, while the other holds are about a build on one base, an
+            # alignment, or a credential, which a new head or a relaunch
+            # settles.
+            hveto, holds = gate_history(replay(call), replay(gql), owner, repo, num, pid, gctx, head, "hold")
+            if hveto:
+                out(veto + " (and no hold is carried: " + hveto + "): " + FULL, change_id=pid)
+            if not holds:
+                out(veto + " (and no hold_security " + gctx + " of this App's is on record for it): " + FULL,
+                    change_id=pid)
+            if limit <= 0:
+                out(veto + " (and carry_max_age_h is " + (s(max_age_h) or "unset") + ", so no hold is carried): " + FULL,
+                    change_id=pid)
+            fresh = young(holds)
+            if not fresh:
+                out("every hold on this change (" + pid + ") is older than carry_max_age_h=" + s(max_age_h) +
+                    "h, measured from the original audit: " + FULL, change_id=pid)
+            k = max(fresh, key=lambda k: (k["origin_at"], k["origin"], k["sha"], k["url"]))
+            out("identical change (" + pid + "): the supply-chain hold of the audit of " + k["origin"][:12] + " (" +
+                k["origin_at"] + ") is carried from the hold on " + k["sha"][:12] + " (" + k["url"] +
+                "), with no new audit", hold=True, origin=k["origin"], origin_at=k["origin_at"], change_id=pid)
         if not good:
             out("no green " + gctx + " for this change (" + pid + ") is on record: " + FULL, change_id=pid)
-        # Every reuse of a verdict — renewing the arming on this head's own
-        # green, and carrying one onto it — is bounded by the age of the
-        # ORIGINAL audit: an advisory published after it is owed a fresh look.
-        limit = float(max_age_h or 0)
         if limit <= 0:
             out("carry_max_age_h is " + (s(max_age_h) or "unset") + ", so no verdict is carried or renewed: " + FULL,
                 change_id=pid)
-        now = time.time()
-        fresh = []
-        for k in good:
-            try:
-                age_h = (now - epoch(k["origin_at"])) / 3600.0
-            except (ValueError, OverflowError):
-                continue
-            if -1.0 <= age_h <= limit:
-                fresh.append(k)
+        fresh = young(good)
         mine = [k for k in fresh if k["sha"] == head]
         if mine:
             k = max(mine, key=lambda k: (k["origin_at"], k["origin"], k["verdict"], k["url"]))
@@ -1779,7 +1961,7 @@ emit(pending, carried, paths, unaccounted, '; '.join(said))
 ## the agent-prepared verify.sh and reports the REAL exit code (v2 —
 ## replaces the v1 `validate` agent whose stable:true was self-reported).
 tool verify_run:
-  command: `WS={{vars.workspace_dir}} SCRATCH={{vars.scratch_dir}} VERIFY_TIMEOUT_S={{vars.verify_timeout_s}} python3 -I -c "
+  command: `WS={{vars.workspace_dir}} SCRATCH={{vars.scratch_dir}} VERIFY_TIMEOUT_S={{vars.verify_timeout_s}} VERIFY_CPUS={{vars.verify_cpus}} CGROUP_ROOT={{vars.verify_cgroup_root}} VERIFY_MEM_PER_JOB_MIB={{vars.verify_mem_per_job_mib}} python3 -I -c "
 import os, subprocess, json
 ws = os.environ.get('WS', '.')
 scratch = os.environ.get('SCRATCH', '.')
@@ -2161,14 +2343,195 @@ if masked:
     _m = 'MASKED EXIT STATUS: ' + str(len(masked)) + ' line(s) of ' + script + ' pipe a gating command into an output filter, so the pipeline reports the FILTER and a failed check reads as success (pipefail is not POSIX -- this runs under /bin/sh). Capture the status FIRST and filter the log after: <cmd> >step.log 2>&1 || { tail -50 step.log >&2; exit 1; } -- or append  ' + chr(124) + chr(124) + ' true  to a pipeline that is deliberately not a gate. The script was moved to ' + rejected + ': move it back to ' + script + ' and amend only these lines. Offending lines:' + chr(10) + chr(10).join(masked[:20])
     print(json.dumps({'passed': False, 'skipped': False, 'exit_code': 5, 'precheck_rejected': True, 'precheck_reason': _m, 'log_tail': _m}))
     raise SystemExit(0)
+# Deterministic sizing precheck. CI runners are bigger than this sandbox, so a
+# verify.sh mirroring CI's parallelism over-subscribes it: iterion#3785 pinned
+# GOMAXPROCS=16 in a pod of 2 CPUs and 8 Gi, and the verify was OOM-killed
+# (exit 137) with no verdict. A Go toolchain >= 1.25 already sizes GOMAXPROCS
+# to the cgroup CPU quota when nothing overrides it, so the defect is the
+# script FORCING a parallelism above the sandbox: GOMAXPROCS, go -p, GOFLAGS
+# -p, a test -parallel, or any of them read from nproc (the host CPU count,
+# not the quota). Like a masked exit status it is an AUTHORSHIP defect caught
+# before the script runs, and loops back to verify_build naming the line and
+# the budget. The script is never rewritten here: the agent amends it.
+#
+# The budget, first source that answers: the operator override verify_cpus;
+# the cgroup v2 cpu.max of this process cgroup and its ancestors (the lowest
+# quota wins, as in the Go runtime); the cgroup v1 cpu.cfs_quota_us over
+# cpu.cfs_period_us; nproc, the CPUs this process may run on. A quota is
+# rounded up and never exceeds nproc. A pod that sets only a CPU REQUEST has
+# no quota (cpu.max reads max), so nproc bounds it: verify_cpus is the lever
+# there.
+def read_text(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return None
+def host_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+def quota_cpus(quota, period):
+    try:
+        q = int(quota)
+        p = int(period)
+    except ValueError:
+        return 0
+    if q <= 0 or p <= 0:
+        return 0
+    return max(1, -(-q // p))
+def cpu_budget(root, override):
+    n_host = host_cpus()
+    if override > 0:
+        return override, 'verify_cpus=' + str(override) + ', the operator override (cgroup not read)'
+    top = os.path.normpath(root)
+    if os.path.isfile(os.path.join(top, 'cgroup.controllers')):
+        rel = '/'
+        for l in (read_text('/proc/self/cgroup') or '').splitlines():
+            if l.startswith('0::'):
+                rel = l[3:].strip() or '/'
+        d = os.path.normpath(os.path.join(top, rel.lstrip('/')))
+        if d != top and not d.startswith(top + os.sep):
+            d = top
+        best = 0
+        where = ''
+        unreadable = []
+        while True:
+            f = os.path.join(d, 'cpu.max')
+            t = read_text(f)
+            if t is not None and t.split() and t.split()[0] != 'max':
+                parts = t.split() + ['100000']
+                n = quota_cpus(parts[0], parts[1])
+                if n == 0:
+                    unreadable.append(f + ' = ' + t)
+                elif best == 0 or n < best:
+                    best = n
+                    where = f + ' = ' + t
+            if d == top:
+                break
+            d = os.path.dirname(d)
+        note = (' (unparseable, ignored: ' + '; '.join(unreadable) + ')') if unreadable else ''
+        if best:
+            if best <= n_host:
+                return best, 'cgroup v2 quota ' + where + note
+            return n_host, 'nproc = ' + str(n_host) + ', below the cgroup v2 quota ' + where + note
+        return n_host, 'nproc = ' + str(n_host) + ': cgroup v2 under ' + top + ' sets no CPU quota (cpu.max is max or absent)' + note
+    for sub in ('cpu', 'cpu,cpuacct', 'cpuacct,cpu'):
+        qf = os.path.join(top, sub, 'cpu.cfs_quota_us')
+        qt = read_text(qf)
+        pt = read_text(os.path.join(top, sub, 'cpu.cfs_period_us'))
+        if qt is None or pt is None:
+            continue
+        n = quota_cpus(qt, pt)
+        if n == 0:
+            return n_host, 'nproc = ' + str(n_host) + ': cgroup v1 ' + qf + ' = ' + qt + ' sets no CPU quota'
+        if n <= n_host:
+            return n, 'cgroup v1 quota ' + qf + ' = ' + qt + ' over cpu.cfs_period_us = ' + pt
+        return n_host, 'nproc = ' + str(n_host) + ', below the cgroup v1 quota ' + qf + ' = ' + qt
+    return n_host, 'nproc = ' + str(n_host) + ': no cgroup v2 (cgroup.controllers) nor v1 cpu controller under ' + top
+def memory_budget(root, per_job_mib):
+    # How many parallel jobs the cgroup memory limit holds at per_job_mib
+    # each: v2 memory.max of the own cgroup and its parents (the lowest
+    # wins; max is no limit), else v1 memory.limit_in_bytes (a value near
+    # 2^63 is the kernel's no limit). 0 means no cap.
+    if per_job_mib <= 0:
+        return 0, 'verify_mem_per_job_mib=0, the memory cap is off'
+    top = os.path.normpath(root)
+    per = per_job_mib * 1048576
+    if os.path.isfile(os.path.join(top, 'cgroup.controllers')):
+        rel = '/'
+        for l in (read_text('/proc/self/cgroup') or '').splitlines():
+            if l.startswith('0::'):
+                rel = l[3:].strip() or '/'
+        d = os.path.normpath(os.path.join(top, rel.lstrip('/')))
+        if d != top and not d.startswith(top + os.sep):
+            d = top
+        best = 0
+        where = ''
+        while True:
+            f = os.path.join(d, 'memory.max')
+            t = (read_text(f) or '').strip()
+            if t.isdigit() and int(t) > 0 and (best == 0 or int(t) < best):
+                best = int(t)
+                where = f + ' = ' + t
+            if d == top:
+                break
+            d = os.path.dirname(d)
+        if best:
+            return max(1, best // per), 'memory: cgroup v2 limit ' + where
+        return 0, 'cgroup v2 sets no memory limit'
+    f = os.path.join(top, 'memory', 'memory.limit_in_bytes')
+    t = (read_text(f) or '').strip()
+    if t.isdigit() and 0 < int(t) < (1 << 60):
+        return max(1, int(t) // per), 'memory: cgroup v1 limit ' + f + ' = ' + t
+    return 0, 'no cgroup memory limit'
+def oversized_parallelism(text, budget):
+    # Every setting that forces a parallelism above the budget, with its
+    # 1-based line: GOMAXPROCS=N anywhere (export, assignment, env prefix),
+    # and on a line invoking go or setting GOFLAGS: -p N, -p=N, -parallel N,
+    # -parallel=N, -test.parallel. A value read from nproc or getconf is the
+    # host CPU count and is refused whatever it reads.
+    hits = []
+    strip = chr(39) + chr(34) + ';)('
+    for no, line in enumerate(sh_uncommented(text), 1):
+        toks = [t.strip(strip) for t in line.split()]
+        found = []
+        is_go = 'GOFLAGS=' in line
+        for t in toks:
+            if t == 'go' or t.endswith('/go'):
+                is_go = True
+        for i in range(len(toks)):
+            t = toks[i]
+            after = toks[i + 1] if i + 1 < len(toks) else ''
+            after2 = toks[i + 2] if i + 2 < len(toks) else ''
+            k = t.find('GOMAXPROCS=')
+            if k >= 0 and (k == 0 or not (t[k - 1].isalnum() or t[k - 1] == '_')):
+                found.append(('GOMAXPROCS', t[k + 11:].strip(strip), after))
+            if not is_go:
+                continue
+            tt = t.split('=', 1)[1].strip(strip) if t.startswith('GOFLAGS=') else t
+            for flag in ('-p', '-parallel', '-test.parallel'):
+                if tt == flag and after:
+                    found.append((flag, after, after2))
+                elif tt.startswith(flag + '='):
+                    found.append((flag, tt[len(flag) + 1:].strip(strip), after))
+        for name, val, nxt in found:
+            # Only the VALUE counts: the next token is part of it only when
+            # the value opens a command substitution split by a space.
+            src = (val + ' ' + nxt) if (val == chr(36) or val.startswith(chr(36) + '(')) else val
+            if val.isdigit():
+                if int(val) > budget:
+                    hits.append('line ' + str(no) + ': ' + line.strip()[:200] + '  [' + name + ' ' + val + ' > ' + str(budget) + ']')
+            elif 'nproc' in src or '_NPROCESSORS' in src:
+                hits.append('line ' + str(no) + ': ' + line.strip()[:200] + '  [' + name + ' from the host CPU count, not the ' + str(budget) + ' CPU budget]')
+    return hits
+cpu_n, cpu_src = cpu_budget(os.environ['CGROUP_ROOT'], int(os.environ['VERIFY_CPUS']))
+if int(os.environ['VERIFY_CPUS']) <= 0:
+    mem_n, mem_src = memory_budget(os.environ['CGROUP_ROOT'], int(os.environ['VERIFY_MEM_PER_JOB_MIB']))
+    if mem_n and mem_n < cpu_n:
+        cpu_src = mem_src + ' at ' + os.environ['VERIFY_MEM_PER_JOB_MIB'] + ' MiB per job, below the CPU budget ' + str(cpu_n) + ' (' + cpu_src + ')'
+        cpu_n = mem_n
+oversized = oversized_parallelism(script_src, cpu_n)
+if oversized:
+    _o = 'OVERSIZED PARALLELISM: ' + str(len(oversized)) + ' line(s) of ' + script + ' force more parallelism than this sandbox has CPUs: the budget is ' + str(cpu_n) + ', from ' + cpu_src + '. CI runners are bigger than this sandbox and a parallelism copied from CI over-subscribes it (iterion#3785: GOMAXPROCS=16 in a 2-CPU / 8 Gi pod, OOM-killed with exit 137 and no verdict). A Go toolchain >= 1.25 sizes itself to the cgroup quota, and verify_run exports GOMAXPROCS=' + str(cpu_n) + ' to the script: remove these settings, or lower them to ' + str(cpu_n) + ' or less (verify-build skill section 1e). Amend only these lines of ' + script + ':' + chr(10) + chr(10).join(oversized[:20])
+    print(json.dumps({'passed': False, 'skipped': False, 'exit_code': 7, 'precheck_rejected': True, 'precheck_reason': _o, 'log_tail': _o}))
+    raise SystemExit(0)
 baseline_sha, baseline_err = baseline_build()
 pre = tree_state()
 rc = 0
 out = ''
 reason = ''
 limit = int(os.environ['VERIFY_TIMEOUT_S'])
+# The budget is the script's DEFAULT parallelism: an unset GOMAXPROCS
+# inherits it rather than the host CPU count a pre-1.25 toolchain, or a
+# runtime blind to the quota, would take. Said in the log either way.
+venv = dict(os.environ)
+inherited = venv.get('GOMAXPROCS', '')
+venv['GOMAXPROCS'] = str(cpu_n)
+sizing = 'VERIFY SIZING: GOMAXPROCS=' + str(cpu_n) + ' exported to verify.sh as its default, from ' + cpu_src + ((' (replacing the inherited GOMAXPROCS=' + inherited + ')') if inherited and inherited != str(cpu_n) else '') + '.'
 try:
-    p = subprocess.run(['sh', script], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=limit)
+    p = subprocess.run(['sh', script], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=limit, env=venv)
     out = p.stdout or ''
     rc = p.returncode
 except subprocess.TimeoutExpired as e:
@@ -2276,6 +2639,7 @@ if rc == 0:
             if fresh:
                 rc = 4
                 out = out + chr(10) + 'UNCOMMITTED REGEN OUTPUT: a green verify left new changes in the tree; commit (or gitignore) them:' + chr(10) + chr(10).join(fresh[:50])
+out = out + chr(10) + sizing
 if baseline_sha:
     out = out + chr(10) + 'VERIFY BASELINE: verify.sh ran on ' + baseline_sha[:12] + ', a local commit of the aligned tree (never pushed), so its drift gate measured the regeneration against the alignment.'
 elif baseline_err:
@@ -2629,6 +2993,7 @@ tool post_feedback:
     verdict = {{input.verdict}}
     audit_summary = {{input.audit_summary}}
     cves = {{input.cves}}
+    excluded_findings = {{input.excluded_findings}}
     malware_signals = {{input.malware_signals}}
     align_summary = {{input.align_summary}}
     validate_summary = {{input.validate_summary}}
@@ -2797,8 +3162,18 @@ tool post_feedback:
     # never paints over one). eligible lists this App's unedited green
     # verdicts on the change whose status — written by this App — the forge
     # holds green, stamped with the change and linking that review.
-    def gate_history(call, gql, owner, repo, num, pid, gctx, head):
+    #
+    # want="hold" asks the mirror question: may this change's supply-chain
+    # hold be carried onto `head`? Same reading, same edit and foreign-stamp
+    # vetoes; unanimity then runs the other way — every verdict on the change
+    # must be hold_security and every status stamped with it red — and
+    # eligible lists this App's unedited holds whose status, written by this
+    # App, the forge holds red, stamped with the change and linking that
+    # review. A red on the head vetoes nothing here: a hold paints red.
+    def gate_history(call, gql, owner, repo, num, pid, gctx, head, want="green"):
         green = ("clean", "committed", "carried")
+        carryable = ("hold_security",) if want == "hold" else green
+        settled = "failure" if want == "hold" else "success"
         marker = re.compile(r"<!-- vetty-gate/v1 sha=([0-9a-f]{40}) id=(pid1:[0-9a-f]{24}) verdict=([a-z_]+) "
                             r"origin=([0-9a-f]{40}) origin_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) -->")
         pages = 10
@@ -2853,8 +3228,14 @@ tool post_feedback:
                       key=lambda k: (k["sha"], k["verdict"], k["origin_at"], k["origin"], k["url"]))
         # Unanimity: one verdict on this change that is not green vetoes every
         # carry, whatever greens sit beside it. It covers the hold whose gate
-        # the server refused because the head moved under it.
-        held = [k for k in same if k["verdict"] not in green]
+        # the server refused because the head moved under it. A hold is
+        # carried under the mirror rule: every verdict on the change is the
+        # supply-chain hold, so a green beside it, or a hold about the build,
+        # is a disagreement only a full audit settles.
+        held = [k for k in same if k["verdict"] not in carryable]
+        if held and want == "hold":
+            return ("a verdict on this same change (" + pid + ") is " + held[0]["verdict"] + " on " +
+                    held[0]["sha"][:12] + ", and a hold is carried only when every verdict on it is hold_security"), []
         if held:
             return ("a verdict on this same change (" + pid + ") holds: " + held[0]["verdict"] + " on " +
                     held[0]["sha"][:12] + ", and a carry needs every verdict on it green"), []
@@ -2896,9 +3277,9 @@ tool post_feedback:
                 continue
             state = text(st.get("state")) or "unset"
             stamped = text(st.get("description")).endswith(stamp)
-            if stamped and state != "success":
+            if stamped and state != settled:
                 return "the " + gctx + " status on " + sha[:12] + " for this same change (" + pid + ") is " + state, []
-            if sha == head and state not in ("success", "pending"):
+            if want != "hold" and sha == head and state not in ("success", "pending"):
                 return "the " + gctx + " status on this head (" + sha[:12] + ") is " + state + ", and a carry never paints over it", []
             if stamped:
                 who = written_by(sha, st)
@@ -2910,8 +3291,8 @@ tool post_feedback:
                             "source, and a foreign one vetoes"), []
         def eligible(k):
             st = statuses.get(k["sha"])
-            return (k["own"] and k["verdict"] in green and st is not None and bool(k["url"])
-                    and text(st.get("state")) == "success" and text(st.get("description")).endswith(stamp)
+            return (k["own"] and k["verdict"] in carryable and st is not None and bool(k["url"])
+                    and text(st.get("state")) == settled and text(st.get("description")).endswith(stamp)
                     and text(st.get("target_url")) == k["url"])
         return "", [k for k in same if eligible(k)]
     # <<< vetty-gate-history/v1
@@ -2959,41 +3340,96 @@ tool post_feedback:
     # Byte-identical in `continuity`, `post_feedback` and `arm_automerge`
     # (dep_update_guard_continuity_test.go pins the three copies). The check
     # rollup of the pull request's head, read with GraphQL — `gql(query,
-    # variables)` returns the data and raises on a failed read — as (required,
-    # optional, passing): the names of the contexts not passing on `pin`,
-    # split by whether the base requires them for this pull request, and the
-    # names of the required ones that pass. None when the rollup is about
-    # another commit than `pin`, runs past one page, or carries a context
-    # whose kind or requiredness it does not state: what cannot be read whole
+    # variables)` returns the data and raises on a failed read, a field the
+    # token may not read included — as (required, optional, passing): the
+    # names of the contexts not passing on `pin`, split by whether the base
+    # requires them for this pull request, and the names of the required ones
+    # that pass. None when the rollup cannot be read whole: a page about
+    # another commit than `pin` or than the first page (the head moved
+    # mid-read), a page that does not say whether another follows or names
+    # no next one, more than `pages` pages of 100 contexts, or a context whose
+    # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
+    #
+    # The query asks only what the run token reads: CheckRun, its checkSuite
+    # and the suite's app are Checks (read), StatusContext is Commit statuses
+    # (read). checkSuite.workflowRun would need Actions (read), which the run
+    # token never carries, and GitHub refuses the read on a private
+    # repository.
+    #
+    # A commit can carry several runs of one check: a rerun, or a suite
+    # superseded by a later trigger and cancelled. GitHub holds a required
+    # check to the newest run of its name, so each slot (app, name) is judged
+    # by its newest run alone; a run of the same name from another app is a
+    # check of its own and must pass too. Runs of one name from several
+    # workflows of one app share their slot: for a check the base requires,
+    # that is GitHub's own reading; for one it does not, it changes only the
+    # names the optional list carries, and that list decides nothing. Newest
+    # is the greatest run databaseId: check run ids grow with creation across
+    # suites and attempts, whereas a rerun stays in its suite (whose createdAt
+    # is the first attempt's) and copies the startedAt of the jobs it does not
+    # rerun. A queued rerun already has its id, so it wins and reads as
+    # pending. A run alone in its slot needs no order; a slot of several runs
+    # where one has a missing or malformed app or id, or two share an id (a
+    # run served on two pages included), makes the rollup unreadable.
     def check_rollup(gql, owner, repo, num, pin):
+        pages = 20
         def text(x):
             return x.strip() if isinstance(x, str) else ""
-        q = ("query(@owner: String!, @name: String!, @number: Int!) { "
+        q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename "
+             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
-             "... on CheckRun { name status conclusion isRequired(pullRequestNumber: @number) } "
+             "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
+             "checkSuite { app { databaseId } } } "
              "} } } } } } } } }").replace("@", chr(36))
-        data = gql(q, {"owner": owner, "name": repo, "number": int(num)})
-        nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-        if len(nodes) != 1 or not isinstance(nodes[0], dict):
-            return None
-        commit = nodes[0].get("commit") or {}
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
-        oid, want = text(commit.get("oid")).lower(), text(pin).lower()
-        n = min(len(oid), len(want))
-        if n < 7 or oid[:n] != want[:n]:
+        want = text(pin).lower()
+        listed, first, after = [], None, None
+        for _ in range(pages):
+            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                return None
+            commit = nodes[0]["commit"]
+            oid = text(commit.get("oid")).lower()
+            n = min(len(oid), len(want))
+            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                return None
+            first = oid
+            rollup = commit.get("statusCheckRollup")
+            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                return None
+            listed.extend(contexts["nodes"])
+            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+            more, after = info.get("hasNextPage"), info.get("endCursor")
+            if more is False:
+                break
+            if more is not True or not text(after):
+                return None
+        else:
             return None
-        contexts = (commit.get("statusCheckRollup") or {}).get("contexts") or {}
-        if (contexts.get("pageInfo") or {}).get("hasNextPage") or not isinstance(contexts.get("nodes"), list):
-            return None
-        required, optional, passing = [], [], []
-        for c in contexts["nodes"]:
+        judged, slots = [], {}
+        for c in listed:
             if not isinstance(c, dict):
                 return None
+            if text(c.get("__typename")) != "CheckRun":
+                judged.append(c)
+                continue
+            suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
+            app = suite.get("app") if isinstance(suite.get("app"), dict) else {}
+            ids = [i if type(i) is int else None for i in (app.get("databaseId"), c.get("databaseId"))]
+            slots.setdefault((ids[0], text(c.get("name"))), []).append((None not in ids, ids[1], c))
+        for runs in slots.values():
+            if len(runs) > 1 and (not all(r[0] for r in runs) or len({r[1] for r in runs}) < len(runs)):
+                return None
+            judged.append(max(runs, key=lambda r: r[1])[2])
+        required, optional, passing = [], [], []
+        for c in judged:
             kind = text(c.get("__typename"))
             if kind == "StatusContext":
                 name, ok = text(c.get("context")), text(c.get("state")).upper() == "SUCCESS"
@@ -3095,6 +3531,11 @@ tool post_feedback:
     read_id = s(head_id) if re.fullmatch(r"pid1:[0-9a-f]{24}", s(head_id)) else ""
     origin = s(origin_sha).lower() if FULL_SHA.fullmatch(s(origin_sha).lower()) else ""
     origin_when = s(origin_at) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", s(origin_at)) else ""
+    # A hold that names an original audit is one continuity carried: the
+    # verdict keeps its value, the origin says it was not audited here. Told
+    # from the raw inputs, so a malformed origin is withdrawn below rather
+    # than stamped as a fresh audit, which would restart its clock.
+    carried_hold = s(verdict) == "hold_security" and bool(s(origin_sha) or s(origin_at))
     publish_gate = bool(gate_enabled) and bool(s(pub_url)) and bool(s(pub_token))
     change_id, id_note = "", ""
     if publish_gate and FULL_SHA.fullmatch(pin_sha):
@@ -3155,9 +3596,19 @@ tool post_feedback:
         veto, _ = gate_history(call, gql, owner, repo, num, pid, gctx, onto)
         return veto or build_owed(check_rollup(gql, owner, repo, num, onto), gctx, onto)
 
-    # The carry continuity decided must still hold at publish time.
+    def hold_vetoed(owner, repo, num, pid, onto):
+        # Why the change's hold may not be published as carried onto `onto`,
+        # "" when it may. No build is owed: a red refuses the merge by itself.
+        veto, holds = gate_history(call, gql, owner, repo, num, pid, gctx, onto, "hold")
+        return veto or ("" if holds else "no hold_security of this App's is on record for this change any more")
+
+    # The carry continuity decided must still hold at publish time — a carried
+    # hold too: a green published on the change since, an edit, a foreign
+    # stamp or an origin past carry_max_age_h is a disagreement only a full
+    # audit settles. A withdrawn hold publishes nothing, and the run's gate
+    # claim, unanswered, is closed red by the server's reconciler.
     withdrawn = ""
-    if publish_gate and s(verdict) == "carried":
+    if publish_gate and (s(verdict) == "carried" or carried_hold):
         if not (change_id and origin and origin_when):
             withdrawn = "the carried verdict names no change identity or no original audit"
         elif reuse_off:
@@ -3198,18 +3649,22 @@ tool post_feedback:
             repin_note = "not repinned: the forge could not be read (" + type(e).__name__ + ")"
     # A carry continuity decided and no repin moved: read again before it is
     # published on the head it was decided for.
-    if publish_gate and s(verdict) == "carried" and not repinned_from and not withdrawn:
+    if publish_gate and (s(verdict) == "carried" or carried_hold) and not repinned_from and not withdrawn:
         owner, repo, num = pull_ref.group(2), pull_ref.group(3), pull_ref.group(4)
         try:
-            withdrawn = carry_vetoed(owner, repo, num, change_id, pin_sha)
+            if carried_hold:
+                withdrawn = hold_vetoed(owner, repo, num, change_id, pin_sha)
+            else:
+                withdrawn = carry_vetoed(owner, repo, num, change_id, pin_sha)
         except urllib.error.HTTPError as e:
             withdrawn = "the gate history could not be read again (forge HTTP " + str(e.code) + ")"
         except Exception as e:
             withdrawn = "the gate history could not be read again (" + type(e).__name__ + ")"
     if withdrawn:
-        out(False, skipped_reason="the carried verdict was withdrawn before publishing: " + withdrawn,
-            summary="verdict=carried withdrawn, nothing published: " + withdrawn,
-            gate_skipped_reason="the carried verdict was withdrawn before publishing: " + withdrawn)
+        what = "carried hold" if carried_hold else "carried verdict"
+        out(False, skipped_reason="the " + what + " was withdrawn before publishing: " + withdrawn,
+            summary="verdict=" + s(verdict) + " (" + what + ") withdrawn, nothing published: " + withdrawn,
+            gate_skipped_reason="the " + what + " was withdrawn before publishing: " + withdrawn)
     carried_from = (origin or repinned_from or pin_sha)[:12]
 
     badges = {
@@ -3222,6 +3677,9 @@ tool post_feedback:
         "clean":          "✅ Safe bump — nothing left to align",
         "carried":        "✅ Carried — the identical change was audited; this base is built by the repo's CI",
     }
+    if carried_hold:
+        badges["hold_security"] = "\U0001F6D1 HOLD — supply-chain risk, carried: the identical change was held by the audit of " + \
+                                  carried_from + "; not aligned/merged"
     parts = ["**" + badges.get(s(verdict), "ℹ️ Vetty review") + "**", ""]
     def section(title, body):
         if s(body):
@@ -3229,6 +3687,19 @@ tool post_feedback:
     sec = s(audit_summary)
     extra = []
     if s(cves): extra.append("CVEs: " + s(cves))
+    # The audit's excluded findings arrive as a list (a whole-value mapping
+    # keeps the type) or as its text; every entry renders, one per line, and
+    # a text that is not a JSON list renders as written.
+    excluded = excluded_findings
+    if isinstance(excluded, str) and s(excluded).startswith("["):
+        try:
+            excluded = json.loads(s(excluded))
+        except ValueError:
+            pass
+    if isinstance(excluded, list):
+        excluded = "\n".join("- " + s(e) for e in excluded if s(e))
+    if s(excluded):
+        extra.append("Not held — excluded from the verdict, with where each was found and why:\n" + s(excluded))
     if s(malware_signals): extra.append("Malware signals: " + s(malware_signals))
     if extra: sec = (sec + "\n\n" + "\n".join(extra)).strip()
     section("Security & supply-chain", sec)
@@ -3278,6 +3749,13 @@ tool post_feedback:
                       "Carried the supply-chain audit of `" + carried_from + "` to this head: the change is " +
                       "identical (" + (change_id or "no identity") + "), so nothing was re-audited, aligned or " +
                       "committed here. The build on this base is the repo's own CI's to prove."}.get(s(verdict), "")
+    # A carried hold says what the original says, about the identical change:
+    # nothing was re-audited here, and a human gesture buys a fresh audit.
+    if carried_hold:
+        did = ("Held — the supply-chain hold of the audit of `" + carried_from + "` (" + (origin_when or "an unknown time") +
+               ") is carried to this head: the change is identical (" + (change_id or "no identity") + "), so nothing " +
+               "was re-audited, aligned or committed here. Comment `/vetty` for a fresh audit; past carry_max_age_h " +
+               "of the original audit the next head is audited again.")
     did = (s(commit_summary) + " " if s(commit_summary) else "") + did + \
         " **Vetty never merges past a required check** — whether this lands is the repo's own required checks' " \
         "decision, and only the exact commit reported above can be merged."
@@ -3343,6 +3821,8 @@ tool post_feedback:
         "needs_decision": "an architectural decision is pending a human",
         "carried": "supply-chain audit carried from " + carried_from + ": identical change; this base is built by the repo's CI",
     }.get(s(verdict), "")
+    if carried_hold:
+        gate_note = "supply-chain hold carried from " + carried_from + ": identical change, not re-audited"
     if s(verdict) not in GATE_BLOCKING:
         gate_note = "unrecognised verdict " + (s(verdict) or "(empty)") + " - the gate fails closed"
 
@@ -3385,7 +3865,7 @@ tool post_feedback:
             # name its original audit is published unstamped: stamping it as
             # its own origin would restart the clock its age is measured on.
             pinned = s(payload["gate"].get("audited_sha")).lower() == pin_sha
-            if change_id and pinned and (s(verdict) != "carried" or (origin and origin_when)):
+            if change_id and pinned and ((s(verdict) != "carried" and not carried_hold) or (origin and origin_when)):
                 gate_note = gate_note + " · " + change_id
                 payload["summary"] = body + "\n\n<!-- vetty-gate/v1 sha=" + pin_sha + " id=" + change_id + \
                     " verdict=" + (s(verdict) if s(verdict) in GATE_BLOCKING else "unknown") + \
@@ -3744,41 +4224,96 @@ tool arm_automerge:
     # Byte-identical in `continuity`, `post_feedback` and `arm_automerge`
     # (dep_update_guard_continuity_test.go pins the three copies). The check
     # rollup of the pull request's head, read with GraphQL — `gql(query,
-    # variables)` returns the data and raises on a failed read — as (required,
-    # optional, passing): the names of the contexts not passing on `pin`,
-    # split by whether the base requires them for this pull request, and the
-    # names of the required ones that pass. None when the rollup is about
-    # another commit than `pin`, runs past one page, or carries a context
-    # whose kind or requiredness it does not state: what cannot be read whole
+    # variables)` returns the data and raises on a failed read, a field the
+    # token may not read included — as (required, optional, passing): the
+    # names of the contexts not passing on `pin`, split by whether the base
+    # requires them for this pull request, and the names of the required ones
+    # that pass. None when the rollup cannot be read whole: a page about
+    # another commit than `pin` or than the first page (the head moved
+    # mid-read), a page that does not say whether another follows or names
+    # no next one, more than `pages` pages of 100 contexts, or a context whose
+    # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
+    #
+    # The query asks only what the run token reads: CheckRun, its checkSuite
+    # and the suite's app are Checks (read), StatusContext is Commit statuses
+    # (read). checkSuite.workflowRun would need Actions (read), which the run
+    # token never carries, and GitHub refuses the read on a private
+    # repository.
+    #
+    # A commit can carry several runs of one check: a rerun, or a suite
+    # superseded by a later trigger and cancelled. GitHub holds a required
+    # check to the newest run of its name, so each slot (app, name) is judged
+    # by its newest run alone; a run of the same name from another app is a
+    # check of its own and must pass too. Runs of one name from several
+    # workflows of one app share their slot: for a check the base requires,
+    # that is GitHub's own reading; for one it does not, it changes only the
+    # names the optional list carries, and that list decides nothing. Newest
+    # is the greatest run databaseId: check run ids grow with creation across
+    # suites and attempts, whereas a rerun stays in its suite (whose createdAt
+    # is the first attempt's) and copies the startedAt of the jobs it does not
+    # rerun. A queued rerun already has its id, so it wins and reads as
+    # pending. A run alone in its slot needs no order; a slot of several runs
+    # where one has a missing or malformed app or id, or two share an id (a
+    # run served on two pages included), makes the rollup unreadable.
     def check_rollup(gql, owner, repo, num, pin):
+        pages = 20
         def text(x):
             return x.strip() if isinstance(x, str) else ""
-        q = ("query(@owner: String!, @name: String!, @number: Int!) { "
+        q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename "
+             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
-             "... on CheckRun { name status conclusion isRequired(pullRequestNumber: @number) } "
+             "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
+             "checkSuite { app { databaseId } } } "
              "} } } } } } } } }").replace("@", chr(36))
-        data = gql(q, {"owner": owner, "name": repo, "number": int(num)})
-        nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-        if len(nodes) != 1 or not isinstance(nodes[0], dict):
-            return None
-        commit = nodes[0].get("commit") or {}
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
-        oid, want = text(commit.get("oid")).lower(), text(pin).lower()
-        n = min(len(oid), len(want))
-        if n < 7 or oid[:n] != want[:n]:
+        want = text(pin).lower()
+        listed, first, after = [], None, None
+        for _ in range(pages):
+            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                return None
+            commit = nodes[0]["commit"]
+            oid = text(commit.get("oid")).lower()
+            n = min(len(oid), len(want))
+            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                return None
+            first = oid
+            rollup = commit.get("statusCheckRollup")
+            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                return None
+            listed.extend(contexts["nodes"])
+            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+            more, after = info.get("hasNextPage"), info.get("endCursor")
+            if more is False:
+                break
+            if more is not True or not text(after):
+                return None
+        else:
             return None
-        contexts = (commit.get("statusCheckRollup") or {}).get("contexts") or {}
-        if (contexts.get("pageInfo") or {}).get("hasNextPage") or not isinstance(contexts.get("nodes"), list):
-            return None
-        required, optional, passing = [], [], []
-        for c in contexts["nodes"]:
+        judged, slots = [], {}
+        for c in listed:
             if not isinstance(c, dict):
                 return None
+            if text(c.get("__typename")) != "CheckRun":
+                judged.append(c)
+                continue
+            suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
+            app = suite.get("app") if isinstance(suite.get("app"), dict) else {}
+            ids = [i if type(i) is int else None for i in (app.get("databaseId"), c.get("databaseId"))]
+            slots.setdefault((ids[0], text(c.get("name"))), []).append((None not in ids, ids[1], c))
+        for runs in slots.values():
+            if len(runs) > 1 and (not all(r[0] for r in runs) or len({r[1] for r in runs}) < len(runs)):
+                return None
+            judged.append(max(runs, key=lambda r: r[1])[2])
+        required, optional, passing = [], [], []
+        for c in judged:
             kind = text(c.get("__typename"))
             if kind == "StatusContext":
                 name, ok = text(c.get("context")), text(c.get("state")).upper() == "SUCCESS"
@@ -4507,6 +5042,21 @@ workflow dep_update_guard:
     origin_at: "{{outputs.continuity.origin_at}}",
   }
 
+  ## The identical change is held for its supply chain, and no green can be
+  ## carried: the hold is re-published on this head, origin travelling, with
+  ## no LLM call. The verdict keeps its value — a carried hold says what the
+  ## original says — and post_feedback reads the origin to say it was carried.
+  continuity -> post_feedback when carry_hold with {
+    pr_url: "{{vars.pr_url}}",
+    verdict: "hold_security",
+    audit_summary: "Not re-audited on this head: {{outputs.continuity.reason}}",
+    audited_sha: "{{outputs.prepare.head_sha}}",
+    head_sha: "{{outputs.prepare.head_sha}}",
+    head_id: "{{outputs.continuity.change_id}}",
+    origin_sha: "{{outputs.continuity.origin_sha}}",
+    origin_at: "{{outputs.continuity.origin_at}}",
+  }
+
   ## This head is already gated green for its change: renew the arming,
   ## pinned to it, and publish nothing.
   continuity -> continuity_standby when already_gated
@@ -4539,6 +5089,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "hold_security",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     cves: "{{outputs.security_audit.cves}}",
     malware_signals: "{{outputs.security_audit.malware_signals}}",
     audited_sha: "{{outputs.prepare.head_sha}}",
@@ -4576,6 +5127,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "needs_decision",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     align_summary: "{{outputs.align.breaking_summary}}",
     escalation: "{{outputs.escalate.guidance}}",
     audited_sha: "{{outputs.prepare.head_sha}}",
@@ -4618,6 +5170,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "hold_delivery_permission",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     ## Rendered under "Code alignment": what became of the alignment.
     align_summary: "Delivery refused before the push: {{outputs.delivery_probe.reason}}",
     validate_summary: "deterministic verify green (exit 0); log tail: {{outputs.verify_run.log_tail}}",
@@ -4649,6 +5202,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "hold_unstable",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     align_summary: "{{outputs.align.breaking_summary}}",
     validate_summary: "{{outputs.verify_run.log_tail}}",
     audited_sha: "{{outputs.prepare.head_sha}}",
@@ -4679,6 +5233,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "hold_lost_alignment",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     ## What align_probe found, in its own words — work still in the
     ## workspace, a claim the PR does not carry, or a reading it could not
     ## make — in its own paragraph AHEAD of align's prose: a blank line does
@@ -4701,6 +5256,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "committed",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     align_summary: "{{outputs.align.breaking_summary}}",
     validate_summary: "deterministic verify green (exit 0); log tail: {{outputs.verify_run.log_tail}}",
     commit_summary: "{{outputs.commit.summary}}",
@@ -4719,6 +5275,7 @@ workflow dep_update_guard:
     pr_url: "{{vars.pr_url}}",
     verdict: "clean",
     audit_summary: "{{outputs.security_audit.summary}}",
+    excluded_findings: "{{outputs.security_audit.excluded_findings}}",
     align_summary: "{{outputs.align.breaking_summary}}",
     validate_summary: "deterministic verify green (exit 0); log tail: {{outputs.verify_run.log_tail}}",
     commit_summary: "{{outputs.commit.summary}}",

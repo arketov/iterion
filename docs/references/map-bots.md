@@ -18,7 +18,7 @@ The bundles under `bots/`, then the skills they carry.
 | `branch-improve-loop` | 🌿 Billy | Branch-scoped REVIEW-AND-IMPROVE campaign — one capable agent, its natural flow, minimal framing. | 1.10.0 |
 | `campaign` | 🧭 Campy | Supervises a WHOLE modernisation programme, lot after lot, by running the modernize bot as a subbot in a bounded loop — and holding the… | 0.1.4 |
 | `copilot` | 💬 Copi | Conversational iterion assistant. | 0.2.14 |
-| `dep-update-guard` | 💂 Vetty | Reactive security + alignment guard for automated dependency-update PRs (Dependabot / Renovate). | 2.12.3 |
+| `dep-update-guard` | 💂 Vetty | Reactive security + alignment guard for automated dependency-update PRs (Dependabot / Renovate). | 2.13.2 |
 | `devbox-setup` | 🥊 Devboxing | Bootstraps a reproducible dev environment for a repository. | 0.1.4 |
 | `docs-refresh` | 📚 Doki | Documentation alignment bot — one capable agent + a mission + truth gates only. | 3.8.0 |
 | `e2e-coverage` | 🕸️ Endy | Autonomous end-to-end coverage completion — one capable agent, its natural flow, minimal framing. | 0.6.0 |
@@ -35,8 +35,9 @@ The bundles under `bots/`, then the skills they carry.
 | `product-docs` | 🧭 Prody | Functional documentation bot — one capable agent writes and maintains the BUSINESS-AUDIENCE documentation of a product ("what it does for… | 1.6.0 |
 | `revi-converse` | 💬 Revi (converse) | Conversational sibling of Revi (review-pr). | 0.2.1 |
 | `review-env` | 🌐 Green Room | Deploys the CURRENT workspace's already-CI-published image to the operator-attached platform and hands back a LIVE https URL — a real… | 0.1.4 |
-| `review-pr` | 🔎 Revi | Read-only cross-family code reviewer. | 0.11.1 |
-| `rgaa-audit` | ♿ Acci | RGAA 4.1.2 / WCAG 2.2 AA accessibility audit (read-only) on the ultra11y engine. | 3.3.0 |
+| `review-pr` | 🔎 Revi | Read-only cross-family code reviewer. | 0.11.2 |
+| `rgaa-audit` | ♿ Acci | RGAA 4.1.2 / WCAG 2.2 AA accessibility audit (read-only) on the ultra11y engine. | 3.4.0 |
+| `rgaa-review` | 🤝 Inclusion | Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to its diff so it costs a few criteria, not a whole audit. | 0.1.0 |
 | `sec-audit-deps` | 📦 Depsy | Universal supply-chain malware auditor. | 0.1.5 |
 | `sec-audit-source` | 🛡️ Seki | Universal source-code security auditor. | 0.1.11 |
 | `secured-renovacy` | ⬆️ Renovacy | Multi-stack agentic dependency upgrade pipeline. | 0.3.6 |
@@ -170,6 +171,7 @@ The pair a model sees before it decides to open the file.
 | `rgaa-audit` | `refutation-protocol` | The second reader's protocol: a draft report's claims — every stated non-conformity and every conformity an agent landed —… |
 | `rgaa-audit` | `rgaa-audit` | The playbook of the rgaa-audit bot (Acci): who finds the non-conformities (the ultra11y engine), who judges the criteria a static… |
 | `rgaa-audit` | `ultra11y-engine` | The ultra11y engine as this bot uses it: what it decided before you were started, what it hands you (evidence files, normative… |
+| `rgaa-review` | `adjudication-protocol` | How to rule on one batch of criteria the engine could not decide: reading a brief and an evidence file, the four verdicts and… |
 | `sec-audit-deps` | `iterion-board` | How to write to the iterion native kanban board from inside a `.bot` workflow. |
 | `sec-audit-deps` | `lang-generic` | Language-agnostic supply-chain heuristics for sec-audit-deps. |
 | `sec-audit-deps` | `lang-go` | Go modules heuristic reference for sec-audit-deps. |

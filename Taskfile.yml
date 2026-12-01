@@ -59,8 +59,10 @@ tasks:
       ## -timeout is PER PACKAGE and ./e2e sits near Go's 10m default:
       ## on a loaded machine it panics mid-suite, which reads as a bug
       ## nobody introduced (and, inside a bot run, silently skips the
-      ## review stage that refuses to read a red tree).
-      - go test -timeout 1200s ./...
+      ## review stage that refuses to read a red tree). ITERION_TEST_TIMEOUT
+      ## can extend the per-package budget on a loaded machine, without
+      ## selecting or skipping tests.
+      - go test -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:capabilities:
     desc: Generate the deterministic skip and sleep census (.iterion/test-capabilities); pass -- -observe for runner prerequisites
@@ -80,12 +82,12 @@ tasks:
   test:verbose:
     desc: Run all unit tests with verbose output
     cmds:
-      - go test -v -timeout 1200s ./...
+      - go test -v -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:race:
     desc: Run tests with race detector
     cmds:
-      - go test -race -timeout 1200s ./...
+      - go test -race -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:e2e:
     desc: Run end-to-end tests
@@ -95,8 +97,8 @@ tasks:
       ## that grew the package to ~170s on a dev box; at the old 240s a loaded
       ## CI runner crossed it and produced a 4m panic dump naming whichever
       ## test was in flight — a flake that reads as a broken test. A hung test
-      ## still trips 600s.
-      - go test -v -timeout 1200s ./e2e/...
+      ## still trips the default 1200s; ITERION_TEST_TIMEOUT overrides it.
+      - go test -v -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./e2e/...
 
   test:e2e:ui:
     desc: Run the studio UI end-to-end tests (Playwright against the real server; skips when chromium isn't installed)
@@ -761,7 +763,7 @@ tasks:
       - bash scripts/ci/gate.sh {{.CLI_ARGS}}
 
   ci:golangci:
-    desc: "The local member of CI's `golangci` required check — `golangci-lint run --timeout 10m`, the job's command verbatim. NOT `task lint`, which has `deps: [fmt, vet]` and whose `fmt` runs `go fmt ./...` and REWRITES tracked source: a member that repairs the defect CI fails on and then reports green is worse than no member"
+    desc: "The local member of CI's `golangci` required check — `golangci-lint run --timeout 15m`, the job's command verbatim. NOT `task lint`, which has `deps: [fmt, vet]` and whose `fmt` runs `go fmt ./...` and REWRITES tracked source: a member that repairs the defect CI fails on and then reports green is worse than no member"
     env:
       # Keyed on the worktree, like task lint's — golangci's default cache is
       # keyed on absolute paths, so sibling worktrees of one repo poison each
@@ -769,7 +771,7 @@ tasks:
       GOLANGCI_LINT_CACHE:
         sh: 'top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD; h=$(printf %s "$top" | git hash-object --stdin 2>/dev/null | cut -c1-12); echo "${XDG_CACHE_HOME:-$HOME/.cache}/golangci-lint/${h:-shared}"'
     cmds:
-      - golangci-lint run --timeout 10m
+      - golangci-lint run --timeout 15m
 
   ci:vendor-check:
     desc: "The local member of CI's `vendor-check` required check — go mod verify, then tidy+vendor and `git diff --exit-code`. It REWRITES go.mod, go.sum and vendor/, so it refuses a tree whose own paths are already dirty and must run LAST in any aggregate"
@@ -817,11 +819,11 @@ tasks:
       - go run -mod=vendor ./cmd/iterion fmt bots examples
 
   bots:boundary:gen:
-    desc: Regenerate the committed untrusted-input boundary class — the prompts that owe an UNTRUSTED INPUT BOUNDARY paragraph. Its diff is the review; the guard is `go test -run TestTheUntrustedInputBoundaryClassIsTheFrozenOne ./bots/`
+    desc: Regenerate the committed untrusted-input boundary class — the prompts that owe an UNTRUSTED INPUT BOUNDARY paragraph. Its diff is the review; the guard is `go test -run TestTheUntrustedInputBoundaryClassIsTheFrozenOne ./internal/sweep/catalogcorpus/`
     env:
       ITERION_UNTRUSTED_INPUT_MEMBERS_OUT: "{{.ROOT_DIR}}/bots/testdata/untrusted_input_boundary_members.txt"
     cmds:
-      - go test -count=1 -run TestRecordTheUntrustedInputBoundaryClass ./bots/
+      - go test -count=1 -run TestRecordTheUntrustedInputBoundaryClass ./internal/sweep/catalogcorpus/
 
   bots:audit-policy:gen:
     desc: Regenerate the committed text of Vetty's CVE audit policy — the prompt and playbook passages its security_audit grades by. Its diff is the review; the guard is `go test -run TestDepUpdateGuardAuditPolicyIsTheFrozenOne ./bots/`
@@ -1518,6 +1520,18 @@ tasks:
     desc: "Measure main's merge queue over a window — enqueue→merge latency, merges that skipped the queue, queue builds a direct push discarded, failing tests (read-only, needs gh; e.g. `task ci:queue-stats -- --since 2026-09-22 --until 2026-09-28`)"
     cmds:
       - bash scripts/diagnostics/queue-stats.sh {{.CLI_ARGS}}
+
+  ci:affected:
+    desc: "ADVISORY, local only — pick which tests to run first, before the full gate `task check` (#3739). Its scan cannot see every way a test finds the repository root, so a selection is not proof of completeness, and CI does not call it. Selects the tests a diff can reach: the Go packages whose test binaries link, own or declare-read a changed file, and the tests.yml legs whose inputs changed; a global trigger or a file nothing claims selects everything, loudly. JSON on stdout, the why on stderr. Default `origin/main...HEAD` on a clean tree at HEAD (`-base`/`-head`, `-allow-dirty`); `-scan` lists the reads outside package directories that scripts/ci/affected/inputs.yaml must declare; `-replay-since <date> -weights scripts/ci/test-shards-unit-weights.tsv` measures a window of main (local midnights). Exit 0 selected, 1 `-scan` found an undeclared read, 2 error — through `task -x`; the binary is built and run, not `go run`, which folds every failure into 1"
+    cmds:
+      - |
+        dir="$(mktemp -d)"
+        go build -mod=vendor -o "$dir/affected" ./scripts/ci/affected || { rmdir "$dir"; exit 2; }
+        status=0
+        "$dir/affected" {{.CLI_ARGS}} || status=$?
+        rm -f "$dir/affected"
+        rmdir "$dir"
+        exit "$status"
 
   ci:shards:
     desc: "Print one deterministic Go-test shard — the mechanism the CI race-shard and test-unit matrix legs (tests.yml #1977, #3402) use to divide ./... across runners. Assign, never inline $( ): `pkgs=$(task ci:shards -- -n 3 -i 0)` then use $pkgs, so a nonzero exit aborts. Bare or `-all` dumps every shard; `-weights scripts/ci/test-shards-weights.tsv` (race) or `scripts/ci/test-shards-unit-weights.tsv` (unit) balances by measured duration"
