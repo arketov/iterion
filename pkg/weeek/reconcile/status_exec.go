@@ -9,28 +9,23 @@ import (
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 )
 
-// The steps P6 and P7 of the pass and the seam of P8. P6 plans the status
-// (status.go: a pure function); P7 carries out the cards whose plan writes
-// nothing to WEEEK (stage A); P8 is the seam stage B fills.
+// The steps P6, P7 and P8 of the pass. P6 plans the status (status.go: a pure
+// function); P7 carries out the cards whose plan writes nothing to WEEEK (stage
+// A); P8 carries out the rest (stageb.go: stage B).
 
 // StageBFunc is the executor of stage B: the cards whose plan has a write to
-// WEEEK. It carries the projection out in the order of the spec (the flag is
-// set last and cleared first), confirms it by a read, writes the link with the
-// confirmed values and moves the card the plan says moves after the write.
-// The items come by ascending task. Until the part that fills it is in, the
-// pass runs StageBNotWired, which leaves the cards of stage B untouched.
+// WEEEK (stageb.go: RunStageB). It carries the projection out in the order of the
+// spec (the flag is set last and cleared first), confirms it by a read, writes
+// the link with the confirmed values and moves the card the plan says moves
+// after the write. The items come by ascending task. It is a seam so that a
+// test can look at what the plan hands to stage B.
 type StageBFunc func(ctx context.Context, p *Pass, items []*Item) error
 
-// StageBNotWired is the executor of stage B that does nothing: the card is not
-// touched, the link is not advanced and no bucket counts it, so the next pass
-// reads the same divergence again.
-func StageBNotWired(context.Context, *Pass, []*Item) error { return nil }
-
 // StatusSteps returns the steps P6, P7 and P8 of the status. A nil stageB is
-// StageBNotWired.
+// RunStageB.
 func StatusSteps(stageB StageBFunc) Steps {
 	if stageB == nil {
-		stageB = StageBNotWired
+		stageB = RunStageB
 	}
 	return Steps{
 		P6: stepPlanStatus,
@@ -45,7 +40,7 @@ func StatusSteps(stageB StageBFunc) Steps {
 }
 
 // PassSteps returns every step of the pass that has a body: the import (P4,
-// P5) and the status (P6, P7, with the seam of P8 not wired).
+// P5) and the status (P6, P7, P8).
 func PassSteps() Steps {
 	s := ImportSteps()
 	st := StatusSteps(nil)
@@ -196,10 +191,14 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 // token.
 func logStageA(p *Pass, it *Item, bucket Bucket, refusal *native.BoardLinkConflict) {
 	team, board := p.Binding.TeamID, p.Ref.BoardID
-	if d := it.Decision; d != nil && bucket == BucketConflicts {
+	if d := it.Decision; d != nil {
 		p.Log.Warn("weeek sync: team=%s board=%d conflict resolved card=%s task=%d state=%s agreed_state=%s column=%d task_state=%s card_time=%s task_time=%s winner=%s basis=%s",
 			team, board, it.Card.ID, it.TaskID, it.Card.State, it.Card.BoardLink.State, it.Task.ColumnID,
 			orDash(it.TaskState), timeText(d.CardTime), timeText(d.TaskTime), d.Winner, d.Basis)
+	}
+	if bucket == BucketRefused && refusal == nil && it.Fired(Row9) {
+		p.Log.Warn("weeek sync: team=%s board=%d completion flag of a done card restored card=%s task=%d column=%d",
+			team, board, it.Card.ID, it.TaskID, it.Task.ColumnID)
 	}
 	if bucket == BucketRefused && refusal != nil {
 		p.Log.Warn("weeek sync: team=%s board=%d terminal exit refused card=%s task=%d from=%s to=%s column=%d reason=%q",

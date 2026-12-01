@@ -97,6 +97,11 @@ type Pass struct {
 	// before it returns an unconfirmed-write error; the core counts the
 	// passes in a row by it.
 	UnconfirmedKey string
+	// Confirmed are the keys of the writes of this pass the confirming read
+	// confirmed (or found the task gone after): a counter of unconfirmed writes
+	// with one of these keys ends with the pass, whatever else the pass ends
+	// with.
+	Confirmed []string
 	// EndedOnCard says the error that ended the pass belongs to a card, which
 	// the step has already counted in Stats.Errors. Without it the core adds 1
 	// to `errors` for an error that belongs to no card.

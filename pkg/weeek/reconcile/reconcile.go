@@ -7,10 +7,10 @@
 // P4…P8 (the cards, the import, the status plan and its two stages of
 // execution) are extension points, Steps, empty until the packages of those
 // parts fill them; the order is fixed here. The import fills P4 and P5
-// (import.go), the status fills P6 and P7 (status.go, status_exec.go: the plan
-// of the table of decisions as a pure function, and stage A of its execution)
-// and leaves P8 a seam, StageBFunc, for the projection into WEEEK; PassSteps
-// is the assembly.
+// (import.go), the status fills P6, P7 and P8 (status.go, status_exec.go,
+// stageb.go: the plan of the table of decisions as a pure function, stage A of
+// its execution, and stage B, which writes the projection into WEEEK, confirms
+// it by a read and advances the link); PassSteps is the assembly.
 //
 // The package depends on the client through the interface client.API, on the
 // binding store, on the store of the native board and on the token record
@@ -468,8 +468,10 @@ func (n *run) finish(end ending) Report {
 		res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
 	case endCut:
 		// A truncated pass advanced: no series, no pause, and the counter of
-		// unconfirmed writes stays (the pass may not have reached the write).
+		// unconfirmed writes stays (the pass may not have reached the write),
+		// unless this pass confirmed the very write it counts.
 		res.LastPass.Outcome = binding.OutcomeOK
+		n.clearConfirmed(fresh, &res)
 	case endError:
 		pe := end.err
 		res.LastPass.Outcome = binding.OutcomeError
@@ -514,6 +516,9 @@ func (n *run) finish(end ending) Report {
 			e = 1
 		}
 		counters.Errors = e
+		if res.Unconfirmed.Op == binding.ChangeKeep {
+			n.clearConfirmed(fresh, &res)
+		}
 	}
 	res.LastPass.Counters = counters
 	stats.Errors = counters.Errors
@@ -583,6 +588,21 @@ func (n *run) finish(end ending) Report {
 	rep.Streak = streak
 	n.logLine(rep, end, streak)
 	return rep
+}
+
+// clearConfirmed erases the counter of unconfirmed writes when this pass
+// confirmed the very write it counts (status-sync spec, "Неподтверждённая
+// запись", п. 3): a pass that ended otherwise, or was cut, still confirmed it.
+func (n *run) clearConfirmed(fresh binding.Binding, res *binding.Result) {
+	if fresh.Unconfirmed == nil {
+		return
+	}
+	for _, k := range n.p.Confirmed {
+		if k == fresh.Unconfirmed.Key {
+			res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
+			return
+		}
+	}
 }
 
 // notRecorded ends a pass whose suspension or result the store refused: the
