@@ -50,13 +50,23 @@ type RunStore interface {
 	// SaveRun creates a version-zero document or replaces the loaded version.
 	// A successful save advances r.CASVersion. ErrRunConflict means another
 	// writer won; reload and reapply the edit rather than retrying the copy.
+	// Of the store-owned identity it hands back r.CASVersion and r.BirthID,
+	// never the execution epoch: the store mints one at a birth and renews
+	// it on a status change or on a queued run's new queued_at without
+	// reflecting it on r, so reload the run before building a
+	// RunExecutionExpectation or RunOutcomeExpectation from it. Other fields
+	// of r change in place: both twins clear what r's status does not carry
+	// (failure code, end reason, pause pointer, await-answer waits), and
+	// Mongo also restamps updated_at, the tenant and the format stamps and
+	// adopts a live merge claim. Reload for the stored document.
 	SaveRun(ctx context.Context, r *Run) error
 	// ListRuns returns every run id in the store, oldest first. It is a
 	// FULL SCAN on every backend — its cost follows the size of the store,
-	// not the size of the answer (on Mongo: a collection scan and an
-	// in-memory sort, seconds of mongod CPU at ten thousand runs) — so it
-	// serves operator-driven one-offs (inspect, migrate, bench), boot-time
-	// rebuilds, and the rare request path that has no indexed question yet.
+	// not the size of the answer (on Mongo: every run document read, seconds
+	// of mongod CPU at ten thousand runs) — so it serves operator-driven
+	// one-offs (inspect, migrate, bench), boot-time rebuilds, and the rare
+	// request path that has no indexed question yet. The run listings have
+	// one: they ask RunWindowListingStore where the store implements it.
 	// A periodic worker does not run it on its tick: it asks the store the
 	// question it has (ListRunsBySourceIssue, ListDeliverableWatchers, …),
 	// which an index answers; the two workers that still reach it do so on
@@ -451,8 +461,9 @@ type QueuedFlip struct {
 // QueuedFlipPrior is what a flip to queued, and the resume behind it,
 // replace on a run: its status, the previous attempt's marker, the outcome
 // bookkeeping of the state it leaves — the failure, its code and end reason,
-// the episode, the continuation, the end time — and the recorded source the
-// resume stamps before its publication (the rewind baseline).
+// the episode, the continuation and its transit instant, the end time — and
+// the recorded source the resume stamps before its publication (the rewind
+// baseline).
 type QueuedFlipPrior struct {
 	Status            RunStatus
 	QueuedAt          *time.Time
@@ -461,6 +472,7 @@ type QueuedFlipPrior struct {
 	EndReason         RunEndReason
 	OutcomeSeq        int64
 	ContinuationState ContinuationState
+	ContinuationUntil *time.Time
 	FinishedAt        *time.Time
 	WorkflowSource    string
 	WorkflowSources   []WorkflowSourceFile

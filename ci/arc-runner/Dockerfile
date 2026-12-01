@@ -1,5 +1,5 @@
 # Keep ARC's immutable runner binary current through Renovate's Docker manager.
-FROM ghcr.io/actions/actions-runner:2.337.0@sha256:e5496277be5d09bc968b3d64911b74e219ac4a3f2edce956a3ecf9271bea1ef4
+FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
 
 USER root
 # Go's race detector needs the C compiler and libc headers.
@@ -18,8 +18,8 @@ RUN apt-get update \
 # `test` job warns about it, reading what was baked from
 # $RUNNER_TOOL_CACHE/iterion-ci-runner.env.
 ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache
-ARG GO_VERSION=1.26.0
-ARG GO_SHA256=aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235
+ARG GO_VERSION=1.26.11
+ARG GO_SHA256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec
 # renovate: datasource=node-version depName=node versioning=node
 ARG NODE_VERSION=24.22.1
 ARG NODE_SHA256=eb6728e77c576a35162c122c45ccadf224d89ff00abc8dae46cc2897c6002d7c

@@ -599,7 +599,8 @@ Also wired and admin-readable:
   `/api/teams/{id}/audit` (tenant), 400-day retention. Action token
   list and filter params in
   [Iterion Cloud admin guide §1.5](cloud-admin-guide.md#15-audit-log).
-- **Personal access tokens** — `/api/me/tokens` (mint / revoke);
+- **Personal access tokens** — `/api/me/tokens` (mint / list / revoke /
+  regenerate / disable / enable / purge);
   platform ceiling via `ITERION_PAT_MAX_TTL`. See
   [Iterion Cloud admin guide §2.6](cloud-admin-guide.md#26-personal-access-tokens-for-ci).
 - **SMTP** — `ITERION_SMTP_*` env (or the chart's `config.smtp` +
@@ -723,8 +724,10 @@ The audit log is a persistent, queryable collection
 every control-plane mutation (orgs, teams, members, invitations, secrets,
 bindings, webhooks, tokens, DLQ) and every **sign-in** — accepted or
 refused, every provider — as one row with actor, action, target, IP (the
-immediate peer's address and port: no deployment setting trusts a
-forwarded header yet, #2673 — behind an ingress, the ingress pod's),
+client's address without its port — a forwarded header is read only from a
+peer inside `ITERION_AUTH_TRUSTED_PROXY_CIDRS`, otherwise the immediate
+peer's, which behind an ingress is the ingress pod's; see
+[trusted proxies](environment-variables.md#trusted-proxies-server)),
 user-agent and a small `meta`. Two scopes: tenant rows
 (`GET /api/teams/{id}/audit` the team-keyed ones, team admins;
 `GET /api/orgs/{id}/audit` the org-keyed ones, sign-ins included, org

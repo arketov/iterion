@@ -57,10 +57,26 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `internal/proctest` | checks OS resources owned by a test binary. | — |
 | `internal/rendergate` | judges a rendered Kubernetes manifest stream — the output of `helm template`, `kustomize build` or an Argo CD manifest dump — for selectors that… | — |
 | `internal/retryprobetest` | models the durable retry row the usage-window pull-forward probe acts on, so the real decision code of pkg/runner and pkg/server can be driven over… | — |
+| `internal/routescan` | derives the REST surface the iterion binary serves from the SOURCE of its registrars: the routes pkg/server registers as literal patterns, the native… | — |
 | `internal/safepath` | turns a name taken from an archive — a string chosen by whoever wrote the archive — into a path that is safe to write under a root. | — |
 | `internal/skillshare` | the sharing primitive for skills a bundle does not own alone. | — |
 | `internal/stdiotest` | captures process stdout/stderr without depending on pipe capacity. | — |
 | `internal/subbottest` | shares source-level bundle fixtures across the four launch surfaces. | — |
+| `internal/sweep/authorcorpus` | holds the corpus benches of the author document (the YAML twin of a .bot): every .bot of the repository converted with `fmt --to yaml` and held to… | — |
+| `internal/sweep/authorreading` | guards that no pkg/server function reads an author document: the YAML decode of pkg/dsl/author is sized for the CLI, and the guard type-checks the… | — |
+| `internal/sweep/catalogclaims` | holds the guards that hold the bot catalogue to texts outside bots/: the doctrine pages its whole-tree staging must match, the pages that may not… | — |
+| `internal/sweep/catalogcorpus` | holds the guards over the shipped workflow corpus as a whole: every bot under bots/ and examples/, the dispatcher's default assignee, the operator… | — |
+| `internal/sweep/e2ematrix` | holds the guards over docs/e2e-coverage-matrix.md and the stabilisation plan derived from it: the e2e-coverage bot's own contract code, sliced out of… | — |
+| `internal/sweep/itertoken` | holds the zero-trace guard for the deprecated workflow extension that `.bot` replaced: TestNoIterExtensionAnywhere greps every tracked file of the… | — |
+| `internal/sweep/mintchokepoint` | guards the derivation chokepoint over team-token mints across the whole module: every mint primitive demands the gate's verdict, the verdict is… | — |
+| `internal/sweep/modelseams` | holds the source sweeps that pin pkg/backend/model's seams across the whole module: no test discards the restore a global lookup install returns… | — |
+| `internal/sweep/publishedtree` | holds the guards over what this repository publishes as a whole: no tracked file under bots/, examples/, docs/, skills/, scripts/, charts/, ci/ or… | — |
+| `internal/sweep/runtimecatalog` | holds the pkg/runtime guards whose subject is the shipped bot catalogue under bots/: each compiles or runs a real .bot (or a bundle's presets/) under… | — |
+| `internal/sweep/runtimedocs` | holds the pkg/runtime guards whose subject is an operator page: docs/sandbox.md's bounded promise about the image-ENV screen, the residue it states… | — |
+| `internal/sweep/runtimeseams` | holds the pkg/runtime guards whose subject is the code AROUND the engine: they read or type-check the module's source to hold every caller of an… | — |
+| `internal/sweep/sandboximages` | holds the guards that hold the sandbox images and the runner image to the bots that run on them: the sec image's exact deepsec pin and its… | — |
+| `internal/sweep/serversurface` | guards the seams between the server's REST surface and the sources that spell it from outside pkg/server: every /api path and (method, path) pair the… | — |
+| `internal/sweep/sweepguard` | holds the one parallel-isolation guard over every package under internal/sweep: a test that calls t.Parallel() there may not reach the environment,… | — |
 | `internal/sweepwalk` | the one walk every repository-wide AST sweep reads: the skip list and the nested-checkout rule below, and one visit per Go file they reach. | — |
 | `internal/testfs` | holds the filesystem gestures tests share: removing only scratch paths inside a test-owned root, and writing an executable no concurrent fork can… | — |
 | `internal/testparallel` | bounds how wide a test binary runs its parallel tests, from TestMain. | — |
@@ -126,7 +142,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/bundle` | implements the `.botz` archive format: a ZIP archive that packages an iterion workflow (`main.bot`) with adjacent resources (skills, prompts,… | — |
 | `pkg/bundlelint` | cross-checks a bot bundle's manifest.yaml against its compiled main.bot workflow, surfacing structural inconsistencies that neither the manifest… | — |
 | `pkg/claw/hooks` | — | `HookProgressReporter` |
-| `pkg/claw/internal/api` | — | `APIClient`, `EffortWire`, `ImageGenerator`, `Provider` |
+| `pkg/claw/internal/api` | — | `APIClient`, `EffortWire`, `ImageGenerator`, `Provider`, `ProviderRefusal` |
 | `pkg/claw/internal/api/httputil` | holds tiny formatting helpers shared by every HTTP-based provider (openai, foundry, vertex, bedrock-on-HTTP, ...). | — |
 | `pkg/claw/internal/api/providers/anthropic` | implements the Anthropic direct API provider. | — |
 | `pkg/claw/internal/api/providers/bedrock` | implements the AWS Bedrock provider using the Anthropic "Messages" payload shape via InvokeModelWithResponseStream. | — |
@@ -234,10 +250,11 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/dsl/workflowfile` | the single source of truth for which file extensions iterion recognises as workflow source files. | — |
 | `pkg/errtrack` | iterion's optional error-tracking seam. | `AmbiguousEffect` |
 | `pkg/eventbus` | the internal publish/subscribe spine that carries trigger.Event values from producers (native board, run completion, forge webhooks, schedule ticks,… | `Bus` |
-| `pkg/forge` | iterion's OUTBOUND forge-integration layer: it connects a team to a GitLab / GitHub / Forgejo account (OAuth or PAT), lists that account's repos, and… | `Admin`, `AutoMergeArmer`, `AvatarReader`, `AvatarSetter`, `BoardBindingStore`, `BoardClient`, `CommitStatusClient`, `CommitStatusLister`, `FileClient`, `IssueClient`, `MergeApprover`, `MergeabilityReader`, `OAuthAppProvisioner`, `OAuthAppStore`, `OAuthExchanger`, `PermissionClient`, `ProjectBotMinter`, `ProvisionApprovalStore`, `PullClient`, `PullReviewerSetter`, `RepoCreator`, `RepoIntegrationStore`, `ReviewClient`, `ReviewRequestWithdrawer`, `ReviewerAssigner`, `SelfRotator`, `TokenRefresher`, `WorkflowDispatcher` |
+| `pkg/forge` | iterion's OUTBOUND forge-integration layer: it connects a team to a GitLab / GitHub / Forgejo account (OAuth or PAT), lists that account's repos, and… | `Admin`, `AutoMergeArmer`, `AvatarReader`, `AvatarSetter`, `BoardBindingStore`, `BoardClient`, `CommitStatusClient`, `CommitStatusLister`, `FileClient`, `IssueClient`, `MergeApprover`, `MergeabilityReader`, `OAuthAppProvisioner`, `OAuthAppStore`, `OAuthExchanger`, `PermissionClient`, `ProjectBotMinter`, `ProvisionApprovalStore`, `PullClient`, `PullReviewerSetter`, `RepoCreator`, `RepoIntegrationStore`, `ReviewClient`, `ReviewRequestWithdrawer`, `ReviewerAssigner`, `SelfRotator`, `SubscriptionProjector`, `TokenRefresher`, `WorkflowDispatcher` |
 | `pkg/forge/forgejo` | the Forgejo/Gitea implementation of forge.Admin. | — |
 | `pkg/forge/github` | the GitHub implementation of forge.Admin: the outbound write-side client the orchestrator uses to list repos and create/update/delete the iterion… | — |
 | `pkg/forge/gitlab` | the GitLab implementation of forge.Admin: the OUTBOUND write-side client the orchestrator uses to list a connection's projects and… | — |
+| `pkg/forgetrigger` | projects the bots of a forge integration onto the trigger spine (ADR-172). | — |
 | `pkg/git` | a minimal wrapper around the `git` CLI for the studio's modified-files panel. | — |
 | `pkg/hostmcp` | serves the host-owned MCP HTTP transports a SANDBOXED run reaches over the per-run gateway listener (C082): the board tools (/api/v1/mcp/board) and… | `TokenStore` |
 | `pkg/identity` | owns the multitenant user/team/membership domain. | `Store` |
@@ -284,7 +301,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/retrypolicy` | the shared "should this failed run be retried, and when?" contract — the after-the-failure counterpart to pkg/schedgate's before-the-launch gate. | — |
 | `pkg/reviewtopology` | resolves the review topology for review-loop bots (review-pr, evolve) and injects the resolved review_mode var into a run's inputs when the target… | — |
 | `pkg/routing` | evaluates a run's launch-frozen RoutingPolicy against its terminal state. | — |
-| `pkg/runner` | implements the cloud-mode iterion runner pod. | — |
+| `pkg/runner` | implements the cloud-mode iterion runner pod. | `FleetPresence` |
 | `pkg/runops` | owns the capability-gated, read-only operations used by assistant and MCP transports to inspect runs. | — |
 | `pkg/runshell` | spawns interactive post-mortem shells in preserved run worktrees (the studio's "Open shell" on a failed run). | — |
 | `pkg/runtime` | — conflict handling for the deferred squash merge. | `AmbiguousEffect`, `CapabilityDenial`, `Compactor`, `EffectiveBackendResolver`, `EffectiveFallbackResolver`, `EffectiveToolSurfaceResolver`, `InventedValues`, `NodeExecutor`, `OutputCorrector`, `OutputCorrectorWithUsage`, `ReviewCompanion`, `SecretScrubber`, `UndecidedRouteReporter` |
@@ -302,18 +319,18 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/sandbox/netproxy` | implements iterion's HTTP CONNECT proxy that enforces the workflow's sandbox network policy. | `SecretRewriter` |
 | `pkg/sandbox/noop` | provides the always-available passthrough sandbox driver. | — |
 | `pkg/sandbox/registry` | centralises the iterion-shipped sandbox-driver constructor list. | — |
-| `pkg/schedgate` | the shared "should this scheduled bot fire now?" gate used by all three scheduled-launch paths: pkg/cli/schedule (host crontab),… | `ScheduleRunLister` |
+| `pkg/schedgate` | the shared "should this scheduled bot fire now?" gate used by all three scheduled-launch paths: pkg/cli/schedule (host crontab),… | `LaunchVerdictError`, `ScheduleRunLister` |
 | `pkg/scripthost` | runs model-authored JavaScript in a child process that holds no credential and no capability. | `BudgetRefusalObserver`, `ToolServer` |
 | `pkg/scripthost/toolindex` | codemode's discovery surface (CM-3, ADR-165): the catalogue of the tools a program may call, their TypeScript declarations, a BM25 index over them,… | — |
-| `pkg/secrets` | seals and unseals sensitive values (BYOK API keys, OAuth credentials, OIDC client secrets) at rest. | `ApiKeyStore`, `BotSecretBindingStore`, `GenericSecretStore`, `KeyedSealer`, `OAuthPendingStore`, `OAuthStore`, `RunSecretsStore`, `Sealer` |
+| `pkg/secrets` | seals and unseals sensitive values (BYOK API keys, OAuth credentials, OIDC client secrets) at rest. | `ApiKeyStore`, `BotSecretBindingStore`, `GatewayKeyLookup`, `GenericSecretStore`, `KeyedSealer`, `OAuthPendingStore`, `OAuthStore`, `RunSecretsStore`, `Sealer` |
 | `pkg/secure/hostfold` | folds a URL hostname to the name a dial resolves. | — |
 | `pkg/secure/httpdial` | the single source of truth for iterion's SSRF guard: resolving an operator/admin-supplied host to a safe IP and dialing only that pinned IP… | `HostResolver` |
-| `pkg/server` | Admin team console: the super-admin surface for team-scoped settings an org admin must not touch. | `BoardMCPTokenStore`, `ForgePublishTokenStore`, `QueueBackend` |
+| `pkg/server` | Admin team console: the super-admin surface for team-scoped settings an org admin must not touch. | `BoardMCPTokenStore`, `FleetRegistry`, `ForgePublishTokenStore`, `QueueBackend` |
 | `pkg/server/cloudpublisher` | wires runview.LaunchPublisher on top of NATS + Mongo so the cloud-mode `iterion server` can hand work off to the runner pool instead of executing… | `BudgetFloorSource`, `RunnerPoolResolver`, `TeamResolver` |
 | `pkg/server/projects` | manages the studio's per-user project registry. | — |
 | `pkg/sessionboard` | models the per-run "Session board": a small, declarative dashboard the studio renders on a run's Tasks tab. | `Emitter`, `Evaluator`, `Observer`, `Store` |
 | `pkg/skilllib` | implements iterion's first-class skill library: a standalone, operator-curated store of Claude-Code-style SKILL.md skills, stored globally… | — |
-| `pkg/store` | implements the file-backed persistence layer for iterion runs. | `AttemptStore`, `BackendSessionStore`, `BoundObservationStore`, `CodemodeQuotaResumeClaimer`, `CodemodeScratchStore`, `ContextIdentityStore`, `ContextPIDStore`, `CredSlotStore`, `EventAppender`, `EventObservationSelection`, `FilesystemStreamSelection`, `FilesystemStreamStore`, `IRBlobStore`, `InteractionAnswerCAS`, `ObservedEventProducer`, `ObservedExecutionStore`, `ObservedFilesystemEventDecoder`, `OutputCorrectionCASStore`, `OutputCorrectionStore`, `PIDStore`, `ParentedRunCreator`, `PlanStore`, `PreEngineRefusalRecorder`, `PresignedAttachmentReader`, `QueuedAttemptClaimer`, `QueuedAttemptStore`, `QueuedFlipper`, `QueuedInboxVersioner`, `QueuedMessageInsertOnceStore`, `QueuedResumeReleaser`, `QueuedRunCreator`, `ResumePauseHandoffStore`, `RetryCircuitStore`, `RevisionQueuedFlipper`, `RouteDecisionStore`, `RunBirthReservation`, `RunBirthStore`, `RunBudgetOverridesPatcher`, `RunDataHeaderStore`, `RunDiffBlobStore`, `RunExecutionStore`, `RunFilesGrant`, `RunFilesGrantStore`, `RunFilesGrantUploader`, `RunFilesStore`, `RunFilesUploader`, `RunGitMetaStore`, `RunInvocationPreparation`, `RunListingStore`, `RunLock`, `RunLogStore`, `RunNoteStore`, `RunOutcomeCASStore`, `RunProbeAnswerStore`, `RunRetryStore`, `RunStore`, `RunTagStore`, `RunValueFormatCreator`, `ScopedQueuedInboxVersioner`, `ScratchBankStore`, `SpendStore`, `StagingStore`, `TeamAliveRunsReader`, `ToolApprovalSpender`, `ToolBlobStore`, `TurnStore`, `Unwrapper`, `WatcherCursorStore` |
+| `pkg/store` | implements the file-backed persistence layer for iterion runs. | `AliveCapacityLister`, `AttemptStore`, `BackendSessionStore`, `BoundObservationStore`, `CapacityParker`, `CapacityTransitStore`, `CodemodeQuotaResumeClaimer`, `CodemodeScratchStore`, `ContextIdentityStore`, `ContextPIDStore`, `CredSlotStore`, `EventAppender`, `EventObservationSelection`, `FilesystemStreamSelection`, `FilesystemStreamStore`, `FrozenProgramWriter`, `IRBlobStore`, `InteractionAnswerCAS`, `ObservedEventProducer`, `ObservedExecutionStore`, `ObservedFilesystemEventDecoder`, `OutputCorrectionCASStore`, `OutputCorrectionStore`, `PIDStore`, `ParentedRunCreator`, `PlanStore`, `PreEngineRefusalRecorder`, `PresignedAttachmentReader`, `QueuedAttemptClaimer`, `QueuedAttemptStore`, `QueuedFlipper`, `QueuedInboxVersioner`, `QueuedMessageInsertOnceStore`, `QueuedResumeReleaser`, `QueuedRunCreator`, `ResumePauseHandoffStore`, `RetryCircuitStore`, `RevisionQueuedFlipper`, `RouteDecisionStore`, `RunBirthReservation`, `RunBirthStore`, `RunBudgetOverridesPatcher`, `RunDataHeaderStore`, `RunDiffBlobStore`, `RunExecutionStore`, `RunFilesGrant`, `RunFilesGrantStore`, `RunFilesGrantUploader`, `RunFilesStore`, `RunFilesUploader`, `RunGitMetaStore`, `RunInvocationPreparation`, `RunListingStore`, `RunLock`, `RunLogStore`, `RunNoteStore`, `RunOutcomeCASStore`, `RunProbeAnswerStore`, `RunRetryStore`, `RunStore`, `RunTagStore`, `RunValueFormatCreator`, `RunWindowListingStore`, `ScopedQueuedInboxVersioner`, `ScratchBankStore`, `SpendStore`, `StagingStore`, `TeamAliveRunsReader`, `ToolApprovalSpender`, `ToolBlobStore`, `TurnStore`, `Unwrapper`, `WatcherCursorStore` |
 | `pkg/store/blob` | defines the artifact-blob interface implemented by S3 (cloud) and (potentially) a local filesystem variant for testing. | `ArtifactObjects`, `Client`, `IRObjects`, `IncarnationArtifacts`, `IncarnationIR`, `IncarnationRunObjects`, `RunObjects`, `ScratchBanker`, `ValueFormatArtifacts`, `ValueFormatRunObjects` |
 | `pkg/store/mongo` | implements the cloud-mode RunStore on top of MongoDB for run metadata + events + interactions, paired with an external blob.Client (S3) for artifact… | `LockProvider` |
 | `pkg/store/storetest` | exposes the conformance suite that every store.RunStore backend must satisfy. | — |
@@ -334,10 +351,14 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/webhooks/prforge` | decodes pull_request webhook payloads from PR-over-forge providers — GitHub and Forgejo/Gitea — which share the same wire shape for the… | — |
 | `pkg/workspacetrack` | versions a run's workspace: it captures what the files look like at a point in execution and can put them back. | `Tracker` |
 | `pkg/worktreepool` | the safety classifier for the per-run git worktrees iterion parks under `<store>/worktrees/`. | — |
+| `scripts/ci/affected` | Command affected selects the tests a diff can reach: the Go packages whose test binaries link a changed package, read a changed file, or own it, and… | — |
 | `scripts/ci/inpodbench` | Command inpodbench reports what a codemode child actually confines itself to under the posture it is GIVEN, whether that confinement REFUSES, and… | — |
+| `scripts/ci/mainwatch` | Command mainwatch keeps main from staying red (#3692). | `Git`, `GitHub` |
+| `scripts/ci/sandboxbenchpod` | Command sandboxbenchpod renders the pod the kubernetes sandbox driver creates for a run, so the codemode posture bench measures THAT pod and not a… | — |
 | `scripts/ci/testcaps` | Command testcaps publishes a deterministic source census of test skips and sleeps, plus optional observations of the runner's literal prerequisites. | — |
 | `scripts/ci/testquarantine` | Command testquarantine reads the checked-in flake quarantine (scripts/ci/test-quarantine.tsv) and prints what the CI jobs consume: 	testquarantine… | — |
 | `scripts/ci/testshards` | Command testshards prints the Go test packages of one deterministic shard, the mechanism the CI matrix legs use to split `./...` across runners (the… | — |
+| `scripts/ci/train` | Command train lands a lot of ready pull requests on ONE local gate instead of one CI cycle each (#3736), and isolates the culprit when the lot is red. | `Gate`, `GitHub`, `Regenerator` |
 | `scripts/clawfold` | Command clawfold plans, applies and proves the fold of claw-code-go into pkg/claw (see internal/clawfold). | — |
 | `scripts/docslinks` | Command docslinks checks every relative link and `#anchor` in the repository's tracked markdown against the real tree, the way GitHub resolves them… | — |
 | `scripts/modelsnapshot` | Command modelsnapshot regenerates the embedded models.dev snapshot (pkg/backend/modelspecs/snapshot/models-dev.json): fetch, parse, render… | — |

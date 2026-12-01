@@ -12,11 +12,13 @@ package cloudpublisher
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/arketov/iterion/pkg/dsl/unit"
 	"github.com/google/uuid"
+	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -265,6 +267,10 @@ type Publisher struct {
 	// — the bundle then serializes exactly as before this field existed.
 	// An error refuses the launch or resume.
 	priceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	// irNonceSource is nil in production: an offloaded IR's content id
+	// draws its nonce from crypto/rand.Reader. Tests replace it to exercise
+	// a source that fails.
+	irNonceSource io.Reader
 
 	// orgCache memoizes team → org id so the publish hot path doesn't
 	// add a Mongo read per launch (team/org membership changes are
@@ -633,6 +639,26 @@ func requiredSecretNamesForWorkflow(wf *ir.Workflow) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// requiredSecretsRefusal is the required-secret gate's refusal for missing
+// (sorted), unreadable the resolver's report
+// (secrets.ResolveGenericWithBindingsReport). A missing name with no
+// unreadable candidate resolves to nothing: the refusal is
+// secrets.ErrRequiredSecretUnresolved, which ends an automatic resume. When
+// every missing name dropped a candidate on a read or an unseal error, nothing
+// is known to be missing: the refusal names those errors and is not that
+// error, so an automatic resume is retried.
+func requiredSecretsRefusal(missing []string, unreadable map[string]error) error {
+	readErrs := make([]error, 0, len(missing))
+	for _, name := range missing {
+		rerr, ok := unreadable[name]
+		if !ok {
+			return secrets.RequiredSecretsError(missing, "this team/bot")
+		}
+		readErrs = append(readErrs, fmt.Errorf("%q: %w", name, rerr))
+	}
+	return fmt.Errorf("cloudpublisher: %s — a stored candidate could not be read: %w", secrets.RequiredSecretsError(missing, "this team/bot").Error(), errors.Join(readErrs...))
 }
 
 // appBotLoginForForgeToken returns the github_app bot login (e.g.
@@ -1043,7 +1069,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 				// value means "resolve a stored secret of the same name" for this run.
 				if p.genericSecrets != nil && wf != nil && len(wf.Secrets) > 0 {
 					names := genericSecretNamesForWorkflow(wf)
-					resolved, err := secrets.ResolveGenericWithBindings(ctx, p.genericSecrets, p.botBindings, tenantID, ownerID, botID, names, secretOverrides, p.sealer, p.logger)
+					resolved, unreadable, err := secrets.ResolveGenericWithBindingsReport(ctx, p.genericSecrets, p.botBindings, tenantID, ownerID, botID, names, secretOverrides, p.sealer, p.logger)
 					if err != nil {
 						return fmt.Errorf("cloudpublisher: resolve workflow secrets: %w", err)
 					}
@@ -1060,7 +1086,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 						}
 					}
 					if missing := secrets.UnresolvedRequired(requiredSecretNamesForWorkflow(wf), haveValue); len(missing) > 0 {
-						return secrets.RequiredSecretsError(missing, "this team/bot")
+						return requiredSecretsRefusal(missing, unreadable)
 					}
 					now := time.Now().UTC()
 					usedIDs := make([]string, 0, len(resolved))
@@ -1664,6 +1690,14 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 	// reserves (cred_slots.go). Read off the stamp, so a key the stamp
 	// narrows out holds no slot either.
 	res.credSlots = wants.sealed(res.fingerprints)
+	// The capacity subjects the sealed keys draw on (ADR-167 §2): the
+	// gateway of every openai_compatible key the bundle seals, both
+	// channels, read off the bundle every fill and the refused-key restore
+	// above have finished with. A sealed gateway key is always spent
+	// (spendsKey), so the subjects are narrowed exactly as the fingerprints
+	// are. Observed only: no gateway slot is reserved (credSlots keeps the
+	// keys alone).
+	res.capacitySubjects = capacitySubjectsOf(bundle)
 
 	// Which TIERS funded the run — the same spendable narrowing, but walked
 	// over the slots the bundle actually SEALED rather than over the
@@ -1956,6 +1990,12 @@ type credResolution struct {
 	// parks on the credential it fell THROUGH to retries when the one it
 	// was refused reopens, not when the fallback does.
 	skippedReopensAt time.Time
+	// capacitySubjects are the shared capacities the sealed credentials draw
+	// on (store.Run.CapacitySubjects): the `gw:<host>` of every gateway key
+	// the bundle seals, both channels (capacitySubjectsOf). Stamped beside
+	// fingerprints as one unit, at launch and at every resume; observed
+	// only — the admission reserves none of them.
+	capacitySubjects []string
 	// credSlots are the capped API keys the stamp names, in stamp order —
 	// the slots the admission step must hold before the run is queued
 	// (cred_slots.go). Narrowed like fingerprints: a key sealed for a route
@@ -1970,9 +2010,12 @@ type credResolution struct {
 	contentBoundary *store.RunContentBoundary
 }
 
-// stamp is the run-document form of the resolution.
+// stamp is the run-document form of the resolution. CapacityStamped is set
+// on every stamp, the empty resolution's included: the subjects are what
+// capacitySubjectsOf read off the bundle sealed, so an empty list says the
+// run seals no gateway key.
 func (c credResolution) stamp() store.RunCredStamp {
-	s := store.RunCredStamp{Fingerprints: c.fingerprints, Tiers: c.tiers}
+	s := store.RunCredStamp{Fingerprints: c.fingerprints, CapacitySubjects: c.capacitySubjects, CapacityStamped: true, Tiers: c.tiers}
 	if !c.skippedReopensAt.IsZero() {
 		at := c.skippedReopensAt.UTC()
 		s.SkippedReopensAt = &at
@@ -4415,8 +4458,17 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	// One read of the durable retry for the park's words and its arming,
 	// so the row never promises a wake the store cannot arm.
 	retryStore := store.AsRunRetryStore(p.store)
+	// A store that hosts the capacity park writes the parked launch and its
+	// armed retry in the one persist: no reader ever sees the park without
+	// its retry, and no failure between two writes strands it.
+	parker := store.AsCapacityParker(p.store)
+	save := p.store.SaveRun
 	if refusal != nil {
 		parkRunOnCredSlot(r, refusal, retryStore)
+		if parker != nil {
+			park := launchCapacityPark(r, refusal)
+			save = func(ctx context.Context, r *store.Run) error { return parker.SaveParkedLaunchRun(ctx, r, park) }
+		}
 	}
 	launchStatus = r.Status
 	// PersistLaunchRun, not a PersistLaunch closure over r: a scheduler's
@@ -4424,7 +4476,7 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	// advances r.CASVersion in place — so the replay has to start from the
 	// run as it stood before the first attempt, or it offers a version the
 	// rolled-back document never reached and refuses the launch.
-	if err := store.PersistLaunchRun(ctx, r, p.store.SaveRun); err != nil {
+	if err := store.PersistLaunchRun(ctx, r, save); err != nil {
 		return runview.LaunchSubmission{}, fmt.Errorf("cloudpublisher: save run: %w", err)
 	}
 	persisted = true
@@ -4443,10 +4495,34 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	}
 
 	if refusal != nil {
-		// A parked row nothing wakes is a stuck run: an arming that fails
-		// leaves the deferred choke point above to mark the row
-		// LAUNCH_FAILED, which the caller re-does.
-		if err := p.armCredSlotRetry(ctx, retryStore, r, refusal); err != nil {
+		if parker == nil {
+			// A parked row nothing wakes is a stuck run: an arming that fails
+			// leaves the deferred choke point above to mark the row
+			// LAUNCH_FAILED, which the caller re-does.
+			if err := p.armCredSlotRetry(ctx, retryStore, r, refusal); err != nil {
+				return runview.LaunchSubmission{}, err
+			}
+		} else {
+			p.logger.Warn("cloudpublisher: run %s PARKED — %v; retry armed with the park, then asked again every %s until a slot frees or the run's max_wait passes", r.ID, refusal, CredSlotProbeInterval)
+		}
+		parked = true
+		if p.metrics != nil {
+			p.metrics.RunsCreatedTotal.WithLabelValues(string(store.RunStatusFailedResumable)).Inc()
+		}
+		return runview.LaunchSubmission{Status: store.RunStatusFailedResumable, FailureCode: store.FailureCredSlotWait}, nil
+	}
+
+	// C3 (ADR-167): the slots are re-asserted right before the message is
+	// published — a launch that stalled between its admission and here past
+	// the ledger's grace may have lost one, or had it adopted. One gone and
+	// none free parks the persisted run instead of publishing it.
+	reasserted, lostSlot, err := p.reassertLaunchSlots(ctx, runID, heldSlots)
+	heldSlots = reasserted
+	if err != nil {
+		return runview.LaunchSubmission{}, err
+	}
+	if lostSlot != nil {
+		if err := p.parkQueuedLaunch(ctx, r, lostSlot); err != nil {
 			return runview.LaunchSubmission{}, err
 		}
 		parked = true
@@ -4497,6 +4573,9 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 		// runner's fine spend table keys in the lease's fingerprint space
 		// through it. Nil on a run no lease serves.
 		CredPlan: creds.plan,
+		// What this launch's admission reserved, by the identity of each
+		// entry (ADR-167): the runner re-asserts them on a redelivery.
+		Capacity: capacityHoldsOf(heldSlots),
 		// Cap. 3 sharding: when this run is a child shard, the runner
 		// pod that picks it up sees its place in the set so the studio
 		// can group siblings and so a future event-based aggregator
@@ -4757,13 +4836,31 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 }
 
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
-	body, err := marshalAttemptIR(wf, spec.FilePath, spec.Source, spec.BundleDir)
-	if err != nil {
-		return err
-	}
-	var hash string
-	if cs != nil {
-		hash = cs.Hash
+	// The program this attempt runs: a frozen re-admission republishes the
+	// parked delivery's IR byte for byte, under the identity the envelope
+	// records (runview.FrozenResume); any other resume publishes what the run
+	// service compiled.
+	var body []byte
+	var hash, workflowName string
+	if spec.Frozen != nil {
+		if spec.Frozen.Envelope == nil {
+			return fmt.Errorf("cloudpublisher: resume %s: %w: no envelope", spec.RunID, runview.ErrFrozenProgramStale)
+		}
+		if spec.Force {
+			return fmt.Errorf("cloudpublisher: resume %s: a frozen-program re-admission is never forced", spec.RunID)
+		}
+		body = append([]byte(nil), spec.Frozen.Envelope.IR...)
+		hash, workflowName = spec.Frozen.Envelope.WorkflowHash, spec.Frozen.Envelope.WorkflowName
+	} else {
+		var err error
+		body, err = marshalAttemptIR(wf, spec.FilePath, spec.Source, spec.BundleDir)
+		if err != nil {
+			return err
+		}
+		if cs != nil {
+			hash = cs.Hash
+		}
+		workflowName = wf.Name
 	}
 	// Capture the prior status so we can roll back to the right
 	// resumable state if publish fails — the user could be resuming
@@ -4782,6 +4879,14 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// in the same status would otherwise be claimed below.
 	if err := spec.ExpectOrigin.Verify(prior); err != nil {
 		return fmt.Errorf("cloudpublisher: %w", err)
+	}
+	// A frozen re-admission republishes the program its record binds on THIS
+	// document, before the claim: once the flip moves the attempt marker the
+	// record no longer names the run's attempt.
+	if spec.Frozen != nil {
+		if err := spec.Frozen.Bind(prior); err != nil {
+			return fmt.Errorf("cloudpublisher: resume %s: %w", spec.RunID, err)
+		}
 	}
 	priorStatus := prior.Status
 	if spec.ExpectedStatus != "" && priorStatus != spec.ExpectedStatus {
@@ -5102,14 +5207,31 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// reconcile reads THIS stamp (store.CredSlotHolderStale), and a run
 	// whose document does not name a key it holds a slot of — a rotated
 	// key, a failed write — reads as a run that stopped spending it, so the
-	// next refusal on that key would evict it while it executes. With no
-	// capped key to reserve the write stays best-effort: a stale stamp then
-	// errs toward counting the run against a key it left (over-protection),
-	// never toward a cap held open.
+	// next refusal on that key would evict it while it executes.
+	//
+	// Fail-closed as well as soon as the old stamp or the new one carries a
+	// capacity subject (ADR-167 §2). A lost write leaves the old
+	// fingerprints beside the old subjects, which still agree with each
+	// other: a run whose key moved to another gateway would dial the new
+	// host while its document names the old one, and no reading of the
+	// document — the gateway status route's unnamed count, the activation
+	// guard — can see it. An over-count is no safe direction here either: a
+	// stale `gw:` holder takes a place every team shares. The old stamp is
+	// the one the lost write left on the document, read again after the
+	// claim (lostCapacityStampRefusal), never prior: prior predates the
+	// claim, and a concurrent resume can flip, stamp and revert the run in
+	// between — its revert puts the status back, not the stamp.
+	//
+	// With neither a capped key nor a subject the write stays best-effort: a
+	// stale stamp then errs toward counting the run against a key it left
+	// (over-protection), never toward a cap held open.
 	if serr := p.store.SetRunCredStamp(secretsCtx, spec.RunID, creds.stamp()); serr != nil {
 		if len(creds.credSlots) > 0 {
 			w := creds.credSlots[0]
 			return fmt.Errorf("cloudpublisher: resume of run %s refused: re-stamp its credential fingerprints: %w — api-key(%s) %q carries max_concurrent_runs=%d, and a slot its run document does not name would be evicted while the run executes", spec.RunID, serr, w.provider, w.name, w.max)
+		}
+		if refusal := p.lostCapacityStampRefusal(ctx, spec.RunID, creds.capacitySubjects, serr); refusal != nil {
+			return refusal
 		}
 		p.logger.Warn("cloudpublisher: re-stamp cred fingerprints on run %s: %v", spec.RunID, serr)
 	}
@@ -5160,7 +5282,7 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 		V:                queue.SchemaVersion,
 		Contributions:    contributions,
 		RunID:            spec.RunID,
-		WorkflowName:     wf.Name,
+		WorkflowName:     workflowName,
 		WorkflowHash:     hash,
 		ExecutionContext: prior.ExecutionContext.Clone(),
 		IRCompiled:       body,
@@ -5178,8 +5300,10 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 		BundleDEK:  creds.dek,
 		// Re-resolved by the resume surface like credentials are re-sealed:
 		// the resumed attempt runs the CURRENT stored bundle, consistently
-		// across the compile above and the runner-side materialization.
-		BotBundle:      queueBotBundleRef(spec.BotBundle),
+		// across the compile above and the runner-side materialization —
+		// except a frozen re-admission, which runs the bundle its parked
+		// delivery ran (resumeBotBundle).
+		BotBundle:      resumeBotBundle(spec),
 		SandboxImage:   p.effectiveSandboxImage(ctx),
 		AutoMemory:     spec.AutoMemory,
 		AmbientContext: spec.AmbientContext,
@@ -5216,6 +5340,9 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 		// the launch stamps (#2288): the resumed attempt's donors may be
 		// different donors, and the plan must name THESE credentials.
 		CredPlan: creds.plan,
+		// What this resume's own admission reserved (ADR-167), never the
+		// run document's stamp: the runner re-asserts them on a redelivery.
+		Capacity: capacityHoldsOf(heldSlots),
 		// Never inside the millisecond of the instant this delivery's
 		// identity follows — the run's marker, or the lease its grant
 		// opened — so the identity comparisons that read the pair never
@@ -5303,6 +5430,11 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// stands in for it. Leaving the older pair whole is also coherent on the
 	// other side: it describes a revision this attempt is not executing, so a
 	// forced resume clearing it is doing exactly its job.
+	//
+	// A frozen re-admission records nothing here: its CompiledSource carries
+	// the envelope's hash and no files (RecordedSourcesOf answers ""), and the
+	// run's recorded pair already describes the program it republishes — the
+	// binding holds the hashes equal.
 	if cs != nil {
 		if srcText, srcFiles := runtime.RecordedSourcesOf(cs.Main, cs.Files); srcText != "" {
 			if serr := p.store.SetRunRecordedSource(ctx, spec.RunID, srcText, srcFiles, hash); serr != nil && p.logger != nil {
@@ -5496,15 +5628,21 @@ const irEnvelopeReserve = 64 * 1024
 // offloadOversizedIR swaps the inline compiled IR for a lightweight IRRef
 // when the marshaled RunMessage would exceed the NATS max_payload. It
 // stashes the IR in the store's out-of-band blob backend (S3, via the
-// IRBlobStore seam) keyed by run id and points the message at it. This is
-// the T-42 fallback that keeps a workflow whose compiled IR is larger than
-// the payload budget (default 1 MiB) dispatchable instead of hard-failing
-// at enqueue.
+// IRBlobStore seam) under its content id — the run id, the SHA-256 of the
+// exact bytes and a nonce drawn for this publication
+// (store.IRContentLogicalID) — and points the message at it with that
+// digest, which the runner checks before compiling. Every publication of
+// the same run (a resume, a re-publish after a reverted flip), even of
+// identical bytes, writes its own object, so a redelivery of this message
+// still loads this program. This is the T-42 fallback that keeps a workflow
+// whose compiled IR is larger than the payload budget (default 1 MiB)
+// dispatchable instead of hard-failing at enqueue.
 //
 // No-op when: NATS is not wired (unit tests stub publishRun), the message
 // already carries an IRRef, there is no inline IR, or the IR comfortably
 // fits. Fails loudly — rather than silently truncating — when the IR is
-// oversized but the store cannot host an IR blob.
+// oversized but the store cannot host an IR blob, and — rather than naming
+// the blob with a predictable id — when the nonce source fails.
 func (p *Publisher) offloadOversizedIR(ctx context.Context, msg *queue.RunMessage) error {
 	if p.maxPayload == nil || msg.IRRef != nil || len(msg.IRCompiled) == 0 {
 		return nil
@@ -5534,12 +5672,21 @@ func (p *Publisher) offloadOversizedIR(ctx context.Context, msg *queue.RunMessag
 	if err != nil {
 		return err
 	}
-	key, err := blobs.PutIRBlob(ctx, msg.RunID, msg.IRCompiled)
+	digest := queue.IRDigest(msg.IRCompiled)
+	nonceSource := p.irNonceSource
+	if nonceSource == nil {
+		nonceSource = rand.Reader
+	}
+	logicalID, err := store.IRContentLogicalID(msg.RunID, digest, nonceSource)
+	if err != nil {
+		return fmt.Errorf("cloudpublisher: name oversized IR for run %s: %w", msg.RunID, err)
+	}
+	key, err := blobs.PutIRBlob(ctx, logicalID, msg.IRCompiled)
 	if err != nil {
 		return fmt.Errorf("cloudpublisher: stash oversized IR for run %s: %w", msg.RunID, err)
 	}
 	msg.IRCompiled = nil
-	msg.IRRef = &queue.IRRef{StorageKey: key, Backend: backend}
+	msg.IRRef = &queue.IRRef{StorageKey: key, Backend: backend, Digest: digest}
 	p.logger.Info("cloudpublisher: run %s compiled IR (%d bytes) exceeds NATS max_payload %d — offloaded to %s:%s", msg.RunID, len(body), maxPayload, backend, key)
 	return nil
 }

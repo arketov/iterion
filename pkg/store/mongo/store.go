@@ -386,9 +386,30 @@ func (s *Store) EnsureSchema(ctx context.Context, eventsTTLDays int) error {
 	// remain for cross-tenant admin views.
 	if err := s.ensureIndexes(ctx, s.runs, "runs", []mongo.IndexModel{
 		{Keys: bson.D{{Key: "status", Value: 1}, {Key: "created_at", Value: 1}}, Options: options.Index().SetName("status_created")},
+		// The capacity transit (store.Run.InCapacityTransit): the holder
+		// arm of every ledger reading that is not a status — the count, the
+		// adoption, the alive listing (holdsCapacityBranches). Partial on the
+		// transit itself, so it holds the runs a redelivery is bringing back
+		// and nothing else: the range on the instant reads them alone.
+		{Keys: bson.D{{Key: "continuation_until", Value: 1}}, Options: options.Index().SetName("capacity_transit").SetPartialFilterExpression(bson.M{
+			"status":             string(store.RunStatusFailedResumable),
+			"continuation_state": string(store.ContinuationRedeliveryPending),
+		})},
 		{Keys: bson.D{{Key: "workflow_name", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("workflow_created_desc")},
 		{Keys: bson.D{{Key: "updated_at", Value: -1}}, Options: options.Index().SetName("updated_desc")},
-		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "status", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_status_created").SetPartialFilterExpression(bson.M{"tenant_id": bson.M{"$exists": true}})},
+		// The run listings' order (ListRunWindow): newest first, the id
+		// breaking ties. created_id_desc serves the cross-tenant window and
+		// its keyset without a sort stage, and hands ListRuns its order;
+		// tenant_created_id_desc does the same for a team's window, which
+		// would otherwise walk created_id_desc through every other team's
+		// runs whenever the team's own are dense among the newest.
+		{Keys: bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("created_id_desc")},
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("tenant_created_id_desc").SetPartialFilterExpression(bson.M{"tenant_id": bson.M{"$exists": true}})},
+		// A team's status or workflow window: the filter's runs in the
+		// listing order, so the window reads its matches and nothing else,
+		// whichever tenant's call left the cached plan for the shape.
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "status", Value: 1}, {Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("tenant_status_created_id_desc").SetPartialFilterExpression(bson.M{"tenant_id": bson.M{"$exists": true}})},
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "workflow_name", Value: 1}, {Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("tenant_workflow_created_id_desc").SetPartialFilterExpression(bson.M{"tenant_id": bson.M{"$exists": true}})},
 		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "owner_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_owner_created").SetPartialFilterExpression(bson.M{"tenant_id": bson.M{"$exists": true}})},
 		// (tenant_id, project_path, created_at desc) backs the "filter
 		// runs by repository" studio feature + the distinct-repos

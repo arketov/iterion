@@ -3,6 +3,525 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.42.1](https://github.com/SocialGouv/iterion/compare/v7.42.0...v7.42.1) (2026-11-29)
+
+### Bug Fixes
+
+* **dep-update-guard:** size verify.sh to the sandbox and scope it to what the bump reaches ([#3884](https://github.com/SocialGouv/iterion/issues/3884)) ([#3885](https://github.com/SocialGouv/iterion/issues/3885)) ([f16777c](https://github.com/SocialGouv/iterion/commit/f16777c24a775c310c906957138ad89dd10d7b06)), references [iterion#3785](https://github.com/iterion/issues/3785)
+
+    <details><summary>why</summary>
+
+    Live on iterion#3785 (run 01a21d43, Vetty 2.13.1): verify_build mirrored the repository's CI gate into a verify.sh pinning GOMAXPROCS=16; the sandbox pod has 2 CPUs requested and 8 Gi; verify_run was OOM-killed (exit 137) and the run ended failed_resumable with no verdict, on an echo bump no shipped package imports.
+
+    </details>
+
+## [7.42.0](https://github.com/SocialGouv/iterion/compare/v7.41.1...v7.42.0) (2026-11-27)
+
+### Features
+
+* **credentials:** a run holds its key and gateway places across a redelivery, parks a lost place in one write, and re-admits a started run on its frozen program (ADR-167 T4a) ([#3886](https://github.com/SocialGouv/iterion/issues/3886)) ([40913c6](https://github.com/SocialGouv/iterion/commit/40913c6eb68e8602ed8ca01ec0526f5c42d65952)), closes [#3835](https://github.com/SocialGouv/iterion/issues/3835) [#3835](https://github.com/SocialGouv/iterion/issues/3835), references [#3820](https://github.com/SocialGouv/iterion/issues/3820) [#3254](https://github.com/SocialGouv/iterion/issues/3254) [#3857](https://github.com/SocialGouv/iterion/issues/3857) [#3835](https://github.com/SocialGouv/iterion/issues/3835)
+
+    <details><summary>why</summary>
+
+    A run between two deliveries (failed_resumable + redelivery_pending + a future continuation_until) now holds its key and gateway places, so a key at max_concurrent_runs: 1 can no longer run two.
+
+    </details>
+
+### Bug Fixes
+
+* **deps:** update module golang.org/x/crypto to v0.59.0 [security] ([#3790](https://github.com/SocialGouv/iterion/issues/3790)) ([045ea65](https://github.com/SocialGouv/iterion/commit/045ea6535f67813d017c385fe3c9a457db307e33))
+
+## [7.41.1](https://github.com/SocialGouv/iterion/compare/v7.41.0...v7.41.1) (2026-11-27)
+
+### Features
+
+* **rgaa-audit:** triage render-only criteria, one adjudication pass, reliable refute (3.4.0) ([#3872](https://github.com/SocialGouv/iterion/issues/3872)) ([a93c00f](https://github.com/SocialGouv/iterion/commit/a93c00fb426280ef685cf03f686c4a8a057db188))
+
+    <details><summary>why</summary>
+
+    Runs on the production route took 2h40 of a 3h cap, seven adjudication rounds for 92 criteria that almost all arrived with no harvested evidence, and ended with the refutation trial unapplied.
+
+    </details>
+
+### Bug Fixes
+
+* **runner:** an offloaded IR lives under its own unguessable key and is digest-checked, so a redelivery never runs a later publication's program ([#3835](https://github.com/SocialGouv/iterion/issues/3835)) ([#3868](https://github.com/SocialGouv/iterion/issues/3868)) ([a0e84c4](https://github.com/SocialGouv/iterion/commit/a0e84c4b04397e6c775c7eadf1138a767fd86a30))
+
+    <details><summary>why</summary>
+
+    An oversized compiled IR was offloaded under ir/<runID>.json, keyed by the run id alone. Any later publication of the run (a resume, a re-publish after a reverted queued flip) overwrote it, and the runner compiled whatever the key held: a redelivery of an older message could execute another publication's program.
+
+    </details>
+* **server,store:** admin runs narrowing and audit, strict tenant decode, 404 for malformed runs ([#3830](https://github.com/SocialGouv/iterion/issues/3830)) ([#3875](https://github.com/SocialGouv/iterion/issues/3875)) ([e6da65d](https://github.com/SocialGouv/iterion/commit/e6da65d35533755b4f0f2850426df6208ae54027))
+
+    <details><summary>why</summary>
+
+    GET /api/admin/runs: - an org plus a team inside it now answers that team alone; the handler filled TeamIDs with every team of the org and never narrowed it, so the page reached past the team its audit row named. - the super-admin predicate and its run.cross_org_list audit row now run before any answer: the empty page (org + foreign team, org without teams), the 404 for an unknown org and a 400 each leave exactly one row naming the requested ids (scope: team if named, else org). A…
+
+    </details>
+* **store/mongo:** a run born through SaveRun keeps its failure code and gets an execution epoch, as on FS ([#3836](https://github.com/SocialGouv/iterion/issues/3836)) ([#3862](https://github.com/SocialGouv/iterion/issues/3862)) ([8d9a832](https://github.com/SocialGouv/iterion/commit/8d9a832410b2a26586385681342d5d71f6e66834))
+
+    <details><summary>why</summary>
+
+    On Mongo, a SaveRun that creates a run (no stored row, version 0) dropped the document's failure_code and wrote an empty execution_epoch. The FS twin keeps the code and mints an epoch. statusChanged defaults a missing $status to the run's own status, so that a birth counts no outcome episode, and the code and epoch branches read that same predicate.
+
+    </details>
+* **store/mongo:** run-window follow-ups — filtered team windows read their matches, batching only where no index serves the order ([#3831](https://github.com/SocialGouv/iterion/issues/3831)) ([#3874](https://github.com/SocialGouv/iterion/issues/3874)) ([7394d24](https://github.com/SocialGouv/iterion/commit/7394d2411942adfe4f7027204f37f2e9a3025101)), references [#3833](https://github.com/SocialGouv/iterion/issues/3833) [#3863](https://github.com/SocialGouv/iterion/issues/3863)
+
+    <details><summary>why</summary>
+
+    Follow-ups to #3833 from its closing review, measured on Mongo 8.0.29 over 30k runs (team-big 15000, team-mid 3000, team-oldmid 1500, team-newmid 800, team-fresh 300, sixty teams of 150, 400 with no tenant); documents examined summed by the profiler over every find and getMore, cold = plan cache cleared, warm = the same shape run twice for another tenant first.
+
+    </details>
+
+## [7.41.0](https://github.com/SocialGouv/iterion/compare/v7.40.4...v7.41.0) (2026-11-27)
+
+### Features
+
+* **server,runner:** the engine floor reads the live fleet — draining and superseded pods no longer hold it ([#3848](https://github.com/SocialGouv/iterion/issues/3848)) ([#3866](https://github.com/SocialGouv/iterion/issues/3866)) ([78a5034](https://github.com/SocialGouv/iterion/commit/78a50344cf0b822e765ddedee4308c0d52b39e21)), closes [#3760](https://github.com/SocialGouv/iterion/issues/3760), references [#3760](https://github.com/SocialGouv/iterion/issues/3760)
+
+    <details><summary>why</summary>
+
+    The bot-push engine floor (a bundle's requires.iterion against the lowest build that can run it) read the runs of the past seven days, so after every roll the previous build kept refusing pushes the new fleet could run: while its pods drained, and for days after they were gone (#3760; a v7.40.1 pod draining after the v7.40.3 roll on 27/11).
+
+    </details>
+
+## [7.40.4](https://github.com/SocialGouv/iterion/compare/v7.40.3...v7.40.4) (2026-11-27)
+
+### Features
+
+* **tokens:** regenerate, disable/enable and purge personal access tokens; the list hides revoked ones ([#3847](https://github.com/SocialGouv/iterion/issues/3847)) ([#3859](https://github.com/SocialGouv/iterion/issues/3859)) ([304fc0a](https://github.com/SocialGouv/iterion/commit/304fc0a27d20491bda645ca3c0c246bfad221a87)), references [#3858](https://github.com/SocialGouv/iterion/issues/3858)
+
+    <details><summary>why</summary>
+
+    Asked by the operator during the prod E2E of #3821: the access-token panel and `iterion remote tokens` only created and revoked, and a revoked token stayed listed forever. Design decided by the operator (comment on #3847).
+
+    </details>
+* **vetty:** carry a supply-chain hold onto an identical change with no LLM call ([#3769](https://github.com/SocialGouv/iterion/issues/3769)) ([#3844](https://github.com/SocialGouv/iterion/issues/3844)) ([80ad647](https://github.com/SocialGouv/iterion/commit/80ad64744acedc86d66de10e122ae31b45d7a91f)), references [buildkit-operator#49](https://github.com/buildkit-operator/issues/49)
+
+    <details><summary>why</summary>
+
+    buildkit-operator#49 paid 13 consecutive full audits (~$10 each) for one correct hold_security: every Renovate rebase bought a full audit, because a hold was never carried.
+
+    </details>
+
+### Bug Fixes
+
+* **gate:** answer a paused run's unanswered claim within a bound, without a relaunch ([#3768](https://github.com/SocialGouv/iterion/issues/3768)) ([#3842](https://github.com/SocialGouv/iterion/issues/3842)) ([1add051](https://github.com/SocialGouv/iterion/commit/1add05174f5d7ad54d2387efa9ab042725a18b7f))
+
+    <details><summary>why</summary>
+
+    A gating run that paused for a human kept its launch claim pending on the required check for as long as the pause lasted, and nothing said so. On SocialGouv/iterion 25 Vetty runs paused between 2026-10-12 and 2026-11-26 (23 on a node recovery pause after AUTH_FAILED, 2 at the escalate human node); each held revi/review pending until its pull request closed, and the operator admin-merged three PRs reading it as "the reviewer does not review".
+
+    </details>
+* **runner:** a redelivered run clones with its forge token's live value, and a 401 names the refused credential ([#3816](https://github.com/SocialGouv/iterion/issues/3816)) ([#3840](https://github.com/SocialGouv/iterion/issues/3840)) ([e367731](https://github.com/SocialGouv/iterion/commit/e3677313fdc4522899d21ad0df48434b99db9fe0))
+
+    <details><summary>why</summary>
+
+    The publisher seals the run bundle once, at launch, and the bundle survives a non-terminal outcome so a redelivery can re-fetch it. A redelivered attempt therefore opened a snapshot as old as the launch: its forge_token, a GitHub App installation token living about one hour, was dead an hour later. The server's refresh worker keeps the managed secret's STORE record live and the bundle carries its id (GenericSecretRefs), but the runner only re-read that record from the mid-run refreshers, which…
+
+    </details>
+* **studio:** an invitation link registers once, on the invited address, and lands on the team ([#3846](https://github.com/SocialGouv/iterion/issues/3846)) ([#3853](https://github.com/SocialGouv/iterion/issues/3853)) ([09209b9](https://github.com/SocialGouv/iterion/commit/09209b92d19dcf63a9ba11ca61a6519f59cadd3e)), references [#3852](https://github.com/SocialGouv/iterion/issues/3852)
+
+    <details><summary>why</summary>
+
+    Found during the prod E2E of #3821: registering through an invitation link showed "Join a team — invitation already accepted" although the account had been created and the invitation accepted. The registration consumes the invitation (registerWithInvitation), then Login navigated back to the accept page, which offered Join again. Also, the link path showed the token in an editable field and left the email free, although the server refuses any other address.
+
+    </details>
+* **vetty:** honour the repository's scanner exclusions and report what the audit sets aside ([#3817](https://github.com/SocialGouv/iterion/issues/3817)) ([#3843](https://github.com/SocialGouv/iterion/issues/3843)) ([f46630b](https://github.com/SocialGouv/iterion/commit/f46630b05724353741d162f07a57c0dda4677377)), references [#3791](https://github.com/SocialGouv/iterion/issues/3791)
+
+    <details><summary>why</summary>
+
+    On #3791 (run 01a21953) a base-image bump that removed 490 HIGH/CRITICAL was held hold_security on two "introduced" advisories (hashbrown 0.15.0, zip 2.2.0) located only in a nixpkgs source-tree Cargo.lock under /nix/store/*-nixpkgs, a tree the repository already skips in its own Trivy scan. The audit's own trivy ran without that exclusion.
+
+    </details>
+
+## [7.40.3](https://github.com/SocialGouv/iterion/compare/v7.40.2...v7.40.3) (2026-11-27)
+
+### Features
+
+* **credentials:** stamp gw:<host> at launch and resume, count alive runs per gateway (ADR-167 T2) ([#3814](https://github.com/SocialGouv/iterion/issues/3814)) ([0843cc8](https://github.com/SocialGouv/iterion/commit/0843cc8f6dd5a1f1e13f643dc0194182c41ee9ee)), closes [#3782](https://github.com/SocialGouv/iterion/issues/3782), references [#3254](https://github.com/SocialGouv/iterion/issues/3254) [#3254](https://github.com/SocialGouv/iterion/issues/3254)
+
+    <details><summary>why</summary>
+
+    Observe-only slice of the per-gateway bound (#3254). No admission, eviction or adoption changes: the ledger is still asked for capped key fingerprints only.
+
+    </details>
+
+### Bug Fixes
+
+* **auth:** pinned tokens reach their own team only, PAT revoke races, SMTP QUIT after DATA ([#3763](https://github.com/SocialGouv/iterion/issues/3763), [#3764](https://github.com/SocialGouv/iterion/issues/3764), [#3773](https://github.com/SocialGouv/iterion/issues/3773)) ([#3821](https://github.com/SocialGouv/iterion/issues/3821)) ([c1ff585](https://github.com/SocialGouv/iterion/commit/c1ff5852068ce04a542ff0a1a4de7e97e9a805d7))
+
+    <details><summary>why</summary>
+
+    Follow-ups to #3744 (ADR-174). Closes #3763, #3764, #3773.
+
+    </details>
+* **bots:** Vetty judges each required check by its newest run ([#3806](https://github.com/SocialGouv/iterion/issues/3806)) ([#3834](https://github.com/SocialGouv/iterion/issues/3834)) ([5c9d1de](https://github.com/SocialGouv/iterion/commit/5c9d1ded297c8eb9623ad7cc067a82af57c66a17)), references [#3738](https://github.com/SocialGouv/iterion/issues/3738) [#3803](https://github.com/SocialGouv/iterion/issues/3803) [#3738](https://github.com/SocialGouv/iterion/issues/3738) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3803](https://github.com/SocialGouv/iterion/issues/3803) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3791](https://github.com/SocialGouv/iterion/issues/3791) [#3803](https://github.com/SocialGouv/iterion/issues/3803)
+
+    <details><summary>why</summary>
+
+    check_rollup, in its three byte-identical copies (continuity, post_feedback, arm_automerge), read every CheckRun node of the head's GraphQL statusCheckRollup. When one sha carries two suites of a workflow, the rollup also lists the superseded one. Its CANCELLED or FAILED runs then made a required check read as not passing, and Vetty refused the merge. This happens on a same-sha rerun today. Once #3738 lands it happens on every renovate PR: the labeled run cancels the opened run 1-2 s later.…
+
+    </details>
+* **cloudsched:** a concurrency-cap refusal is one watch episode, and an armed fence no longer hides a failed run ([#3718](https://github.com/SocialGouv/iterion/issues/3718)) ([#3809](https://github.com/SocialGouv/iterion/issues/3809)) ([ebe8dc3](https://github.com/SocialGouv/iterion/commit/ebe8dc3f0a0679fe6ef2b74ceadf7319578fd5f5))
+
+    <details><summary>why</summary>
+
+    A launch-gate denial embeds figures measured at the tick, such as the active-run count or a repository's spend. Recorded whole on a schedule's last_error, it re-dated last_error_at at each change and re-opened a schedule_stalled episode. launchDeniedError now implements schedgate.LaunchVerdictError, and the ticker records its class, `launch gate: <reason>`. The detail stays in the tick audit record. Typed holds are still matched first. Under an armed fence, the outcome sweep sets aside only the…
+
+    </details>
+* **dsl:** make C159 agent-node and tool-node hints agree ([#3718](https://github.com/SocialGouv/iterion/issues/3718)) ([#3810](https://github.com/SocialGouv/iterion/issues/3810)) ([576ffc2](https://github.com/SocialGouv/iterion/commit/576ffc249ea0a01fe4da67648fcfc845046db7bb))
+
+    <details><summary>why</summary>
+
+    Before this change, the catalog fix for C159 told the author to route "the node" to a backend that serves the capability, while the tool-node fix said no backend serves the tool. One iterion validate output showed both. The catalog fix now scopes rerouting to agent and judge nodes, with a recovery agent going through the workflow default_backend. It also states that a tool node's registry command: runs on claw's registry whatever the backend. The tool-node fix says changing its backend cannot…
+
+    </details>
+* **mainwatch:** count a queued revert as armed, record a merged one as done, and tell the tickets when the queue drops an armed PR ([#3718](https://github.com/SocialGouv/iterion/issues/3718)) ([#3808](https://github.com/SocialGouv/iterion/issues/3808)) ([46c24a9](https://github.com/SocialGouv/iterion/commit/46c24a918d41807126350966b557433f65d55482))
+
+    <details><summary>why</summary>
+
+    GitHub clears auto_merge once the merge queue takes a pull request, so a revert the queue held was recorded as not armed and its suspect never heard of it. A shared armingOf now reads auto_merge, then the timeline's last step, and counts a queued PR as armed. A revert that merged before its record is recorded as done, whether its branch was kept or deleted on merge, instead of refused or opened a second time. A revert closed unmerged refuses. The sweep now reads the open quarantine PRs of this…
+
+    </details>
+* **model:** a provider call that fails on a cancelled run reports the cancellation ([#3588](https://github.com/SocialGouv/iterion/issues/3588)) ([#3813](https://github.com/SocialGouv/iterion/issues/3813)) ([373836f](https://github.com/SocialGouv/iterion/commit/373836f8d22164a18e5b37b83aa82ac06ab1e6d5))
+
+    <details><summary>why</summary>
+
+    callAndAggregate now sends every failing exit of a provider call through streamVerdict: the stream start, the cold timer and window, and every aggregation exit. Once the call's context is done, the failure is the cancellation (streamCancelledError: chain and text hold ctx.Err only, the provider outcome is kept as Observed). Before, whichever select arm the scheduler picked decided it, and an owned extraction that cancelled its parent could end failed_resumable on an ambiguous effect. Opened…
+
+    </details>
+* **review-pr:** converge reads the reviewers, not the repository ([#3823](https://github.com/SocialGouv/iterion/issues/3823)) ([#3828](https://github.com/SocialGouv/iterion/issues/3828)) ([beb959a](https://github.com/SocialGouv/iterion/commit/beb959af025c30ce5bda5153f14f9b4a8eb74941))
+
+    <details><summary>why</summary>
+
+    On the PLIAGE route (claw + deepseek-v4.1-flash), the merge step walked the workspace in six production runs between 2026-11-20 and 11-26. It ran up to 57 steps and 2.6 M tokens, with up to 37 globs of the root and 50 source reads. In all six runs its finding set equals the reviewer's: same file, severity and title, nothing dropped, nothing added. These runs carry about 9 % of the PLIAGE review spend.
+
+    </details>
+* **runtime:** a setup save re-applies its own fields after a lost CAS ([#3732](https://github.com/SocialGouv/iterion/issues/3732)) ([#3827](https://github.com/SocialGouv/iterion/issues/3827)) ([689bd19](https://github.com/SocialGouv/iterion/commit/689bd197075b15980e1c41268ba6b46ee59ac69b))
+
+    <details><summary>why</summary>
+
+    On the Mongo store every run-log flush (runner runlog_writer, every 500 ms) goes through withValueRecordWrite, which fences the parent run with a version bump. A flush landing between runPromoteAttachments' reload and runPersistWorkspace's full-document SaveRun made the save lose its CAS, and setup marked the run failed ("save work dir: run changed since it was loaded") before its first node. The filesystem store's AppendRunLog bumps nothing, so only cloud runs hit it.
+
+    </details>
+* **store,runview:** answer the admin and team run listings with one indexed read ([#3822](https://github.com/SocialGouv/iterion/issues/3822)) ([#3833](https://github.com/SocialGouv/iterion/issues/3833)) ([d3211d4](https://github.com/SocialGouv/iterion/commit/d3211d419cdb600235d14432f39086f74a56c26b))
+
+    <details><summary>why</summary>
+
+    GET /api/admin/runs took 45-48 s in production whatever its filters: ListAcrossTenants listed every run id (a COLLSCAN whose blocking sort spilled to disk), loaded each id in its own round trip, then filtered, sorted and paged in Go. ListRunRecordsCtx (/api/runs) had the same shape.
+
+    </details>
+
+### Performance Improvements
+
+* **server:** run the 79 slowest independent tests in parallel, guarded against shared process state ([#3798](https://github.com/SocialGouv/iterion/issues/3798)) ([#3812](https://github.com/SocialGouv/iterion/issues/3812)) ([ae02756](https://github.com/SocialGouv/iterion/commit/ae02756868a6b7dba7e9e25fc59d7ed3716d02b1))
+
+    <details><summary>why</summary>
+
+    pkg/server ran almost entirely serially under -race. 79 of the 100 slowest tests share no env, cwd or package variable, so they now open with t.Parallel(). Run one after another they cost 624 s; their parallel phase took 220 s on a busier host. The full package went from 1288 s to 1105 s even though the serial part was 1.33x slower because of load. Twenty slow tests that reach t.Setenv or swap a hook stay serial.
+
+    </details>
+
+## [7.40.2](https://github.com/SocialGouv/iterion/compare/v7.40.1...v7.40.2) (2026-11-26)
+
+### Bug Fixes
+
+* **rgaa-audit,claw:** a gateway run finishes its worklist instead of dying mid-fan-out ([#3780](https://github.com/SocialGouv/iterion/issues/3780)) ([e91396a](https://github.com/SocialGouv/iterion/commit/e91396aee9f9cbcd11bb65204c2508e7b63d34d9)), references [#3746](https://github.com/SocialGouv/iterion/issues/3746) [#3746](https://github.com/SocialGouv/iterion/issues/3746) [#3746](https://github.com/SocialGouv/iterion/issues/3746) [#3746](https://github.com/SocialGouv/iterion/issues/3746) [#3746](https://github.com/SocialGouv/iterion/issues/3746)
+
+    <details><summary>why</summary>
+
+    On a claw + openai_compatible route (prod: scaleway/deepseek-v4.1-flash through LiteLLM) the bot hit its 3M token cap after two of nineteen batches and ended in BUDGET_EXCEEDED / AMBIGUOUS_EFFECT. Measured on egapro packages/app, src/** (104 criteria to adjudicate):
+
+    </details>
+* **sandbox:** retry a sweep containerd refused before the exec started ([#3800](https://github.com/SocialGouv/iterion/issues/3800)) ([#3804](https://github.com/SocialGouv/iterion/issues/3804)) ([a1be9b0](https://github.com/SocialGouv/iterion/commit/a1be9b0e994878bdd550b4f79398f9918fcd7025))
+
+    <details><summary>why</summary>
+
+    A Revi run failed AMBIGUOUS_EFFECT at its last node (publish_health) because the completion sweep gave up after one attempt. The node's exec and the sweep's exec were both refused by containerd with "failed to exec in container: failed to load task: context deadline exceeded". execNeverReached did not know that wording, so it counted the attempt as one that reached the container, and the sweep stopped with 2 s spent of its 3 min budget. The engine's next exec into the same container succeeded…
+
+    </details>
+
+## [7.40.1](https://github.com/SocialGouv/iterion/compare/v7.40.0...v7.40.1) (2026-11-26)
+
+### Features
+
+* **claw:** refuse an image tool up front on a route that takes no image ([#3707](https://github.com/SocialGouv/iterion/issues/3707)) ([#3794](https://github.com/SocialGouv/iterion/issues/3794)) ([147a725](https://github.com/SocialGouv/iterion/commit/147a725f723d3ee4e2b7eb932eebb68db18f8472))
+
+    <details><summary>why</summary>
+
+    modelspecs.Spec gains ImageInput (*bool, json image_input): true when models.dev's modalities.input lists "image", false when it lists modalities without it, nil when the row states none. The bare-id index folds it by agreedFlag, so glm-5.3 (text-only at some publishers, vision at others) stays unknown there; the provider-qualified row keeps its own answer. The snapshot carries image_input and moves to schema 3 (a schema-2 file states it for no row). The changelog printer compares and prints…
+
+    </details>
+
+## [7.40.0](https://github.com/SocialGouv/iterion/compare/v7.39.0...v7.40.0) (2026-11-26)
+
+### Features
+
+* **bots:** name personas with a colour or an -ion ending, and rename seven ([#3776](https://github.com/SocialGouv/iterion/issues/3776)) ([#3793](https://github.com/SocialGouv/iterion/issues/3793)) ([0d096c1](https://github.com/SocialGouv/iterion/commit/0d096c19160e8864ea1b4b9b3370263df4e91dee)), references [#3784](https://github.com/SocialGouv/iterion/issues/3784)
+
+    <details><summary>why</summary>
+
+    Catalog personas followed an unwritten -y/-i habit. It no longer kept names apart (14 pairs within edit distance 2) and did not mark a name as iterion's. docs/agents/bots/naming.md states the doctrine: - a persona carries one colour from a closed English lexicon, or its last word ends in -ion; - review judges humour first, then explicitness; - jokers are named one by one, each with its reason; - the 32 existing names are grandfathered.
+
+    </details>
+
+### Bug Fixes
+
+* **ci:** train — a landed lot exits 0 even when its worktree cannot be removed ([#3736](https://github.com/SocialGouv/iterion/issues/3736)) ([#3792](https://github.com/SocialGouv/iterion/issues/3792)) ([d0b3c9d](https://github.com/SocialGouv/iterion/commit/d0b3c9df7d826603cb65f000abb23f7a3eb9c273)), references [#3759](https://github.com/SocialGouv/iterion/issues/3759)
+
+    <details><summary>why</summary>
+
+    Revi Rf9cffc: once Land had merged every pull request, a failure in removeWorktree reached main() as a plain error and exited 2. The contract defines 2 as "a precondition refused — no verdict", so a script trusting the code would conclude nothing landed while main carried the whole lot. Two ways to hit it: a read-only .git/worktrees, or a symlinked state directory (#3759).
+
+    </details>
+
+## [7.39.0](https://github.com/SocialGouv/iterion/compare/v7.38.4...v7.39.0) (2026-11-26)
+
+### Features
+
+* **auth,server,cli,studio:** an invitation names its org role; a personal access token invites by email ([#3781](https://github.com/SocialGouv/iterion/issues/3781)) ([70d1aa0](https://github.com/SocialGouv/iterion/commit/70d1aa05449440358ee18cd26c238ae803b72cfd)), references [#3773](https://github.com/SocialGouv/iterion/issues/3773) [#3763](https://github.com/SocialGouv/iterion/issues/3763) [#3764](https://github.com/SocialGouv/iterion/issues/3764)
+
+    <details><summary>why</summary>
+
+    Accepting a team invitation at admin or owner wrote an org ADMIN membership (identity.OrgRoleForTeamRole), so inviting someone as admin of one team made them admin of its whole org. SSO grants went through the same mirror. The CLI could not invite at all: its stored personal access token was refused the team-token mint.
+
+    </details>
+* **ci:** train — land a lot of ready pull requests on one local gate, bisect a red lot ([#3736](https://github.com/SocialGouv/iterion/issues/3736)) ([#3766](https://github.com/SocialGouv/iterion/issues/3766)) ([b809377](https://github.com/SocialGouv/iterion/commit/b80937722a2eff044fe20d245deb7ec84c86b46b)), references [#3686](https://github.com/SocialGouv/iterion/issues/3686) [#2](https://github.com/SocialGouv/iterion/issues/2) [#2](https://github.com/SocialGouv/iterion/issues/2) [#2](https://github.com/SocialGouv/iterion/issues/2)
+
+    <details><summary>why</summary>
+
+    Measured over the last seven days, the merge queue built 293 groups for 106 pull requests (2.8 builds each, 29 % of the merge_group runner-hours lost to cancellations) and a pull request waited 550 min at p90. The extended train lane (#3686) lands bursts on a local gate instead; this is its tool.
+
+    </details>
+
+### Bug Fixes
+
+* **ir:** give C159 on a tool node its own hint and the command: position ([#3722](https://github.com/SocialGouv/iterion/issues/3722)) ([1931573](https://github.com/SocialGouv/iterion/commit/193157385276b1d2cc7eeeb33a3e38b9e30bf470)), closes [#3667](https://github.com/SocialGouv/iterion/issues/3667), references [#3667](https://github.com/SocialGouv/iterion/issues/3667)
+
+    <details><summary>why</summary>
+
+    The C159 tool-node arm printed the catalog fix "route the node to a backend", which cannot help: ClawExecutor runs a registry recipe on claw's registry whatever the backend. The arm now emits its own fix at the `command:` line (warnfAtPropertyWithHint). It also warns only when the command is written without surrounding whitespace, because dispatch resolves it exactly as written and a command padded with U+00A0, \v, \f or U+0085 fails as an unregistered tool before any refusal. The message,…
+
+    </details>
+* **mainwatch:** respect a disabled auto-merge, arm the revert before recording it, resumable epic filing ([#3720](https://github.com/SocialGouv/iterion/issues/3720)) ([6ba0af1](https://github.com/SocialGouv/iterion/commit/6ba0af1e6ce3b9c30d14d7b4daec2b1fed65bdc6)), closes [#3696](https://github.com/SocialGouv/iterion/issues/3696), references [#1410](https://github.com/SocialGouv/iterion/issues/1410) [#3702](https://github.com/SocialGouv/iterion/issues/3702)
+
+    <details><summary>why</summary>
+
+    Follow-ups of #3696. The flake pass reads the quarantine pull request before pushing: a merged or closed one gets nothing. Its auto-merge is never re-armed once its timeline shows a disable. The revert is armed before the ticket records it; an arming failure is recorded on the ticket, marker included, for a person. On main's green run every open revert of the episode closes, including one only its suspect's branch names. main-watch's own flake tickets are filed under epic #1410 on every pass…
+
+    </details>
+
+## [7.38.4](https://github.com/SocialGouv/iterion/compare/v7.38.3...v7.38.4) (2026-11-26)
+
+### Features
+
+* **rgaa-audit:** pin ultra11y 9.6.6 and read its exit-1 partial outcomes as data ([#3708](https://github.com/SocialGouv/iterion/issues/3708)) ([d1fbcce](https://github.com/SocialGouv/iterion/commit/d1fbcce992a2715b5c2b14a2258835f0e48ae6ab)), closes [#3705](https://github.com/SocialGouv/iterion/issues/3705), references [SocialGouv/ultra11y#223](https://github.com/SocialGouv/ultra11y/issues/223) [#3705](https://github.com/SocialGouv/iterion/issues/3705)
+
+    <details><summary>why</summary>
+
+    Bump the engine pin from 7.2.0 to 9.6.1 (pin file, engine lockfile, both Dockerfiles, the engine_* defaults of main.bot) and migrate the bot to the contracts that moved:
+
+    </details>
+
+### Bug Fixes
+
+* **claw,runtime:** stop every retry layer on a deterministic gateway refusal ([#3048](https://github.com/SocialGouv/iterion/issues/3048)) ([#3765](https://github.com/SocialGouv/iterion/issues/3765)) ([4621a8e](https://github.com/SocialGouv/iterion/commit/4621a8e894157afd8f0352660dbb0568f83141c2))
+
+    <details><summary>why</summary>
+
+    A gateway (LiteLLM in front of vLLM) serves deterministic refusals under any status, and each status bought its own retries. Measured on iterion.cloud on 2026-11-25: a 422 "Budget has been exceeded" redelivered four times then parked on the DLQ; a 400 "glm-5.3 is not a multimodal model" failed EXECUTION_FAILED and resumed automatically; a 500 "Grammar error: Unable to determine if regex is empty" classified NETWORK_TRANSIENT, 3 claw retries x 7 node recoveries x 3 run resumes.
+
+    </details>
+* **claw:** bound tool images per model route, per request and per receiver ([#3726](https://github.com/SocialGouv/iterion/issues/3726)) ([1b30cb7](https://github.com/SocialGouv/iterion/commit/1b30cb75fef9d52a2d98978efa9ce039d09a8eda)), closes [#3649](https://github.com/SocialGouv/iterion/issues/3649), references [#3651](https://github.com/SocialGouv/iterion/issues/3651) [#3649](https://github.com/SocialGouv/iterion/issues/3649) [#3707](https://github.com/SocialGouv/iterion/issues/3707) [#3649](https://github.com/SocialGouv/iterion/issues/3649) [#3649](https://github.com/SocialGouv/iterion/issues/3649) [#3649](https://github.com/SocialGouv/iterion/issues/3649) [#3649](https://github.com/SocialGouv/iterion/issues/3649) [#3649](https://github.com/SocialGouv/iterion/issues/3649)
+
+    <details><summary>why</summary>
+
+    Follow-ups of the vision change (#3651), all five items of #3649.
+
+    </details>
+* **cloudsched:** no false or stale launch_refused after a lost lease or a fence-read blip ([#3666](https://github.com/SocialGouv/iterion/issues/3666)) ([#3721](https://github.com/SocialGouv/iterion/issues/3721)) ([64e1fa7](https://github.com/SocialGouv/iterion/commit/64e1fa75f11ab3edb795a022cffd224635108932))
+
+    <details><summary>why</summary>
+
+    Types the maintenance holds that reach the cloud ticker: ErrMaintenanceFenceUnreadable, ErrScheduleLeaseLost and ErrLaunchNotPersisted, each wrapping ErrMaintenanceHold. A replica that lost its lease writes no launch verdict, so its successor's verdict stands. An armed-fence tick clears the unreadable-fence verdict that a read blip left. Typed holds record their stable sentinel text, so a driver error that varies from tick to tick keeps one episode. A cancelled-tick test witnesses the ctx…
+
+    </details>
+* **security:** lift the vulnerable transitive npm packages behind 46 Dependabot alerts ([#3734](https://github.com/SocialGouv/iterion/issues/3734)) ([7e1d252](https://github.com/SocialGouv/iterion/commit/7e1d25249ce51b2282c9a4ba2d9b5db274759601))
+
+    <details><summary>why</summary>
+
+    Dependabot listed 52 open npm alerts on pnpm-lock.yaml (2026-11-26), all on transitive packages. For each, pnpm why gave the parent. Where a fix exists inside the version line the parent accepts, it is forced through the root pnpm.overrides block, which already held vitepress>vite: - undici: 7.29.0 (release-it) -> 7.30.2, 8.10.0 (jsdom) and 8.9.0 (pi-coding-agent) -> 8.13.1. One override per major (undici@7, undici@8); 30 alerts. - vite 6.4.3 under vitepress -> 6.4.6 (vitepress>vite ^6.4.3 ->…
+
+    </details>
+
+### Performance Improvements
+
+* **server:** page the assistant-watch sweep tests by 5 instead of building 501 file-store watches ([#3725](https://github.com/SocialGouv/iterion/issues/3725)) ([5d902f9](https://github.com/SocialGouv/iterion/commit/5d902f9f307f5ada21c60ca12722b59e99b28a71)), closes [#3684](https://github.com/SocialGouv/iterion/issues/3684), references [#3684](https://github.com/SocialGouv/iterion/issues/3684)
+
+    <details><summary>why</summary>
+
+    The assistant-watch sweep reads active watches 500 at a time. That number was two separate literals: the page request and the last-page check. It is now one constant, assistantWatchSweepPageSize, plus an unexported coordinator seam (sweepPage, 0 = the constant) that snapshot() carries. Production behaviour is unchanged.
+
+    </details>
+
+## [7.38.3](https://github.com/SocialGouv/iterion/compare/v7.38.2...v7.38.3) (2026-11-25)
+
+### Bug Fixes
+
+* **runtime,delegate:** a parent's cancel ends it cancelled; claude_code auth renders detected at any length ([#3717](https://github.com/SocialGouv/iterion/issues/3717)) ([e179134](https://github.com/SocialGouv/iterion/commit/e179134b03e0e89fc7c9d0b712eef5402f3c274f)), closes [#3048](https://github.com/SocialGouv/iterion/issues/3048), references [#3048](https://github.com/SocialGouv/iterion/issues/3048) [#3048](https://github.com/SocialGouv/iterion/issues/3048)
+
+    <details><summary>why</summary>
+
+    isAuthErrorResult capped every reading at 200 bytes, so a CLI auth render carrying the provider's JSON body, a request id or a remediation sentence (3 of 15 real bodies) fell through and shipped as the node's answer. The classifier now decides on three length-free readings: the render's own anchored shapes (an "API Error" line with a 401/403 status or an auth signature, the malformed Authorization header, the "Failed to authenticate. API Error" lead), and the CLI's is_error flag on a…
+
+    </details>
+
+## [7.38.2](https://github.com/SocialGouv/iterion/compare/v7.38.1...v7.38.2) (2026-11-25)
+
+### Bug Fixes
+
+* **security:** Go 1.27.4 builder, x/net v0.62, Debian updates and npm in the images, drop k9s ([#3712](https://github.com/SocialGouv/iterion/issues/3712)) ([45412fe](https://github.com/SocialGouv/iterion/commit/45412fee60939c2c7660e4f9e45c67676a503699)), references [#3608](https://github.com/SocialGouv/iterion/issues/3608)
+
+    <details><summary>why</summary>
+
+    The iterion image compiled iterion and iterion-execenv-guest in golang:1.27-bookworm pinned by a digest that resolves to Go 1.27.0. Trivy reads stdlib v1.27.0 in both binaries, with HIGH advisories fixed in 1.27.3. The govulncheck run behind #3608 analysed the go.mod toolchain (1.26.11), not the toolchain the shipped binaries come from. The image's build stage overrides it.
+
+    </details>
+
+## [7.38.1](https://github.com/SocialGouv/iterion/compare/v7.38.0...v7.38.1) (2026-11-25)
+
+### Bug Fixes
+
+* **security:** bump the image CLI binaries, track them with renovate, and stop scanning non-shipping trees ([#3706](https://github.com/SocialGouv/iterion/issues/3706)) ([18572f4](https://github.com/SocialGouv/iterion/commit/18572f465a6512fcdc0f505c6d4628febcddec57))
+
+    <details><summary>why</summary>
+
+    Trivy finds 549 open HIGH/CRITICAL alerts on CLI binaries built with old Go stdlibs: gh (iterion image, 149), and k9s 165, yq 93, kubectl 85 and glab 57 in iterion-sandbox-full (code scanning, 2026-11-25). None of these pins was visible to renovate. Their ARGs carried no `# renovate:` comment, and Dockerfile and sandbox/full/Dockerfile were outside the inline-pin manager's file list. So they only moved by hand: kubectl sat on v1.31.4 in sandbox/full while the runner images were on v1.36.0.
+
+    </details>
+
+## [7.38.0](https://github.com/SocialGouv/iterion/compare/v7.37.0...v7.38.0) (2026-11-25)
+
+### Features
+
+* **codemode:** bench the kubernetes sandbox pod a script host is born in ([#3444](https://github.com/SocialGouv/iterion/issues/3444)) ([2ac58c2](https://github.com/SocialGouv/iterion/commit/2ac58c2eac7ec170d64d2c57527065bf465a4995)), references [#2965](https://github.com/SocialGouv/iterion/issues/2965) [#3693](https://github.com/SocialGouv/iterion/issues/3693) [#3675](https://github.com/SocialGouv/iterion/issues/3675) [#3689](https://github.com/SocialGouv/iterion/issues/3689) [#3660](https://github.com/SocialGouv/iterion/issues/3660)
+
+    <details><summary>why</summary>
+
+    iterion.cloud runs claw nodes in per-run kubernetes sandbox pods (a global sandbox default; measured on Vigie's scheduled run), so a sandboxed node's script host is spawned THERE, by `iterion __claw-runner` — not in the runner pod the in-pod bench certified. The codemode leaf said "production runs are not sandboxed", true of the chart's default only.
+
+    </details>
+
+### Bug Fixes
+
+* **claw:** type-refuse cron_*, team_* and lsp — registries nothing reads back ([#3659](https://github.com/SocialGouv/iterion/issues/3659)) ([ab07b5a](https://github.com/SocialGouv/iterion/commit/ab07b5a6cac5113abc41ea66fdeb6cd0a2f7910f)), closes [#3595](https://github.com/SocialGouv/iterion/issues/3595), references [#1](https://github.com/SocialGouv/iterion/issues/1)
+
+    <details><summary>why</summary>
+
+    claw's cron_*, team_* and lsp tools answered success while nothing consumed their state. Cron entries went into a per-run in-memory registry that no scheduler fires, teams into a registry nothing reads, and lsp answered 'dispatched' or zero diagnostics with no server ever registered. The nine names join toolcatalog's refused list, so C159 warns at compile time. registerClawTool, which every claw registration passes through, now reads the same list and turns each listed name into a typed…
+
+    </details>
+
+## [7.37.0](https://github.com/SocialGouv/iterion/compare/v7.36.1...v7.37.0) (2026-11-25)
+
+### Features
+
+* **cli:** send X-Iterion-Client and refuse a server of another major ([#3657](https://github.com/SocialGouv/iterion/issues/3657)) ([ca1b10c](https://github.com/SocialGouv/iterion/commit/ca1b10cd4096e77e1ab8ba04c45cdc47872a362e)), closes [#3554](https://github.com/SocialGouv/iterion/issues/3554)
+
+    <details><summary>why</summary>
+
+    Every RemoteClient request, the login identity probe and the cloud shard dispatch now name the client release in X-Iterion-Client. RemoteClient reads GET /api/server/info once (again after a 404 or 426). When both sides name a release of different majors, it refuses before sending with a typed *MajorMismatchError (ErrMajorMismatch, ErrClientMajorOlder/Newer). ITERION_REMOTE_ALLOW_MAJOR_MISMATCH=1 sends anyway. A dev client, a version-less or older server and a failed probe pass, so v7 instances…
+
+    </details>
+* **rgaa-audit:** pin ultra11y 7.2.0, the bot becomes ultra11y's CI path ([#3592](https://github.com/SocialGouv/iterion/issues/3592)) ([f9c0db9](https://github.com/SocialGouv/iterion/commit/f9c0db9712c5bdf41f152728868745132099cecb)), references [SocialGouv/ultra11y#136](https://github.com/SocialGouv/ultra11y/issues/136) [#116](https://github.com/SocialGouv/iterion/issues/116) [#125](https://github.com/SocialGouv/iterion/issues/125) [#156](https://github.com/SocialGouv/iterion/issues/156)
+
+    <details><summary>why</summary>
+
+    ultra11y 6.0.0 drops its GitHub Action and GitLab template; CI audits now run through Acci. The pin moves from 5.49.0 to 6.0.0 in its authored places (pin file, lockfile regenerated from the registry, runner and rgaa sandbox image ARGs, the bot's engine_* defaults), and the two contracts that moved are carried:
+
+    </details>
+
+### Bug Fixes
+
+* **security:** close every reachable Go vulnerability and revive the govulncheck SARIF channel ([#3608](https://github.com/SocialGouv/iterion/issues/3608)) ([5b99ca3](https://github.com/SocialGouv/iterion/commit/5b99ca31ce798bb3cad13aaf8df1defac48740ea)), references [#3331](https://github.com/SocialGouv/iterion/issues/3331) [#3332](https://github.com/SocialGouv/iterion/issues/3332) [#2330](https://github.com/SocialGouv/iterion/issues/2330) [#2331](https://github.com/SocialGouv/iterion/issues/2331) [#3602](https://github.com/SocialGouv/iterion/issues/3602)
+
+    <details><summary>why</summary>
+
+    govulncheck ./... goes from 37 reachable vulnerabilities to 0.
+
+    </details>
+
+## [7.36.1](https://github.com/SocialGouv/iterion/compare/v7.36.0...v7.36.1) (2026-11-25)
+
+### Features
+
+* **codemode:** tell the model when a program pays ([#3653](https://github.com/SocialGouv/iterion/issues/3653)) ([#3661](https://github.com/SocialGouv/iterion/issues/3661)) ([cb24842](https://github.com/SocialGouv/iterion/commit/cb24842cab819d861878d4c9b5ebf29542fcd816)), references [#3643](https://github.com/SocialGouv/iterion/issues/3643) [#3650](https://github.com/SocialGouv/iterion/issues/3650) [#3524](https://github.com/SocialGouv/iterion/issues/3524)
+
+    <details><summary>why</summary>
+
+    Two CM-17 measurements on the production model of the PLIAGE route (deepseek-v4.1-flash) found codemode misused: one small program per turn and never call.parallel on Vigie (#3643), never called at all on Revi (#3650). The description explained the mechanics at length and gave one sentence of usage guidance.
+
+    </details>
+* **devbox:** ship govulncheck and a task vuln advisory scan ([#3604](https://github.com/SocialGouv/iterion/issues/3604)) ([5e338ab](https://github.com/SocialGouv/iterion/commit/5e338ab5589d9adedf246620062100cff42b950f)), references [#3602](https://github.com/SocialGouv/iterion/issues/3602)
+
+    <details><summary>why</summary>
+
+    devbox gains govulncheck; `task vuln` runs `govulncheck ./...` by hand. The scan needs the network and is advisory: it is not a member of `task check` or `task ci:gate`. The ci-gate-map row stays `unwritten` on purpose, with a residual explaining why: scripts/ci/gate.sh runs every row's members whatever their `required`. docs/development.md lists the task. The reading golden is regenerated.
+
+    </details>
+* **dsl:** warn (C358) when a permission gate refuses the codemode tool ([#3647](https://github.com/SocialGouv/iterion/issues/3647)) ([#3668](https://github.com/SocialGouv/iterion/issues/3668)) ([a0a1b68](https://github.com/SocialGouv/iterion/commit/a0a1b68ad6586f0bbfe2a6946d0b3f20883b7feb)), references [#3643](https://github.com/SocialGouv/iterion/issues/3643)
+
+    <details><summary>why</summary>
+
+    A node whose authored codemode resolves on, under a permission gate in deny or ask mode whose rules do not allow the `codemode` tool, can never run a program: the dispatcher judges the program's vehicle like any tool before any program starts, so under deny every program is refused and under ask every one pauses the run. Vigie's anti-injection boundary (`permission: deny`, an allow-list naming WebFetch and TodoWrite) is the shape that surfaced it while preparing its opt-in (#3643), and nothing…
+
+    </details>
+
+### Bug Fixes
+
+* **claw:** retry a grammar-refused forced tool choice by instruction ([#3687](https://github.com/SocialGouv/iterion/issues/3687)) ([657e206](https://github.com/SocialGouv/iterion/commit/657e206567f9baf26c846586f7fbb09a409f43d3)), closes [#3679](https://github.com/SocialGouv/iterion/issues/3679), references [#3645](https://github.com/SocialGouv/iterion/issues/3645)
+
+    <details><summary>why</summary>
+
+    qwen3.6 on the PLIAGE gateway refused claw's first agentic turn. The forced tool_choice makes vLLM compile a grammar over every tool's schema, and its engine cannot decide whether a hostname pattern with length bounds is empty ("Grammar error: Unable to determine if regex is empty"). It is the class of #3645 (xgrammar, propertyNames) again: a third message, from a second engine. Chasing constructs schema by schema does not close it.
+
+    </details>
+* **model:** tool definitions cross the model boundary at the task seam ([#3622](https://github.com/SocialGouv/iterion/issues/3622)) ([7f2e81e](https://github.com/SocialGouv/iterion/commit/7f2e81e3f3f95474aad9ca41b77ad8ef3f074703)), closes [#2946](https://github.com/SocialGouv/iterion/issues/2946), references [#3596](https://github.com/SocialGouv/iterion/issues/3596)
+
+    <details><summary>why</summary>
+
+    A tool definition's description and input schema — for an MCP tool, a remote server's text — reached the model unscreened three ways: the wire schema buildRequest encodes, the codemode catalogue and its description index (whose 120-rune summary splits a value a wire-side pass could no longer recognise), and the IOTask wire to the sandboxed runner. taskForModel now redacts both at the seam every backend Execute crosses, copying the slice so the executor's own record keeps the definitions as…
+
+    </details>
+
+## [7.36.0](https://github.com/SocialGouv/iterion/compare/v7.35.0...v7.36.0) (2026-11-25)
+
+### Features
+
+* **forge:** route labelled issues through per-bot subscriptions (ADR-172 P1a) ([#3632](https://github.com/SocialGouv/iterion/issues/3632)) ([bdefd92](https://github.com/SocialGouv/iterion/commit/bdefd9296538ef3eed9d41bd309be19def9283bd)), references [#3530](https://github.com/SocialGouv/iterion/issues/3530) [#3516](https://github.com/SocialGouv/iterion/issues/3516) [#3530](https://github.com/SocialGouv/iterion/issues/3530)
+
+    <details><summary>why</summary>
+
+    P1a of the forge spine cutover (ADR-172), manifest side:
+
+    </details>
+* **models:** default z.ai GLM to glm-5.4 ([#3644](https://github.com/SocialGouv/iterion/issues/3644)) ([d49ced5](https://github.com/SocialGouv/iterion/commit/d49ced5d4a1e344c5fff0220f250577f53c41efb)), references [#3631](https://github.com/SocialGouv/iterion/issues/3631)
+
+    <details><summary>why</summary>
+
+    z.ai released GLM-5.4 on 2026-11-23 on its Coding Plan, the /api/anthropic wire iterion reaches z.ai through. Every default that names z.ai's GLM moves to it:
+
+    </details>
+* **server:** alarm the operator when a schedule stops producing successful runs ([#3655](https://github.com/SocialGouv/iterion/issues/3655)) ([4900671](https://github.com/SocialGouv/iterion/commit/490067108d72d6135a9860b3a6411354eb86f0dd)), closes [#3594](https://github.com/SocialGouv/iterion/issues/3594)
+
+    <details><summary>why</summary>
+
+    A cloud schedule that stopped delivering reached nobody: its row carries its health (next_fire_at, last_error, last_run_status) but only pull surfaces read it, and the ops dispatcher sees runs, not ticks refused before any run or a scheduler that stopped claiming slots.
+
+    </details>
+
 ## [7.35.0](https://github.com/SocialGouv/iterion/compare/v7.34.0...v7.35.0) (2026-11-25)
 
 ### Features

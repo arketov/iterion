@@ -640,8 +640,11 @@ config:
     accessTtl: 15m
     refreshTtl: 720h
     # invite_only (default) requires an invitation token to register.
-    # open allows public sign-up — provisions a personal team per
-    # new user.
+    # open allows public sign-up, with no email verification —
+    # provisions a personal org and a personal team per new user. They
+    # carry no caps of their own: the monthly run quota and cost cap
+    # (org) and the concurrency and launch-rate caps (team) fall back to
+    # the ITERION_ORG_DEFAULT_* platform defaults, unlimited when unset.
     signupMode: invite_only
     oidc:
       google:
@@ -962,9 +965,11 @@ metrics:
     interval: 30s
     labels: {}
   # Alert packs: the control-plane starter (DLQ depth, heartbeat errors,
-  # orphan recoveries, launch denials, webhook throttling), the backup
-  # rules when backup.enabled, and the datastore pack below. Needs the
-  # PrometheusRule CRD (prometheus-operator).
+  # orphan recoveries, launch denials, webhook throttling, bot-override
+  # shadows, the capacity transit's ledger errors and unfrozen parks, and
+  # the recording of its legacy re-assertions), the backup rules when
+  # backup.enabled, and the datastore pack below. Needs the PrometheusRule
+  # CRD (prometheus-operator).
   prometheusRule:
     enabled: false
     additionalLabels: {}

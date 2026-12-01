@@ -11,6 +11,7 @@ import (
 	"github.com/arketov/iterion/pkg/server/cloudpublisher"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -307,12 +308,10 @@ type Server struct {
 	// tenant-scoped counterpart to the read-only baked catalog. Non-nil enables
 	// cloud bot editing (/api/teams/:id/bot-sources + bot_editing_enabled).
 	botSources botsource.Store
-	// runnerBuilds answers "what engine actually executes runs here", read off
-	// the build each runner stamps on the runs it takes. Nil in local mode
-	// (server and engine are one process) and on any store without the
-	// capability — the engine floor then reports this build alone
-	// (engine_floor.go).
-	runnerBuilds runnerBuildObserver
+	// fleet answers "which builds can execute a run launched now": the live
+	// fleet registry (Config.FleetRegistry). Nil in local mode — the engine
+	// floor then reports this build alone (engine_floor.go).
+	fleet FleetRegistry
 	// botRoles / sandboxCfg are TTL resolvers over the platform settings
 	// families; the *Store fields are the write surfaces of the admin routes.
 	botRoles         *platformcfg.Resolver[platformcfg.BotRoles]
@@ -415,6 +414,11 @@ type Server struct {
 	authorTrustOnce   sync.Once
 	forgeOrchestrator *forge.Orchestrator
 	forgeStates       forgeStateBackend
+	// forgeRoutingDefault is ITERION_FORGE_ROUTING_DEFAULT parsed once in
+	// New (lane → mode); forgeRoutingDefaultErr is its refusal, which fails
+	// the server's start (ListenAndServe, StartEmbedded).
+	forgeRoutingDefault    map[string]string
+	forgeRoutingDefaultErr error
 	// forgeGatesMemo holds the merge-gate posture of a (tenant, bot) pair for
 	// a short window, for the repo listing every open studio tab polls
 	// (gatesMergesMemo). Zero value ready.
@@ -470,6 +474,10 @@ type Server struct {
 	// gateSweep is the operator-configured sweep cadence
 	// (gateSweepSettingsFromEnv), resolved once in New.
 	gateSweep gateSweepSettings
+	// gatePauseAnswer is the operator's bound on how long a paused gating
+	// run may hold its claim unanswered (gatePauseAnswerFromEnv), resolved
+	// once in New. Unset → defaultGatePauseAnswerAfter.
+	gatePauseAnswer gatePauseAnswerSetting
 	// leaseHandoverOff and leaseHandoverPasses are the operator's override
 	// over every leased net's handover (leaseHandoverFromEnv), resolved once
 	// in New so one warning is logged per process rather than one per net.
@@ -1065,6 +1073,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		priceFeedStates:      cfg.PriceFeedStates,
 		priceFeedTransitions: map[string]string{},
 	}
+	s.forgeRoutingDefault, s.forgeRoutingDefaultErr = parseForgeRoutingDefault(os.Getenv(envForgeRoutingDefault))
 	// The tenant routing-policy levels (ADR-121 delivery 2): per-org and
 	// per-team policy documents in their own collection. No resolver, no
 	// TTL — one bounded point read per launch, and an outage refuses the
@@ -1119,11 +1128,9 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 	// exist for them — same reason the roles/sandbox resolvers are.
 	s.platformBots = s.newPlatformBotsResolver()
 	s.bakedCatalog = s.newBakedCatalogResolver()
-	// The fleet's own build report, when the store can serve it (Mongo).
-	// Absent in local mode, where appinfo already answers for both halves.
-	if obs, ok := cfg.Store.(runnerBuildObserver); ok {
-		s.runnerBuilds = obs
-	}
+	// The live fleet registry (cloud). Absent in local mode, where appinfo
+	// already answers for both halves.
+	s.fleet = cfg.FleetRegistry
 	// Runtime usage-cap resolver: env defaults + the DB record, TTL-cached.
 	// A malformed env policy leaves it nil — the health echo reports the
 	// invalid value (existing behaviour) instead of a resolver quietly
@@ -1228,13 +1235,18 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 			// secrets the orchestrator deletes are pinnable by any
 			// webhook or subscription of the tenant, and a plain store
 			// delete would leave those pins dead in silence.
-			Secrets:         s.pinSweepingSecrets(),
-			ApiKeys:         s.apiKeys,
-			Sealer:          s.sealer,
-			Bindings:        s.botBindings,
-			Bots:            s.forgeBotForge,
-			Invocations:     s.forgeBotInvocations,
-			Schedules:       cfg.ScheduledBots,
+			Secrets:     s.pinSweepingSecrets(),
+			ApiKeys:     s.apiKeys,
+			Sealer:      s.sealer,
+			Bindings:    s.botBindings,
+			Bots:        s.forgeBotForge,
+			Invocations: s.forgeBotInvocations,
+			Schedules:   cfg.ScheduledBots,
+			// The forge subscription projector (ADR-172): nil — no
+			// projection, and every switch to the spine refused — when no
+			// trigger store is wired. Its role bots are the ones the router's
+			// staleness check reads, so both sides hash the same digest.
+			Subscriptions:   s.forgeSubscriptionProjector(cfg.TriggerStore),
 			AdminFor:        s.forgeAdminFor,
 			AdminForToken:   s.forgeAdminForToken,
 			BotAvatar:       s.projectBotAvatar(),
@@ -1412,6 +1424,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 	}
 	s.replicaID = newReplicaID()
 	s.gateSweep = gateSweepSettingsFromEnv(envOperator, s.warnf)
+	s.gatePauseAnswer = gatePauseAnswerFromEnv(envOperator, s.warnf)
 	s.leaseHandoverOff, s.leaseHandoverPasses = leaseHandoverFromEnv(envOperator, s.warnf)
 	// Wire the same Origin allowlist used for HTTP CORS into the WebSocket
 	// upgrader so cross-origin browser tabs can't subscribe to file events.

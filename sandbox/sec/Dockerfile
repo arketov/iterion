@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.26@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # iterion-sandbox-sec — security-scanner variant layered on
 # iterion-sandbox-full. It adds the SAST / SCA / secret scanners the
@@ -21,7 +21,7 @@
 #   - trivy     — fs vuln/config/secret scanning (SCA + IaC + secrets).
 #   - gitleaks  — secret detection.
 
-ARG BASE=ghcr.io/socialgouv/iterion-sandbox-full-base:edge@sha256:10c41c3a52fec852773dcae934e35129771b012fa96e9ca0a93e2a6292330f2f
+ARG BASE=ghcr.io/socialgouv/iterion-sandbox-full-base:edge@sha256:fa2695100233ca191ed902e1ea29f4db80939e4ef1863c820ab100b2d11c390a
 FROM ${BASE}
 
 USER root
@@ -65,7 +65,9 @@ RUN --mount=type=cache,target=/root/go \
 #   trivy    — official install script (handles arch + checksum).
 #   gitleaks — release tarball; asset arch suffix is x64 / arm64.
 # ---------------------------------------------------------------------
+# renovate: datasource=docker depName=aquasec/trivy
 ARG TRIVY_VERSION=0.70.0
+# renovate: datasource=github-releases depName=gitleaks/gitleaks
 ARG GITLEAKS_VERSION=8.21.2
 RUN case "$(uname -m)" in \
         x86_64)  TRIVY_ARCH="Linux-64bit"; GL_ARCH="x64" ;; \
@@ -114,6 +116,7 @@ ARG DEEPSEC_VERSION=2.0.12
 #
 # `deepsec` reads CODEX_REAL_BIN (it is on its own env allowlist), which
 # is how a caller points it at this binary rather than its bundled one.
+# renovate: datasource=npm depName=@openai/codex versioning=npm
 ARG CODEX_VERSION=0.156.1
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -128,7 +131,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # ---------------------------------------------------------------------
 # Layer 5 — supply-shield analyzers (MANDATORY): @nodesecure/js-x-ray for
 # npm malware AST analysis + osv-scanner for the CVE floor. Used by the
-# supply-shield (Shieldy) and supply-shield-cve (Vulny) bots.
+# supply-shield (Shieldy) and supply-shield-cve (Code Red) bots.
 #
 # js-x-ray 15.x is ESM-only, so it cannot be imported by a bare specifier
 # from an arbitrary cwd. We ship a SELF-CONTAINED tool at
@@ -139,6 +142,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # — install it unconditionally here (Layer 4's nodejs is best-effort).
 # ---------------------------------------------------------------------
 ARG JSXRAY_VERSION=^15
+# renovate: datasource=github-releases depName=google/osv-scanner
 ARG OSV_SCANNER_VERSION=2.4.0
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \

@@ -1878,7 +1878,11 @@ func (e *Engine) materializeHumanArtifact(ctx context.Context, runID, humanNodeI
 // path's order: their writes, then their claim.
 func (e *Engine) claimsFirst(r *store.Run) bool {
 	return e.correctionProtocolCapable() || r.ResumePauseHandoff != nil || r.Status == store.RunStatusQueued ||
-		!e.queuedAttempt.IsZero() || !e.resumeCodemodeQueuedAt.IsZero() || e.resumeCodemodeQuota != (store.CodemodeScratchLimits{})
+		!e.queuedAttempt.IsZero() || !e.resumeCodemodeQueuedAt.IsZero() || e.resumeCodemodeQuota != (store.CodemodeScratchLimits{}) ||
+		// A claim guard judges the status the run is read in: a path that
+		// wrote first would move it (failed_resumable to
+		// paused_waiting_human) before the guard sees it.
+		e.resumeClaimGuard != nil
 }
 
 // claimPause is the claim of every pause path. Claiming first
@@ -1947,6 +1951,11 @@ func (e *Engine) casResumeClaim(ctx context.Context, run *store.Run, allowed []s
 	}
 	if err := e.supersededBy(run); err != nil {
 		return false, err
+	}
+	if e.resumeClaimGuard != nil {
+		if err := e.resumeClaimGuard(ctx, run); err != nil {
+			return false, err
+		}
 	}
 	quota := e.resumeCodemodeQuota
 	if run.ResumePauseHandoff != nil && quota == (store.CodemodeScratchLimits{}) {
@@ -4671,20 +4680,24 @@ func (e *Engine) restampWorkflowSource(ctx context.Context, r *store.Run) error 
 		}
 		return nil
 	}
-	fresh.WorkflowSource = r.WorkflowSource
-	fresh.WorkflowSources = r.WorkflowSources
-	fresh.WorkflowHash = r.WorkflowHash
-	fresh.ArtifactCompatibilityRevision = r.ArtifactCompatibilityRevision
-	// Preserve every execution-context field from the freshly loaded record.
-	// A resume-side authority may have updated that context after the entry
-	// snapshot was read. A forced source migration owns only the workflow
-	// revision, so patch that one field instead of replacing the whole context
-	// with the stale entry copy.
-	if recordArtifactCompatibility && fresh.ExecutionContext != nil {
-		fresh.ExecutionContext = fresh.ExecutionContext.Clone()
-		fresh.ExecutionContext.Workflow.WorkflowRevision = e.workflowHash
+	restamp := func(doc *store.Run) error {
+		doc.WorkflowSource = r.WorkflowSource
+		doc.WorkflowSources = r.WorkflowSources
+		doc.WorkflowHash = r.WorkflowHash
+		doc.ArtifactCompatibilityRevision = r.ArtifactCompatibilityRevision
+		// Preserve every execution-context field from the freshly loaded
+		// record. A resume-side authority may have updated that context after
+		// the entry snapshot was read. A forced source migration owns only the
+		// workflow revision, so patch that one field instead of replacing the
+		// whole context with the stale entry copy.
+		if recordArtifactCompatibility && doc.ExecutionContext != nil {
+			doc.ExecutionContext = doc.ExecutionContext.Clone()
+			doc.ExecutionContext.Workflow.WorkflowRevision = e.workflowHash
+		}
+		return nil
 	}
-	if err := e.store.SaveRun(ctx, fresh); err != nil {
+	_ = restamp(fresh) // cannot fail: the error is saveRunOwned's signature
+	if err := e.saveRunOwned(ctx, fresh, restamp); err != nil {
 		if isRunValueFormatRefusal(err) {
 			return err
 		}

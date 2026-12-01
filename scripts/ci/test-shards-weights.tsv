@@ -7,18 +7,32 @@
 # stale or missing row only degrades the balance — it never errors.
 # race-shard leaves out e2e (under -race in test-e2e) and pkg/sandbox/kubernetes
 # (under -race in test-native-exec), so neither carries a row here.
-github.com/arketov/iterion/bots	1564
-github.com/arketov/iterion/pkg/server	1070
+# #3758 moved the whole-tree sweeps of bots, pkg/server, pkg/runtime, pkg/cli and
+# pkg/backend/model into internal/sweep/*. Their rows, and the seconds taken off
+# their source packages' rows, are ESTIMATES until the next CI refresh:
+# - internal/sweep/authorcorpus: the moved benches' 64 s unit duration (#3758's
+#   measurement) scaled by pkg/cli's race/unit ratio (583/116), taken off pkg/cli's row.
+# - internal/sweep/authorreading and mintchokepoint: the unit seconds their tests took
+#   inside pkg/server, scaled by pkg/server's race/unit ratio (1070/518).
+# - internal/sweep/runtime{catalog,seams}: local `ok`-line durations in this build mode.
+# - internal/sweep/{publishedtree,catalogcorpus,e2ematrix,catalogclaims}: local -race
+#   readings (2026-11-26).
+# - the source rows lose those rows: bots 1564 -> 1402, pkg/server 1070 -> 978,
+#   pkg/runtime 745 -> 607. modelseams, itertoken, serversurface, sandboximages and
+#   runtimedocs ran under 2 s each without -race and carry no row.
+github.com/arketov/iterion/bots	1402
+github.com/arketov/iterion/pkg/server	978
 github.com/arketov/iterion/internal/fswatch	945
-github.com/arketov/iterion/pkg/runtime	745
+github.com/arketov/iterion/pkg/runtime	607
 github.com/arketov/iterion/pkg/auth	607
-github.com/arketov/iterion/pkg/cli	583
 github.com/arketov/iterion/pkg/backend/model	559
 github.com/arketov/iterion/pkg/backend/delegate	489
 github.com/arketov/iterion/pkg/runview	407
 github.com/arketov/iterion/cmd/iterion	403
 github.com/arketov/iterion/pkg/scripthost	352
+github.com/arketov/iterion/internal/sweep/authorcorpus	322
 github.com/arketov/iterion/internal/floortest	271
+github.com/arketov/iterion/pkg/cli	261
 github.com/arketov/iterion/internal/docsguard	205
 github.com/arketov/iterion/pkg/store	158
 github.com/arketov/iterion/pkg/backend/secretguard	157
@@ -31,12 +45,17 @@ github.com/arketov/iterion/pkg/dsl/canon	95
 github.com/arketov/iterion/pkg/dryrun	87
 github.com/arketov/iterion/pkg/repomap	87
 github.com/arketov/iterion/pkg/knowledge	81
+github.com/arketov/iterion/internal/sweep/authorreading	79
+github.com/arketov/iterion/internal/sweep/runtimeseams	78
 github.com/arketov/iterion/pkg/dsl/ir	76
+github.com/arketov/iterion/internal/sweep/publishedtree	76
 github.com/arketov/iterion/pkg/assistantmission	71
 github.com/arketov/iterion/pkg/dsl/unit	71
+github.com/arketov/iterion/internal/sweep/runtimecatalog	60
 github.com/arketov/iterion/pkg/dsl/author	59
 github.com/arketov/iterion/scripts/ci/testcaps	58
 github.com/arketov/iterion/pkg/store/mongo	53
+github.com/arketov/iterion/internal/sweep/catalogcorpus	50
 github.com/arketov/iterion/charts/iterion	49
 github.com/arketov/iterion/pkg/backend/mcp	48
 github.com/arketov/iterion/pkg/botreplay	48
@@ -55,6 +74,7 @@ github.com/arketov/iterion/pkg/internal/proc	25
 github.com/arketov/iterion/pkg/dsl/unparse	24
 github.com/arketov/iterion/pkg/runtime/recovery	24
 github.com/arketov/iterion/internal/ciguard	23
+github.com/arketov/iterion/internal/sweep/e2ematrix	23
 github.com/arketov/iterion/pkg/secrets	21
 github.com/arketov/iterion/internal/pricingtest	20
 github.com/arketov/iterion/pkg/runview/runstream	20
@@ -67,6 +87,8 @@ github.com/arketov/iterion/connectors	15
 github.com/arketov/iterion/internal/clawfold	14
 github.com/arketov/iterion/pkg/backend/auxllm	13
 github.com/arketov/iterion/pkg/dispatcher	13
+github.com/arketov/iterion/internal/sweep/mintchokepoint	13
+github.com/arketov/iterion/internal/sweep/catalogclaims	13
 github.com/arketov/iterion/pkg/botinstall	12
 github.com/arketov/iterion/pkg/dsl/workflowfile	12
 github.com/arketov/iterion/pkg/liveledger	12

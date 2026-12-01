@@ -76,6 +76,11 @@ var operatorInfraPrefixes = []string{
 	// The merge-gate sweep's cadence: the server's net under the lossy
 	// outcome event, and what it spends of the forge's request budget.
 	"ITERION_GATE_SWEEP_",
+	// How long a run paused for a human may hold its merge-gate claim before
+	// the server answers it (pkg/server/forge_gate_paused.go): a bound on the
+	// server's repair of a required check, which a bot that lifted it would use
+	// to keep its own PR's check pending.
+	"ITERION_GATE_PAUSE_",
 	// The org purge's knobs: the run batch paces the nightly sweep of the
 	// process, and the force-sweep list lifts the guard that keeps an org's
 	// Mongo rows while one of its runs could not be deleted.
@@ -161,9 +166,15 @@ var operatorInfraNames = map[string]bool{
 	// posture — how much replay a crash may lose on a fan-out. It
 	// configures the process, never a bot's run.
 	"ITERION_PARALLEL_SAVE_WINDOW": true,
-	"ITERION_BIN":                  true,
-	"ITERION_PI_BIN":               true,
-	"ITERION_OPENCODE_BIN":         true,
+	// The capacity transit's length (ADR-167 T4a): how long a runner pod
+	// holds a run's capacity places while the queue redelivers it. The
+	// runner's own posture, read at its boot, never a bot's run. The name
+	// is pkg/store's RedeliveryHoldTTLEnv, spelled out for the same reason
+	// as the pin list above.
+	"ITERION_REDELIVERY_HOLD_TTL": true,
+	"ITERION_BIN":                 true,
+	"ITERION_PI_BIN":              true,
+	"ITERION_OPENCODE_BIN":        true,
 	// The opencode argv dialect (#2915): =1 makes the engine speak the 1.x
 	// argv to the host's CLI. It configures the process against the binary
 	// the operator installed, never a bot's run.
@@ -280,6 +291,19 @@ var operatorInfraNames = map[string]bool{
 	// a read that becomes a billed system prompt — "0" unbounds it, so no
 	// bot var may speak for it.
 	"ITERION_CLAW_WORKSPACE_AGENT_MAX_BYTES": true,
+	// The image bounds of a claw node's requests (#3649): bytes per image
+	// and per request, images per request, the longer side, the many-image
+	// side rule and the decode bound of a reduced capture. "0" unbounds each,
+	// and the decode bound guards the runner's memory, so no bot var may
+	// speak for them.
+	"ITERION_IMAGE_ACCEPTANCE":              true,
+	"ITERION_IMAGE_MAX_BASE64_BYTES":        true,
+	"ITERION_IMAGE_MAX_DECODE_PIXELS":       true,
+	"ITERION_IMAGE_MAX_SIDE":                true,
+	"ITERION_REQUEST_IMAGE_MAX_BYTES":       true,
+	"ITERION_REQUEST_IMAGE_MAX_COUNT":       true,
+	"ITERION_REQUEST_MANY_IMAGES_MAX_SIDE":  true,
+	"ITERION_REQUEST_MANY_IMAGES_THRESHOLD": true,
 	// The bound on a shell script node's data written into its script
 	// (#3291): what data may cost the script file, "0" unbounding it, so
 	// no bot var may speak for it.
@@ -383,6 +407,9 @@ var operatorInfraNames = map[string]bool{
 	// escape hatch on the GitLab quick-action guard (pkg/forge).
 	"ITERION_FORGE_READBACK_BUDGET":      true,
 	"ITERION_FORGE_GITLAB_QUICK_ACTIONS": true,
+	// The server-wide default routing of the forge lanes (ADR-172): a
+	// process knob that decides which router a forge delivery takes.
+	"ITERION_FORGE_ROUTING_DEFAULT": true,
 	// Identities presented to forges and providers.
 	"ITERION_FORGE_BRAND_AVATAR": true,
 	"ITERION_GIT_AUTHOR_NAME":    true,
