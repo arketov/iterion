@@ -1,0 +1,181 @@
+== show --check, nothing to look at
+exit 0
+--- stdout
+{
+  "token_set": false,
+  "binding": null
+}
+--- stderr
+== boards without --project
+exit 1
+--- stdout
+--- stderr
+error: required flag(s) "project" not set
+== projects without a token
+exit 1
+--- stdout
+{
+  "error": "token_not_set: no WEEEK token is saved for this team; save one first"
+}
+--- stderr
+== a token WEEEK does not accept
+exit 1
+--- stdout
+{
+  "error": "token_rejected: WEEEK did not accept the token"
+}
+--- stderr
+Write operations in WEEEK are performed on behalf of the token's creator and with their permissions. Boards and projects the creator cannot access are not visible. The token is not shown after it is saved: to change it, enter a new one.
+== WEEEK is down
+exit 1
+--- stdout
+--- stderr
+Write operations in WEEEK are performed on behalf of the token's creator and with their permissions. Boards and projects the creator cannot access are not visible. The token is not shown after it is saved: to change it, enter a new one.
+error: weeek_unavailable: WEEEK is unavailable: try again later.
+== an empty variable
+exit 2
+--- stdout
+--- stderr
+Write operations in WEEEK are performed on behalf of the token's creator and with their permissions. Boards and projects the creator cannot access are not visible. The token is not shown after it is saved: to change it, enter a new one.
+error: user input: --from-env WEEEK_CLI_TEST_EMPTY: the environment variable is empty or not set
+== a token saved from the standard input
+exit 0
+--- stdout
+WEEEK token saved.
+--- stderr
+Write operations in WEEEK are performed on behalf of the token's creator and with their permissions. Boards and projects the creator cannot access are not visible. The token is not shown after it is saved: to change it, enter a new one.
+== unbind without --yes
+exit 2
+--- stdout
+--- stderr
+error: user input: unbind deletes the WEEEK token and the binding, and the token has to be entered again: pass --yes to confirm
+== an identifier that is not one
+exit 2
+--- stdout
+--- stderr
+error: user input: --project must be an integer from 1 to 9007199254740991
+== an interval of 30 seconds, as json
+exit 1
+--- stdout
+{
+  "error": "the settings are invalid: 1 violation",
+  "error_code": "validation_failed",
+  "violations": [
+    {
+      "code": "interval_too_short",
+      "field": "interval_seconds",
+      "message": "interval 30 s is below the minimum of 60 s"
+    }
+  ]
+}
+--- stderr
+== an interval of 30 seconds
+exit 1
+--- stdout
+--- stderr
+error: validation_failed: the settings are invalid: 1 violation
+  interval_seconds: interval_too_short — interval 30 s is below the minimum of 60 s
+== an interval of 60 is accepted
+exit 0
+--- stdout
+WEEEK binding created. It is off until you enable it.
+--- stderr
+== a second binding
+exit 1
+--- stdout
+{
+  "error": "binding_exists: this team already has a WEEEK binding; change it instead of creating another one"
+}
+--- stderr
+== a board changes with no map
+exit 2
+--- stdout
+{
+  "error": "user input: the project or the board changes and the map of the previous board is not carried over: give the new rows with --map STATE=COLUMN_ID, or clear the map with --no-map"
+}
+--- stderr
+== --map with --no-map
+exit 2
+--- stdout
+--- stderr
+error: user input: --map and --no-map together: name the rows of the new map, or clear it, not both
+== a board changes with --no-map
+exit 0
+--- stdout
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 203,
+    "board_name": "Архив",
+    "mapping": [],
+    "entry_state": "inbox",
+    "interval_seconds": 60,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+--- stderr
+== enable
+exit 0
+--- stdout
+WEEEK sync enabled.
+--- stderr
+== a binding that needs attention, as json
+exit 3
+--- stdout
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 203,
+    "board_name": "Архив",
+    "mapping": [],
+    "entry_state": "inbox",
+    "interval_seconds": 60,
+    "enabled": true,
+    "health": "suspended",
+    "suspended": {
+      "reason": "token",
+      "since": "<time>"
+    },
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+--- stderr
+== disable
+exit 0
+--- stdout
+WEEEK sync disabled.
+--- stderr
+== show --check on a binding that is off
+exit 0
+--- stdout
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 203,
+    "board_name": "Архив",
+    "mapping": [],
+    "entry_state": "inbox",
+    "interval_seconds": 60,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+--- stderr

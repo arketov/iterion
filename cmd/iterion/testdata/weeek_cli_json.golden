@@ -1,0 +1,215 @@
+== show, nothing yet
+{
+  "token_set": false,
+  "binding": null
+}
+== token set --from-env
+{
+  "token_set": true,
+  "binding": null
+}
+== projects
+{
+  "projects": [
+    {
+      "id": 101,
+      "name": "Разработка"
+    }
+  ]
+}
+== boards --project 101
+{
+  "boards": [
+    {
+      "id": 202,
+      "name": "Спринт",
+      "project_id": 101,
+      "is_private": false
+    },
+    {
+      "id": 203,
+      "name": "Архив",
+      "project_id": 101,
+      "is_private": true
+    }
+  ]
+}
+== columns --board 202
+{
+  "columns": [
+    {
+      "id": 301,
+      "name": "Backlog",
+      "board_id": 202
+    },
+    {
+      "id": 302,
+      "name": "Todo",
+      "board_id": 202
+    },
+    {
+      "id": 304,
+      "name": "Done",
+      "board_id": 202
+    }
+  ]
+}
+== bind
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 202,
+    "board_name": "Спринт",
+    "mapping": [
+      {
+        "state": "backlog",
+        "column_id": 301,
+        "column_name": "Backlog"
+      },
+      {
+        "state": "done",
+        "column_id": 304,
+        "column_name": "Done"
+      }
+    ],
+    "entry_state": "inbox",
+    "interval_seconds": 300,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== update
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 202,
+    "board_name": "Спринт",
+    "mapping": [
+      {
+        "state": "backlog",
+        "column_id": 301,
+        "column_name": "Backlog"
+      },
+      {
+        "state": "done",
+        "column_id": 304,
+        "column_name": "Done"
+      }
+    ],
+    "entry_state": "backlog",
+    "interval_seconds": 120,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== enable
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 202,
+    "board_name": "Спринт",
+    "mapping": [
+      {
+        "state": "backlog",
+        "column_id": 301,
+        "column_name": "Backlog"
+      },
+      {
+        "state": "done",
+        "column_id": 304,
+        "column_name": "Done"
+      }
+    ],
+    "entry_state": "backlog",
+    "interval_seconds": 120,
+    "enabled": true,
+    "health": "waiting",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== show
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 202,
+    "board_name": "Спринт",
+    "mapping": [
+      {
+        "state": "backlog",
+        "column_id": 301,
+        "column_name": "Backlog"
+      },
+      {
+        "state": "done",
+        "column_id": 304,
+        "column_name": "Done"
+      }
+    ],
+    "entry_state": "backlog",
+    "interval_seconds": 120,
+    "enabled": true,
+    "health": "waiting",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== disable
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "board_id": 202,
+    "board_name": "Спринт",
+    "mapping": [
+      {
+        "state": "backlog",
+        "column_id": 301,
+        "column_name": "Backlog"
+      },
+      {
+        "state": "done",
+        "column_id": 304,
+        "column_name": "Done"
+      }
+    ],
+    "entry_state": "backlog",
+    "interval_seconds": 120,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== unbind --yes
+{
+  "deleted": true
+}
+== show, after the unbind
+{
+  "token_set": false,
+  "binding": null
+}

@@ -247,8 +247,8 @@ func TestGuardO4_TheCheckSeesEachKindOfViolation(t *testing.T) {
 // 4 and 5 ("Что подключается в общем коде"), the two constants of the move
 // reasons, and the two readers of the registrations of the routes (the
 // directories they read and the memory store that lets the reference see the
-// routes without a network). The commands (point 6) join the list with the
-// part that adds them.
+// routes without a network), and the files of the commands (point 6): the
+// registration of each branch and what the commands do.
 var weeekPlaces = map[string]string{
 	"pkg/server/server_config.go":       "point 1: the field of the binding store",
 	"pkg/server/server_lifecycle.go":    "point 2: the call that starts the worker, in both launch paths",
@@ -261,6 +261,10 @@ var weeekPlaces = map[string]string{
 	"pkg/cli/studio.go":                 "point 5: the file store beside the board of the local studio",
 	"pkg/cli/workspace_studio.go":       "point 5: the same, per project of the workspace host",
 	"cmd/iterion/server.go":             "points 1 and 4: the Mongo store, its schema and the field of the cloud",
+	"cmd/iterion/weeek.go":              "point 6: the tree of the commands and the registration of `iterion weeek`",
+	"cmd/iterion/remote_weeek.go":       "point 6: the registration of `iterion remote weeek`",
+	"pkg/cli/weeek.go":                  "point 6: what the commands validate, print and exit with (both branches)",
+	"pkg/cli/weeek_backend.go":          "point 6: the two backends of the commands: the routes of a server, the stores of the project",
 	"pkg/dispatcher/tracker/tracker.go": "the two descriptive move reasons weeek_completed and weeek_moved",
 }
 
