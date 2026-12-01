@@ -17,4 +17,5 @@
 | [boundary-oracles.md](boundary-oracles.md) | Redaction bounds, fmt deadlines, Mongo/watch, leases, parser work, React titles/menu, sign-out retries, pricing isolation. |
 | [weeek-fake-server.md](weeek-fake-server.md) | Testing anything that talks to WEEEK: the fake HTTP server and its in-memory twin over one World, the failure-injection rules, the request journal, parity of the two. |
 | [weeek-replicas.md](weeek-replicas.md) | The WEEEK sync's layer Р: two or more replicas over one binding store (memory, file, Mongo) on real goroutines and a controlled clock, the journal-based "one pass per interval" claim, the guard tests О1/О3/О4/О5/О6, golden Г1, the rollback check Пв6 and the НФТ-7 load test. |
+| [weeek-rest.md](weeek-rest.md) | The WEEEK REST family R1–R10: the rig over the real handlers and the fake WEEEK, goldens Г2 and Г3, guard О7, the real-server tests (`Origin`, rights, reference) and the mixed-fleet check Пв5. |
 | [weeek-binding-store.md](weeek-binding-store.md) | The WEEEK binding store: one contract suite run on memory, file, two file instances and Mongo; real-goroutine concurrency checks; the extra file and Mongo checks. |
