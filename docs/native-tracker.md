@@ -28,12 +28,21 @@ directly constrains future runs:
   board.json                  # column + custom-field schema
   issues/<encoded-id>.json    # one file per issue
   events.jsonl                # append-only audit log (monotonic Seq)
+  weeek-binding.json          # WEEEK board sync binding (only once one is created)
+  weeek-binding.json.lock     # cross-process lock of that file
 ```
 
 `<store-dir>` is the same directory the runtime store uses (resolved
 via [`store.ResolveStoreDir`](../pkg/store/storedir.go)). Issue IDs
 are `native:<uuid>` on the wire; the colon is illegal in NTFS
 filenames, so the on-disk encoding swaps it for `__`.
+
+`weeek-binding.json` is not part of the board: it is the local half of the
+[WEEEK board sync](adr/177-weeek-board-sync.md)'s persistent state
+(`pkg/weeek/binding`) and is absent until a binding is created. It holds
+`{"version": 1, "bindings": [...]}` with one record, key `local`; the
+token is never in it. The board never reads or writes it, and the board's
+writes never touch it.
 
 Writes are serialized through a single mutex. Each mutation appends
 one record to `events.jsonl`. The event types are:

@@ -231,6 +231,28 @@ erDiagram
         datetime sync_lease_until
         string degraded_reason
     }
+    weeek_board_bindings {
+        string _id PK, FK "teams._id - the tenant IS the id"
+        int64 project_id "WEEEK project, 1 to 2^53-1"
+        int64 board_id "WEEEK board"
+        object mapping "an ARRAY of state, column_id and column_name rows"
+        string entry_state
+        int64 interval_seconds "60 to 315360000"
+        bool enabled
+        string suspended_reason "token, board_unavailable or write_unconfirmed"
+        datetime suspended_at
+        datetime last_synced_at "the watermark and the claim's compare token"
+        datetime sync_lease_until
+        string sync_lease_owner
+        datetime retry_not_before
+        int64 failure_streak
+        object last_pass "replaced whole by every pass"
+        object last_error
+        object unconfirmed
+        object degraded
+        datetime created_at
+        datetime updated_at
+    }
     forge_provision_approvals {
         string _id PK
         string org_id FK "orgs._id"
@@ -247,6 +269,7 @@ erDiagram
     }
     teams ||--o| forge_board_bindings : "forge_board_bindings._id"
     forge_board_bindings }o--|| forge_connections : "connection_id"
+    teams ||--o| weeek_board_bindings : "weeek_board_bindings._id"
     orgs ||--o{ forge_provision_approvals : "org_id"
     teams ||--o{ forge_provision_approvals : "tenant_id"
     forge_provision_approvals }o--|| forge_connections : "connection_id"
@@ -255,6 +278,7 @@ erDiagram
 ```
 
 - The binding's `_id` IS the team id, so one board per team needs no unique index.
+- `weeek_board_bindings` is the WEEEK board sync's twin of it: one document per team (`_id` is the team id), no tenant field, no unique index, and no credential — the WEEEK token is a sealed record in `generic_secrets`, which this collection never reads. The identifiers are always int64; times are BSON dates (milliseconds); the stores write single fields with `$set`/`$unset`, never the whole document, so a field a newer build added survives.
 - An approval row exists while the decision is pending.
 
 ## Collections
@@ -274,6 +298,7 @@ erDiagram
 | `marketplace` | `pkg/marketplace` | `Entry` | `org_id` — the submitting TEAM id, stamped on every cloud submission (empty on a local or legacy entry); the owner when `scope` is `org` | none unique; seven query indexes including `text_search` and `moderation_queue` | `file marketplace.json` |
 | `platform_settings` | `pkg/platformcfg`, `pkg/usagecap` | one struct per family — `BotRoles`, `RunnerPools`, `Sandbox`, `BotVars`, `PlatformCredentials`, `budgetfloor.Policy` (the one family `pkg/platformcfg` stores whose type lives outside it), the usage caps | none — deployment-wide; the `_id` is the family | none declared, no TTL | `none (cloud-only)` |
 | `forge_board_bindings` | `pkg/forge` | `BoardBinding` | the `_id` **is** the team id | none unique (the `_id` is the key); `board_binding_due` | `none (cloud-only)` |
+| `weeek_board_bindings` | `pkg/weeek/binding` | `Binding` | the `_id` **is** the team id | none unique (the `_id` is the key); `weeek_binding_due` on `(enabled, last_synced_at)` | `file dispatcher/weeek-binding.json` in the native board's directory (one record, key `local`), and a memory-only store |
 | `forge_provision_approvals` | `pkg/forge` | `ProvisionApproval` | `tenant_id` — the requesting team; `org_id` — the approving org | `tenant_conn_repo_unique`; `org`; no TTL | `none (cloud-only)` |
 | `teams` | `pkg/identity` | `Team` | the `_id` **is** the tenant | stub here | see [data-model-identity.md](data-model-identity.md) |
 | `orgs` | `pkg/identity` | `Org` | the `_id` **is** the org | stub here | see [data-model-identity.md](data-model-identity.md) |
@@ -290,5 +315,6 @@ erDiagram
 - [webhooks.md](../webhooks.md) — the inbound side end to end: token versus HMAC, the lanes, the matching filters, per-bot routing, the idempotency keys, limits and admission, the delivery statuses.
 - [platform-bots.md](../platform-bots.md) and [plugins.md](../plugins.md) — the `platform:` override and its precedence, the git-hosted plugin sources and the quarantine contract.
 - [github-board-sync.md](../github-board-sync.md) and [adr/097-github-projects-v2-board-sync.md](../adr/097-github-projects-v2-board-sync.md) — binding by address, the status reconciliation, the cadence and the lease.
+- [adr/177-weeek-board-sync.md](../adr/177-weeek-board-sync.md) — the WEEEK board sync and its binding record.
 - [adr/039-per-tenant-sealed-oauth-app-store-replaces-global-env.md](../adr/039-per-tenant-sealed-oauth-app-store-replaces-global-env.md), [secrets.md](../secrets.md), [cloud-rest-api.md](../cloud-rest-api.md) and [agents/engine/tenancy-credentials-spend.md](../agents/engine/tenancy-credentials-spend.md) — the sealed app store, the credential tiers, the route tables and the settings families.
 

@@ -297,7 +297,13 @@ Four boundaries:
    `user_messages`, `run_gitmeta`, `run_tags`) and `memory_docs` index
    from their parent's id instead, `staged_uploads` is reached by its
    `_id` (the upload id) under the tenant filter, and `org_usage` keys its
-   (subject, month) in `_id` with no `tenant_id` at all.
+   (subject, month) in `_id` with no `tenant_id` at all. The two board-binding
+   collections — `forge_board_bindings` and `weeek_board_bindings` — are keyed
+   the same way: one document per team whose `_id` IS the team id, so they
+   have no `tenant_id` field and no unique index of their own; each store
+   takes the team key as an argument. `weeek_board_bindings`
+   (`pkg/weeek/binding`) carries one index, `weeek_binding_due` on
+   `(enabled, last_synced_at)`, for the worker's due scan.
    The credential lookups are the deliberate exception: for example
    `password_resets` and `personal_access_tokens` hold no `tenant_id`
    and are read by token hash (a PAT also by its `_id` and its owner's

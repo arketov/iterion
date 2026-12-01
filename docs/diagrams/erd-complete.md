@@ -12,7 +12,8 @@ session changes of #1668 and lacks what `erd-complete.mmd` now holds: the
 to `sessions`), the two self-relationships of `sessions` (`rotated_from`,
 `lineage`), and four relationships the run pages draw — `assistant_missions`
 and `assistant_run_watches` to `runs` by `assistant_run_id`, and `runs` to
-`runs` by `forked_from` and by `delegation.source_run_id`. Read those from
+`runs` by `forked_from` and by `delegation.source_run_id`. It also lacks
+the `weeek_board_bindings` collection and its relationship to `teams`. Read those from
 the source or the data-model pages until the image is rendered again.
 
 ![The complete ERD as last rendered — it predates the relationships listed above](erd-complete.svg)
