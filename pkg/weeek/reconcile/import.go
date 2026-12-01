@@ -62,6 +62,14 @@ type importPlan struct {
 	resets []*native.Issue
 	// active are the cards with an active link of the binding board, by task.
 	active map[int64]*native.Issue
+
+	// What P5 wrote, for the placing of the blocker links: the links of the
+	// cards it created or restored, the subtasks whose flag it dropped, and the
+	// cards that turned out to be gone. Nothing of it needs a second read of
+	// the list of the cards.
+	written map[int64]native.BoardLink
+	dropped map[int64]bool
+	lost    map[int64]bool
 }
 
 type restoreItem struct {
@@ -100,7 +108,10 @@ func stepReadCards(ctx context.Context, p *Pass) error {
 
 func planImport(p *Pass, cards []*native.Issue) *importPlan {
 	key := p.Binding.TeamID
-	plan := &importPlan{key: key, boardID: p.Ref.BoardID, entry: p.Binding.EntryState, active: map[int64]*native.Issue{}}
+	plan := &importPlan{
+		key: key, boardID: p.Ref.BoardID, entry: p.Binding.EntryState, active: map[int64]*native.Issue{},
+		written: map[int64]native.BoardLink{}, dropped: map[int64]bool{}, lost: map[int64]bool{},
+	}
 	if plan.entry == "" {
 		plan.entry = binding.DefaultEntryState
 	}
@@ -243,10 +254,12 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 		}
 		if _, err := p.Native.Update(r.card.ID, native.Patch{BoardLink: link}); err != nil {
 			if errors.Is(err, tracker.ErrNotFound) {
+				plan.lost[r.task.ID] = true
 				continue // the card is gone; the next pass decides again
 			}
 			return Native("restore a link", err)
 		}
+		plan.written[r.task.ID] = *link
 		p.Wrote = true
 	}
 	for _, c := range plan.resets {
@@ -257,10 +270,12 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 		link.BlockerPlaced = false
 		if _, err := p.Native.Update(c.ID, native.Patch{BoardLink: link}); err != nil {
 			if errors.Is(err, tracker.ErrNotFound) {
+				plan.lost[c.BoardLink.TaskID] = true
 				continue
 			}
 			return Native("drop the flag of a link", err)
 		}
+		plan.dropped[c.BoardLink.TaskID] = true
 		p.Wrote = true
 	}
 	for _, t := range plan.create {
@@ -271,16 +286,18 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 		if title == "" {
 			title = substituteTitle(t.ID)
 		}
+		link := native.BoardLink{
+			Kind: LinkKind, BoardID: plan.boardID, TaskID: t.ID, State: plan.entry,
+			ColumnID: t.ColumnID, ParentTaskID: t.ParentID,
+		}
 		_, err := p.Native.Create(native.Issue{
 			ID: CardID(plan.key, plan.boardID, t.ID), Title: title, Body: t.Description, State: plan.entry,
-			BoardLink: &native.BoardLink{
-				Kind: LinkKind, BoardID: plan.boardID, TaskID: t.ID, State: plan.entry,
-				ColumnID: t.ColumnID, ParentTaskID: t.ParentID,
-			},
+			BoardLink: &link,
 		})
 		if err != nil {
 			return Native("create a card", err)
 		}
+		plan.written[t.ID] = link
 		p.Wrote = true
 		p.Stats.Created++
 	}
@@ -298,8 +315,3 @@ func mayWrite(ctx context.Context, p *Pass) error {
 	}
 	return nil
 }
-
-// placeBlockerLinks is the point of connection of the links "a subtask blocks
-// its parent" (part 8 of the feature): it runs after the cards were written,
-// and also when the writes ended with an error. Empty until that part fills it.
-func placeBlockerLinks(context.Context, *Pass, *importPlan) error { return nil }
