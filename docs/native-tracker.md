@@ -750,6 +750,26 @@ an operator clicking "add") uses the **same** contract:
   skipped, and the other two are the cards it had to write. The exported
   Go wrapper is `server.ImportForgeIssues`, which keeps the forge-client
   provider switch in one place.
+- **WEEEK import (opt-in, off by default).** With a WEEEK binding enabled
+  ([ADR-177](adr/177-weeek-board-sync.md)), each pass of the sync creates a
+  card for every open WEEEK task of the bound board that has none, in the
+  binding's **entry state** (`inbox` unless the operator chose another; read
+  once per pass and applied only to cards created after it — existing cards
+  never move; with no such state on the board, nothing is created and the pass
+  is not an error). Completed and deleted tasks are not imported. The card id
+  is **computed**, not issued: `native:` plus the UUID v5 of
+  `weeek:<binding key>:<board id>:<task id>` in a fixed namespace
+  (`reconcile.CardID`; a stored data format, never to change), so the primary
+  key of both stores refuses a second card for a task and a repeated pass
+  writes nothing. The card is created in one write together with its
+  `board_link` (`kind` `weeek`, the board, the task, and the agreed
+  `state`/`column_id` equal to what was observed, so nothing moves afterwards).
+  A card that carries a computed id but no link has its link restored from the
+  values seen now — no duplicate, nothing written to WEEEK. The title and
+  description are copied once; **no labels are set and no trust label**
+  (`triage:auto` / `needs:approval`) — WEEEK has no author classification for
+  the forge gate, and a card in `ready` without a bot stays plain board
+  content until an operator labels it. Subtasks are ordinary separate cards.
 
 ## Programmatic access
 
