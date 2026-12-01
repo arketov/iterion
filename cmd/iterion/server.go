@@ -72,6 +72,7 @@ import (
 	usernotifywebpush "github.com/arketov/iterion/pkg/usernotify/webpush"
 	"github.com/arketov/iterion/pkg/valkey"
 	"github.com/arketov/iterion/pkg/webhooks"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // `iterion server` is the cloud-mode HTTP server entry point. In
@@ -904,6 +905,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		ConnectorPackageStore:       stores.connectorPkgs,
 		ForgeIntegrations:           stores.forgeIntegration,
 		BoardBindings:               stores.boardBinding,
+		WeeekBindings:               stores.weeekBindings,
 		ProvisionApprovals:          stores.forgeApprovals,
 		ForgeOAuthApps:              stores.forgeOAuthApp,
 		ForgeGitHubApp:              forgeGitHubAppFromEnv(),
@@ -1039,6 +1041,7 @@ type cloudStores struct {
 	connectorPkgs    *connection.MongoPackageStore
 	forgeIntegration *forge.MongoRepoIntegrationStore
 	boardBinding     *forge.MongoBoardBindingStore
+	weeekBindings    *weekbinding.MongoStore
 	forgeApprovals   *forge.MongoProvisionApprovalStore
 	forgeOAuthApp    *forge.MongoOAuthAppStore
 	pluginSources    *pluginsource.MongoStore
@@ -1093,6 +1096,7 @@ func buildCloudStores(ctx context.Context, st *mongostore.Store, logger *iterlog
 		connectorPkgs:    connection.NewMongoPackageStore(st.DB()),
 		forgeIntegration: forge.NewMongoRepoIntegrationStore(st.DB()),
 		boardBinding:     forge.NewMongoBoardBindingStore(st.DB()),
+		weeekBindings:    weekbinding.NewMongoStore(st.DB()),
 		forgeApprovals:   forge.NewMongoProvisionApprovalStore(st.DB()),
 		forgeOAuthApp:    forge.NewMongoOAuthAppStore(st.DB()),
 		pluginSources:    pluginsource.NewMongoStore(st.DB()),
@@ -1150,6 +1154,7 @@ func buildCloudStores(ctx context.Context, st *mongostore.Store, logger *iterlog
 		{"connector_packages", s.connectorPkgs.EnsureSchema},
 		{"repo_integrations", s.forgeIntegration.EnsureSchema},
 		{"forge_board_bindings", s.boardBinding.EnsureSchema},
+		{"weeek_board_bindings", s.weeekBindings.EnsureSchema},
 		{"forge_provision_approvals", s.forgeApprovals.EnsureSchema},
 		{"forge_oauth_apps", s.forgeOAuthApp.EnsureSchema},
 		{"plugin_sources", s.pluginSources.EnsureSchema},

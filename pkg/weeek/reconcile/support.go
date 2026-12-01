@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/arketov/iterion/pkg/weeek/token"
 )
@@ -66,7 +65,7 @@ func (n *run) logLine(rep Report, end ending, streak int) {
 		n.rec.TeamID, n.ref.BoardID, outcome, tasks, s.Cards, s.Created, s.Processed, s.Unchanged,
 		s.Moved(), s.MovedToCard, s.MovedToWeeek, s.Reopened, s.ForcedDone, s.Conflicts, s.Refused,
 		s.SkippedMachine, s.Raced, s.Errors, n.unfit,
-		rep.Requests.Structure, rep.Requests.Task, rep.Requests.Write, time.Since(n.began).Seconds())
+		rep.Requests.Structure, rep.Requests.Task, rep.Requests.Write, n.r.now().Sub(n.began).Seconds())
 	if pe := end.err; pe != nil {
 		fmt.Fprintf(&b, " class=%s error=%q", pe.class, pe.text)
 		if pe.detail != "" {

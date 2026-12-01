@@ -194,7 +194,9 @@ type Report struct {
 	Streak int
 	// RetryNotBefore is the pause written with the result, zero when none.
 	RetryNotBefore time.Time
-	// Took is the duration of the pass on the monotonic clock.
+	// Took is the duration of the pass on the clock of the replica: the
+	// monotonic reading of time.Now in production, the controlled clock in
+	// tests (so the line of the log is stable).
 	Took time.Duration
 }
 
@@ -205,7 +207,7 @@ type Report struct {
 // server: its cancellation ends the pass without a result.
 func (r *Reconciler) Run(ctx context.Context, claimed binding.Binding) (rep Report) {
 	n := &run{
-		r: r, parent: ctx, began: time.Now(), claimed: claimed,
+		r: r, parent: ctx, began: r.now(), claimed: claimed,
 		ref: binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID, BoardID: claimed.BoardID},
 	}
 	defer func() {
@@ -217,7 +219,7 @@ func (r *Reconciler) Run(ctx context.Context, claimed binding.Binding) (rep Repo
 			rep = Report{Status: StatusError, Class: ClassInternal, Err: &passError{class: ClassInternal, text: textInternal}}
 		}
 		n.closeClient()
-		rep.Took = time.Since(n.began)
+		rep.Took = r.now().Sub(n.began)
 	}()
 	return n.execute()
 }
