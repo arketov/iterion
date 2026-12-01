@@ -81,6 +81,9 @@ type Pass struct {
 	Wrote bool
 	// imp is what P4 worked out for P5: the classes of the tasks.
 	imp *importPlan
+	// Plan is the status plan P6 made; P7 and P8 carry it out. Nil until P6
+	// ran.
+	Plan *Plan
 
 	// Stats are the counters of the pass.
 	Stats Stats

@@ -6,7 +6,11 @@
 // errors), how a deadline truncates a pass, how a panic is caught. The steps
 // P4…P8 (the cards, the import, the status plan and its two stages of
 // execution) are extension points, Steps, empty until the packages of those
-// parts fill them; the order is fixed here.
+// parts fill them; the order is fixed here. The import fills P4 and P5
+// (import.go), the status fills P6 and P7 (status.go, status_exec.go: the plan
+// of the table of decisions as a pure function, and stage A of its execution)
+// and leaves P8 a seam, StageBFunc, for the projection into WEEEK; PassSteps
+// is the assembly.
 //
 // The package depends on the client through the interface client.API, on the
 // binding store, on the store of the native board and on the token record

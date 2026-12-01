@@ -136,7 +136,7 @@ func (p *passRunner) Run(ctx context.Context, claimed binding.Binding) {
 	}
 	rec, err := reconcile.New(reconcile.Deps{
 		Store: p.d.Bindings, Native: board, Tokens: tokens, NewClient: p.newClient,
-		Log: p.d.Log, Redactor: p.redactor, Now: p.d.Now, Steps: reconcile.ImportSteps(),
+		Log: p.d.Log, Redactor: p.redactor, Now: p.d.Now, Steps: reconcile.PassSteps(),
 	})
 	if err != nil {
 		p.d.Log.Error("weeek sync: team=%s board=%d the pass cannot be built: %v", key, claimed.BoardID, err)
