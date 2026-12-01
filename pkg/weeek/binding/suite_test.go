@@ -1117,6 +1117,60 @@ func check24EditVsResult(t *testing.T, h *harness) {
 	if !b.Enabled || b.SyncLeaseOwner != "o" {
 		t.Fatalf("flag or lease lost: %+v", b)
 	}
+
+	// A result that changes nothing of a block (no Names, "keep" for the
+	// unconfirmed writes and the degradation) must not put the value it read
+	// over a concurrent edit: the edit renames the project and prunes the
+	// degradation, and neither may be rolled back by the results.
+	passB := h.start(t, "b", "ob", t0)
+	seed := okResult(t0)
+	seed.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 2})
+	seed.Degraded = Replace(Degraded{
+		Rows: []DegradedRow{
+			{State: "backlog", ColumnID: 301, Reason: DegradedColumnMissing, Affected: 1, Since: t0},
+			{State: "done", ColumnID: 304, Reason: DegradedColumnMissing, Affected: 2, Since: t0},
+		},
+		Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: t0},
+	})
+	h.record(t, "b", passB, seed)
+	wg.Add(2)
+	go func() { // the operator renames the project and drops the "done" row
+		defer wg.Done()
+		for i := 1; i <= n; i++ {
+			s := validSettings()
+			s.ProjectName = "edited-" + string(rune('a'+i%26))
+			s.Mapping = s.Mapping[:1]
+			if _, err := h.store.UpdateSettings(h.ctx, "b", s); err != nil {
+				t.Errorf("edit %d of b: %v", i, err)
+				return
+			}
+		}
+	}()
+	go func() { // the pass writes results that leave those blocks alone
+		defer wg.Done()
+		for i := 1; i <= n; i++ {
+			r := okResult(t0)
+			r.LastPass.Counters.Created = i
+			if err := h.store.RecordResult(h.ctx, "b", passB, r); err != nil {
+				t.Errorf("result %d of b: %v", i, err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	bb := h.get(t, "b")
+	if bb.ProjectName != "edited-"+string(rune('a'+n%26)) {
+		t.Fatalf("project_name %q, want the last edit's: a result rolled the name back", bb.ProjectName)
+	}
+	if bb.Degraded == nil || len(bb.Degraded.Rows) != 1 || bb.Degraded.Rows[0].ColumnID != 301 || bb.Degraded.Entry == nil {
+		t.Fatalf("degradation %+v, want only the row that stayed in the map (and the entry state): a result put the pruned row back", bb.Degraded)
+	}
+	if bb.Unconfirmed == nil || bb.Unconfirmed.Streak != 2 {
+		t.Fatalf("unconfirmed %+v: \"keep\" erased or changed it", bb.Unconfirmed)
+	}
+	if bb.LastPass == nil || bb.LastPass.Counters.Created != n || len(bb.Mapping) != 1 {
+		t.Fatalf("last_pass %+v or map %+v lost", bb.LastPass, bb.Mapping)
+	}
 }
 
 // 25.

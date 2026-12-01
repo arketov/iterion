@@ -71,8 +71,12 @@ var (
 	touchedEnable   = append([]string{fEnabled}, touchedResume...)
 	touchedClaim    = []string{fLastSyncedAt, fSyncLeaseUntil, fSyncLeaseOwner}
 	touchedSuspend  = []string{fSuspendedReason, fSuspendedAt}
-	touchedResult   = []string{fLastPass, fLastError, fFailureStreak, fRetryNotBefore, fUnconfirmed, fDegraded, fProjectName, fBoardName, fMapping}
-	touchedRelease  = []string{fSyncLeaseUntil, fSyncLeaseOwner}
+	// What a result always writes; the blocks it may leave alone (last_error,
+	// unconfirmed, degraded, the names and the map) are added only when the
+	// result changes them, so a write never puts a stale value over a
+	// concurrent edit or a concurrent clear.
+	touchedResult  = []string{fLastPass, fFailureStreak, fRetryNotBefore}
+	touchedRelease = []string{fSyncLeaseUntil, fSyncLeaseOwner}
 )
 
 // newBinding builds the record of a create: validated, defaults applied,
@@ -280,6 +284,7 @@ func (b *Binding) applyResult(r Result) ([]string, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
+	touched := append([]string(nil), touchedResult...)
 	lp := r.LastPass
 	b.LastPass = &lp
 	if lp.Outcome == OutcomeError {
@@ -289,6 +294,7 @@ func (b *Binding) applyResult(r Result) ([]string, error) {
 			le.Class = cutRunes(le.Class, MaxErrorClassLen)
 			le.Message = cutRunes(le.Message, MaxErrorMessageLen)
 			b.LastError = &le
+			touched = append(touched, fLastError)
 		}
 	} else {
 		b.FailureStreak = 0
@@ -297,20 +303,25 @@ func (b *Binding) applyResult(r Result) ([]string, error) {
 	switch r.Unconfirmed.Op {
 	case ChangeClear:
 		b.Unconfirmed = nil
+		touched = append(touched, fUnconfirmed)
 	case ChangeReplace:
 		u := r.Unconfirmed.Value
 		u.Key = cutRunes(u.Key, MaxUnconfirmedKeyLen)
 		b.Unconfirmed = &u
+		touched = append(touched, fUnconfirmed)
 	}
 	switch r.Degraded.Op {
 	case ChangeClear:
 		b.Degraded = nil
+		touched = append(touched, fDegraded)
 	case ChangeReplace:
 		b.Degraded = r.Degraded.Value.clone()
+		touched = append(touched, fDegraded)
 	}
 	if n := r.Names; n != nil {
 		b.ProjectName = cutRunes(n.ProjectName, MaxNameLen)
 		b.BoardName = cutRunes(n.BoardName, MaxNameLen)
+		touched = append(touched, fProjectName, fBoardName)
 		if len(b.Mapping) > 0 {
 			rows := append([]MapRow(nil), b.Mapping...)
 			for i := range rows {
@@ -319,10 +330,11 @@ func (b *Binding) applyResult(r Result) ([]string, error) {
 				}
 			}
 			b.Mapping = rows
+			touched = append(touched, fMapping)
 		}
 	}
 	b.normalize()
-	return touchedResult, nil
+	return touched, nil
 }
 
 // validate checks the structure of a result: the values the specification
