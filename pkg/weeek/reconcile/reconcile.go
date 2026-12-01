@@ -237,8 +237,8 @@ type run struct {
 	cl     client.API
 	before client.Counters
 
-	// snapshotComplete: the whole snapshot was read (the names and the
-	// degradation are then replaced whatever the pass ended with).
+	// snapshotComplete: the whole snapshot was read (the names are then
+	// refreshed whatever the pass ended with).
 	snapshotComplete bool
 	// cardsRead: P4 is done, so a deadline now only cuts the pass.
 	cardsRead bool
@@ -514,8 +514,13 @@ func (n *run) finish(end ending) Report {
 	res.LastPass.FinishedAt = now
 
 	if n.snapshotComplete {
-		res.Degraded = binding.Replace(cloneDegraded(n.p.Degraded))
 		res.Names = n.names()
+	}
+	// The degradation is computed by P4 from the whole snapshot and the cards:
+	// a pass that did not get through P4 has nothing to replace it with, and the
+	// block stays as it is.
+	if n.cardsRead {
+		res.Degraded = binding.Replace(cloneDegraded(n.p.Degraded))
 	}
 
 	rep := Report{Class: "", Stats: stats, Requests: reqs, Suspension: reason, RetryNotBefore: res.RetryNotBefore}

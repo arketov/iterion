@@ -275,6 +275,46 @@ func TestPass_AnErrorAfterTheWholeSnapshotReplacesTheDegradationAndTheNames(t *t
 	}
 }
 
+func seedDegraded(h *harness) {
+	h.seed(binding.Result{Degraded: binding.Replace(binding.Degraded{
+		Rows: []binding.DegradedRow{{State: "done", ColumnID: colDone, Reason: binding.DegradedColumnMissing, Affected: 3, Since: t0}},
+	})})
+}
+
+func requireDegradedKept(t *testing.T, h *harness) {
+	t.Helper()
+	b := h.get()
+	if b.Degraded == nil || len(b.Degraded.Rows) != 1 || b.Degraded.Rows[0].Affected != 3 ||
+		b.Degraded.Rows[0].Reason != binding.DegradedColumnMissing {
+		t.Fatalf("the degradation of the record was changed by a pass that did not finish P4: %+v", b.Degraded)
+	}
+}
+
+func TestPass_AnErrorInsideP4KeepsTheDegradationOfTheRecord(t *testing.T) {
+	h := newHarness(t)
+	seedDegraded(h)
+	h.steps = Steps{P4: func(context.Context, *Pass) error { return Native("list the cards", errors.New("disk")) }}
+	rep := h.pass(h.reconciler())
+	requireStatus(t, rep, StatusError)
+	requireClass(t, rep, ClassNativeBoardFailed)
+	requireDegradedKept(t, h)
+	// The snapshot was whole, so the names are still refreshed.
+	if b := h.get(); b.ProjectName != "Project A" {
+		t.Fatalf("names = %q", b.ProjectName)
+	}
+}
+
+func TestPass_ADeadlineBeforeTheEndOfP4KeepsTheDegradationOfTheRecord(t *testing.T) {
+	h := newHarness(t)
+	seedDegraded(h)
+	h.budget = 500 * time.Millisecond
+	h.steps = Steps{P4: func(c context.Context, _ *Pass) error { <-c.Done(); return c.Err() }}
+	rep := h.pass(h.reconciler())
+	requireStatus(t, rep, StatusError)
+	requireClass(t, rep, ClassUnavailable)
+	requireDegradedKept(t, h)
+}
+
 // The project or the board is absent from a successful answer: a suspension.
 func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testing.T) {
 	for _, c := range []struct {
