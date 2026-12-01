@@ -815,6 +815,21 @@ Terminal board states are **sinks**: `SetState` refuses to leave one
 `Reopen(id, toState)` is the one sanctioned exit (operator surfaces);
 `SetStateFrom(id, from, to)` is the CAS move for automated writers.
 
+A terminal state therefore stays a sink for every automated writer, and
+`Reopen` stays the only way out. An external board — GitHub Projects or
+WEEEK — does not get a second door: when a person moves the external item out
+of a *parking* state (a terminal state other than `done`, `blocked` by default)
+into a working one, the sync relays that gesture as a `Reopen`, and only then.
+The relay is deliberately narrow. It happens only when the card itself has not
+moved since the last pass (and, for WEEEK, only while the task is not
+completed, because the forced `done` would close the reopened card at once);
+if the card moved too, or the machine parked it, the card stays parked and the
+refusal is kept on the card (`board_link.conflict` for WEEEK). The completion
+column is never reopened from an external board: a move out of `done` is
+refused, the external item is put back to the column the card's state maps to
+(when the map has a row for it), and the operator reopens the card in
+iterion.
+
 An automated writer that mirrors an external board needs the move to check
 the source state *and* say why, so the contract also has
 `SetStateFromReason(id, from, to, reason)` (both stores; an empty reason is
