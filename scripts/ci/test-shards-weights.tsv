@@ -52,6 +52,7 @@ github.com/arketov/iterion/internal/sweep/publishedtree	76
 github.com/arketov/iterion/pkg/assistantmission	71
 github.com/arketov/iterion/pkg/dsl/unit	71
 github.com/arketov/iterion/internal/sweep/runtimecatalog	60
+github.com/arketov/iterion/pkg/weeek	60
 github.com/arketov/iterion/pkg/dsl/author	59
 github.com/arketov/iterion/scripts/ci/testcaps	58
 github.com/arketov/iterion/pkg/store/mongo	53

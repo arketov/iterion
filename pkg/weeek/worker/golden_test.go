@@ -90,6 +90,65 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 		collect("repeat", wd)
 	}
 
+	// The passes of the status (stage B included): the worker over the real
+	// steps, the real local board, an hour of controlled time between passes.
+	// picks says which pass (1-based) is a line of the golden and under what
+	// name; between runs after each pass.
+	multi := func(passes int, picks map[int]string, between func(wd *world, done int)) {
+		t.Helper()
+		wd := newWorld(t, memoryPair)
+		wd.createBinding(teamOne, boardA)
+		wd.steps = reconcile.PassSteps()
+		r := wd.replica("replica-a", wd.a)
+		seen := 0
+		for i := 1; i <= passes; i++ {
+			if n := r.worker.Tick(wd.ctx); n != 1 {
+				t.Fatalf("pass %d: %d passes started, want 1", i, n)
+			}
+			var all []logLine
+			for _, l := range wd.logs.lines(t) {
+				if strings.HasPrefix(l.Msg, "weeek sync: team=") && strings.Contains(l.Msg, " outcome=") {
+					all = append(all, l)
+				}
+			}
+			if name, ok := picks[i]; ok {
+				for _, l := range all[seen:] {
+					lines = append(lines, name+"\t"+l.Level+"\t"+l.Msg)
+				}
+			}
+			seen = len(all)
+			if between != nil {
+				between(wd, i)
+			}
+			wd.clock.Advance(time.Hour)
+		}
+		if weeektest.ContainsToken(wd.logs.text(), wd.tok) {
+			t.Fatal("the token is in the log")
+		}
+	}
+	// The card of the task of the first pass, moved to done in iterion.
+	moveToDone := func(wd *world) {
+		t.Helper()
+		if _, err := wd.board.SetState(reconcile.CardID(teamOne, boardA, 5001), "done"); err != nil {
+			t.Fatalf("move the card to done: %v", err)
+		}
+	}
+	// created, then moved: the import creates the card, and the move of the
+	// card to done is projected with its two writes and one confirming read.
+	multi(2, map[int]string{1: "created", 2: "moved"}, func(wd *world, done int) {
+		if done == 1 {
+			moveToDone(wd)
+		}
+	})
+	// unconfirmed: WEEEK answers the write with success and changes nothing;
+	// the third pass in a row with the same write suspends the binding.
+	multi(4, map[int]string{2: "unconfirmed", 4: "suspended_unconfirmed"}, func(wd *world, done int) {
+		if done == 1 {
+			moveToDone(wd)
+			wd.weeek.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/board-column", Action: weeektest.NoChange()})
+		}
+	})
+
 	got := strings.Join(lines, "\n") + "\n"
 	if *updateGolden {
 		if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {

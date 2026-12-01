@@ -16,10 +16,9 @@ import (
 
 // Layer П of the status (status-sync spec): the pass with the steps P4…P8 over
 // the real local store of the native board, the real binding store, the real
-// client and the fake WEEEK server. Stage B is not wired in this part, so these
-// tests cover the rows that write nothing to WEEEK (stage A) and prove that a
-// card whose plan writes to WEEEK is left alone. The tasks and cards are
-// synthetic.
+// client and the fake WEEEK server. These tests cover the rows that write
+// nothing to WEEEK (stage A); stage B has its own file (stageb_pass_test.go).
+// The tasks and cards are synthetic.
 
 const (
 	colReady   = int64(102)
@@ -661,14 +660,16 @@ func TestStatus_S13_TheCardWinsWhenItsMoveIsLaterAndItsStateHasNoColumn(t *testi
 	h.restAfter(r, 1)
 }
 
-// ---- stage B is not wired ---------------------------------------------------
+// ---- the seam of stage B ----------------------------------------------------
 
-func TestStatus_ACardWhosePlanWritesToWEEEKIsLeftUntouchedByThisStage(t *testing.T) {
+func TestStatus_AStageBThatDoesNothingLeavesItsCardsUntouchedAndStageAIsCarriedOut(t *testing.T) {
 	// The card moved to in_progress: the projection (stage B) writes the column.
-	// The seam is not wired, so the card is not counted, the link is not
-	// advanced and nothing is written, pass after pass; the other cards are
-	// processed as usual.
+	// The seam is given an executor that does nothing, so the card is not
+	// counted, the link is not advanced and nothing is written, pass after
+	// pass; the other cards are processed as usual (the stages are independent).
 	h := newStatusHarness(t, mapRows())
+	h.steps = StatusSteps(func(context.Context, *Pass, []*Item) error { return nil })
+	h.steps.P4, h.steps.P5 = ImportSteps().P4, ImportSteps().P5
 	h.pair(5001, native.StateReady, colReady, false)
 	h.pair(5002, native.StateReady, colReady, false)
 	h.operatorMove(5001, native.StateInProgress)
@@ -727,7 +728,7 @@ func TestStatus_TheBucketsAddUpOverAPassWithEveryKindOfRow(t *testing.T) {
 	h.moveWithReason(5006, native.StateReady, native.StateBacklog, tracker.ReasonUnlaunchable)
 	h.pair(5007, native.StateReady, colReady, false) // С-10 without a column
 	h.operatorMove(5007, native.StateReview)
-	h.pair(5008, native.StateReady, colReady, false) // stage B: left alone
+	h.pair(5008, native.StateReady, colReady, false) // stage B: the projection
 	h.operatorMove(5008, native.StateInProgress)
 	h.pair(5009, native.StateDone, colDone, true) // С-6
 	h.w.OperatorMove(5009, colReady)
@@ -744,10 +745,13 @@ func TestStatus_TheBucketsAddUpOverAPassWithEveryKindOfRow(t *testing.T) {
 	if cnt.Processed != 9 || cnt.Sum() != cnt.Processed {
 		t.Fatalf("plan counts = %+v: the identity does not hold", cnt)
 	}
-	// At the level of the pass: the cards of stage B were not carried out.
-	wantBuckets(t, rep, Stats{Processed: 8, Unchanged: 2, MovedToCard: 1, Reopened: 1, ForcedDone: 1, Refused: 2, SkippedMachine: 1})
+	// At the level of the pass: the same, stage B included (the card 5008 is
+	// carried to WEEEK: one write and the confirming read).
+	wantBuckets(t, rep, Stats{Processed: 9, Unchanged: 2, MovedToCard: 1, MovedToWeeek: 1, Reopened: 1, ForcedDone: 1, Refused: 2, SkippedMachine: 1})
 	wantIdentity(t, rep)
-	noWeeekWrites(t, h)
+	if _, task, write := h.requests(); task != 1 || write != 1 {
+		t.Fatalf("the pass made %d task reads and %d writes to WEEEK, want 1 and 1", task, write)
+	}
 }
 
 // ---- races and failures of the native board -----------------------------------
