@@ -190,6 +190,13 @@ erDiagram
         datetime sync_lease_until
         string sync_lease_owner
     }
+    weeek_board_bindings {
+        string _id PK, FK "teams._id - the tenant IS the id"
+        datetime last_synced_at
+        datetime sync_lease_until
+        string sync_lease_owner "replica id / a random part new on every pass"
+        datetime retry_not_before
+    }
     leases {
         string _id PK "the lease NAME - never a tenant"
         string owner "the host plus a random suffix"
@@ -198,7 +205,7 @@ erDiagram
     }
 ```
 
-- **Five mechanisms, five grains.** A card is held by a *fenced CAS claim* (marker plus epoch plus a 15-minute lease); an effect row is held by a *claim id with a 2-minute horizon*; one team's board binding is held, for the length of a reconciliation pass, by a *watermark CAS plus a 5-minute lease*; a named periodic net is held by a *sticky lease* in `leases`; and a schedule's next fire is held by a CAS on `next_fire_at` (`cloudsched`'s `ClaimTick`) — no lease, exactly once per slot. Only the sticky lease is an election.
+- **Five mechanisms, five grains.** A card is held by a *fenced CAS claim* (marker plus epoch plus a 15-minute lease); an effect row is held by a *claim id with a 2-minute horizon*; one team's board binding — the GitHub project board in `forge_board_bindings`, the WEEEK board in `weeek_board_bindings` — is held, for the length of a reconciliation pass, by a *watermark CAS plus a 5-minute lease* (WEEEK's pass also bounds itself to 4 minutes and never renews the lease, and its owner string carries a part that is new on every pass); a named periodic net is held by a *sticky lease* in `leases`; and a schedule's next fire is held by a CAS on `next_fire_at` (`cloudsched`'s `ClaimTick`) — no lease, exactly once per slot. Only the sticky lease is an election.
 - **There is no dispatcher-coordinator lease.** `leases` holds two names in this tree, `merge-gate-sweeper` (the merge-gate sweep) and `board-issue-sync` (the forge→board issue sync of the repo integrations).
 - **`pkg/lease` is load reduction, not mutual exclusion.** A holder that stalls past its TTL can overlap its successor, so the package is for idempotent reconciliation nets whose *cost* scales with replicas.
 - **A lease running out does nothing by itself.** The expiry is a predicate the sweeps query, never a timer.

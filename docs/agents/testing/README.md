@@ -16,4 +16,5 @@
 | [background-oracles.md](background-oracles.md) | Proving an immediate background-session end independently of CLI startup, and distinguishing it from budget assertions. |
 | [boundary-oracles.md](boundary-oracles.md) | Redaction bounds, fmt deadlines, Mongo/watch, leases, parser work, React titles/menu, sign-out retries, pricing isolation. |
 | [weeek-fake-server.md](weeek-fake-server.md) | Testing anything that talks to WEEEK: the fake HTTP server and its in-memory twin over one World, the failure-injection rules, the request journal, parity of the two. |
+| [weeek-replicas.md](weeek-replicas.md) | The WEEEK sync's layer Р: two or more replicas over one binding store (memory, file, Mongo) on real goroutines and a controlled clock, the journal-based "one pass per interval" claim, the guard tests О1/О4/О5/О6 and golden Г1. |
 | [weeek-binding-store.md](weeek-binding-store.md) | The WEEEK binding store: one contract suite run on memory, file, two file instances and Mongo; real-goroutine concurrency checks; the extra file and Mongo checks. |

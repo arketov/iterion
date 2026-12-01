@@ -479,6 +479,24 @@ sends no request after its first error), keeps at most one request in flight,
 and opens a connection per request, so the number of requests it counts is
 exactly the number that reached the server.
 
+## WEEEK sync retry pause (server)
+
+After a pass of the WEEEK board sync ends with an error that cost at least one
+request to WEEEK, the binding is not taken again before a pause that doubles
+with the series of failed passes (`min(interval × 2^(n−1), ceiling)` counted
+from the claim of the pass that failed; a wait hint of WEEEK — `Retry-After` on
+a 429 or 5xx — is honoured whatever the ceiling). The ceiling is the one
+variable below. It is per process, applies to every binding of every team and
+is not in the binding record, the REST API, the CLI or the studio; it is read at
+the start of every pass, so a change needs no restart. Like the two WEEEK
+variables above, a wrong value is **not** replaced by the default: the pass ends
+with a `client_misconfigured` error that names the variable, with no request to
+WEEEK.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `ITERION_WEEEK_RETRY_MAX_PAUSE_SECONDS` | Ceiling of the retry pause, in whole seconds from 1 to 315360000 (the upper bound of a binding's interval). A value below a binding's interval is raised to that interval, as the default is. Raise it to try a dead WEEEK less often; lower it to retry sooner after a long outage. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every pass. | `1800` (30 minutes) |
+
 ## GitLab quick actions (server)
 
 GitLab runs a quick action — `/merge`, `/approve`, `/close`, `/label`,

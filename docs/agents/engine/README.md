@@ -11,7 +11,7 @@ view in [architecture.md](../../architecture.md).
 | [account-erasure.md](account-erasure.md) | Account erasure, pseudonyms and store seams. |
 | [http-failures.md](http-failures.md) | HTTP failures, correlation. |
 | [workspace-and-review-scope.md](workspace-and-review-scope.md) | Workspace capture/restore, review scope. |
-| [events-leases-and-schedules.md](events-leases-and-schedules.md) | Triggers, elections, queues. |
+| [events-leases-and-schedules.md](events-leases-and-schedules.md) | Triggers, elections, queues; the WEEEK sync's per-binding election and pass deadline. |
 | [extensions-and-bot-sources.md](extensions-and-bot-sources.md) | Plugins, skills, bot sources. |
 | [dsl-backend-execution.md](dsl-backend-execution.md) | DSL pipeline, backends, runtime, store, server, forge. |
 | [dsl-and-runtime.md](dsl-and-runtime.md) | Compiled graph, target capabilities, workflow execution. |
