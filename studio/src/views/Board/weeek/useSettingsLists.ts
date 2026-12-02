@@ -96,9 +96,12 @@ export function useSettingsLists(teamKey: string | null): SettingsLists {
       if (!team) return;
       const mine = ++seq.current[name];
       set({ status: "loading", items: [], failure: null, forId });
-      read(team).then(
+      // A read that throws at once is a failed read too.
+      Promise.resolve()
+        .then(() => read(team))
+        .then(
         (items) => {
-          if (seq.current[name] === mine) set({ status: "ok", items, failure: null, forId });
+          if (seq.current[name] === mine) set({ status: "ok", items: items ?? [], failure: null, forId });
         },
         (e: unknown) => {
           if (seq.current[name] === mine) {

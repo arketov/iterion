@@ -1497,7 +1497,13 @@ describe("the creation form and the operator's scenarios (ФТ-2.1, ФТ-3.3, Ф
     fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Save and continue" }));
     expect(await screen.findByText("Settings saved. The sync is still suspended: resume it.")).toBeTruthy();
     enable.mockResolvedValue(docOf({ board_id: 203, board_name: "Backlog board", health: "waiting" }));
-    fireEvent.click(within(screen.getByText(/the selected project or board is no longer in the list WEEEK returns/).closest("[role=alert]") as HTMLElement).getByRole("button", { name: "Resume sync" }));
+    const resumeInBanner = () =>
+      within(
+        screen.getByText(/the selected project or board is no longer in the list WEEEK returns/).closest("[role=alert]") as HTMLElement,
+      ).getByRole("button", { name: "Resume sync" }) as HTMLButtonElement;
+    // the saved form no longer holds edits, so the banner's button frees itself
+    await waitFor(() => expect(resumeInBanner().disabled).toBe(false));
+    fireEvent.click(resumeInBanner());
     await waitFor(() => expect(screen.getByTestId("weeek-reading").textContent).toContain("Waiting for a pass"));
   });
 
@@ -1538,7 +1544,7 @@ describe("what the screen reaches (C15)", () => {
     await addRow(2, "ready", "302");
     expect(JSON.stringify(Object.entries(localStorage))).toBe("[]");
     expect(JSON.stringify(Object.entries(sessionStorage))).toBe("[]");
-    expect(window.location.href).not.toContain("300");
+    expect(window.location.search + window.location.hash).toBe("");
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   });
 });

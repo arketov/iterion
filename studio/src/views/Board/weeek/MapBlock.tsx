@@ -306,16 +306,19 @@ function EditRow(props: {
 
   return (
     <fieldset className="space-y-2 rounded border border-border-default p-3" disabled={props.disabled}>
-      <legend className="px-1 text-micro font-medium text-fg-default">{label}</legend>
+      <legend id={`${ids}-legend`} className="px-1 text-micro font-medium text-fg-default">
+        {label}
+      </legend>
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <div className="space-y-1">
-          <label htmlFor={`${ids}-state`} className="block text-micro font-medium text-fg-default">
+          <label id={`${ids}-state-label`} htmlFor={`${ids}-state`} className="block text-micro font-medium text-fg-default">
             {t("map.state")}
           </label>
           <Select
             id={`${ids}-state`}
             ref={stateRef}
             size="md"
+            aria-labelledby={`${ids}-legend ${ids}-state-label`}
             value={row.state}
             error={stateMessages.length > 0}
             aria-describedby={stateMessages.length > 0 ? stateMessages.map((m) => m.id).join(" ") : undefined}
@@ -333,12 +336,13 @@ function EditRow(props: {
           </Select>
         </div>
         <div className="space-y-1">
-          <label htmlFor={`${ids}-column`} className="block text-micro font-medium text-fg-default">
+          <label id={`${ids}-column-label`} htmlFor={`${ids}-column`} className="block text-micro font-medium text-fg-default">
             {t("map.column")}
           </label>
           <Select
             id={`${ids}-column`}
             size="md"
+            aria-labelledby={`${ids}-legend ${ids}-column-label`}
             value={row.columnId === null ? "" : String(row.columnId)}
             error={columnMessages.length > 0}
             aria-describedby={columnMessages.length > 0 ? columnMessages.map((m) => m.id).join(" ") : undefined}
