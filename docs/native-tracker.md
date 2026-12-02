@@ -21,6 +21,23 @@ directly constrains future runs:
 
 ![Studio board label manager grouped by namespace](images/studio/board-labels.png)
 
+The optional [WEEEK board sync](adr/177-weeek-board-sync.md) is set up on the
+board sub-page `/board/weeek` ("WEEEK sync"; there is no sidebar entry, like
+the other board sub-pages). It works in the cloud and locally: in the cloud it
+shows the active team's binding, locally the single `local` one. The page
+reads the binding's state document (`GET …/weeek-binding`) when it opens and
+then every 15 s — never more often than every 10 s, paused while the browser
+tab is hidden, backing off to 60 s after failures — and talks only to the
+`/api/teams/{id}/weeek-binding` routes (and, for the settings blocks, the
+board's read-only state list). It never reads WEEEK on its own: the lists of
+projects, boards and columns load only when the operator asks. A team member
+sees the state read-only; a team admin (always, locally) can also save the
+token. The token is typed into a password field, sent in the body of
+`PUT …/weeek-binding/token` and cleared after every answer; it is not kept in
+the browser's storage, the address or the request cache. The page's texts live
+in one English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the
+studio shows the English set until it has an interface language.
+
 ## Storage layout
 
 ```
