@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Spinner } from "@/components/ui/Spinner";
 import { errorMessage } from "@/lib/errorHints";
+import { WeeekPointer } from "@/views/Board/weeek/boardEntry";
 import { useConfirm } from "@/hooks/useConfirm";
 import { listForgeConnections } from "@/api/forgeConnections";
 import {
@@ -150,6 +151,8 @@ export default function ProjectBoardTab({
           the board hydrates them, it never creates them.
         </p>
       </div>
+
+      <WeeekPointer />
 
       {err && (
         <InlineBanner tone="danger" layout="inline">

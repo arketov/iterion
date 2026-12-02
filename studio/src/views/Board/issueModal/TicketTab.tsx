@@ -13,6 +13,7 @@ import { TagInput } from "@/components/ui/TagInput";
 import { Field } from "./Field";
 import { LastRunSection } from "./LastRunSection";
 import { PullRequestsSection } from "./PullRequestsSection";
+import { WeeekCardSection } from "../weeek/boardEntry";
 
 interface TicketTabProps {
   board: NativeBoard;
@@ -168,6 +169,8 @@ export function TicketTab({
         )}
 
       {initial && <PullRequestsSection issue={initial} />}
+
+      {initial && <WeeekCardSection link={initial.board_link} />}
 
       {(board.fields ?? []).map((f) => (
         <Field key={f.name} label={(f.display ?? f.name) + ` (${f.type})`}>

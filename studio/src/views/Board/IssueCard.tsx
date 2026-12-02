@@ -12,6 +12,7 @@ import type { NativeIssue } from "@/api/native";
 import { ApproveTriageBanner } from "./ApproveTriage";
 import { labelPalette, pickPinnedFields, shortID } from "./labelPalette";
 import { PushToForgeButton } from "./PushToForge";
+import { RefusedMoveBadge, hasRefusedMove, useWeeekReading } from "./weeek/boardEntry";
 
 // Max label chips shown on a card before collapsing the rest into "+N".
 const MAX_CARD_LABELS = 3;
@@ -97,6 +98,10 @@ export function IssueCard({
   }
   const hoverTitle = previewLines.length > 0 ? previewLines.join("\n\n") : undefined;
   const [dragging, setDragging] = useState(false);
+  // The WEEEK badge: only an active link (the bound board's task) that carries
+  // a refused move; without the shared reading there is no badge.
+  const weeekReading = useWeeekReading();
+  const weeekRefused = hasRefusedMove(iss.board_link, weeekReading);
   const pinnedFields = iss.fields ? pickPinnedFields(iss.fields) : [];
   // The card carries no widget role: it holds the label chips, the run
   // links and the banner buttons, so a role="button" around them is
@@ -289,6 +294,11 @@ export function IssueCard({
         )}
         <PushToForgeButton iss={iss} />
       </div>
+      {weeekRefused && (
+        <div className="mt-1">
+          <RefusedMoveBadge cardId={shortID(iss.id)} onOpen={onOpen} />
+        </div>
+      )}
       <ApproveTriageBanner iss={iss} compact />
       {running && (
         <div className="mt-1 flex items-center justify-between gap-2 rounded bg-success-soft px-1.5 py-1 text-caption text-success-fg">
