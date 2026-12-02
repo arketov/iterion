@@ -14,6 +14,11 @@
 // keys beyond the spec's tables (`status.heading`, `status.changed`,
 // `status.refusedCards`, `status.suspendedSince`, `time.justNow`, `time.now`):
 // the mockups and the clock rules name them, the tables do not list them.
+// `map.row` ("Row N", the group label of a map row), `map.terminal` (the mark
+// of a terminal state in the state lists), `entry.heading` (the title of the
+// entry-state block) and `action.heading` (the hidden title of the actions
+// block) are the same kind: the spec's text and the mockups use them, the
+// tables do not list them.
 
 export type Lang = "en" | "ru";
 
@@ -119,6 +124,7 @@ const EN_TEXTS = {
   "token.saved": "The token was checked and saved.",
   "token.savedResumed":
     "The token was checked and saved. The suspension is lifted and the next pass runs soon.",
+  "action.heading": "Actions",
   "action.create": "Create binding",
   "action.save": "Save settings",
   "action.edit": "Edit settings",
@@ -155,6 +161,8 @@ const EN_TEXTS = {
   "map.state": "iterion state",
   "map.column": "WEEEK column",
   "map.add": "Add row",
+  "map.row": "Row {n}",
+  "map.terminal": "terminal",
   "map.remove": "Remove row {state} ↔ {column}",
   "map.rowIncomplete": "Choose both a state and a column, or remove the row.",
   "map.stateDuplicated": "State {state} is already mapped to column {column}.",
@@ -176,6 +184,7 @@ const EN_TEXTS = {
     "The map belongs to the previous board. Choose a column on the new board for each row, or remove the row. Columns are not matched by name.",
   "map.statesUnavailable":
     "The states of the native board could not be read, so the map and the entry state cannot be edited now.",
+  "entry.heading": "Entry state and interval",
   "entry.label": "Entry state for new cards",
   "entry.hint":
     "Cards created from new WEEEK tasks start here. Changing it affects only cards created later.",
@@ -371,6 +380,7 @@ const RU_TEXTS: Record<TextKey, string> = {
   "token.checking": "Токен проверяется в WEEEK…",
   "token.saved": "Токен проверен и сохранён.",
   "token.savedResumed": "Токен проверен и сохранён. Приостановка снята, ближайший проход скоро.",
+  "action.heading": "Действия",
   "action.create": "Создать привязку",
   "action.save": "Сохранить настройки",
   "action.edit": "Изменить настройки",
@@ -406,6 +416,8 @@ const RU_TEXTS: Record<TextKey, string> = {
   "map.state": "Состояние iterion",
   "map.column": "Столбец WEEEK",
   "map.add": "Добавить строку",
+  "map.row": "Строка {n}",
+  "map.terminal": "терминальное",
   "map.remove": "Удалить строку {state} ↔ {column}",
   "map.rowIncomplete": "Выберите и состояние, и столбец или удалите строку.",
   "map.stateDuplicated": "Состояние {state} уже сопоставлено со столбцом {column}.",
@@ -427,6 +439,7 @@ const RU_TEXTS: Record<TextKey, string> = {
     "Карта относится к прежней доске. Выберите для каждой строки столбец новой доски или удалите строку. Столбцы по названию не подбираются.",
   "map.statesUnavailable":
     "Состояния нативной доски не прочитались, поэтому карту и входное состояние сейчас править нельзя.",
+  "entry.heading": "Входное состояние и интервал",
   "entry.label": "Входное состояние новых карточек",
   "entry.hint":
     "Карточки из новых задач WEEEK создаются здесь. Смена касается только карточек, созданных позже.",
