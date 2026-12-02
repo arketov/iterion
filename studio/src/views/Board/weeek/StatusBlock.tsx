@@ -13,6 +13,7 @@ import { Card } from "@/components/ui/Card";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { absoluteWhen, passDurationText, relativeUntil, relativeWhen } from "./weeekTime";
 import { lastErrorClassText } from "./errorText";
+import { FORCED_DONE_ANCHOR } from "./settingsModel";
 import { hasText, t, tDynamic } from "./texts";
 
 const COUNTERS = ["created", "moved", "forced_done", "conflicts", "refused", "errors"] as const;
@@ -54,6 +55,10 @@ export interface StatusBlockProps {
   onResume?: () => void;
   /** An action of this block is running. */
   busy?: boolean;
+  /** Why "Resume sync" is unavailable (unsaved edits in the settings form), if it is. */
+  resumeBlockedHint?: string | null;
+  /** Another request of the page runs: one request at a time, so "Resume sync" waits. */
+  otherBusy?: boolean;
   /** The failure of an action of this block (rendered as a danger banner). */
   actionError?: ReactNode;
 }
@@ -66,6 +71,8 @@ function StatusBlockImpl({
   onChangeAddress,
   onResume,
   busy,
+  resumeBlockedHint,
+  otherBusy,
   actionError,
 }: StatusBlockProps) {
   const binding = doc.binding;
@@ -79,7 +86,14 @@ function StatusBlockImpl({
   const showButtons = canManage;
 
   const resumeButton = showButtons && onResume && (
-    <Button size="sm" variant="secondary" onClick={onResume} loading={busy} disabled={busy}>
+    <Button
+      size="sm"
+      variant="secondary"
+      onClick={onResume}
+      loading={busy}
+      disabled={busy || !!otherBusy || !!resumeBlockedHint}
+      aria-describedby={resumeBlockedHint ? "weeek-resume-hint" : undefined}
+    >
       {t("action.resume")}
     </Button>
   );
@@ -117,6 +131,11 @@ function StatusBlockImpl({
       >
         <p>{text}</p>
         <p className="mt-1">{t("resume.sameCause")}</p>
+        {resumeBlockedHint && (
+          <p id="weeek-resume-hint" className="mt-1">
+            {resumeBlockedHint}
+          </p>
+        )}
       </InlineBanner>,
     );
   }
@@ -248,6 +267,23 @@ function StatusBlockImpl({
               <dd className="font-medium">{lastPass.counters[c]}</dd>
               {COUNTER_HINTS.has(c) && (
                 <dd className="text-micro text-fg-muted">{tDynamic(`counter.${c}.hint`)}</dd>
+              )}
+              {c === "forced_done" && (
+                <dd className="text-micro">
+                  {/* A link to the text of the rule in the map block: the address does not change. */}
+                  <a
+                    href={`#${FORCED_DONE_ANCHOR}`}
+                    className="underline hover:text-fg-default"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      const target = document.getElementById(FORCED_DONE_ANCHOR);
+                      target?.focus();
+                      target?.scrollIntoView?.({ block: "nearest" });
+                    }}
+                  >
+                    {t("action.details")}
+                  </a>
+                </dd>
               )}
             </div>
           ))}

@@ -27,16 +27,25 @@ export interface TokenBlockProps {
   canManage: boolean;
   /** Raise the counter to open the replace field (the suspension banner's button). */
   openSignal?: number;
+  /** Raise the counter to give the block focus (a request refused with token_not_set). */
+  focusSignal?: number;
   store?: WeeekStatusStore;
 }
 
 type Outcome = { kind: "saved" } | { kind: "resumed" } | { kind: "error"; failure: FailureText } | null;
 
-export function TokenBlock({ doc, canManage, openSignal = 0, store = weeekStatus }: TokenBlockProps) {
+export function TokenBlock({
+  doc,
+  canManage,
+  openSignal = 0,
+  focusSignal = 0,
+  store = weeekStatus,
+}: TokenBlockProps) {
   const ids = useId();
   const warningId = `${ids}-warning`;
   const errorId = `${ids}-error`;
   const inputRef = useRef<HTMLInputElement>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const docRef = useRef(doc);
   docRef.current = doc;
 
@@ -63,6 +72,16 @@ export function TokenBlock({ doc, canManage, openSignal = 0, store = weeekStatus
   useEffect(() => {
     if (expanded) inputRef.current?.focus();
   }, [expanded]);
+
+  // A refusal with token_not_set elsewhere on the page: this block gets focus
+  // (the field when it is shown, else the block itself).
+  const lastFocusSignal = useRef(focusSignal);
+  useEffect(() => {
+    if (focusSignal === lastFocusSignal.current) return;
+    lastFocusSignal.current = focusSignal;
+    if (inputRef.current) inputRef.current.focus();
+    else regionRef.current?.focus();
+  }, [focusSignal]);
 
   async function submit() {
     if (busy || value === "") return;
@@ -111,7 +130,13 @@ export function TokenBlock({ doc, canManage, openSignal = 0, store = weeekStatus
   const errorText = outcome?.kind === "error" ? outcome.failure : null;
 
   return (
-    <Card role="region" aria-labelledby={`${ids}-heading`} className="space-y-3 text-label">
+    <Card
+      ref={regionRef}
+      tabIndex={-1}
+      role="region"
+      aria-labelledby={`${ids}-heading`}
+      className="space-y-3 text-label outline-none"
+    >
       <h2 id={`${ids}-heading`} className="text-sm font-semibold text-fg-default">
         {t("token.heading")}
       </h2>

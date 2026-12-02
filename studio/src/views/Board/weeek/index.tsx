@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Spinner } from "@/components/ui/Spinner";
 import { failureText } from "./errorText";
+import { SettingsSection } from "./SettingsSection";
 import { StatusBlock, readingText } from "./StatusBlock";
 import { weeekStatus, type WeeekStatusStore } from "./statusStore";
 import { TokenBlock } from "./TokenBlock";
@@ -40,6 +41,12 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
   const [replaceSignal, setReplaceSignal] = useState(0);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  // The settings form talks to the rest of the page through these: a request of
+  // its own blocks "Resume sync", and so do its unsaved edits.
+  const [addressSignal, setAddressSignal] = useState(0);
+  const [tokenFocusSignal, setTokenFocusSignal] = useState(0);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [settingsPending, setSettingsPending] = useState(false);
 
   // --- header slot: title on the left, team (cloud) or scope (local) on the right ---
   const left = useMemo(
@@ -86,6 +93,8 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
     if (!res.ok) setResumeError(failureText(res.failure)?.text ?? null);
   }, [store]);
   const openReplace = useCallback(() => setReplaceSignal((n) => n + 1), []);
+  const openAddress = useCallback(() => setAddressSignal((n) => n + 1), []);
+  const focusToken = useCallback(() => setTokenFocusSignal((n) => n + 1), []);
 
   const canManage = access.canManage && !(snap?.forbiddenOnWrite ?? false);
 
@@ -143,8 +152,11 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
             lastOkAt={snap.lastOkAt}
             canManage={canManage}
             onReplaceToken={openReplace}
+            onChangeAddress={openAddress}
             onResume={resume}
             busy={resuming}
+            otherBusy={settingsPending}
+            resumeBlockedHint={settingsDirty ? t("action.enableNeedsSave") : null}
             actionError={
               resumeError ? (
                 <InlineBanner tone="danger" layout="inline">
@@ -154,9 +166,28 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
             }
           />
         )}
-        <TokenBlock doc={doc} canManage={canManage} openSignal={replaceSignal} store={store} />
-        {/* The blocks of the later slices (project and board, column map, entry
-            state and interval, actions) mount here, below the token. */}
+        <TokenBlock
+          doc={doc}
+          canManage={canManage}
+          openSignal={replaceSignal}
+          focusSignal={tokenFocusSignal}
+          store={store}
+        />
+        {access.key && (
+          <SettingsSection
+            // A team change drops the form, its edits and its lists.
+            key={access.key}
+            doc={doc}
+            teamKey={access.key}
+            canManage={canManage}
+            store={store}
+            addressSignal={addressSignal}
+            externalBusy={resuming}
+            onDirtyChange={setSettingsDirty}
+            onPendingChange={setSettingsPending}
+            onFocusToken={focusToken}
+          />
+        )}
       </div>
     );
   }
