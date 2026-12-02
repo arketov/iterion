@@ -86,6 +86,7 @@ describe("the WEEEK client paths, methods and bodies (R1–R10)", () => {
       "PUT /teams/team-1/weeek-binding",
       "POST /teams/team-1/weeek-binding/enable",
       "POST /teams/team-1/weeek-binding/disable",
+      "DELETE /teams/team-1/weeek-binding",
     ]);
   });
 

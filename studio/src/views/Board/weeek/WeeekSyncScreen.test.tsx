@@ -255,11 +255,12 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
         last_error: { class: "rate_limited", message: "429 too many requests", at: "2026-11-27T11:59:12.000Z" },
       }),
     );
-    expect(screen.getByText(/Rate limit\. WEEEK rate limit reached/)).toBeTruthy();
+    // the banner and the last-error field both carry it
+    expect(screen.getAllByText(/Rate limit\. WEEEK rate limit reached/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Next attempt not earlier than/)).toBeTruthy();
     expect(screen.getByText(/Failed passes in a row: 2/)).toBeTruthy();
     expect(screen.getByText("The sync retries on its own.")).toBeTruthy();
-    expect(screen.getByText("429 too many requests")).toBeTruthy();
+    expect(screen.getAllByText("429 too many requests").length).toBeGreaterThan(0);
   });
 
   it("shows an unknown last-error class by its identifier with the server's message", async () => {
@@ -269,8 +270,8 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
         last_error: { class: "a_class_from_the_future", message: "something new", at: "2026-11-27T11:59:12.000Z" },
       }),
     );
-    expect(screen.getByText("a_class_from_the_future")).toBeTruthy();
-    expect(screen.getByText("something new")).toBeTruthy();
+    expect(screen.getAllByText("a_class_from_the_future").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("something new").length).toBeGreaterThan(0);
   });
 
   it("a pause already in the past reads 'now'", async () => {
@@ -686,6 +687,8 @@ describe("accessibility (C12)", () => {
 
   it("is reachable with the keyboard alone: label, field, then the button, in that order", async () => {
     await mountWith({ token_set: false, binding: null });
+    // the button is enabled only once something is typed
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "synthetic-keyboard-probe" } });
     const focusables = Array.from(document.querySelectorAll<HTMLElement>("a[href], button, input")).filter(
       (el) => !(el as HTMLButtonElement).disabled,
     );
