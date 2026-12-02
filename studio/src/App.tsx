@@ -34,6 +34,7 @@ const PipelineCardPageView = lazy(
 );
 const LabelsView = lazy(() => import("@/views/Board/Labels"));
 const FieldsView = lazy(() => import("@/views/Board/Fields"));
+const WeeekSyncView = lazy(() => import("@/views/Board/weeek"));
 const RunsAnalyticsView = lazy(() => import("@/views/RunsAnalytics"));
 const DispatcherView = lazy(() => import("@/views/Dispatcher"));
 const TriggersView = lazy(() => import("@/views/Triggers"));
@@ -798,6 +799,23 @@ function AuthedApp() {
               <FeatureUnavailable
                 title="Board fields"
                 description="Custom card fields of the native kanban tracker."
+                reason="The native kanban tracker isn't wired on this server."
+                ctaLabel="Open Runs"
+                ctaHref="/runs"
+              />
+            </Route>
+          )}
+          {serverInfo?.native_tracker_enabled ? (
+            <Route path="/board/weeek">
+              <ErrorBoundary area="WEEEK sync view">
+                <WeeekSyncView />
+              </ErrorBoundary>
+            </Route>
+          ) : (
+            <Route path="/board/weeek">
+              <FeatureUnavailable
+                title="WEEEK sync"
+                description="Sync of a WEEEK board with the native kanban tracker."
                 reason="The native kanban tracker isn't wired on this server."
                 ctaLabel="Open Runs"
                 ctaHref="/runs"

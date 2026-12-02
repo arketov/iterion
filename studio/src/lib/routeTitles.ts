@@ -39,6 +39,7 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/board", title: "Board" },
   { pattern: "/board/labels", title: "Board labels" },
   { pattern: "/board/fields", title: "Board fields" },
+  { pattern: "/board/weeek", title: "WEEEK sync" },
   { pattern: "/pipelines", title: "Pipelines" },
   { pattern: "/pipelines/cards/:kind/:id", title: "Pipeline card" },
   { pattern: "/dispatcher", title: "Dispatcher" },
