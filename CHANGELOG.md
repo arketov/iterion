@@ -3,6 +3,66 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.44.0](https://github.com/SocialGouv/iterion/compare/v7.43.1...v7.44.0) (2026-12-01)
+
+### Bug Fixes
+
+* **gate:** a run that leaves its merge-gate claim unanswered ends typed, and the reconciler names the verdict on the PR ([#3972](https://github.com/SocialGouv/iterion/issues/3972)) ([d35232e](https://github.com/SocialGouv/iterion/commit/d35232ebd3520e35fa154e5ca7e413611704283a)), closes [#3913](https://github.com/SocialGouv/iterion/issues/3913), references [iterion#3785](https://github.com/iterion/issues/3785) [#3909](https://github.com/SocialGouv/iterion/issues/3909)
+
+    <details><summary>why</summary>
+
+    A gating run whose verdict reached the pull request but whose merge-gate status did not ended `finished`, like a review that answered. The run list and the studio showed nothing, and the reconciler answered the claim with "review ended without a verdict" while the verdict sat in a comment beside it (iterion#3785, 2026-11-30 and 12-01: two `clean` verdicts, two red checks). #3909 removed the cause seen there; this is the net under any other.
+
+    </details>
+* **train:** the review door reads the record layouts descriptions write ([#3927](https://github.com/SocialGouv/iterion/issues/3927)) ([#3975](https://github.com/SocialGouv/iterion/issues/3975)) ([8d14b51](https://github.com/SocialGouv/iterion/commit/8d14b519e2d5d6326c3e26d2e45a9f671b8b9e1b)), closes [#3348](https://github.com/SocialGouv/iterion/issues/3348), references [#3928](https://github.com/SocialGouv/iterion/issues/3928) [#3334](https://github.com/SocialGouv/iterion/issues/3334) [#3348](https://github.com/SocialGouv/iterion/issues/3348)
+
+    <details><summary>why</summary>
+
+    The door counts a local loop only from the pull request's description (#3928). Replayed on the last 300 merged descriptions, 37 carry a record with N >= 1 and a model key; it read 35. Both misses had a rounds line that wraps, so the model line sat two lines away (#3334, #3348). The closing round's review also named a layout the reader refused, the colon after the bold (`**Adversarial-Rounds**: 2`).
+
+    </details>
+
+## [7.43.1](https://github.com/SocialGouv/iterion/compare/v7.43.0...v7.43.1) (2026-12-01)
+
+### Bug Fixes
+
+* **retry-sweeper:** a parked inline-source cloud launch resumes on its recorded source ([#3896](https://github.com/SocialGouv/iterion/issues/3896)) ([#3910](https://github.com/SocialGouv/iterion/issues/3910)) ([0a70bcf](https://github.com/SocialGouv/iterion/commit/0a70bcf9d8189b1fdbfb1dcb580a47da3e41de56)), closes [#3923](https://github.com/SocialGouv/iterion/issues/3923), references [#3923](https://github.com/SocialGouv/iterion/issues/3923) [#3924](https://github.com/SocialGouv/iterion/issues/3924) [#3930](https://github.com/SocialGouv/iterion/issues/3930)
+
+    <details><summary>why</summary>
+
+    The retry sweeper resolved the program of a due retry without the source the launch recorded on the run. A launch that names no bot (a .bot uploaded at launch) has only that source to resume on, and a server pod cannot open the client's file path, so the sweeper abandoned the retry at its first due pass: "cloud mode: source or a catalog bot is required". The park's own message promised a resume by itself.
+
+    </details>
+* **runner:** the capacity hold starts at the engine's park for every park the queue redelivers ([#3898](https://github.com/SocialGouv/iterion/issues/3898)) ([#3911](https://github.com/SocialGouv/iterion/issues/3911)) ([e58e026](https://github.com/SocialGouv/iterion/commit/e58e026c763b88afe5bcb6b990ccdf0b01e79264)), references [#3922](https://github.com/SocialGouv/iterion/issues/3922) [#3925](https://github.com/SocialGouv/iterion/issues/3925) [#3925](https://github.com/SocialGouv/iterion/issues/3925)
+
+    <details><summary>why</summary>
+
+    The park hook started a run's capacity transit only for an interruption. A node's failure parks failed_resumable through the same engine write and is re-offered alike, but its transit was written only by the post-engine promote: between the two the run counted as a holder for nobody, and a launch admitted in that window took its place on a capped key. The redelivered run then found its place gone and was parked on CRED_SLOT_WAIT: the cap held, and the run waited for the retry sweeper.
+
+    </details>
+
+## [7.43.0](https://github.com/SocialGouv/iterion/compare/v7.42.1...v7.43.0) (2026-12-01)
+
+### Features
+
+* **rgaa-review:** RGAA review of pull requests, scoped to the diff (0.1.0) ([#3901](https://github.com/SocialGouv/iterion/issues/3901)) ([09a75b8](https://github.com/SocialGouv/iterion/commit/09a75b8d455abfa63e7f75cfe83fed90b82e490e)), closes [#3905](https://github.com/SocialGouv/iterion/issues/3905)
+
+    <details><summary>why</summary>
+
+    Add Inclusion, the diff-scoped RGAA pull-request reviewer, with ultra11y 9.7.0 and monorepo support. Harden filename handling, containment, attribution and partial publication after local adversarial review. Findings outside added lines remain visible as unattributed, with an incomplete status and no automatic fixer handoff.
+
+    </details>
+
+### Bug Fixes
+
+* **runner,cli,runview:** a resumed run carries its forge publish grant again ([#3912](https://github.com/SocialGouv/iterion/issues/3912)) ([da8b3ea](https://github.com/SocialGouv/iterion/commit/da8b3ea2131f93d464c4223ef36f379564d4b733)), closes [#3909](https://github.com/SocialGouv/iterion/issues/3909), references [iterion#3785](https://github.com/iterion/issues/3785) [buildkit-operator#114](https://github.com/buildkit-operator/issues/114)
+
+    <details><summary>why</summary>
+
+    A resume carries no launch vars: the cloud runner builds the resumed executor from a message that has none, and `iterion resume` and the studio's in-process resume pass none. The guard serves a server-minted bearer to a tool process only from the executor's own launch vars; a grant read from a run record is redaction-only, by design. Two failures follow.
+
+    </details>
+
 ## [7.42.1](https://github.com/SocialGouv/iterion/compare/v7.42.0...v7.42.1) (2026-11-29)
 
 ### Bug Fixes

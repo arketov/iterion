@@ -16,6 +16,7 @@ import (
 	"github.com/arketov/iterion/pkg/forge"
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/secrets"
+	"github.com/arketov/iterion/pkg/secure/httpdial"
 	"github.com/arketov/iterion/pkg/trigger"
 	"github.com/arketov/iterion/pkg/usernotify"
 	"github.com/arketov/iterion/pkg/usernotify/webpush"
@@ -669,6 +670,19 @@ func (s *Server) startOAuthForfaitRefresh() {
 	})
 }
 
+// pushSinkOptions is the web-push sink's configuration. An endpoint is a URL
+// a signed-in user registered: every push to it dials through the SSRF guard,
+// which refuses a private, link-local or metadata address however the name
+// resolves.
+func (s *Server) pushSinkOptions() webpush.SinkOptions {
+	return webpush.SinkOptions{
+		VAPIDPublicKey:  s.cfg.WebPushVAPIDPublicKey,
+		VAPIDPrivateKey: s.cfg.WebPushVAPIDPrivateKey,
+		Subscriber:      s.cfg.WebPushSubscriber,
+		HTTPClient:      httpdial.SafeClient(s.outboundStrict(), pushSendTimeout),
+	}
+}
+
 // startUserNotify builds the usernotify dispatcher (web-push sink), attaches
 // it to the event spine, and starts the reconciliation sweep. No-op when the
 // feature is off. The dispatcher subscribes on the shared EventsBus (cloud
@@ -682,11 +696,7 @@ func (s *Server) startUserNotify() {
 	if rs == nil {
 		return
 	}
-	s.pushSink = webpush.NewSink(s.cfg.PushSubscriptions, webpush.SinkOptions{
-		VAPIDPublicKey:  s.cfg.WebPushVAPIDPublicKey,
-		VAPIDPrivateKey: s.cfg.WebPushVAPIDPrivateKey,
-		Subscriber:      s.cfg.WebPushSubscriber,
-	}, s.logger)
+	s.pushSink = webpush.NewSink(s.cfg.PushSubscriptions, s.pushSinkOptions(), s.logger)
 	s.userNotify = usernotify.NewDispatcher(rs, s.cfg.NotificationPrefs, s.cfg.NotificationSent, s.cfg.PublicURL, s.logger, s.pushSink)
 	// A conversational assistant parked on a standby is not waiting on the
 	// operator, so it must not push "your run is waiting on you".

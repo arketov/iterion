@@ -22,3 +22,8 @@ github.com/arketov/iterion/pkg/server	TestAssistantWatchSweep_K3HandoverThroughR
 github.com/arketov/iterion/pkg/runview	TestAlertsOfASuccessorNeverReachAPredecessorsStream	#3624
 github.com/arketov/iterion/pkg/runview	TestAlertRotationReregistersTheSuccessor	#3624
 github.com/arketov/iterion/pkg/runview	TestAlertEpochEndRetiredQueueAndResume	#3624
+github.com/arketov/iterion/pkg/eventbus	TestBusSubscribeCancelSharedBudget/nats-async	#3893
+github.com/arketov/iterion/pkg/runview	TestSubbotLeaseRefreshesDuringPreparation	#3899
+github.com/arketov/iterion/pkg/claw/hooks	TestRunPreToolUseCancelPropagatesToShellHook	#3902
+github.com/arketov/iterion/pkg/runtime	TestARaiseIsDrainedWhenAnUndecidedEndMeetsTheBudgetDeadline	#3903
+github.com/arketov/iterion/pkg/dispatcher	TestShutdown_DrainIsBoundedByOneCardsBudgets	#3907
