@@ -34,9 +34,35 @@ projects, boards and columns load only when the operator asks. A team member
 sees the state read-only; a team admin (always, locally) can also save the
 token. The token is typed into a password field, sent in the body of
 `PUT …/weeek-binding/token` and cleared after every answer; it is not kept in
-the browser's storage, the address or the request cache. The page's texts live
-in one English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the
-studio shows the English set until it has an interface language.
+the browser's storage, the address or the request cache.
+
+Below the token, a team admin (always, locally) sets up the binding in four
+blocks: **Project and board**, **Column map**, **Entry state and interval** and
+**Actions**. Without a binding the blocks are a creation form (locked until a
+token is saved; the projects load by themselves right after the token is
+accepted, otherwise by "Load projects"); with a binding they are a summary, and
+"Edit settings" turns them into a form whose lists (projects, the saved
+project's boards, the saved board's columns, the native board's states) are read
+afresh on every entry and never cached. A failed list shows its own error with
+"Retry" and never retries by itself. What the operator types is kept in memory
+over the saved settings, so a poll never erases it; if the saved settings change
+elsewhere meanwhile, a warning stands above the form (the last save wins, there
+are no versions). The map is checked in the browser before anything is sent: a
+state or a column chosen in two rows marks both rows, a row with one side
+chosen is incomplete, and either blocks "Create binding" and "Save settings";
+an empty map is valid, nothing is pre-filled or matched by name, and changing
+the board clears every row's column. The row whose state is `done` is the
+completion column. The interval is a fixed list (1, 2, 5, 15, 30, 60 minutes);
+a saved value outside it stays selected and is saved unchanged. A binding is
+created off; "Enable sync" asks for confirmation before the first pass (it
+creates cards for every open task of the board), and so does a save that changes
+the project or the board. "Enable sync", "Resume sync" and "Disable sync" are
+unavailable while the form holds unsaved edits. Each failed operation shows
+text built from its `error_code` (over the form for create/save, in the block
+for the rest, at the field or the row for `validation_failed` violations); a
+401 is left to the studio's session handling. The page's texts live in one
+English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the studio
+shows the English set until it has an interface language.
 
 ## Storage layout
 
