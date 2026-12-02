@@ -1,0 +1,157 @@
+## a first token
+R2 -> 200
+{"token_set":true,"binding":null}
+
+## the projects
+R3 -> 200
+{"projects":[{"id":10,"name":"Разработка"},{"id":11,"name":"Other"}]}
+
+## the boards of a project
+R4 -> 200
+{"boards":[{"id":20,"name":"Спринт","project_id":10,"is_private":false},{"id":22,"name":"Second board","project_id":10,"is_private":false}]}
+
+## the columns of a board
+R5 -> 200
+{"columns":[{"id":100,"name":"Todo","board_id":20},{"id":101,"name":"Finished","board_id":20},{"id":102,"name":"Review","board_id":20}]}
+
+## a binding created
+R6 -> 201
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}
+
+## the settings replaced
+R7 -> 200
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":300,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## enabled
+R8 -> 200
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"waiting","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+
+## disabled
+R9 -> 200
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:02:00.000Z"}}
+
+## deleted
+R10 -> 204
+(no body)
+
+## an unknown field
+R6 -> 400
+{"error":"invalid request: json: unknown field \"colour\"","error_code":"invalid_request"}
+
+## a missing project
+R6 -> 400
+{"error":"invalid request: project_id is required","error_code":"invalid_request"}
+
+## a missing query parameter
+R4 -> 400
+{"error":"invalid request: the query parameter project_id is required","error_code":"invalid_request"}
+
+## a token of a wrong form
+R2 -> 400
+{"error":"WEEEK token contains a space at position 3 — a bearer token has none","error_code":"token_shape_invalid"}
+
+## violations of the first layer
+R6 -> 400
+{"error":"the settings are invalid: 7 violations","error_code":"validation_failed","violations":[{"code":"project_id_invalid","field":"project_id","message":"project id 0 is not an integer from 1 to 9007199254740991"},{"code":"board_id_invalid","field":"board_id","message":"board id -3 is not an integer from 1 to 9007199254740991"},{"code":"interval_too_short","field":"interval_seconds","message":"interval 30 s is below the minimum of 60 s"},{"code":"mapping_state_empty","field":"mapping[0].state","message":"the state of row 0 is empty"},{"code":"state_duplicated","field":"mapping[2].state","message":"state \"a\" is mapped twice: to column 7 (row 1) and to column 7 (row 2)"},{"code":"column_duplicated","field":"mapping[2].column_id","message":"column 7 is mapped twice: to state \"a\" (row 1) and to state \"a\" (row 2)"},{"code":"mapping_column_invalid","field":"mapping[3].column_id","message":"column id 0 of row 3 is not an integer from 1 to 9007199254740991"}]}
+
+## an interval above the maximum
+R6 -> 400
+{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"interval_too_long","field":"interval_seconds","message":"interval 999999999 s is above the maximum of 315360000 s"}]}
+
+## a project that is not there
+R6 -> 400
+{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"project_not_found","field":"project_id","message":"project 999 is not among the projects of the token"}]}
+
+## a board of another project
+R6 -> 400
+{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"board_not_in_project","field":"board_id","message":"board 21 is not among the boards of project 10"}]}
+
+## a column and states that are not there
+R6 -> 400
+{"error":"the settings are invalid: 3 violations","error_code":"validation_failed","violations":[{"code":"column_not_on_board","field":"mapping[1].column_id","message":"column 555 is not a column of board 20"},{"code":"state_not_on_board","field":"mapping[2].state","message":"state \"made_up\" is not a state of the native board"},{"code":"state_not_on_board","field":"entry_state","message":"state \"nowhere\" is not a state of the native board"}]}
+
+## not a member
+R1 -> 403
+{"error":"not a member"}
+
+## a member who does not manage
+R8 -> 403
+{"error":"admin or owner required"}
+
+## another key locally
+R1 -> 404
+{"error":"unknown team","error_code":"unknown_team"}
+
+## no binding to replace
+R7 -> 404
+{"error":"no WEEEK binding for this team","error_code":"binding_not_found"}
+
+## no binding to enable
+R8 -> 404
+{"error":"no WEEEK binding for this team","error_code":"binding_not_found"}
+
+## no binding to disable
+R9 -> 404
+{"error":"no WEEEK binding for this team","error_code":"binding_not_found"}
+
+## WEEEK has no such board
+R4 -> 404
+{"error":"WEEEK has no such project or board","error_code":"weeek_not_found"}
+
+## a second binding
+R6 -> 409
+{"error":"this team already has a WEEEK binding; change it instead of creating another one","error_code":"binding_exists"}
+
+## no token is saved
+R3 -> 409
+{"error":"no WEEEK token is saved for this team; save one first","error_code":"token_not_set"}
+
+## a token WEEEK does not accept
+R2 -> 422
+{"error":"WEEEK did not accept the token","error_code":"token_rejected"}
+
+## a token with no access
+R3 -> 422
+{"error":"the token has no access to this in WEEEK","error_code":"weeek_forbidden"}
+
+## a record that does not open
+R3 -> 422
+{"error":"the saved WEEEK token cannot be opened; save it again","error_code":"token_unreadable"}
+
+## an address that differs from the lock
+R3 -> 422
+{"error":"the WEEEK API address differs from the one the token was saved for; save the token again","error_code":"api_address_mismatch"}
+
+## a rate limit
+R3 -> 429
+Retry-After: 7
+{"error":"WEEEK rate limit reached; retry later","error_code":"weeek_rate_limited"}
+
+## WEEEK is unavailable
+R3 -> 502
+{"error":"internal server error","error_code":"weeek_unavailable","retryable":true}
+
+## an answer not by the contract
+R3 -> 502
+{"error":"internal server error","error_code":"weeek_bad_response","retryable":false}
+
+## no sealing mechanism
+R2 -> 503
+{"error":"internal server error","error_code":"secrets_unavailable","retryable":false}
+
+## the store of the bindings is down
+R1 -> 503
+{"error":"internal server error","error_code":"store_unavailable","retryable":true}
+
+## the native board cannot be read
+R6 -> 503
+{"error":"internal server error","error_code":"native_board_unavailable","retryable":true}
+
+## the binding file is busy
+R1 -> 503
+{"error":"internal server error","error_code":"binding_file_busy","retryable":true}
+
+## the binding file cannot be read
+R1 -> 503
+{"error":"internal server error","error_code":"binding_file_unreadable","retryable":false}
+

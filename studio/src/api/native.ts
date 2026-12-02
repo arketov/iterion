@@ -72,8 +72,37 @@ export interface NativeIssue {
    *  for the card's PR/CI panel + push semantics (replaces the legacy
    *  fields["forge:*"] shape). */
   external?: ExternalLink;
+  /** Link to a task of an external board (mirrors Go's `board_link`), written
+   *  only by an integration. Returned on reads; the create and patch bodies
+   *  below do not declare it, so a client cannot set, change or clear it. */
+  board_link?: BoardLink;
   created_at: string;
   updated_at: string;
+}
+
+// BoardLinkConflict mirrors Go's native.BoardLinkConflict: the last move the
+// integration could not apply to the card.
+export interface BoardLinkConflict {
+  from: string;
+  to: string;
+  column_id?: number;
+  reason?: string;
+  at?: string;
+}
+
+// BoardLink mirrors Go's native.BoardLink: which task of which external board
+// a card mirrors and the values both sides last agreed on. `kind` names the
+// integration; nothing in the studio branches on it.
+export interface BoardLink {
+  kind: string;
+  board_id: number;
+  task_id: number;
+  state: string;
+  column_id?: number;
+  completed?: boolean;
+  conflict?: BoardLinkConflict;
+  parent_task_id?: number;
+  blocker_placed?: boolean;
 }
 
 // LaunchFailure mirrors Go's native.LaunchFailure: one dispatch attempt that

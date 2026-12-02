@@ -5,6 +5,8 @@ Making a GitHub **Projects v2** board (the roadmap humans read) and iterion's
 
 Decision record: [ADR-097](adr/097-github-projects-v2-board-sync.md).
 Methodology this serves: [AGENTS.md](../AGENTS.md).
+A neighbouring integration does the same for a WEEEK board — separate code, its
+own binding, the same native board: [weeek-board-sync.md](weeek-board-sync.md).
 
 ---
 
@@ -334,15 +336,16 @@ settle it:
 
 ## What is projected — people and run verdicts, never the machinery
 
-The roadmap follows two kinds of native move and ignores a third:
+The roadmap follows three kinds of native move and ignores a fourth:
 
 | the card's column was written by | reflected? |
 |---|---|
 | a **person** (studio, CLI, a bot's `board.move` tool) | yes |
 | a **run's verdict** — the dispatcher filing `in_progress` at launch, `done` after a finished run, `blocked` after a failed one, `awaiting_input` on a pause | yes |
+| a **WEEEK pass** — the [WEEEK board sync](weeek-board-sync.md) applying a task moved or completed in WEEEK, with the descriptive reason `weeek_moved` or `weeek_completed` | yes (see below) |
 | **iterion on its own authority** — the claim watchdog parking a card, a column rename/delete, the dispatcher giving back a card it could not launch or whose launch the run service refused | **no** |
 
-The third kind is *machine provenance*: the store stamps it on the card
+The last kind is *machine provenance*: the store stamps it on the card
 (`state_reason`, the same value the card's state event carries — `watchdog`,
 `state_rename`, `unlaunchable`, `launch_refused`, …) at every transition, on
 both the filesystem and the Mongo board, and both reflect paths read it off
@@ -370,6 +373,36 @@ dragging it on GitHub, both clear the divergence on the next pass.
 > it**: a move the outbox dead-letters, or one made while the binding was
 > misconfigured, then stays diverged until something moves that card again.
 > Keep the pass on unless you have a reason not to.
+
+
+### Moves between a GitHub board and a WEEEK board
+
+The two integrations share no code, record or lease; the native board is all
+they have in common, and each reads the other's write as an ordinary move of a
+card. The two reasons above are **descriptive, not machine**, so this pass
+reflects a move the WEEEK pass made exactly as it reflects a person's:
+
+- **WEEEK → GitHub.** A task moved (`weeek_moved`) or completed
+  (`weeek_completed`) in WEEEK moves the card, and the next project pass writes
+  the card's column onto this board. Leaving `done` on either external board
+  never reopens a card ([What syncs](#what-syncs-and-which-way), item 2).
+- **GitHub → WEEEK.** This pass moves a card with no reason, which the WEEEK
+  pass reads as a person's move of the card and carries to the task's mapped
+  column by its own rules.
+- **It ends.** Each side writes only a difference from what it last agreed with
+  and confirms its write by a read, so the chain "board → card → other board"
+  stops once the card and both boards agree: repeated passes of both bindings
+  write nothing. A state one of the two maps does not carry ends the chain at
+  that board — it is inert there.
+- **It takes both passes.** A move on one external board reaches the other after
+  both passes have run, at worst the sum of the two delays (interval, tick and
+  pass time of each). If the card was moved differently on both boards before
+  either pass ran, each pass applies its own conflict rule and the card ends in
+  the state of the **latest native move**.
+
+The relay concerns a card that both integrations hold. They find their cards by
+different computed identifiers (an issue's card here, a task's card there), so a
+card created by one of them is not, by itself, a card of the other.
 
 ---
 

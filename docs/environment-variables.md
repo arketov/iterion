@@ -456,6 +456,47 @@ and the publish log says so.
 |---|---|---|
 | `ITERION_FORGE_READBACK_BUDGET` | Budget of the whole read-back, reads and pauses included (Go duration). A value that is not a positive duration leaves the default in force and is named in the publish diagnostics. | `15s` |
 
+## WEEEK API client (server)
+
+The WEEEK client (`pkg/weeek/client`) is the only place iterion talks to the
+WEEEK API; it exists only while a WEEEK binding is enabled or an operator acts
+on the settings screen. Unlike the dials above, a wrong value of these two
+variables is **not** replaced by the default: every call of the client ends
+in a `client_misconfigured` error that names the variable, so a mistyped
+address can never send the token somewhere else. Both are per process: they
+apply to every binding of every team and are not in the binding record, the
+REST API, the CLI or the studio. `ITERION_WEEEK_API_URL` ends in `_URL`, so a
+project `.env` cannot set it (see
+[the project `.env` and the routes it may not name](#the-project-env-and-the-routes-it-may-not-name)).
+
+| Variable | Effect | Default |
+|---|---|---|
+| `ITERION_WEEEK_API_URL` | Base address of the WEEEK API, for a test server or an internal WEEEK mirror. An absolute URL without user, password, query or fragment; the scheme is `https`, or `http` for a loopback host only (`localhost`, `127.0.0.0/8`, `::1`). The path is part of the base address; a trailing slash is dropped. While it is set, the client does not apply the private-address guard to the host (a test server lives on the loopback), and a token saved before it was set is locked to the host it was saved for, so it is refused here until it is saved again (the outgoing-address lock of [secrets.md](secrets.md)). An empty value is the default; any other value that does not fit the rules is a `client_misconfigured` error on every call. | `https://api.weeek.net/public/v1` |
+| `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` | Timeout of one request to WEEEK — from the start of the send to the last byte of the body — in whole seconds, 1 to 600; an operator request on the settings screen gets this plus 15 seconds. Raise it when WEEEK needs more than the default for a page of tasks. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every call. | `30` |
+
+The client makes one attempt per call (it never retries inside a call and
+sends no request after its first error), keeps at most one request in flight,
+and opens a connection per request, so the number of requests it counts is
+exactly the number that reached the server.
+
+## WEEEK sync retry pause (server)
+
+After a pass of the WEEEK board sync ends with an error that cost at least one
+request to WEEEK, the binding is not taken again before a pause that doubles
+with the series of failed passes (`min(interval × 2^(n−1), ceiling)` counted
+from the claim of the pass that failed; a wait hint of WEEEK — `Retry-After` on
+a 429 or 5xx — is honoured whatever the ceiling). The ceiling is the one
+variable below. It is per process, applies to every binding of every team and
+is not in the binding record, the REST API, the CLI or the studio; it is read at
+the start of every pass, so a change needs no restart. Like the two WEEEK
+variables above, a wrong value is **not** replaced by the default: the pass ends
+with a `client_misconfigured` error that names the variable, with no request to
+WEEEK.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `ITERION_WEEEK_RETRY_MAX_PAUSE_SECONDS` | Ceiling of the retry pause, in whole seconds from 1 to 315360000 (the upper bound of a binding's interval). A value below a binding's interval is raised to that interval, as the default is. Raise it to try a dead WEEEK less often; lower it to retry sooner after a long outage. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every pass. | `1800` (30 minutes) |
+
 ## GitLab quick actions (server)
 
 GitLab runs a quick action — `/merge`, `/approve`, `/close`, `/label`,

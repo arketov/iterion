@@ -117,8 +117,20 @@ func isAuthWrapperHead(head string) bool {
 // a wrapper) is refused.
 var packageFuncRe = regexp.MustCompile(`(?m)^func ([A-Za-z_]\w*)\(`)
 
-// scanRouteInventory reads every literal mux registration of the server
-// package's non-test sources, following a local alias of a wrapper one hop
+// inventoryDirs are the directories, relative to the repository root, whose
+// non-test sources hold the literal registrations the annex and the tests of
+// the reference read: the server package, and the package of the handlers of
+// the integration whose routes its registrar mounts through the server (the
+// handlers live outside it so the shared code names the integration once).
+// internal/routescan reads the same list; the two are held together by the
+// tests that judge the annex against the scanner.
+var inventoryDirs = []string{
+	filepath.Join("pkg", "server"),
+	filepath.Join("pkg", "weeek", "api"),
+}
+
+// scanRouteInventory reads every literal mux registration of the non-test
+// sources of the given directories, following a local alias of a wrapper one hop
 // at a time (loginLimit := s.limitRoute(…), the rate limiters of
 // auth_routes.go). Three shapes are REFUSED rather than classified, because
 // classifying them would write a lie with every gate green:
@@ -138,11 +150,7 @@ var packageFuncRe = regexp.MustCompile(`(?m)^func ([A-Za-z_]\w*)\(`)
 // `s.requireSuperAdmin` at wiring). The head reads receiver-qualified and
 // classifies on its name alone — never store a rung in a field; wrap the
 // registration inline like every route in this package does.
-func scanRouteInventory(dir string) ([]InventoryRoute, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("read the server package: %w", err)
-	}
+func scanRouteInventory(dirs ...string) ([]InventoryRoute, error) {
 	type registrar struct {
 		name    string
 		code    string
@@ -150,24 +158,30 @@ func scanRouteInventory(dir string) ([]InventoryRoute, error) {
 	}
 	var regs []registrar
 	funcs := map[string]bool{}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- the package directory the caller rooted at the repo
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the registrar package %s: %w", dir, err)
 		}
-		code := inventoryLineComments.ReplaceAllString(string(raw), "")
-		aliases := map[string]string{}
-		for _, m := range localAliasRe.FindAllStringSubmatch(code, -1) {
-			aliases[m[1]] = m[2]
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- a registrar directory the caller rooted at the repo
+			if err != nil {
+				return nil, err
+			}
+			code := inventoryLineComments.ReplaceAllString(string(raw), "")
+			aliases := map[string]string{}
+			for _, m := range localAliasRe.FindAllStringSubmatch(code, -1) {
+				aliases[m[1]] = m[2]
+			}
+			for _, m := range packageFuncRe.FindAllStringSubmatch(code, -1) {
+				funcs[m[1]] = true
+			}
+			regs = append(regs, registrar{name, code, aliases})
 		}
-		for _, m := range packageFuncRe.FindAllStringSubmatch(code, -1) {
-			funcs[m[1]] = true
-		}
-		regs = append(regs, registrar{name, code, aliases})
 	}
 	var out []InventoryRoute
 	for _, reg := range regs {
@@ -268,7 +282,11 @@ func registrationRung(head, method, pattern string) string {
 // — a spec operation no registration owns fails the generation, and each
 // registration's spec membership becomes the row's Spec column.
 func GenerateRESTInventoryAnnex(root string) ([]byte, error) {
-	scanned, err := scanRouteInventory(filepath.Join(root, "pkg", "server"))
+	dirs := make([]string, len(inventoryDirs))
+	for i, d := range inventoryDirs {
+		dirs[i] = filepath.Join(root, d)
+	}
+	scanned, err := scanRouteInventory(dirs...)
 	if err != nil {
 		return nil, err
 	}

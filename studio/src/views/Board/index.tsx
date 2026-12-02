@@ -47,6 +47,14 @@ import {
   useTransitionHistory,
   useUndoKeyboardShortcut,
 } from "./board/useUndoTransitions";
+import {
+  WEEEK_PAGE_PATH,
+  WeeekReadingContext,
+  WeeekStatusChip,
+  readingOf,
+} from "./weeek/boardEntry";
+import { weeekStatus } from "./weeek/statusStore";
+import { useWeeekAccess, useWeeekStatus } from "./weeek/useWeeekStatus";
 
 export default function BoardView() {
   const [, setLocation] = useLocation();
@@ -281,14 +289,34 @@ export default function BoardView() {
     onShowHelp: () => setHelpOpen((v) => !v),
   });
 
+  // The one shared reading of the WEEEK binding state (the sync page polls the
+  // same store): read once when the board opens and again on "Refresh", never
+  // polled here. The header chip, the card badges and the card window's
+  // section all derive from it, so they never multiply requests.
+  const weeekAccess = useWeeekAccess();
+  const weeekSnap = useWeeekStatus(weeekAccess.key, { poll: false });
+  const weeekReading = useMemo(
+    () => readingOf(weeekSnap, weeekAccess.key),
+    [weeekSnap, weeekAccess.key],
+  );
+
   useHeaderSlot({
-    left: <span className="text-xs font-medium text-fg-default">Board</span>,
+    left: (
+      <span className="flex items-center gap-2">
+        <span className="text-xs font-medium text-fg-default">Board</span>
+        <WeeekStatusChip snap={weeekSnap} keyOfBinding={weeekAccess.key} />
+      </span>
+    ),
     right: board ? (
       <BoardHeaderActions
         onManageLabels={() => setLocation("/board/labels")}
         onManageFields={() => setLocation("/board/fields")}
+        onWeeekSync={() => setLocation(WEEEK_PAGE_PATH)}
         onAddColumn={columns.openAddColumn}
-        onRefresh={() => void forceRefresh()}
+        onRefresh={() => {
+          void forceRefresh();
+          void weeekStatus.read();
+        }}
         onNewIssue={() => setCreating(true)}
       />
     ) : null,
@@ -302,6 +330,7 @@ export default function BoardView() {
   }
 
   return (
+    <WeeekReadingContext.Provider value={weeekReading}>
     <div className="h-full min-h-0 w-full min-w-0 flex flex-col overflow-clip">
       {dispatcherEnabled && (
         <DispatcherControlBar onOpenSettings={() => setSettingsOpen(true)} />
@@ -404,5 +433,6 @@ export default function BoardView() {
       {confirmDialog}
       {helpOpen && <BoardKeyboardHelp onClose={() => setHelpOpen(false)} />}
     </div>
+    </WeeekReadingContext.Provider>
   );
 }

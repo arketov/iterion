@@ -51,6 +51,7 @@ import (
 	"github.com/arketov/iterion/pkg/usernotify/webpush"
 	"github.com/arketov/iterion/pkg/valkey"
 	"github.com/arketov/iterion/pkg/webhooks"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // StaticFS embeds the built studio so any importer (the server
@@ -304,6 +305,12 @@ type Config struct {
 	// Absent (local mode) self-disables the board endpoints and the periodic
 	// reconciliation worker.
 	BoardBindings forge.BoardBindingStore
+	// WeeekBindings is the store of the WEEEK board-sync bindings (one per team,
+	// locally one under the key "local"): Mongo in the cloud, a file next to the
+	// native board locally. Absent self-disables the integration: no worker is
+	// started. It is the one field the integration adds to this struct; the cards,
+	// the sealed secrets, the clock and the log come from the fields above.
+	WeeekBindings weekbinding.Store
 	// ProvisionApprovals parks team-admin provisioning requests pending an
 	// org admin's decision when Org.RequireProvisionApproval is set. Nil
 	// disables the approval gate (every org behaves as if the flag were off).

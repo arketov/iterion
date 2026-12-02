@@ -82,6 +82,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `internal/testparallel` | bounds how wide a test binary runs its parallel tests, from TestMain. | — |
 | `internal/treeskip` | names the trees this repository's generated artifacts never describe: vendored or installed third-party code, sibling worktrees, the engine's own run… | — |
 | `internal/yamlx` | centralizes the repository's yaml.v3 entry points so the canonical style lives in one place: strict unmarshaling (unknown fields rejected) and… | — |
+| `pkg/activeclock` | measures the time the host was awake. | — |
 | `pkg/alert` | implements run-health alerting for the iterion studio / server. | `ErrorReportingSink`, `ObservedLane`, `Sink` |
 | `pkg/artifactlabels` | derives semantic labels for a published artifact from the SHAPE of its output data — so an artifact groups under "Plans", "Verdicts", etc. | — |
 | `pkg/askusermcp` | holds the ask-user MCP tool surface shared by the two transports that expose it to a claude_code session: - the stdio server (`iterion`… | — |
@@ -198,7 +199,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/claw/pkg/permissions` | re-exports the internal permissions package via type aliases so external consumers (e.g. | — |
 | `pkg/claw/pkg/runtime` | re-exports selected provider factory functions from claw-code-go's internal runtime. | — |
 | `pkg/claw/plugin` | Package plugin: remote marketplace fetch + verify. | `Plugin` |
-| `pkg/cli` | implements the iterion command-line interface. | `ReliabilityRunSource` |
+| `pkg/cli` | implements the iterion command-line interface. | `ReliabilityRunSource`, `WeeekBackend` |
 | `pkg/clock` | provides a small Clock abstraction so time-dependent logic (notably the per-day spend-cap reset) can be driven by a fake clock in tests. | `Clock` |
 | `pkg/cloud/metrics` | centralises the Prometheus metrics exposed by the cloud-mode iterion server and runner pods. | — |
 | `pkg/cloud/orgsweep` | nightly-purges organizations that were soft-deleted (Status == pending_deletion) once their grace window (Org.PurgeAfter) has elapsed. | `RunStore` |
@@ -349,6 +350,15 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/webhooks/generic` | decodes the bot-agnostic JSON shape iterion accepts on /api/webhooks/generic/{id}. | — |
 | `pkg/webhooks/gitlab` | decodes GitLab webhook payloads into the narrow, normalized shape iterion's inbound handler consumes. | — |
 | `pkg/webhooks/prforge` | decodes pull_request webhook payloads from PR-over-forge providers — GitHub and Forgejo/Gitea — which share the same wire shape for the… | — |
+| `pkg/weeek` | the assembly of the WEEEK board sync: from the few things the points of connection of the shared code hand over, it builds the worker… | — |
+| `pkg/weeek/api` | the REST of the WEEEK binding: the ten routes R1…R10 of the family /api/teams/{id}/weeek-binding (contracts.md, "Маршруты"). | `Registrar` |
+| `pkg/weeek/binding` | the persistent state of the WEEEK board sync: the binding record (one per team, locally one under the key "local"), the rules that validate and… | `Store` |
+| `pkg/weeek/client` | the WEEEK API client: the only place iterion talks to the WEEEK API. | `API` |
+| `pkg/weeek/ops` | the operations of the WEEEK binding the operator asks for: read the state document, enter or replace the token, list the projects, the boards and the… | — |
+| `pkg/weeek/reconcile` | the pass of the WEEEK board sync: what runs over one binding after the worker (pkg/weeek/worker) has claimed it. | `Tokens` |
+| `pkg/weeek/token` | owns the WEEEK token of a binding key: one ordinary sealed team secret, written, opened on request, replaced and deleted, with the outgoing-address… | `Opener`, `Store` |
+| `pkg/weeek/weeektest` | the fake WEEEK of the tests: an HTTP server on the loopback that implements the call table of the client spec, and an in-memory twin of the client's… | — |
+| `pkg/weeek/worker` | the scheduler of the WEEEK board sync: a tick every ten seconds (spread by ±20 %), the scan of the due bindings, the claim of one binding right… | `Runner`, `Store` |
 | `pkg/workspacetrack` | versions a run's workspace: it captures what the files look like at a point in execution and can put them back. | `Tracker` |
 | `pkg/worktreepool` | the safety classifier for the per-run git worktrees iterion parks under `<store>/worktrees/`. | — |
 | `scripts/ci/affected` | Command affected selects the tests a diff can reach: the Go packages whose test binaries link a changed package, read a changed file, or own it, and… | — |

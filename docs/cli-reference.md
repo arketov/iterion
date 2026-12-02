@@ -49,6 +49,7 @@ This page maps every public top-level command in the current binary and document
 | `supervise` | Attach a watcher/steering agent or install its Claude hook. |
 | `validate` | Parse, compile, and validate without executing. |
 | `version` | Print version and commit information. |
+| `weeek` | Bind the project's native board to a WEEEK board with no server (`show`, `token set`, `projects`, `boards`, `columns`, `bind`, `update`, `enable`, `disable`, `unbind`); `remote weeek` is the same over a server. |
 
 `help` is Cobra's generated help command.
 
@@ -709,6 +710,20 @@ FORGE_TOKEN=... iterion issue import --forge forgejo \
 ```
 
 Forge import is one-way/idempotent, skips pull requests, and reads the token only from the named environment variable. See [native tracker](native-tracker.md).
+
+### `iterion weeek`
+
+Subcommands are `show`, `token set`, `projects`, `boards`, `columns`, `bind`, `update`, `enable`, `disable`, and `unbind`. They bind the native board of the project to one board of a WEEEK project **without a server**: the commands run the same operations as the REST routes of the binding over the project's own stores — the binding file next to the native board, the sealed secrets file of the project directory, and the native board — with the binding key `local`. `--store-dir` selects the store directory (default: the managed store of the working directory, as for `iterion secret`). The commands make no sync pass; the passes are made by the worker of a running studio, and the sync is off until `enable`. A studio and these commands may work on one directory at once.
+
+```bash
+iterion weeek token set --from-env WEEEK_TOKEN     # or: printf '%s' "$T" | iterion weeek token set
+iterion weeek projects
+iterion weeek bind --project 101 --board 202 --map backlog=301 --map done=304 --interval 5m
+iterion weeek enable
+iterion weeek show --check || echo "needs attention: $?"
+```
+
+The token is read from the hidden prompt, from a standard input that is not a terminal, or from `--from-env VAR`, and never from an argument or a flag; it is checked against WEEEK before it is saved and is never printed back. The warning that writes to WEEEK are made on behalf of the token's creator goes to the standard error, so `--json` output stays parseable. Exit codes: `0` done; `1` any failure, including a flag or an argument that does not parse; `2` an input error found by the command (`--interval`, `--map`, an identifier, `update` that changes the project or board with neither `--map` nor `--no-map`, `unbind` without `--yes`, an empty token variable); `3` only for `show --check`, after its output, when the binding is suspended, in pass error or degraded. `--json` prints the state document (the same JSON the REST routes answer with), the lists of `projects`, `boards` and `columns`, or `{"deleted": true}` for `unbind`; a refusal with violations prints the error body and exits `1`, and any other failure the common `{"error": "…"}`. The remote twin, its flags and the full runbook: [Bind the team to a WEEEK board](cloud-cli.md#bind-the-team-to-a-weeek-board); the stores: [native tracker](native-tracker.md) and [secrets](secrets.md).
 
 ### `iterion sandbox doctor`
 

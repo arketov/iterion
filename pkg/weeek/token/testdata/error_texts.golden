@@ -1,0 +1,17 @@
+shape/empty	token_shape_invalid	WEEEK token is empty
+shape/invalid_utf8	token_shape_invalid	WEEEK token is not valid UTF-8 — this looks like binary data, not a token
+shape/nul_byte	token_shape_invalid	WEEEK token contains a NUL byte at position 2 — this looks like binary data, not a token
+shape/utf16_zero_bytes	token_shape_invalid	WEEEK token contains a NUL byte at position 1 — this looks like binary data, not a token
+shape/newline	token_shape_invalid	WEEEK token contains a newline at position 2 — this looks like a terminal transcript or credentials.json paste, not a bare token
+shape/tab	token_shape_invalid	WEEEK token contains a tab at position 2 — strip leading/trailing whitespace before pasting
+shape/edge_space	token_shape_invalid	WEEEK token contains a space at position 0 — a bearer token has none
+shape/inner_space	token_shape_invalid	WEEEK token contains a space at position 2 — a bearer token has none
+shape/control_char	token_shape_invalid	WEEEK token contains a control character (U+0001) at position 2 — this looks like a terminal transcript, not a bare token
+shape/del_byte	token_shape_invalid	WEEEK token contains a DEL byte at position 2 — strip control characters before pasting
+shape/no_break_space	token_shape_invalid	WEEEK token contains a non-ASCII white-space character (U+00A0) at position 2 — a bearer token has none; retype it rather than pasting from a rendered page
+shape/zero_width_space	token_shape_invalid	WEEEK token contains a non-printing character (U+200B) at position 2 — an invisible character glued to the token; retype it rather than pasting from a rendered page
+open/not_set	token_not_set	no WEEEK token is saved for this team; save one first
+open/unreadable	token_unreadable	the saved WEEEK token cannot be opened; save it again
+open/secrets_unavailable	secrets_unavailable	the secret store is unavailable
+lock/address_mismatch	api_address_mismatch	the WEEEK API address differs from the one the token was saved for; save the token again
+lock/client_misconfigured	client_misconfigured	the WEEEK client is misconfigured: the API address must be an https URL (http is allowed only for a loopback address)

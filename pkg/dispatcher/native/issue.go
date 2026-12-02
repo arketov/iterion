@@ -168,6 +168,10 @@ type Issue struct {
 	// TO one (push-to-forge). It is metadata: the card's column stays
 	// operator-owned. Repo doubles as the board swimlane key (repo-per-lane).
 	External *ExternalRef `json:"external,omitempty"`
+	// BoardLink is the card's optional link to a task of an external board
+	// (see BoardLink): written only by an integration, never by the REST
+	// create/patch bodies, returned on reads. Nil = no link.
+	BoardLink *BoardLink `json:"board_link,omitempty"`
 	// Comments is the append-only discussion thread on the issue. Used
 	// by hooks / the dispatcher to leave a dispatch trail, by the studio
 	// IssueModal, and — once the comment-trigger wiring lands — to carry

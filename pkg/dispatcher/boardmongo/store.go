@@ -239,6 +239,10 @@ func (s *Store) Create(in native.Issue) (*native.Issue, error) {
 	// (native/card_grant.go): the twin of the FS store's own drop, so a
 	// writer reaching either store gets the same card.
 	in.BotArgs = native.BotArgsForWrite(in.BotArgs)
+	if err := in.BoardLink.Validate(); err != nil {
+		return nil, err
+	}
+	in.BoardLink = in.BoardLink.Clone() // never alias the caller's link
 	if in.ID == "" {
 		in.ID = "native:" + uuid.NewString()
 	} else if err := validateIssueID(in.ID); err != nil {
@@ -1285,6 +1289,10 @@ type patchResult struct {
 // applyPatch mutates iss per p, returning the changed field names. Mirrors
 // native.Store.Update field-by-field, including field-value validation.
 func applyPatch(iss *native.Issue, p native.Patch, board *native.Board) patchResult {
+	// Validated before any field is applied: a refused link writes nothing.
+	if err := p.BoardLink.Validate(); err != nil {
+		return patchResult{err: err}
+	}
 	var changed []string
 	if p.Title != nil && *p.Title != iss.Title {
 		iss.Title = *p.Title
@@ -1351,6 +1359,11 @@ func applyPatch(iss *native.Issue, p native.Patch, board *native.Board) patchRes
 	if p.External != nil {
 		iss.External = p.External.Clone()
 		changed = append(changed, "external")
+	}
+	// A link equal to the stored one is no change: no write, no event.
+	if p.BoardLink != nil && !p.BoardLink.Equal(iss.BoardLink) {
+		iss.BoardLink = p.BoardLink.Clone()
+		changed = append(changed, "board_link")
 	}
 	return patchResult{fields: changed}
 }

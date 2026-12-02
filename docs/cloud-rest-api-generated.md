@@ -760,6 +760,16 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | session | yes |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}/deliveries` | session | yes |
 | `POST` | `/api/teams/{id}/webhooks/{webhook_id}/rotate` | session | yes |
+| `DELETE` | `/api/teams/{id}/weeek-binding` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding` | session | yes |
+| `POST` | `/api/teams/{id}/weeek-binding` | session | yes |
+| `PUT` | `/api/teams/{id}/weeek-binding` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding/boards` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding/columns` | session | yes |
+| `POST` | `/api/teams/{id}/weeek-binding/disable` | session | yes |
+| `POST` | `/api/teams/{id}/weeek-binding/enable` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding/projects` | session | yes |
+| `PUT` | `/api/teams/{id}/weeek-binding/token` | session | yes |
 
 ## `/api/triggers` family
 
@@ -815,8 +825,12 @@ The published [`openapi.json`](../openapi.json) declares these query parameters 
 | `DELETE` | `/api/admin/bots/{slug}` | `version`, `bot_id` |
 | `DELETE` | `/api/admin/bots/{slug}/files/{path...}` | `version`, `bot_id` |
 | `GET` | `/api/admin/runs` | `org_id`, `team_id`, `status`, `since`, `limit`, `cursor` |
+| `GET` | `/api/me/tokens` | `include_revoked` |
 | `GET` | `/api/runs/{id}/workflow` | `attempt` |
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}` | `version`, `bot_id` |
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}/files/{path...}` | `version`, `bot_id` |
 | `GET` | `/api/teams/{id}/connections` | `connector` |
+| `GET` | `/api/teams/{id}/price-feeds/effective` | `model` |
+| `GET` | `/api/teams/{id}/weeek-binding/boards` | `project_id` |
+| `GET` | `/api/teams/{id}/weeek-binding/columns` | `board_id` |
 | `GET` | `/api/v1/bots` | `include` |

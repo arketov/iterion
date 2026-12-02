@@ -21,6 +21,79 @@ directly constrains future runs:
 
 ![Studio board label manager grouped by namespace](images/studio/board-labels.png)
 
+The optional [WEEEK board sync](adr/183-weeek-board-sync.md) is set up on the
+board sub-page `/board/weeek` ("WEEEK sync"; there is no sidebar entry, like
+the other board sub-pages). It works in the cloud and locally: in the cloud it
+shows the active team's binding, locally the single `local` one. The page
+reads the binding's state document (`GET …/weeek-binding`) when it opens and
+then every 15 s — never more often than every 10 s, paused while the browser
+tab is hidden, backing off to 60 s after failures — and talks only to the
+`/api/teams/{id}/weeek-binding` routes (and, for the settings blocks, the
+board's read-only state list). It never reads WEEEK on its own: the lists of
+projects, boards and columns load only when the operator asks. A team member
+sees the state read-only; a team admin (always, locally) can also save the
+token. The token is typed into a password field, sent in the body of
+`PUT …/weeek-binding/token` and cleared after every answer; it is not kept in
+the browser's storage, the address or the request cache.
+
+Below the token, a team admin (always, locally) sets up the binding in four
+blocks: **Project and board**, **Column map**, **Entry state and interval** and
+**Actions**. Without a binding the blocks are a creation form (locked until a
+token is saved; the projects load by themselves right after the token is
+accepted, otherwise by "Load projects"); with a binding they are a summary, and
+"Edit settings" turns them into a form whose lists (projects, the saved
+project's boards, the saved board's columns, the native board's states) are read
+afresh on every entry and never cached. A failed list shows its own error with
+"Retry" and never retries by itself. What the operator types is kept in memory
+over the saved settings, so a poll never erases it; if the saved settings change
+elsewhere meanwhile, a warning stands above the form (the last save wins, there
+are no versions). The map is checked in the browser before anything is sent: a
+state or a column chosen in two rows marks both rows, a row with one side
+chosen is incomplete, and either blocks "Create binding" and "Save settings";
+an empty map is valid, nothing is pre-filled or matched by name, and changing
+the board clears every row's column. The row whose state is `done` is the
+completion column. The interval is a fixed list (1, 2, 5, 15, 30, 60 minutes);
+a saved value outside it stays selected and is saved unchanged. A binding is
+created off; "Enable sync" asks for confirmation before the first pass (it
+creates cards for every open task of the board), and so does a save that changes
+the project or the board. "Enable sync", "Resume sync" and "Disable sync" are
+unavailable while the form holds unsaved edits. Each failed operation shows
+text built from its `error_code` (over the form for create/save, in the block
+for the rest, at the field or the row for `validation_failed` violations); a
+401 is left to the studio's session handling. The page's texts live in one
+English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the studio
+shows the English set until it has an interface language. The operator's guide
+to the whole integration is [weeek-board-sync.md](weeek-board-sync.md).
+
+### WEEEK on the board and the card
+
+Three small places on the existing board screens read the same shared state
+document the sync page polls; none of them polls on its own or writes anything:
+
+- **The header chip** ("WEEEK sync on" / "WEEEK sync off" / "WEEEK sync needs
+  attention") links to `/board/weeek`. It reads the state once when the board
+  opens and again on the board's "Refresh". It is neutral for an enabled
+  binding that is `ok` or `waiting` with no degraded row, no card with a refused
+  move and a saved token, warning for anything else, and "off" for a disabled
+  one. With no binding, or when the read fails (an old server, no right, no
+  network, a stale reading), it is hidden: it never shows an error and never
+  hinders the board. The "Manage" menu has a "WEEEK sync…" item for the same
+  page.
+- **The refused-move badge** ("WEEEK: move refused") marks a card in a column
+  when its link to a WEEEK task is **active** (the link's board is the bound
+  board) and carries a refusal (`board_link.conflict`): a move made in WEEEK
+  that the sync did not apply, for instance a task moved out of the completion
+  column. A link left by a previous board never shows it.
+- **The "WEEEK" section of the card window** shows only for a card with a WEEEK
+  link. It reads "Linked to WEEEK task N on board M." for an active link, says
+  that the link is to a task of another board and is not syncing for an inert
+  one, and for a refused move names the reason and when the sync noticed it.
+  The section is read-only: the link and the refusal are written by the sync
+  only, and the refusal is erased when the card is moved or reopened in iterion.
+
+The Integrations page, tab **Project board**, carries a one-line pointer to the
+WEEEK page; the GitHub binding there is unchanged.
+
 ## Storage layout
 
 ```
@@ -28,12 +101,21 @@ directly constrains future runs:
   board.json                  # column + custom-field schema
   issues/<encoded-id>.json    # one file per issue
   events.jsonl                # append-only audit log (monotonic Seq)
+  weeek-binding.json          # WEEEK board sync binding (only once one is created)
+  weeek-binding.json.lock     # cross-process lock of that file
 ```
 
 `<store-dir>` is the same directory the runtime store uses (resolved
 via [`store.ResolveStoreDir`](../pkg/store/storedir.go)). Issue IDs
 are `native:<uuid>` on the wire; the colon is illegal in NTFS
 filenames, so the on-disk encoding swaps it for `__`.
+
+`weeek-binding.json` is not part of the board: it is the local half of the
+[WEEEK board sync](adr/183-weeek-board-sync.md)'s persistent state
+(`pkg/weeek/binding`) and is absent until a binding is created. It holds
+`{"version": 1, "bindings": [...]}` with one record, key `local`; the
+token is never in it. The board never reads or writes it, and the board's
+writes never touch it.
 
 Writes are serialized through a single mutex. Each mutation appends
 one record to `events.jsonl`. The event types are:
@@ -43,6 +125,47 @@ one record to `events.jsonl`. The event types are:
 `issue_last_run_updated`, `issue_comment_added`,
 `issue_blockers_updated`, `issue_unblocked`, `issue_gave_up`,
 `board_updated`, `label_rename`, `label_merge`, `label_delete`.
+
+**External board link (`board_link`).** A card may carry one optional,
+additive field that an integration writes to record which task of which
+external board the card mirrors, and the values both sides last agreed on:
+`kind` (the integration, 1–32 characters of `a-z`, `0-9`, `_`, `-`),
+`board_id`, `task_id`, `state`, and the optional `column_id`, `completed`,
+`conflict` (the last move the integration could not apply: `from`, `to`,
+`column_id`, `reason`, `at`), `parent_task_id` and `blocker_placed`. The
+identifiers are integers from 1 to 9007199254740991 (a missing optional one is
+0 and is not written). It is generic — shared code never reads or compares
+`kind` — and it is not `external`, which belongs to the forges (one per card,
+replaced whole, read by the PR/CI panel and the forge sync). It lives in the
+card's file (`board_link`) and in the card's Mongo document (`issue.boardlink`,
+nested keys the lowercased names without underscores: `boardid`, `taskid`,
+`columnid`, `parenttaskid`, `blockerplaced`, identifiers stored as int64). A
+card without it reads exactly as before; no migration or index is needed. A
+build that does not know the field still reads the card: Mongo writes only the
+keys the build knows, so the link survives its updates; the file store rewrites
+the card file and drops the link. Both stores apply the same checks on write
+(`kind` per its rule, identifiers in range, `state` non-empty — a refused link
+refuses the whole write) and deep-copy the link. Writing a link equal to the
+stored one (every field but `conflict.at`) changes nothing: the card is not
+rewritten, `updated_at` does not move and no event is emitted; a real change
+is one `issue_updated` event naming `board_link`. Only an integration writes
+it: the REST create and patch bodies do not declare the field, so a client
+cannot set, change or clear it (a request carrying it is handled as a request
+without it, like any unknown body field), and reads return it (`Issue` in
+[openapi.json](../openapi.json)). It dies with the card.
+
+**Move reasons.** A state move may carry a descriptive `state_reason` — shown
+on the card, in the `issue_state_changed` event and in a trigger's payload,
+and erased by the card's next move. The descriptive reasons are `unblocked`,
+`run_finished`, `run_failed`, `launch_given_up`, `weeek_completed` and
+`weeek_moved` (declared in
+[`pkg/dispatcher/tracker`](../pkg/dispatcher/tracker/tracker.go)); the last
+two are the WEEEK board sync's. The *machine* reasons are an explicit
+enumeration (`tracker.IsMachineReason`: `watchdog`, `state_rename`,
+`state_delete`, `field_rename`, `field_delete`, `unlaunchable`,
+`launch_refused`) and the descriptive ones are not in it, so a move carrying
+one fires triggers like a person's move and the card does not read as moved by
+a machine.
 
 The dispatcher stamps every issue it processes with `last_run_id`
 (the run that handled it) + `last_workdir` (the worktree path on
@@ -700,6 +823,37 @@ an operator clicking "add") uses the **same** contract:
   skipped, and the other two are the cards it had to write. The exported
   Go wrapper is `server.ImportForgeIssues`, which keeps the forge-client
   provider switch in one place.
+- **WEEEK import (opt-in, off by default).** With a WEEEK binding enabled
+  ([ADR-183](adr/183-weeek-board-sync.md)), each pass of the sync creates a
+  card for every open WEEEK task of the bound board that has none, in the
+  binding's **entry state** (`inbox` unless the operator chose another; read
+  once per pass and applied only to cards created after it — existing cards
+  never move; with no such state on the board, nothing is created and the pass
+  is not an error). Completed and deleted tasks are not imported. The card id
+  is **computed**, not issued: `native:` plus the UUID v5 of
+  `weeek:<binding key>:<board id>:<task id>` in a fixed namespace
+  (`reconcile.CardID`; a stored data format, never to change), so the primary
+  key of both stores refuses a second card for a task and a repeated pass
+  writes nothing. The card is created in one write together with its
+  `board_link` (`kind` `weeek`, the board, the task, and the agreed
+  `state`/`column_id` equal to what was observed, so nothing moves afterwards).
+  A card that carries a computed id but no link has its link restored from the
+  values seen now — no duplicate, nothing written to WEEEK. The title and
+  description are copied once; **no labels are set and no trust label**
+  (`triage:auto` / `needs:approval`) — WEEEK has no author classification for
+  the forge gate, and a card in `ready` without a bot stays plain board
+  content until an operator labels it. Subtasks are ordinary separate cards,
+  but each one is also added to the `blockers` of the card of its parent task
+  (the last step of the import, after the cards exist): the parent is not
+  admitted by `CanLaunch` until every subtask card is `done`. The sync only
+  **appends** to the list — it re-reads it fresh, never removes or reorders an
+  entry, and does not set `parent_id` — so the blockers of the integration and
+  the ones an operator adds by hand **coexist** in one list. A link is placed
+  once (the `blocker_placed` flag on the subtask's link): a blocker the
+  operator removes does not come back. A link that would close a cycle
+  (`ValidateBlockers`) is skipped and counted in the `blocker_skips` readout
+  of the binding's last pass. The parent's state is never changed by the link;
+  parking it in `waiting_deps` and moving it back stays the board's own rule.
 
 ## Programmatic access
 
@@ -733,6 +887,37 @@ Terminal board states are **sinks**: `SetState` refuses to leave one
 (`tracker.ErrTerminalStateExit`, which wraps `ErrTransitionRejected`).
 `Reopen(id, toState)` is the one sanctioned exit (operator surfaces);
 `SetStateFrom(id, from, to)` is the CAS move for automated writers.
+
+A terminal state therefore stays a sink for every automated writer, and
+`Reopen` stays the only way out. An external board — GitHub Projects or
+WEEEK — does not get a second door: when a person moves the external item out
+of a *parking* state (a terminal state other than `done`, `blocked` by default)
+into a working one, the sync relays that gesture as a `Reopen`, and only then.
+The relay is deliberately narrow. It happens only when the card itself has not
+moved since the last pass (and, for WEEEK, only while the task is not
+completed, because the forced `done` would close the reopened card at once);
+if the card moved too, or the machine parked it, the card stays parked and the
+refusal is kept on the card (`board_link.conflict` for WEEEK). The completion
+column is never reopened from an external board: a move out of `done` is
+refused, the external item is put back to the column the card's state maps to
+(when the map has a row for it), and the operator reopens the card in
+iterion.
+
+An automated writer that mirrors an external board needs the move to check
+the source state *and* say why, so the contract also has
+`SetStateFromReason(id, from, to, reason)` (both stores; an empty reason is
+exactly `SetStateFrom`). It is one write that: lands only if the card is
+still in `from` (otherwise `changed=false` — nothing written, no event, the
+card returned as it stands, so an operator's move wins over a stale fact);
+refuses a terminal `from` toward a working state with
+`tracker.ErrTerminalStateExit` whatever the card reads (the sink guard has no
+exemption for automation; terminal-to-terminal stays an ordinary refiling);
+stamps `reason` as the card's `state_reason` and on the event — a plain string
+the store never interprets, one of the descriptive reasons above; and, for a
+move into `done`, runs the same cascade as any close (the card's blockers are
+satisfied and dependents parked in `waiting_deps` are promoted with the
+`unblocked` reason). Leaving a terminal state stays the operator's `Reopen`,
+which carries no reason and does not check the source state.
 
 To plug it into the dispatcher's `Tracker` interface:
 

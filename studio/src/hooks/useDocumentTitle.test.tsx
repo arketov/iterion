@@ -48,6 +48,7 @@ describe("useDocumentTitle — every page names itself (RGAA 8.6)", () => {
       ["/board", "Board"],
       ["/board/labels", "Board labels"],
       ["/board/fields", "Board fields"],
+      ["/board/weeek", "WEEEK sync"],
       ["/pipelines", "Pipelines"],
       ["/dispatcher", "Dispatcher"],
       ["/insights", "Insights"],

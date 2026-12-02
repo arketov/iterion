@@ -228,6 +228,25 @@ call sites for the full list):
 > · `dlq.replayed` · `dlq.discarded`
 > · `auth.login.succeeded` · `auth.login.failed`
 > · `run.launched` · `run.forked` · `run.deleted` · `run.retry.*`
+> · `weeek.token.saved` · `weeek.token.deleted` · `weeek.binding.created`
+> · `weeek.binding.updated` · `weeek.binding.enabled` · `weeek.binding.disabled`
+> · `weeek.binding.deleted`
+
+The `weeek.*` actions are the operator's changes to the team's WEEEK
+board-sync binding ([REST](cloud-rest-api.md#weeek-board-binding)), one team
+row each, readable by the team's admins at `GET /api/teams/{id}/audit?action=weeek.binding.enabled`
+and the like. `target` is `weeek_token` or `weeek_binding` and `target_id` the
+team id. `meta` is small and never carries the token, its tail or a name:
+`weeek.token.saved` — `replaced` (a token was already there) and `resumed` (the
+suspension "token" was lifted); `weeek.binding.created` — `mapping_rows`,
+`entry_state`, `interval_seconds`; `weeek.binding.updated` — those and
+`address_changed`; `weeek.binding.enabled` — `was` (`disabled` or `suspended`)
+and `reason` for a suspension; `weeek.binding.disabled` — `was` (`enabled` or
+`suspended`); the two deletions carry none. A repeated enable or disable that
+changes nothing writes no row, a refused request (a bad form, a token WEEEK did
+not accept) writes none, and the background worker writes none: a suspension is
+read from the binding's state, not from the log. A local studio has no audit
+store and writes nothing.
 
 `run.launched` is one tenant row per launched run, whatever launched it,
 keyed by the run id (`target_id`). A launch that returns an error but may
@@ -636,6 +655,14 @@ materialise it.
 The full binding resolution chain (user > binding > team) and what
 `allowed_hosts` enforces is in
 [secrets-reference.md](secrets-reference.md).
+
+One row in the team's secret list is not yours to bind: `weeek:token` is the
+sealed API token of the team's WEEEK board-sync integration. It is created,
+replaced and deleted through that integration, shows in the list without a
+last-4 tail or fingerprint, and is locked to the WEEEK API host. Do not bind
+it to a bot; deleting the team's WEEEK binding deletes it. After a server-key
+rotation it no longer opens — enter the token again, like every other sealed
+secret.
 
 #### Binding a context document to a bot
 

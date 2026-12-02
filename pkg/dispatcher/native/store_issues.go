@@ -94,6 +94,10 @@ func (s *Store) createLocked(in Issue) (created *Issue, err error) {
 	// (card_grant.go): whatever a writer sends under those names is dropped
 	// here, once for the four writers.
 	in.BotArgs = BotArgsForWrite(in.BotArgs)
+	if err := in.BoardLink.Validate(); err != nil {
+		return nil, err
+	}
+	in.BoardLink = in.BoardLink.Clone() // never alias the caller's link
 
 	if in.ID == "" {
 		in.ID = "native:" + uuid.NewString()
@@ -194,6 +198,7 @@ func cloneIssue(in *Issue) *Issue {
 	c := *in
 	c.ConsumedEffects = append([]string(nil), in.ConsumedEffects...)
 	c.External = in.External.Clone()
+	c.BoardLink = in.BoardLink.Clone()
 	if in.GaveUp != nil {
 		g := *in.GaveUp
 		c.GaveUp = &g
@@ -284,6 +289,11 @@ type Patch struct {
 	// forge→board sync worker refreshes url/state; push-to-forge stamps a
 	// previously-unlinked card). A nil pointer leaves the existing link.
 	External *ExternalRef
+	// BoardLink, when non-nil, sets the card's external-board link (an
+	// integration's write; no REST body declares it). A link equal to the
+	// stored one changes nothing: no rewrite, no UpdatedAt bump, no event.
+	// There is no clearing form: the link dies with the card.
+	BoardLink *BoardLink
 }
 
 // Update applies the patch and emits an issue_updated event with the
@@ -295,6 +305,9 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 	defer s.recoverMutator("Update", &err)
 	iss, err := s.readIssueLocked(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.BoardLink.Validate(); err != nil {
 		return nil, err
 	}
 	changed := []string{}
@@ -357,6 +370,10 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 	if p.External != nil {
 		iss.External = p.External.Clone()
 		changed = append(changed, "external")
+	}
+	if p.BoardLink != nil && !p.BoardLink.Equal(iss.BoardLink) {
+		iss.BoardLink = p.BoardLink.Clone()
+		changed = append(changed, "board_link")
 	}
 	if p.Bot != nil && *p.Bot != iss.Bot {
 		iss.Bot = *p.Bot
@@ -554,9 +571,19 @@ func (s *Store) Reopen(id, toState string) (updated *Issue, err error) {
 // drifted — an operator got there first), and the terminal guard still
 // applies (automation never exits a sink).
 func (s *Store) SetStateFrom(id, from, to string) (updated *Issue, changed bool, err error) {
+	return s.SetStateFromReason(id, from, to, "")
+}
+
+// SetStateFromReason is SetStateFrom carrying an explicit descriptive
+// provenance (Issue.StateReason and the event reason): the CAS move of an
+// automated writer that must also say why — the source-state check, the
+// terminal guard, the reason and the done cascade in one critical section.
+// An empty reason is exactly SetStateFrom. The reason is a plain string the
+// store does not interpret.
+func (s *Store) SetStateFromReason(id, from, to, reason string) (updated *Issue, changed bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.recoverMutator("SetStateFrom", &err)
+	defer s.recoverMutator("SetStateFromReason", &err)
 	iss, err := s.readIssueLocked(id)
 	if err != nil {
 		return nil, false, err
@@ -580,7 +607,7 @@ func (s *Store) SetStateFrom(id, from, to string) (updated *Issue, changed bool,
 		// CAS invites — then behaved differently on each backend.
 		return cloneIssue(iss), false, nil
 	}
-	out, err := s.setStateLocked(iss, to, "")
+	out, err := s.setStateReasonLocked(iss, to, "", reason)
 	if err != nil {
 		return nil, false, err
 	}

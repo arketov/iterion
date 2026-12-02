@@ -1008,6 +1008,12 @@ iterion secret list                             # names + last4 + scope only
 iterion secret rm GITHUB_TOKEN
 ```
 
+`iterion secret list` may show a row named `weeek:token`: it belongs to the
+WEEEK board-sync integration (the sealed API token of the project's WEEEK
+binding, kept in the project file only, never in the machine-wide one). Do not
+remove it by hand with `secret rm`; delete the WEEEK binding (`iterion weeek unbind --yes`), which deletes the
+token with it.
+
 #### Ingestion shape gate (`--kind`)
 
 `secret set` refuses, at the paste, a value that could not possibly

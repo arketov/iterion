@@ -61,6 +61,7 @@ in the commands/paths that actually worked.
 
 - [board-epics](../../board-epics.md) — epics on the GitHub board: which view answers what, membership carried twice; re-sending options without their `id` silently clears them.
 - [github-board-sync](../../github-board-sync.md) — GitHub Projects v2 ↔ native board; on a card moved on one side only: unmapped state, terminal card, or issue sync that never ran.
+- [weeek-board-sync](../../weeek-board-sync.md) — WEEEK ↔ native board; read on a binding that is suspended, degraded or silent, a "token not set / cannot be opened" error, a card whose move from WEEEK was refused, or before rolling the build back with a binding enabled.
 - [dispatcher](../../dispatcher.md#claim-lease--watchdog-native-board-adr-096) — the claim lease + watchdog (ADR-096), and the lossy-inotify index fallback. Read on a stuck `in_progress` card or a card the board never shows.
 
 ## Local runtime & discovery

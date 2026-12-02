@@ -1382,9 +1382,21 @@ The kanban store iterion ships with. Storage lives at
 board.json                     # state + custom-field schema
 issues/<id>.json               # one file per issue
 events.jsonl                   # append-only audit log
+weeek-binding.json             # WEEEK board sync binding, if one was created
+weeek-binding.json.lock        # its cross-process lock
 ```
 
-See [docs/native-tracker.md](native-tracker.md) for the full reference.
+`weeek-binding.json` belongs to the optional WEEEK board sync, not to the
+board: the dispatcher never reads it, and it is the same file whether or not
+the dispatcher runs. See [docs/native-tracker.md](native-tracker.md) for the
+full reference.
+
+The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
+adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
+dispatcher takes no work from WEEEK. The sync fills the **native** board from a
+WEEEK board (cards created from open tasks, status moved both ways) and the
+dispatcher then picks those cards up like any other card of the board, by the
+same claim rules.
 
 ### `tracker.kind: github`
 

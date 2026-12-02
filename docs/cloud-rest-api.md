@@ -2,7 +2,9 @@
 
 **Audience.** Anyone calling iterion programmatically — a CI job, an
 SDK author, an operator writing curl runbooks. Every endpoint listed
-here exists in [pkg/server/](../pkg/server/), grouped by domain.
+here is registered by [pkg/server/](../pkg/server/) — the handlers of the
+WEEEK binding live in [pkg/weeek/api/](../pkg/weeek/api/) and mount through
+the server's recording mux — grouped by domain.
 
 Diagram: [diagrams/access-control.md](diagrams/access-control.md) — the access-control matrix (principals, roles, the authorization decision points).
 
@@ -30,7 +32,11 @@ The exhaustive, generated-by-`task restapi:gen` inventory of every route
 this binary registers — with each registration's outer auth rung, and
 whether the published spec carries it — is
 [cloud-rest-api-generated.md](cloud-rest-api-generated.md), held to the
-tree both ways by `pkg/server/docs_rest_inventory_test.go`.
+tree both ways by `pkg/server/docs_rest_inventory_test.go`. Its scan, like the
+tests that hold this page and the CLI's paths to the registered routes
+(`internal/routescan`), reads the registrations in `pkg/server` **and** in
+`pkg/weeek/api`: a route registered by the integration's package is spelled as
+one literal pattern on `mux.Handle` there so those readers see it.
 
 (The `/api/v1/native`, `/api/v1/dispatcher`, `/api/v1/mcp/board` and
 `/api/v1/mcp/runs` sub-trees register on the *same* mux but bypass the
@@ -421,6 +427,15 @@ Sources:
 [pkg/server/bot_bindings_routes.go](../pkg/server/bot_bindings_routes.go).
 Full semantics in [secrets-reference.md](secrets-reference.md).
 
+The team's secret list can contain one row named `weeek:token` (id
+`weeek-token:<team id>`). It is the sealed WEEEK API token owned by the
+WEEEK board-sync integration (`pkg/weeek/token`): an ordinary generic secret
+locked to the WEEEK API host through `allowed_hosts`, listed without `last4`
+or `fingerprint`. The colon makes the name impossible to create or declare
+through these routes, so it cannot be bound to a bot by name; do not bind its
+id to a bot by hand. Replace or delete the token through the integration, not
+through these routes.
+
 ## Team bot sources (cloud bot editing)
 
 Team-authored bot bundles — the writable, tenant-scoped store the studio
@@ -608,6 +623,161 @@ Every rejection is a `400` naming the cause: a malformed ref, a non-injective
 the credential cannot resolve, or a map matching none of the board's columns
 (the real column names are listed in the message). `GET`/`DELETE` on an unbound
 team are `404`, never a silent success.
+
+## WEEEK board binding
+
+An optional, off-by-default two-way status sync between the team's native
+board and one board of a WEEEK workspace. The operator's guide (what syncs, the
+rules, the troubleshooting): [weeek-board-sync.md](weeek-board-sync.md); the
+token's storage and protection:
+[secrets.md](secrets.md). The handlers live in
+[pkg/weeek/api](../pkg/weeek/api/) and mount through `pkg/server` with one
+call, **in both modes** (unlike the GitHub board binding above, which mounts
+only inside the cloud block): the same paths and bodies in the cloud and in a
+local studio. The CLI twin of these routes is `iterion remote weeek` ([cloud-cli.md](cloud-cli.md#bind-the-team-to-a-weeek-board)); `iterion weeek` runs the same operations with no server.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/teams/{id}/weeek-binding` | team member | The state document: token set or not, the settings, the health, the last pass and error (**R1**) |
+| `PUT` | `/api/teams/{id}/weeek-binding/token` | team admin | Check the token against WEEEK, then save it sealed; lifts a `token` suspension (**R2**) |
+| `GET` | `/api/teams/{id}/weeek-binding/projects` | team admin | The projects of the saved token (**R3**) |
+| `GET` | `/api/teams/{id}/weeek-binding/boards?project_id=<id>` | team admin | The boards of a project (**R4**) |
+| `GET` | `/api/teams/{id}/weeek-binding/columns?board_id=<id>` | team admin | The columns of a board (**R5**) |
+| `POST` | `/api/teams/{id}/weeek-binding` | team admin | Create the binding, disabled (**R6**, `201`) |
+| `PUT` | `/api/teams/{id}/weeek-binding` | team admin | Replace the settings whole (**R7**) |
+| `POST` | `/api/teams/{id}/weeek-binding/enable` | team admin | Enable, and resume from any suspension (**R8**) |
+| `POST` | `/api/teams/{id}/weeek-binding/disable` | team admin | Disable (**R9**) |
+| `DELETE` | `/api/teams/{id}/weeek-binding` | team admin | Delete the token, then the binding (**R10**, `204`) |
+
+**Keys and modes.** `{id}` is the team id or its short name; the binding is
+stored under the team id. In a local studio there are no teams: `{id}` is
+`local`, any other value is `404 unknown_team`, and every request that reaches
+the server holds every right (the loopback binding and the `Origin` check of
+the changing requests are the boundary). Changing requests (`PUT`, `POST`,
+`DELETE`) pass the common `Origin` check before the handler; a request with no
+`Origin` (the CLI, a script) passes.
+
+**Errors.** The common shape `{"error": "...", "error_code": "..."}`; a `5xx`
+carries `internal server error` as the text plus `error_code`, `retryable` and
+the ids of correlation. Request bodies are read strictly: an unknown field is
+`400 invalid_request` naming the field, and an explicit `null` of an optional
+field is the field absent.
+
+| Status | `error_code` | When |
+|---|---|---|
+| 400 | `invalid_request` | the body cannot be read, an unknown field, a wrong type, a missing `project_id` or `board_id`, a bad query parameter |
+| 400 | `token_shape_invalid` | the token fails the form rule (the text names the rule and the position, never the value) |
+| 400 | `validation_failed` | the settings break a rule; the body lists every one in `violations[]` (`code`, `field`, `message`) |
+| 403 | — | `not a member`, or `admin or owner required` (no `error_code`: the common checks) |
+| 404 | `unknown_team` | local mode, `{id}` is not `local` |
+| 404 | `binding_not_found` | R7, R8, R9 with no binding |
+| 404 | `weeek_not_found` | WEEEK answered 404 on a read of R3–R7 |
+| 409 | `binding_exists` | R6 with a binding already there |
+| 409 | `token_not_set` | R3–R7 with no saved token |
+| 422 | `token_rejected` | WEEEK answered 401 (never `401`: the studio reads that as the end of the session) |
+| 422 | `weeek_forbidden` | WEEEK answered 403 (never `403`: that means "you may not" on these routes) |
+| 422 | `token_unreadable` | the saved token does not open (the sealing key changed): enter it again |
+| 422 | `api_address_mismatch` | the WEEEK API address differs from the one the token was saved for |
+| 429 | `weeek_rate_limited` | WEEEK answered 429; `Retry-After` carries its hint when it named one |
+| 502 | `weeek_unavailable` | network, timeout, 5xx of WEEEK, or the budget of the request ran out; `retryable: true` |
+| 502 | `weeek_bad_response` | an answer not by the contract; `retryable: false` |
+| 503 | `secrets_unavailable` | the secret store or the sealing mechanism is unavailable; `retryable: false` |
+| 503 | `store_unavailable`, `binding_file_busy`, `binding_file_unreadable` | the binding store failed; nothing was written |
+| 503 | `native_board_unavailable` | the states of the native board could not be read while the settings were checked |
+
+A `404` **without** `error_code` is not an answer of a route: it is the general
+code saying either that the route is not on this server (no binding store — a
+local studio whose native board did not open — or an older build in a mixed
+fleet; the text is `no such API endpoint: <path>`) or, on a changing request in
+the cloud, that the team does not exist (`unknown team …`). A client therefore
+reads a `404` with no code on R1 as "this server has no WEEEK integration" and
+never as "no binding" (no binding is `200` with `binding: null`).
+
+**The state document** (R1, R2, R6, R7, R8, R9) is a projection of the binding
+record and of the token record:
+
+```jsonc
+{
+  "token_set": true,              // null: the secret store did not answer
+  "binding": {                    // null: the team has no binding
+    "project_id": 101, "project_name": "…", "board_id": 202, "board_name": "…",
+    "mapping": [ { "state": "backlog", "column_id": 301, "column_name": "Backlog" } ],
+    "entry_state": "inbox",
+    "interval_seconds": 120,
+    "enabled": true,
+    "health": "ok",               // disabled | suspended | waiting | pass_error | ok
+    "suspended": { "reason": "token", "since": "…" },  // token | board_unavailable | write_unconfirmed
+    "retry_not_before": "…",      // while the retry pause lasts
+    "failure_streak": 0,
+    "last_pass": { "started_at": "…", "finished_at": "…", "outcome": "ok",
+                   "counters": { "created": 2, "moved": 1, "forced_done": 0, "conflicts": 0, "refused": 0, "errors": 0 } },
+    "last_error": { "class": "token_rejected", "message": "…", "at": "…" },
+    "unconfirmed": { "streak": 2 },
+    "degraded": { "rows": [ { "state": "…", "column_id": 305, "reason": "column_missing", "affected": 3, "since": "…" } ] },
+    "cards_with_conflict": 0,     // null: the native board did not answer
+    "created_at": "…", "updated_at": "…"
+  }
+}
+```
+
+The token is never shown: the API says only that one is set (no tail, no
+fingerprint, no time, no workspace name), the token is accepted by R2 alone and
+only in its body, and no error repeats it. Times are RFC 3339 in UTC with
+milliseconds; identifiers are JSON numbers from 1 to 9007199254740991. A client
+ignores unknown fields and shows unknown values of the lists (`health`,
+`suspended.reason`, `last_error.class`, `error_code`) as they are.
+
+**R2** checks the form of the value, reads the workspace from WEEEK with it and
+only then writes it sealed; at any failure before the write nothing is written
+and the previous token stays. A `503` after the check may mean the token is
+saved while the suspension was not lifted: read R1 and repeat R2 (it is
+idempotent). **R3–R5** read WEEEK every time with the saved token, and a `401`
+there does not suspend the binding (only a pass does).
+
+**R6 and R7** take the same body; R7 replaces the settings whole (a missing
+field takes its default — a client that changes one field reads R1 first):
+
+```jsonc
+{
+  "project_id": 101,
+  "board_id": 202,
+  "mapping": [ { "state": "backlog", "column_id": 301 } ],  // optional; absent = no rows
+  "entry_state": "inbox",           // optional; absent or empty = inbox
+  "interval_seconds": 120           // optional; absent = 120; floor 60
+}
+```
+
+The names of the project, the board and the columns are not sent: the server
+records them from the reads it makes while it checks. The checks are two layers
+— the record on its own (`project_id_invalid`, `board_id_invalid`,
+`interval_too_short`, `interval_too_long`, `mapping_state_empty`,
+`mapping_column_invalid`, `state_duplicated`, `column_duplicated`), then, only
+for what is new or changed, WEEEK and the native board (`project_not_found`,
+`board_not_in_project`, `column_not_on_board`, `state_not_on_board`). A change
+of only the order of the rows or of the interval reads nothing. The whole
+request that reads WEEEK is bounded by the timeout of one request of the client
+plus 15 seconds (45 by default, following `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS`).
+
+**R8** enables a disabled binding and resumes a suspended one (any reason); on
+an enabled binding it changes nothing, in particular it does not reset the
+streak or the pause. **R9** disables an enabled or suspended binding and keeps
+the last pass, the last error and the degradation as history; a pass that is
+running reaches its end, and cards and links stay. Both are idempotent and ask
+WEEEK nothing. **R10** deletes the token first and then the binding, applies
+when only one of them exists, and answers `204` whenever neither is left.
+
+**Differences from the GitHub board binding.** Read without a binding is
+`200` with `binding: null` (it also answers "is a token set"), not `404`;
+`POST` creates the binding **disabled** and `enabled` is not a field; an
+explicit `interval_seconds: 0` is refused as `interval_too_short` (neither "off"
+nor "not set"); a second binding is `409 binding_exists`; names and ids are never
+taken from the request; and the routes mount in the local mode too.
+
+**Audit (cloud).** Every successful action writes a team audit row —
+`weeek.token.saved`, `weeek.token.deleted`, `weeek.binding.created`,
+`weeek.binding.updated`, `weeek.binding.enabled`, `weeek.binding.disabled`,
+`weeek.binding.deleted` — never carrying the token
+([cloud-admin-guide.md](cloud-admin-guide.md), §1.5).
 
 ## Inbound webhooks
 

@@ -31,6 +31,7 @@ import (
 	"github.com/arketov/iterion/pkg/trigger"
 	"github.com/arketov/iterion/pkg/usagecap"
 	"github.com/arketov/iterion/pkg/webhooks"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // BuildOpenAPISpec constructs the COMPLETE OpenAPI document offline, with no
@@ -96,10 +97,13 @@ func BuildOpenAPISpec() (map[string]any, error) {
 		ForgeConnections:  connection.NewMemoryForgeStore(),
 		// The connector-connection CRUD (#2759) registers on these three;
 		// the memory twin and the baked catalog are its in-memory stand-ins.
-		Connections:                 connection.NewMemoryStore(),
-		ConnectorCatalog:            connection.BakedCatalog(),
-		ForgeIntegrations:           forge.NewMemoryRepoIntegrationStore(),
-		BoardBindings:               forge.NewMemoryBoardBindingStore(),
+		Connections:       connection.NewMemoryStore(),
+		ConnectorCatalog:  connection.BakedCatalog(),
+		ForgeIntegrations: forge.NewMemoryRepoIntegrationStore(),
+		BoardBindings:     forge.NewMemoryBoardBindingStore(),
+		// The memory store of the binding of the board sync: without it the
+		// routes of that family do not register and the reference omits them.
+		WeeekBindings:               weekbinding.NewMemoryStore(),
 		ProvisionApprovals:          forge.NewMemoryProvisionApprovalStore(),
 		ForgeOAuthApps:              forge.NewMemoryOAuthAppStore(),
 		OrgSSO:                      orgsso.NewMemoryStore(),
