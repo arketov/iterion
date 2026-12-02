@@ -209,7 +209,7 @@ describe("WeeekStatusChip", () => {
     const { store } = makeStore(vi.fn().mockResolvedValue(docOf({ health: "suspended" })));
     const { container } = render(<ChipHarness store={store} keyOf="team-1" />);
     await screen.findByTestId("weeek-chip");
-    await expectNoViolationsStrict(container);
+    await expectNoViolationsStrict(container, "WEEEK status chip");
   });
 });
 
@@ -361,6 +361,6 @@ describe("WeeekCardSection (the table of states)", () => {
 
   it("has no accessibility violations", async () => {
     const { container } = section(link({ conflict: REFUSAL }), ACTIVE);
-    await expectNoViolationsStrict(container);
+    await expectNoViolationsStrict(container, "WEEEK card section");
   });
 });
