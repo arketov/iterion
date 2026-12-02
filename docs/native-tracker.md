@@ -21,7 +21,7 @@ directly constrains future runs:
 
 ![Studio board label manager grouped by namespace](images/studio/board-labels.png)
 
-The optional [WEEEK board sync](adr/177-weeek-board-sync.md) is set up on the
+The optional [WEEEK board sync](adr/183-weeek-board-sync.md) is set up on the
 board sub-page `/board/weeek` ("WEEEK sync"; there is no sidebar entry, like
 the other board sub-pages). It works in the cloud and locally: in the cloud it
 shows the active team's binding, locally the single `local` one. The page
@@ -62,7 +62,37 @@ text built from its `error_code` (over the form for create/save, in the block
 for the rest, at the field or the row for `validation_failed` violations); a
 401 is left to the studio's session handling. The page's texts live in one
 English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the studio
-shows the English set until it has an interface language.
+shows the English set until it has an interface language. The operator's guide
+to the whole integration is [weeek-board-sync.md](weeek-board-sync.md).
+
+### WEEEK on the board and the card
+
+Three small places on the existing board screens read the same shared state
+document the sync page polls; none of them polls on its own or writes anything:
+
+- **The header chip** ("WEEEK sync on" / "WEEEK sync off" / "WEEEK sync needs
+  attention") links to `/board/weeek`. It reads the state once when the board
+  opens and again on the board's "Refresh". It is neutral for an enabled
+  binding that is `ok` or `waiting` with no degraded row, no card with a refused
+  move and a saved token, warning for anything else, and "off" for a disabled
+  one. With no binding, or when the read fails (an old server, no right, no
+  network, a stale reading), it is hidden: it never shows an error and never
+  hinders the board. The "Manage" menu has a "WEEEK sync…" item for the same
+  page.
+- **The refused-move badge** ("WEEEK: move refused") marks a card in a column
+  when its link to a WEEEK task is **active** (the link's board is the bound
+  board) and carries a refusal (`board_link.conflict`): a move made in WEEEK
+  that the sync did not apply, for instance a task moved out of the completion
+  column. A link left by a previous board never shows it.
+- **The "WEEEK" section of the card window** shows only for a card with a WEEEK
+  link. It reads "Linked to WEEEK task N on board M." for an active link, says
+  that the link is to a task of another board and is not syncing for an inert
+  one, and for a refused move names the reason and when the sync noticed it.
+  The section is read-only: the link and the refusal are written by the sync
+  only, and the refusal is erased when the card is moved or reopened in iterion.
+
+The Integrations page, tab **Project board**, carries a one-line pointer to the
+WEEEK page; the GitHub binding there is unchanged.
 
 ## Storage layout
 
@@ -81,7 +111,7 @@ are `native:<uuid>` on the wire; the colon is illegal in NTFS
 filenames, so the on-disk encoding swaps it for `__`.
 
 `weeek-binding.json` is not part of the board: it is the local half of the
-[WEEEK board sync](adr/177-weeek-board-sync.md)'s persistent state
+[WEEEK board sync](adr/183-weeek-board-sync.md)'s persistent state
 (`pkg/weeek/binding`) and is absent until a binding is created. It holds
 `{"version": 1, "bindings": [...]}` with one record, key `local`; the
 token is never in it. The board never reads or writes it, and the board's
@@ -794,7 +824,7 @@ an operator clicking "add") uses the **same** contract:
   Go wrapper is `server.ImportForgeIssues`, which keeps the forge-client
   provider switch in one place.
 - **WEEEK import (opt-in, off by default).** With a WEEEK binding enabled
-  ([ADR-177](adr/177-weeek-board-sync.md)), each pass of the sync creates a
+  ([ADR-183](adr/183-weeek-board-sync.md)), each pass of the sync creates a
   card for every open WEEEK task of the bound board that has none, in the
   binding's **entry state** (`inbox` unless the operator chose another; read
   once per pass and applied only to cards created after it — existing cards

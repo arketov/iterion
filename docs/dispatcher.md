@@ -1391,6 +1391,13 @@ board: the dispatcher never reads it, and it is the same file whether or not
 the dispatcher runs. See [docs/native-tracker.md](native-tracker.md) for the
 full reference.
 
+The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
+adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
+dispatcher takes no work from WEEEK. The sync fills the **native** board from a
+WEEEK board (cards created from open tasks, status moved both ways) and the
+dispatcher then picks those cards up like any other card of the board, by the
+same claim rules.
+
 ### `tracker.kind: github`
 
 Shells out to the `gh` CLI. Auth uses the existing `gh auth` login by

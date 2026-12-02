@@ -627,8 +627,9 @@ team are `404`, never a silent success.
 ## WEEEK board binding
 
 An optional, off-by-default two-way status sync between the team's native
-board and one board of a WEEEK workspace. The sync rules and the runbook:
-[native-tracker.md](native-tracker.md); the token's storage and protection:
+board and one board of a WEEEK workspace. The operator's guide (what syncs, the
+rules, the troubleshooting): [weeek-board-sync.md](weeek-board-sync.md); the
+token's storage and protection:
 [secrets.md](secrets.md). The handlers live in
 [pkg/weeek/api](../pkg/weeek/api/) and mount through `pkg/server` with one
 call, **in both modes** (unlike the GitHub board binding above, which mounts
