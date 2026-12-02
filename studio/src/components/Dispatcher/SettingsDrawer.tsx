@@ -16,6 +16,14 @@ import { Combobox, type ComboboxOption } from "@/components/ui/Combobox";
 import { BOT_SOURCE_LABEL, botSource, botWorkflowPath, groupBotsBySource } from "@/lib/botOrigin";
 import { useAllBots, useBotsStore } from "@/store/bots";
 
+import { setAgentKey } from "./agentKeys";
+import { ColumnLimitsField } from "./ColumnLimitsField";
+import { MaxAttemptsField } from "./MaxAttemptsField";
+import { StateField } from "./StateField";
+import { buildHintSource, type HintSource } from "./hintSource";
+import { completedStateWarning, completedStateWarningText } from "./stateFields";
+import { useBoardColumns } from "./useBoardColumns";
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -54,6 +62,15 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
   const loading = loadAction.busy;
   const saving = saveAction.busy;
   const error = saveAction.error ?? loadAction.error ?? defaultsAction.error;
+  // True once the config of THIS opening has arrived (a 404 with the starter
+  // included). It is reset when the panel closes, so a re-opened panel, which
+  // still holds the previous config while the load runs, starts no board episode.
+  const [configReady, setConfigReady] = useState(false);
+  // The column suggestions. The board is asked for once per episode: panel open,
+  // config of this opening received, tracker.kind native. It has a slot of its
+  // own and feeds nothing but the suggestions and the labels.
+  const board = useBoardColumns(open && configReady && cfg?.tracker?.kind === "native");
+  const hints = useMemo(() => buildHintSource(cfg?.tracker, board), [cfg?.tracker, board]);
 
   useEffect(() => {
     if (!open) return;
@@ -64,10 +81,12 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
         setNoConfig(c === null);
         setCfg(c ?? defaultConfig());
         setFormKey((k) => k + 1);
+        setConfigReady(true);
       }
     });
     return () => {
       alive = false;
+      setConfigReady(false);
     };
     // loadAction is recreated on each render but its run/setError are
     // stable; depending only on `open` matches the prior behaviour
@@ -183,7 +202,7 @@ export default function SettingsDrawer({ open, onClose, onSaved }: Props) {
           </InlineBanner>
         )}
 
-        {cfg && <Form key={formKey} cfg={cfg} setCfg={setCfg} />}
+        {cfg && <Form key={formKey} cfg={cfg} setCfg={setCfg} hints={hints} />}
       </div>
     </Drawer>
     {confirmDialog}
@@ -214,13 +233,18 @@ function defaultConfig(): dispatcher.DispatcherConfig {
 interface FormProps {
   cfg: dispatcher.DispatcherConfig;
   setCfg: (c: dispatcher.DispatcherConfig) => void;
+  /** Column-name suggestions, built by the panel from the tracker kind and the board. */
+  hints: HintSource;
 }
 
-function Form({ cfg, setCfg }: FormProps) {
+function Form({ cfg, setCfg, hints }: FormProps) {
   const update = <K extends keyof dispatcher.DispatcherConfig>(
     k: K,
     v: dispatcher.DispatcherConfig[K],
   ) => setCfg({ ...cfg, [k]: v });
+  // The completed_state warning reads the working config, not the editors: it
+  // is current after every change event and an untouched field counts as read.
+  const completedWarning = completedStateWarning(cfg.tracker?.kind, hints, cfg.agent);
 
   return (
     <div className="space-y-6">
@@ -340,8 +364,15 @@ function Form({ cfg, setCfg }: FormProps) {
       </Section>
 
       <Section title="Concurrency & retry">
-        <Field label="Max concurrent dispatches">
+        <Field
+          label="Max concurrent dispatches"
+          controlId={MAX_CONCURRENT_ID}
+          hintId={MAX_CONCURRENT_HINT_ID}
+          hint={MAX_CONCURRENT_HINT}
+        >
           <Input
+            id={MAX_CONCURRENT_ID}
+            aria-describedby={MAX_CONCURRENT_HINT_ID}
             size="sm"
             type="number"
             min={1}
@@ -351,6 +382,11 @@ function Form({ cfg, setCfg }: FormProps) {
             }
           />
         </Field>
+        <ColumnLimitsField
+          value={cfg.agent?.max_concurrent_by_state}
+          onChange={(v) => setCfg(setAgentKey(cfg, "max_concurrent_by_state", v))}
+          hints={hints}
+        />
         <Field label="Max retry backoff (ms)" hint="Exponential cap. Default 300000 (5min)">
           <Input
             size="sm"
@@ -362,6 +398,34 @@ function Form({ cfg, setCfg }: FormProps) {
             }
           />
         </Field>
+        <MaxAttemptsField
+          value={cfg.agent?.max_attempts}
+          onChange={(v) => setCfg(setAgentKey(cfg, "max_attempts", v))}
+        />
+        <div role="group" aria-labelledby={CARD_STATES_ID} className="space-y-3">
+          <h4 id={CARD_STATES_ID} className="text-xs font-semibold text-fg-default">
+            Card states
+          </h4>
+          <StateField
+            stateKey="running_state"
+            value={cfg.agent?.running_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "running_state", v))}
+            hints={hints}
+          />
+          <StateField
+            stateKey="completed_state"
+            value={cfg.agent?.completed_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "completed_state", v))}
+            hints={hints}
+            warning={completedWarning === null ? null : completedStateWarningText(completedWarning)}
+          />
+          <StateField
+            stateKey="failed_state"
+            value={cfg.agent?.failed_state}
+            onChange={(v) => setCfg(setAgentKey(cfg, "failed_state", v))}
+            hints={hints}
+          />
+        </div>
       </Section>
 
       <Section title="Workspace">
@@ -425,9 +489,13 @@ function Form({ cfg, setCfg }: FormProps) {
       <Section title="Stall detection">
         <Field
           label="Timeout (ms)"
-          hint="If a run is silent for this long, the dispatcher cancels and retries it. 0 (or any negative value) disables stall detection; the default is 600 000 ms."
+          controlId={STALL_TIMEOUT_ID}
+          hintId={STALL_TIMEOUT_HINT_ID}
+          hint={STALL_TIMEOUT_HINT}
         >
           <Input
+            id={STALL_TIMEOUT_ID}
+            aria-describedby={STALL_TIMEOUT_HINT_ID}
             size="sm"
             type="number"
             min={-1}
@@ -452,6 +520,26 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     </section>
   );
 }
+
+const CARD_STATES_ID = "dispatcher-card-states";
+
+const MAX_CONCURRENT_ID = "dispatcher-max-concurrent";
+const MAX_CONCURRENT_HINT_ID = "dispatcher-max-concurrent-hint";
+// A pointer to the table under the field; it carries no apply phrase.
+const MAX_CONCURRENT_HINT =
+  "How many runs the dispatcher keeps going at once, across all columns. " +
+  "To cap one column, use the per-column limits below.";
+
+const STALL_TIMEOUT_ID = "dispatcher-stall-timeout";
+const STALL_TIMEOUT_HINT_ID = "dispatcher-stall-timeout-hint";
+// The first two sentences are the original hint; the last two say what the
+// stall watchdog sees from a quiet command and what a stall restart costs.
+const STALL_TIMEOUT_HINT =
+  "If a run is silent for this long, the dispatcher cancels and retries it. " +
+  "0 (or any negative value) disables stall detection; the default is 600 000 ms. " +
+  "A silent shell or script command sends a tool_heartbeat event once a minute, " +
+  "so a value shorter than about two minutes still stops a quiet command. " +
+  "A restart after a stall uses up one of the card's max attempts.";
 
 const WORKFLOW_PATH_HINT =
   "Fallback for a card that names no bot — used only when “Only run cards assigned to a " +
@@ -696,21 +784,48 @@ function AssigneeDispatchField({
   );
 }
 
-function Field({
+/**
+ * Field is the form's labelled row. Without `controlId` the label wraps the
+ * control and the hint (the control's accessible name then includes the hint).
+ * With `controlId` the label is its own element, tied to the control by id and
+ * holding only the label text; the control (or several, side by side) sits
+ * next to it and the hint, with `hintId`, stands outside it. The control
+ * points at the hint itself through `aria-describedby`.
+ */
+export function Field({
   label,
   hint,
+  hintId,
+  controlId,
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
+  hintId?: string;
+  controlId?: string;
   children: React.ReactNode;
 }) {
+  if (controlId === undefined) {
+    return (
+      <label className="block space-y-1">
+        <span className="text-xs font-medium text-fg-default">{label}</span>
+        {children}
+        {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
+      </label>
+    );
+  }
   return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium text-fg-default">{label}</span>
+    <div className="block space-y-1">
+      <label htmlFor={controlId} className="block text-xs font-medium text-fg-default">
+        {label}
+      </label>
       {children}
-      {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
-    </label>
+      {hint && (
+        <div id={hintId} className="text-xs text-fg-muted">
+          {hint}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Dispatcher settings: per-column limits - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- States of this page; the FIRST one is the default. -->
+<meta name="mockup-states" content="default,empty,add-row,add-pick,add-manual,warnings,warnings-github,zero,loading,long">
+<link rel="stylesheet" href="studio-tokens.css">
+<!-- Covers: ФТ-1, ФТ-2, ФТ-3, ФТ-4, ФТ-5, ФТ-9; ТЗ: spec/screen.md, spec/column-source.md, spec/form-state.md, requirements/functional.md -->
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--color-surface-0); color: var(--color-fg-default); font-family: var(--font-sans); font-size: var(--text-body); line-height: 1.5; }
+[hidden] { display: none !important; }
+.mk-bar { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: var(--color-surface-1); border-bottom: 1px solid var(--color-border-default); font-size: var(--text-micro); color: var(--color-fg-muted); }
+.mk-bar button { font: inherit; color: var(--color-fg-muted); background: transparent; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); padding: 1px 8px; cursor: pointer; }
+.mk-bar button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-text); border-color: var(--color-accent); }
+.mk-bar .mk-spacer { flex: 1; }
+.mk-stage { height: calc(100% - 28px); overflow: auto; }
+
+.mk-stage { position: relative; overflow: hidden; }
+.mk-bar .mk-note { margin-left: 12px; color: var(--color-fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vw { display: contents; }
+.shell { display: flex; height: 100%; background: var(--color-surface-0); color: var(--color-fg-default); }
+.ico { width: 14px; height: 14px; flex: none; }
+/* backdrop: Dispatcher view */
+.side { width: 220px; flex: none; background: var(--color-surface-1); border-right: 1px solid var(--color-border-default); display: flex; flex-direction: column; padding-bottom: 8px; }
+.brand { height: 48px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--color-border-default); }
+.wm { font-size: var(--text-title); font-weight: 600; letter-spacing: .24em; }
+.caret { width: 2px; height: 14px; background: var(--color-accent-text); }
+.side nav { padding: 8px; flex: 1; }
+.nav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cap { padding: 12px 8px 2px; font-size: var(--text-caption); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--color-fg-subtle); }
+.nav-row { position: relative; border-radius: var(--radius-md); font-size: var(--text-body); color: var(--color-fg-muted); }
+.nav-row a, .nav-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: inherit; text-decoration: none; }
+.nav-row.is-active { background: var(--color-accent-soft); color: var(--color-fg-default); font-weight: 500; }
+.nav-row.is-active .ico { color: var(--color-accent-text); }
+.nav-row.is-active::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; transform: translateY(-50%); border-radius: 999px; background: var(--color-accent); }
+.side-foot { border-top: 1px solid var(--color-border-default); padding: 8px 8px 0; font-size: var(--text-body); color: var(--color-fg-default); }
+.col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hdr { height: 40px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--color-surface-1); border-bottom: 1px solid var(--color-border-default); }
+.hdr h1 { margin: 0; font-size: var(--text-body); font-weight: 500; }
+.hdr-r { margin-left: auto; display: flex; gap: 8px; }
+.page { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.ctl { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--color-surface-1); border-bottom: 1px solid var(--color-border-default); font-size: var(--text-body); }
+.ctl-r { margin-left: auto; display: flex; gap: 8px; }
+.pill { border-radius: var(--radius-sm); padding: 2px 8px; font-weight: 500; font-size: var(--text-body); }
+.pill-ok { background: var(--color-success-soft); color: var(--color-success-fg); }
+.mono { font-family: var(--font-mono); font-size: var(--text-caption); padding: 2px 6px; }
+.pg { padding: 16px; max-width: 896px; }
+.card { background: var(--color-surface-1); border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 16px; }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.card-h h2 { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 16px; margin: 0; font-size: var(--text-body); }
+.kv dt { color: var(--color-fg-muted); } .kv dd { margin: 0; }
+.caps { margin-top: 8px; font-size: var(--text-body); color: var(--color-fg-muted); }
+.caps span { margin-left: 8px; }
+/* scrim + drawer (ui/Drawer.tsx, widthClass max-w-3xl = 768px) */
+.scrim { position: absolute; inset: 0; background: var(--color-scrim-modal); z-index: var(--z-overlay); }
+.drawer { position: absolute; top: 0; bottom: 0; right: 0; width: 768px; max-width: 100%; z-index: var(--z-modal); display: flex; flex-direction: column; background: var(--color-surface-1); color: var(--color-fg-default); border-left: 1px solid var(--color-border-default); box-shadow: var(--shadow-lg); }
+.dh { display: flex; align-items: flex-start; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--color-border-default); }
+.dh h2 { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.dclose { margin-left: 8px; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-fg-subtle); cursor: pointer; }
+.dclose:hover { background: var(--color-surface-2); color: var(--color-fg-default); }
+.db { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; position: relative; font-size: var(--text-title); }
+.dbi { display: flex; flex-direction: column; gap: 12px; }
+.form { display: flex; flex-direction: column; gap: 24px; }
+.df { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--color-border-default); }
+/* Section / Field (SettingsDrawer.tsx) */
+.sec { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-surface-1); padding: 12px; }
+.sec h3 { margin: 0; font-size: var(--text-body); font-weight: 600; text-transform: uppercase; letter-spacing: .025em; color: var(--color-fg-muted); }
+.sec-body { display: flex; flex-direction: column; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-body); }
+.fl { display: flex; flex-direction: column; gap: 4px; }
+.lbl { font-size: var(--text-body); font-weight: 500; color: var(--color-fg-default); margin: 0; }
+.hint { display: block; font-size: var(--text-body); color: var(--color-fg-muted); }
+.note { margin: 0; font-size: var(--text-body); color: var(--color-fg-muted); }
+.inp { height: 28px; width: 100%; background: var(--color-surface-1); color: var(--color-fg-default); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); padding: 0 8px; font: inherit; font-size: var(--text-body); outline: none; transition: border-color var(--motion-fast) var(--motion-ease); }
+.inp::placeholder { color: var(--color-fg-subtle); }
+.inp:focus { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+.inp[aria-invalid="true"] { border-color: var(--color-danger); }
+.inp[aria-invalid="true"]:focus { box-shadow: 0 0 0 1px var(--color-danger); }
+.inp:disabled { opacity: .6; cursor: not-allowed; }
+.m-focus { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.inline { display: flex; align-items: center; gap: 16px; }
+.w112 { width: 112px; flex: none; }
+.chk { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-body); color: var(--color-fg-muted); cursor: pointer; user-select: none; white-space: nowrap; }
+.chk input { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--color-accent); }
+.chk-mono span { font-family: var(--font-mono); color: var(--color-fg-default); }
+.hook { border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-surface-2); padding: 8px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius-md); font: inherit; font-size: var(--text-body); font-weight: 500; cursor: pointer; user-select: none; transition: background-color var(--motion-fast) var(--motion-ease); }
+.btn-primary { background: var(--color-accent); color: var(--color-fg-onAccent); }
+.btn-primary:hover { background: var(--color-accent-hover); }
+.btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+.btn-secondary { background: var(--color-surface-2); color: var(--color-fg-default); border: 1px solid var(--color-border-default); }
+.btn-secondary:hover { background: var(--color-surface-3); }
+.btn-ghost { background: transparent; color: var(--color-fg-muted); }
+.btn-ghost:hover { background: var(--color-surface-2); color: var(--color-fg-default); }
+.btn-danger { background: var(--color-danger-solid); color: var(--color-fg-onAccent); }
+.mt8 { margin-top: 8px; }
+.ibtn { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-danger); font: inherit; font-size: var(--text-title); cursor: pointer; }
+.ibtn:hover { background: var(--color-danger-soft); }
+.banner { display: flex; align-items: flex-start; gap: 8px; padding: 8px 16px; border-bottom: 1px solid; font-size: var(--text-body); }
+.banner .ico { width: 16px; height: 16px; margin-top: 1px; }
+.banner .bn { min-width: 0; flex: 1; } .banner .bn p { margin: 0; } .banner .bt { font-weight: 500; }
+.banner-info { background: var(--color-info-soft); color: var(--color-info-fg); border-color: color-mix(in srgb, var(--color-info) 40%, transparent); }
+.banner-danger { background: var(--color-danger-soft); color: var(--color-danger-fg); border-color: color-mix(in srgb, var(--color-danger) 40%, transparent); }
+.loading { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-body); color: var(--color-fg-muted); }
+.spin { width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 999px; display: inline-block; animation: m-spin .8s linear infinite; }
+@keyframes m-spin { to { transform: rotate(360deg); } }
+/* column limits table */
+.lrows { display: flex; flex-direction: column; gap: 8px; }
+.lhead { display: flex; gap: 8px; font-size: var(--text-body); color: var(--color-fg-muted); }
+.lhead .c1 { flex: 1; } .lhead .c2 { width: 112px; } .lhead .c3 { width: 28px; }
+.lrow { position: relative; }
+.lrow-main { display: flex; align-items: center; gap: 8px; }
+.lname { flex: 1; min-width: 0; width: auto; }
+.llim { width: 112px; flex: none; }
+.msgs { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.msg { margin: 0; font-size: var(--text-micro); overflow-wrap: anywhere; }
+.msg-warn { color: var(--color-warning-fg); }
+.msg-err { color: var(--color-danger); }
+.msg-note { color: var(--color-fg-muted); }
+.msg-block { display: flex; gap: 6px; align-items: flex-start; font-size: var(--text-body); }
+.msg-block .ico { margin-top: 2px; color: var(--color-warning); }
+.cs { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--color-border-default); padding-top: 12px; }
+.mk-native { position: absolute; z-index: var(--z-popover); left: 0; right: 148px; top: 30px; background: var(--color-surface-1); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); padding: 4px 0; font-size: var(--text-body); }
+.mk-native-cap { padding: 2px 8px 4px; font-size: var(--text-caption); color: var(--color-fg-subtle); border-bottom: 1px solid var(--color-border-default); margin-bottom: 2px; }
+.mk-opt { padding: 4px 8px; }
+.mk-opt:first-of-type + .mk-opt { background: var(--color-accent-soft); }
+.mk-ellipsis { margin: 0; padding: 6px 8px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); font-size: var(--text-micro); color: var(--color-fg-subtle); text-align: center; }
+
+</style>
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><div class="vw" data-show="default"><span class="mk-note">Общая картина: native-доска ready/review/done, max concurrent 6, лимиты ready 4 и review 1, попыток 5, completed/failed = none</span></div>
+<div class="vw" data-show="empty"><span class="mk-note">Ничего не задано: пустая таблица, плейсхолдеры (10, in_progress, review, blocked)</span></div>
+<div class="vw" data-show="add-row"><span class="mk-note">Нажата «Add column limit»: новая пустая строка, фокус в имени, ошибка лимита видна сразу</span></div>
+<div class="vw" data-show="add-pick"><span class="mk-note">Выбор из списка: фокус в имени новой строки, открыт список колонок доски (ready, review, done)</span></div>
+<div class="vw" data-show="add-manual"><span class="mk-note">Ручной ввод testing = 2: ошибка ушла, остаётся метка «not on the board»</span></div>
+<div class="vw" data-show="warnings"><span class="mk-note">Доска ready/review/done: nope 2 (нет на доске), ready 3 и ready 5 (дубль); Save доступен</span></div>
+<div class="vw" data-show="warnings-github"><span class="mk-note">tracker.kind = github, state_mapping: todo, doing; nope — «not in state_mapping»</span></div>
+<div class="vw" data-show="zero"><span class="mk-note">Значение 0 у review с пояснением; у done лимит пуст — «row not saved», строка в конфиг не идёт</span></div>
+<div class="vw" data-show="loading"><span class="mk-note">Конфиг загружается: форма не построена, Save недоступен</span></div>
+<div class="vw" data-show="long"><span class="mk-note">33 строки, имена колонок 80+ символов: таблица растёт, прокрутка внутри панели</span></div><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol><symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.9a2.2 2.2 0 0 0-2.9-.1z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.9A12.9 12.9 0 0 1 22 2c0 2.7-.8 7.5-6 11a22.4 22.4 0 0 1-4 2z"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-box" viewBox="0 0 24 24"><path d="m21 8-9-5-9 5v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol></defs></svg>
+<datalist id="m-dl-native"><option value="ready"><option value="review"><option value="done"></datalist><datalist id="m-dl-github"><option value="todo"><option value="doing"></datalist><datalist id="m-dl-long"><option value="ready"><option value="review"><option value="needs-security-review-by-the-platform-team-before-the-release-candidate-is-cut-for-the-eu-region"><option value="waiting-for-customer-sign-off-on-the-migration-plan-and-the-rollback-window-agreed-with-support"><option value="qa-lane-01"><option value="qa-lane-02"><option value="qa-lane-03"><option value="qa-lane-04"><option value="qa-lane-05"><option value="qa-lane-06"><option value="qa-lane-07"><option value="qa-lane-08"><option value="qa-lane-09"><option value="qa-lane-10"><option value="qa-lane-11"><option value="qa-lane-12"><option value="qa-lane-13"><option value="qa-lane-14"><option value="qa-lane-15"><option value="qa-lane-16"><option value="qa-lane-17"><option value="qa-lane-18"><option value="qa-lane-19"><option value="qa-lane-20"><option value="qa-lane-21"><option value="qa-lane-22"><option value="qa-lane-23"><option value="qa-lane-24"><option value="qa-lane-25"><option value="qa-lane-26"><option value="qa-lane-27"><option value="done"></datalist><datalist id="m-dl-board"><option value="ready"><option value="review"><option value="done"></datalist>
+<div class="shell">
+<aside class="side" aria-label="Primary"><div class="brand"><span class="wm">ITERION</span><span class="caret" aria-hidden="true"></span></div><nav aria-label="Primary navigation"><ul class="nav"><li class="nav-row"><a href="#" ><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-home"/></svg>Home</a></li><li class="nav-row"><a href="#" ><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-list"/></svg>Runs</a></li><li class="nav-row"><a href="#" ><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-box"/></svg>Bots</a></li></ul><div class="cap">Operate</div><ul class="nav"><li class="nav-row"><a href="#" ><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-grid"/></svg>Board</a></li><li class="nav-row is-active"><a href="#" aria-current="page"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-rocket"/></svg>Dispatcher</a></li><li class="nav-row"><a href="#" ><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-bolt"/></svg>Automations</a></li></ul></nav><div class="side-foot"><a href="#" class="nav-foot"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a></div></aside>
+<div class="col"><header class="hdr"><h1>Dispatcher</h1><div class="hdr-r"><button type="button" class="btn btn-secondary">Poll now</button><button type="button" class="btn btn-secondary">Reload config</button></div></header><main id="main-content" class="page"><div class="ctl"><span class="pill pill-ok">running</span><div class="ctl-r"><button type="button" class="btn btn-secondary" aria-label="Pause the dispatcher">&#9208; Pause</button><button type="button" class="btn btn-danger" aria-label="Stop the dispatcher">&#9632; Stop</button><button type="button" class="btn btn-ghost" aria-label="Dispatcher settings">&#9881; Settings</button></div></div><div class="pg"><section class="card"><div class="card-h"><h2>board-dispatcher</h2><span class="pill pill-ok mono">running</span></div><dl class="kv"><div><dt>Tracker</dt><dd>native</dd></div><div><dt>Polling</dt><dd>30s</dd></div><div><dt>Stall timeout</dt><dd>600s</dd></div><div><dt>Slots</dt><dd>3 / 6</dd></div></dl><div class="caps">per-state caps: <span>ready: 2/4</span><span>review: 1/1</span></div></section></div></main></div>
+</div>
+<div class="scrim" aria-hidden="true"></div>
+<div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+<div class="dh"><h2 id="dlg-t">Dispatcher settings</h2><button type="button" class="dclose" aria-label="Close"><svg class="ico " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+<div class="db">
+<div class="dbi">
+<div class="vw" data-show="default empty add-row add-pick add-manual warnings warnings-github zero long"><div class="banner banner-info" role="status"><svg class="ico " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div class="bn"><div class="bt">Something wrong with these settings?</div><p>Go back to the ready-made dispatcher: your project&rsquo;s bots, the local board, the default hooks for this computer, started at once. The saved settings are overwritten.</p><button type="button" class="btn btn-secondary mt8">Reset to default settings</button></div></div></div>
+<div class="vw" data-show="loading"><span class="loading" aria-live="polite"><span class="spin" aria-hidden="true"></span><span>loading…</span></span></div>
+<div class="vw" data-show="default empty add-row add-pick add-manual warnings warnings-github zero long"><div class="form"><p class="mk-ellipsis">Mockup: the General, Routing, Tracker and Dispatch sections are unchanged and not drawn.</p><section class="sec"><h3>Polling</h3><div class="sec-body"><div class="field"><label class="fl"><span class="lbl">Interval (ms)</span><input class="inp" type="number" min="1000" value="30000"><span class="hint">How often the dispatcher checks the tracker. Default 30 000 ms (30 s).</span></label></div></div></section><section class="sec"><h3>Concurrency &amp; retry</h3><div class="sec-body"><div data-anchor="conc"></div><div class="field"><label class="lbl" for="m-conc">Max concurrent dispatches</label><input class="inp" id="m-conc" type="number" min="1" value="6" aria-describedby="m-conc-h"><span class="hint" id="m-conc-h">How many runs the dispatcher keeps going at once, across all columns. To cap one column, use the per-column limits below.</span></div><div class="vw" data-show="default"><div class="field" role="group" aria-labelledby="lim-l-g0" aria-describedby="lim-h-g0" data-anchor="limits">
+<span class="lbl" id="lim-l-g0">Per-column limits</span>
+<span class="hint" id="lim-h-g0">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value="review"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove review">&times;</button></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g0"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="empty"><div class="field" role="group" aria-labelledby="lim-l-g1" aria-describedby="lim-h-g1" data-anchor="limits">
+<span class="lbl" id="lim-l-g1">Per-column limits</span>
+<span class="hint" id="lim-h-g1">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g1"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="add-row"><div class="field" role="group" aria-labelledby="lim-l-g2" aria-describedby="lim-h-g2" data-anchor="limits">
+<span class="lbl" id="lim-l-g2">Per-column limits</span>
+<span class="hint" id="lim-h-g2">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value="review"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove review">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname m-focus" aria-label="Column name for row 3" list="m-dl-native" autocomplete="off" placeholder="column" value=""><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="" aria-describedby="r3-l0-g2" aria-invalid="true"><button type="button" class="ibtn" aria-label="Remove row 3">&times;</button></div>
+<div class="msgs"><p class="msg msg-err" id="r3-l0-g2">row not saved: the limit must be a whole number, 0 or more</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g2"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="add-pick"><div class="field" role="group" aria-labelledby="lim-l-g3" aria-describedby="lim-h-g3" data-anchor="limits">
+<span class="lbl" id="lim-l-g3">Per-column limits</span>
+<span class="hint" id="lim-h-g3">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname m-focus" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value=""><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="" aria-describedby="r2-l0-g3" aria-invalid="true"><button type="button" class="ibtn" aria-label="Remove row 2">&times;</button></div>
+<div class="msgs"><p class="msg msg-err" id="r2-l0-g3">row not saved: the limit must be a whole number, 0 or more</p></div>
+<div class="mk-native" aria-hidden="true"><div class="mk-native-cap">browser suggestion list (&lt;datalist&gt;)</div><div class="mk-opt">ready</div><div class="mk-opt">review</div><div class="mk-opt">done</div></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g3"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="add-manual"><div class="field" role="group" aria-labelledby="lim-l-g4" aria-describedby="lim-h-g4" data-anchor="limits">
+<span class="lbl" id="lim-l-g4">Per-column limits</span>
+<span class="hint" id="lim-h-g4">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value="review"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove review">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 3" list="m-dl-native" autocomplete="off" placeholder="column" value="testing" aria-describedby="r3-n0-g4"><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove testing">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r3-n0-g4">not on the board</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g4"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="warnings"><div class="field" role="group" aria-labelledby="lim-l-g5" aria-describedby="lim-h-g5" data-anchor="limits">
+<span class="lbl" id="lim-l-g5">Per-column limits</span>
+<span class="hint" id="lim-h-g5">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="nope" aria-describedby="r1-n0-g5"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove nope">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r1-n0-g5">not on the board</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value="ready" aria-describedby="r2-n0-g5"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r2-n0-g5">duplicate column</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 3" list="m-dl-native" autocomplete="off" placeholder="column" value="ready" aria-describedby="r3-n0-g5"><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="5"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r3-n0-g5">duplicate column</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g5"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="warnings-github"><div class="field" role="group" aria-labelledby="lim-l-g6" aria-describedby="lim-h-g6" data-anchor="limits">
+<span class="lbl" id="lim-l-g6">Per-column limits</span>
+<span class="hint" id="lim-h-g6">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-github" autocomplete="off" placeholder="column" value="todo"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove todo">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-github" autocomplete="off" placeholder="column" value="doing"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove doing">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 3" list="m-dl-github" autocomplete="off" placeholder="column" value="nope" aria-describedby="r3-n0-g6"><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove nope">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r3-n0-g6">not in state_mapping</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g6"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="zero"><div class="field" role="group" aria-labelledby="lim-l-g7" aria-describedby="lim-h-g7" data-anchor="limits">
+<span class="lbl" id="lim-l-g7">Per-column limits</span>
+<span class="hint" id="lim-h-g7">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-native" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-native" autocomplete="off" placeholder="column" value="review"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="0" aria-describedby="r2-l0-g7"><button type="button" class="ibtn" aria-label="Remove review">&times;</button></div>
+<div class="msgs"><p class="msg msg-note" id="r2-l0-g7">0 &mdash; dispatcher never takes cards from this column</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 3" list="m-dl-native" autocomplete="off" placeholder="column" value="done"><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="" aria-describedby="r3-l0-g7" aria-invalid="true"><button type="button" class="ibtn" aria-label="Remove done">&times;</button></div>
+<div class="msgs"><p class="msg msg-err" id="r3-l0-g7">row not saved: the limit must be a whole number, 0 or more</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g7"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div>
+<div class="vw" data-show="long"><div class="field" role="group" aria-labelledby="lim-l-g8" aria-describedby="lim-h-g8" data-anchor="limits">
+<span class="lbl" id="lim-l-g8">Per-column limits</span>
+<span class="hint" id="lim-h-g8">The limit counts running cards by the column the card is taken from. &ldquo;Max concurrent dispatches&rdquo; is checked first, so a column limit cannot exceed it. A column with no row is not limited, except by &ldquo;Max concurrent dispatches&rdquo;. A limit of 0 closes the column. Applies on save, no restart needed.</span>
+<div class="lrows">
+<div class="lhead" aria-hidden="true"><span class="c1">Column</span><span class="c2">Limit</span><span class="c3"></span></div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 1" list="m-dl-long" autocomplete="off" placeholder="column" value="ready"><input class="inp llim" type="number" min="0" aria-label="Limit for row 1" placeholder="0 or more" value="4"><button type="button" class="ibtn" aria-label="Remove ready">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 2" list="m-dl-long" autocomplete="off" placeholder="column" value="review"><input class="inp llim" type="number" min="0" aria-label="Limit for row 2" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove review">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 3" list="m-dl-long" autocomplete="off" placeholder="column" value="needs-security-review-by-the-platform-team-before-the-release-candidate-is-cut-for-the-eu-region"><input class="inp llim" type="number" min="0" aria-label="Limit for row 3" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove needs-security-review-by-the-platform-team-before-the-release-candidate-is-cut-for-the-eu-region">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 4" list="m-dl-long" autocomplete="off" placeholder="column" value="waiting-for-customer-sign-off-on-the-migration-plan-and-the-rollback-window-agreed-with-support"><input class="inp llim" type="number" min="0" aria-label="Limit for row 4" placeholder="0 or more" value="0" aria-describedby="r4-l0-g8"><button type="button" class="ibtn" aria-label="Remove waiting-for-customer-sign-off-on-the-migration-plan-and-the-rollback-window-agreed-with-support">&times;</button></div>
+<div class="msgs"><p class="msg msg-note" id="r4-l0-g8">0 &mdash; dispatcher never takes cards from this column</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 5" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-01"><input class="inp llim" type="number" min="0" aria-label="Limit for row 5" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-01">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 6" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-02"><input class="inp llim" type="number" min="0" aria-label="Limit for row 6" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-02">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 7" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-03"><input class="inp llim" type="number" min="0" aria-label="Limit for row 7" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-03">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 8" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-04" aria-describedby="r8-n0-g8"><input class="inp llim" type="number" min="0" aria-label="Limit for row 8" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-04">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r8-n0-g8">duplicate column</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 9" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-05"><input class="inp llim" type="number" min="0" aria-label="Limit for row 9" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-05">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 10" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-06"><input class="inp llim" type="number" min="0" aria-label="Limit for row 10" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-06">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 11" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-07"><input class="inp llim" type="number" min="0" aria-label="Limit for row 11" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-07">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 12" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-08"><input class="inp llim" type="number" min="0" aria-label="Limit for row 12" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-08">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 13" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-09"><input class="inp llim" type="number" min="0" aria-label="Limit for row 13" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-09">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 14" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-10"><input class="inp llim" type="number" min="0" aria-label="Limit for row 14" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-10">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 15" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-11"><input class="inp llim" type="number" min="0" aria-label="Limit for row 15" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-11">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 16" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-12"><input class="inp llim" type="number" min="0" aria-label="Limit for row 16" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-12">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 17" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-13"><input class="inp llim" type="number" min="0" aria-label="Limit for row 17" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-13">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 18" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-14"><input class="inp llim" type="number" min="0" aria-label="Limit for row 18" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-14">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 19" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-15"><input class="inp llim" type="number" min="0" aria-label="Limit for row 19" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-15">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 20" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-16"><input class="inp llim" type="number" min="0" aria-label="Limit for row 20" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-16">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 21" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-17"><input class="inp llim" type="number" min="0" aria-label="Limit for row 21" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-17">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 22" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-18"><input class="inp llim" type="number" min="0" aria-label="Limit for row 22" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-18">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 23" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-19"><input class="inp llim" type="number" min="0" aria-label="Limit for row 23" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-19">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 24" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-20"><input class="inp llim" type="number" min="0" aria-label="Limit for row 24" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-20">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 25" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-21"><input class="inp llim" type="number" min="0" aria-label="Limit for row 25" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-21">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 26" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-22"><input class="inp llim" type="number" min="0" aria-label="Limit for row 26" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-22">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 27" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-23"><input class="inp llim" type="number" min="0" aria-label="Limit for row 27" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-23">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 28" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-24"><input class="inp llim" type="number" min="0" aria-label="Limit for row 28" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-24">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 29" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-25"><input class="inp llim" type="number" min="0" aria-label="Limit for row 29" placeholder="0 or more" value="1"><button type="button" class="ibtn" aria-label="Remove qa-lane-25">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 30" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-26"><input class="inp llim" type="number" min="0" aria-label="Limit for row 30" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-26">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 31" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-27"><input class="inp llim" type="number" min="0" aria-label="Limit for row 31" placeholder="0 or more" value="3"><button type="button" class="ibtn" aria-label="Remove qa-lane-27">&times;</button></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 32" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-31" aria-describedby="r32-n0-g8"><input class="inp llim" type="number" min="0" aria-label="Limit for row 32" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-31">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r32-n0-g8">not on the board</p></div>
+</div>
+<div class="lrow">
+<div class="lrow-main"><input class="inp lname" aria-label="Column name for row 33" list="m-dl-long" autocomplete="off" placeholder="column" value="qa-lane-04" aria-describedby="r33-n0-g8"><input class="inp llim" type="number" min="0" aria-label="Limit for row 33" placeholder="0 or more" value="2"><button type="button" class="ibtn" aria-label="Remove qa-lane-04">&times;</button></div>
+<div class="msgs"><p class="msg msg-warn" id="r33-n0-g8">duplicate column</p></div>
+</div>
+</div>
+<div><button type="button" class="btn btn-ghost" id="lim-add-g8"><span aria-hidden="true">+ </span>Add column limit</button></div>
+</div></div><div class="field"><label class="fl"><span class="lbl">Max retry backoff (ms)</span><input class="inp" type="number" min="1000" value="300000"><span class="hint">Exponential cap. Default 300000 (5min)</span></label></div><div class="vw" data-show="default add-row add-pick add-manual warnings warnings-github zero long"><div class="field" data-anchor="attempts"><label class="lbl" for="m-att-g0">Max attempts</label><div class="inline"><input class="inp w112" id="m-att-g0" type="number" min="1" placeholder="10" value="5" aria-describedby="m-att-h-g0" data-ph="10" data-keep="5"><label class="chk"><input type="checkbox" data-pair><span>No limit</span></label></div><span class="hint" id="m-att-h-g0">Whole number, 1 or more. Empty means the default shown in the field. Attempts are counted per card, and a restart after a stall uses one up. When they run out, the card moves to the failed state; if the failed state is none (disabled), retries continue without limit. With No limit the dispatcher never gives up. Applies on save, no restart needed.</span></div></div>
+<div class="vw" data-show="empty"><div class="field" data-anchor="attempts"><label class="lbl" for="m-att-g1">Max attempts</label><div class="inline"><input class="inp w112" id="m-att-g1" type="number" min="1" placeholder="10" value="" aria-describedby="m-att-h-g1" data-ph="10" data-keep=""><label class="chk"><input type="checkbox" data-pair><span>No limit</span></label></div><span class="hint" id="m-att-h-g1">Whole number, 1 or more. Empty means the default shown in the field. Attempts are counted per card, and a restart after a stall uses one up. When they run out, the card moves to the failed state; if the failed state is none (disabled), retries continue without limit. With No limit the dispatcher never gives up. Applies on save, no restart needed.</span></div></div><div class="vw" data-show="default add-row add-pick add-manual warnings warnings-github zero long"><div class="cs" role="group" aria-labelledby="cs-h-g0" data-anchor="cardstates"><h4 class="lbl" id="cs-h-g0">Card states</h4><div class="field"><label class="lbl" for="m-st-running-g0">Running state</label><div class="inline"><input class="inp" id="m-st-running-g0" type="text" list="m-dl-board" autocomplete="off" placeholder="in_progress" value="" aria-describedby="m-st-running-h-g0" data-ph="in_progress" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for running state"><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-running-h-g0">The column a card is moved to when the dispatcher takes it. Empty means the default shown in the field. none (disabled): the card is not moved when taken and stays in its queue column. Applies on save, no restart needed.</span></div><div class="field"><label class="lbl" for="m-st-completed-g0">Completed state</label><div class="inline"><input class="inp" id="m-st-completed-g0" type="text" list="m-dl-board" autocomplete="off" disabled value="" aria-describedby="m-st-completed-h-g0" data-ph="review" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for completed state" checked><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-completed-h-g0">The column a card is moved to after a run finishes cleanly. Empty means the default shown in the field. none (disabled): the card is not moved after a successful run. Applies on save, no restart needed.</span></div><div class="field"><label class="lbl" for="m-st-failed-g0">Failed state</label><div class="inline"><input class="inp" id="m-st-failed-g0" type="text" list="m-dl-board" autocomplete="off" disabled value="" aria-describedby="m-st-failed-h-g0" data-ph="blocked" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for failed state" checked><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-failed-h-g0">The column a card is moved to when its attempts run out (see Max attempts). Empty means the default shown in the field. none (disabled): the card does not go to a terminal column and retries continue without limit. Applies on save, no restart needed.</span></div></div></div>
+<div class="vw" data-show="empty"><div class="cs" role="group" aria-labelledby="cs-h-g1" data-anchor="cardstates"><h4 class="lbl" id="cs-h-g1">Card states</h4><div class="field"><label class="lbl" for="m-st-running-g1">Running state</label><div class="inline"><input class="inp" id="m-st-running-g1" type="text" list="m-dl-board" autocomplete="off" placeholder="in_progress" value="" aria-describedby="m-st-running-h-g1" data-ph="in_progress" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for running state"><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-running-h-g1">The column a card is moved to when the dispatcher takes it. Empty means the default shown in the field. none (disabled): the card is not moved when taken and stays in its queue column. Applies on save, no restart needed.</span></div><div class="field"><label class="lbl" for="m-st-completed-g1">Completed state</label><div class="inline"><input class="inp" id="m-st-completed-g1" type="text" list="m-dl-board" autocomplete="off" placeholder="review" value="" aria-describedby="m-st-completed-h-g1" data-ph="review" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for completed state"><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-completed-h-g1">The column a card is moved to after a run finishes cleanly. Empty means the default shown in the field. none (disabled): the card is not moved after a successful run. Applies on save, no restart needed.</span></div><div class="field"><label class="lbl" for="m-st-failed-g1">Failed state</label><div class="inline"><input class="inp" id="m-st-failed-g1" type="text" list="m-dl-board" autocomplete="off" placeholder="blocked" value="" aria-describedby="m-st-failed-h-g1" data-ph="blocked" data-keep=""><label class="chk"><input type="checkbox" data-pair aria-label="none (disabled) for failed state"><span aria-hidden="true">none (disabled)</span></label></div><span class="hint" id="m-st-failed-h-g1">The column a card is moved to when its attempts run out (see Max attempts). Empty means the default shown in the field. none (disabled): the card does not go to a terminal column and retries continue without limit. Applies on save, no restart needed.</span></div></div></div></div></section><section class="sec"><h3>Workspace</h3><div class="sec-body"><div class="field"><label class="fl"><span class="lbl">Root</span><input class="inp" placeholder="~/.iterion/dispatcher-workspaces" value=""><span class="hint">Per-issue workspaces live here. Empty = &lt;store-dir&gt;/dispatcher/workspaces.</span></label></div><div class="field"><label class="fl"><span class="lbl">Persistence</span><select class="inp"><option>keep (manual cleanup)</option><option selected>cleanup on successful run</option><option>cleanup on terminal state</option></select></label></div></div></section><section class="sec"><h3>Hooks</h3><div class="sec-body"><p class="note">Inline shell snippets that run with cwd = workspace. Leave blank to skip. Use them to clone the issue&rsquo;s source, seed credentials, or run a teardown.</p><div class="hook"><label class="chk chk-mono"><input type="checkbox"><span>after_create</span></label></div><div class="hook"><label class="chk chk-mono"><input type="checkbox"><span>before_run</span></label></div><div class="hook"><label class="chk chk-mono"><input type="checkbox"><span>after_run</span></label></div><div class="hook"><label class="chk chk-mono"><input type="checkbox"><span>before_remove</span></label></div></div></section><section class="sec" data-anchor="stall"><h3>Stall detection</h3><div class="sec-body"><div class="field"><label class="lbl" for="m-stall">Timeout (ms)</label><input class="inp" id="m-stall" type="number" min="-1" value="600000" aria-describedby="m-stall-h"><span class="hint" id="m-stall-h">If a run is silent for this long, the dispatcher cancels and retries it. 0 (or any negative value) disables stall detection; the default is 600&nbsp;000&nbsp;ms. A silent shell or script command sends a tool_heartbeat event once a minute, so a value shorter than about two minutes still stops a quiet command. A restart after a stall uses up one of the card&rsquo;s max attempts.</span></div></div></section></div></div>
+</div>
+</div>
+<div class="df"><button type="button" class="btn btn-secondary">Cancel</button>
+<div class="vw" data-show="default empty add-row add-pick add-manual warnings warnings-github zero long"><button type="button" class="btn btn-primary">Save</button></div>
+<div class="vw" data-show="loading"><button type="button" class="btn btn-primary" disabled>Save</button></div>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = (document.querySelector('meta[name="mockup-states"]').content || 'default').split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+
+(function () {
+  var anchors = {"default":"conc","empty":"conc","add-row":"limits","add-pick":"limits","add-manual":"limits","warnings":"limits","warnings-github":"limits","zero":"limits","loading":null,"long":"limits"};
+  function visible(el) { return !el.closest('[hidden]'); }
+  function focusAnchor() {
+    var st = document.documentElement.dataset.state;
+    var body = Array.prototype.find.call(document.querySelectorAll('.db'), visible);
+    if (!body) return;
+    var want = anchors[st];
+    if (!want) { body.scrollTop = 0; return; }
+    var el = Array.prototype.find.call(document.querySelectorAll('[data-anchor="' + want + '"]'), visible);
+    if (!el) return;
+    body.scrollTop = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 12;
+  }
+  document.addEventListener('change', function (e) {
+    var c = e.target;
+    if (!c.matches || !c.matches('input[data-pair]')) return;
+    var inp = c.closest('.inline').querySelector('.inp');
+    if (c.checked) { inp.dataset.keep = inp.value; inp.value = ''; inp.removeAttribute('placeholder'); inp.disabled = true; }
+    else { inp.disabled = false; inp.value = inp.dataset.keep || ''; if (inp.dataset.ph) inp.setAttribute('placeholder', inp.dataset.ph); }
+  });
+  window.addEventListener('hashchange', focusAnchor);
+  window.addEventListener('load', focusAnchor);
+  focusAnchor();
+})();
+
+</script>
+</body>
+</html>
