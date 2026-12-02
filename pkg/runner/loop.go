@@ -3256,8 +3256,9 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		}
 	}
 	if capacity := capacityGuardFrom(ctx); capacity != nil {
-		// The claim proves the places on the document it claims from, and an
-		// interruption starts the transit at the engine's own park write.
+		// The claim proves the places on the document it claims from, and a park
+		// the queue will redeliver starts the transit at the engine's own park
+		// write.
 		engineOpts = append(engineOpts, runtime.WithResumeClaimGuard(capacity.claimGuard), runtime.WithOnResumablePark(capacity.onResumablePark))
 	}
 	if msg.Resume != nil && msg.Resume.ReceiptID != "" {
@@ -3766,6 +3767,21 @@ func (r *Runner) executorSpec(ctx context.Context, msg *queue.RunMessage, wf *ir
 	vars, err := stringifyVars(msg.Vars)
 	if err != nil {
 		return zero, nil, err
+	}
+	// A resume message carries no launch vars, and the run's minted grant is
+	// the one input the engine's own re-resolution cannot bring to a tool
+	// process: the guard serves the bearer from the executor's vars. Replayed
+	// from the run's own record, under whatever the message itself carries.
+	if msg.Resume != nil {
+		run, rerr := r.cfg.Store.LoadRun(ctx, msg.RunID)
+		switch {
+		case rerr == nil:
+			vars = store.ReplayMintedLaunchVars(vars, run)
+		case errors.Is(rerr, store.ErrRunNotFound):
+			// A sub-bot child's executor is built before its document exists.
+		default:
+			return zero, nil, fmt.Errorf("runner: run %s: read the recorded launch vars of a resume: %w", msg.RunID, rerr)
+		}
 	}
 	spec := runview.ExecutorSpec{
 		Ctx:      ctx,

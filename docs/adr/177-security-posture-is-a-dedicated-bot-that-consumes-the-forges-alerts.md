@@ -1,6 +1,6 @@
 # ADR-177 — Security posture is a dedicated bot that consumes the forge's alerts; Vetty keeps the per-PR lane
 
-- **Status**: Proposed — the operator chose the direction on 2026-11-26. The bot itself is not built yet ([#3770](https://github.com/SocialGouv/iterion/issues/3770)).
+- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. The bot itself is not built yet ([#3770](https://github.com/SocialGouv/iterion/issues/3770)).
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision), Claude (the measurements and the study)
 - **Relates to**: [ADR-124](124-gating-bot-merge-gestures.md) (gating bots and their merge gestures) · [ADR-169](169-a-run-reads-no-environment-and-the-catalogue-names-roles-not-vendors.md) (routing is a database override, never an environment variable)
@@ -61,7 +61,7 @@ Unchanged alerts keep their classification.
 ### 4. Output: proposals first, gestures after calibration
 
 - **Dismissals** are proposed with their reason. The bot ships in `dry_run` mode, as Warden does: dismissals are listed for the operator, and a per-repository pin turns on `enforce`, where the bot dismisses through the API.
-- **Remediation lots** are board tickets, grouped by fix: one bump that closes N alerts, one image rebuild. A later version opens the PR. Vetty judges that PR like any other, which closes the bot → bot loop.
+- **Remediation lots** are grouped by fix: one bump that closes N alerts, one image rebuild. From the first version, a lot opens a pull request (operator decision, 2026-12-01); it becomes a board ticket only when it needs a person's decision first. Vetty judges that pull request like any other, which closes the bot → bot loop.
 - **Posture metrics** go on every run: counts by tool and severity, fix-available counts, the age of the newest analysis per scanning tool, and the update groups Renovate's dependency dashboard reports as blocked or erroring. A tool that stopped publishing, or a group that stopped moving, is reported loud.
 - **Product decisions** are escalated, never taken: retiring a component, declining a major, accepting a residual risk.
 
@@ -83,9 +83,22 @@ The bot runs from the server's schedules, with a bounded per-run budget, and its
 - Renovate stays the source of routine bump PRs ([#3771](https://github.com/SocialGouv/iterion/issues/3771): OSV security PRs, family grouping, a lint against unmanaged pins). The posture bot covers only what Renovate does not.
 - A false-positive dismissal hides an alert. That is why dismissal starts as a proposal, and why every dismissal carries its reason.
 
-## Open questions
+## Settled for the first version
 
-- The persona name.
-- The cadence (weekly by default?) and the per-run budget.
-- Whether remediation PRs ship in v1 or after the ticket-only calibration.
-- The required write scopes (`security_events: write` for dismissals), and their grant in `enforce` mode only.
+The operator settled the record's open questions on 2026-12-01:
+
+- **Persona: Yellow Card** (`/yellow-card`): the warning shown before the
+  foul. The first choice, Red Flag, fails the catalog's naming rule — it
+  shares "red" with Code Red — and has two homonyms in the field
+  (Addepar/RedFlag, an AI tool that flags risky pull requests in CI; the
+  REDFLAG mark of Redflag Artificial Intelligence, Inc., filed 2024, which
+  covers monitoring systems for unauthorized access). Yellow Card has none in
+  the developer or security field.
+- **Cadence and budget:** one scheduled run a week, capped at 5 USD at list price per run. The first run, which triages the whole backlog, may be given a higher cap through the run's override.
+- **Write scopes:** granted from the first version — writing branches and pull requests, plus dismissing alerts (`security_events: write` for code scanning, and Dependabot alerts). The bot still ships in `dry_run`: dismissals are proposed, not executed, until a per-repository pin turns on `enforce`.
+  None of these grants exists in the iterion GitHub App today: it asks no
+  `security_events` permission (reading code-scanning alerts needs it too),
+  and reads Dependabot alerts org-wide only, through the security-read
+  token. Adding them — the App permissions, the token that carries them to
+  a scheduled run, a `token_scopes` key — is the build's first step, and
+  each installation's organization admins accept the new permissions.
