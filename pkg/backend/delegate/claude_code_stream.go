@@ -234,6 +234,29 @@ type sessionMeta struct {
 	// result reaching the agent: it is lost with the process. A later resume
 	// of this transcript is told so (see SessionLedger).
 	terminatedBackground []string
+
+	// rateLimitRefusal is the last rate_limit_event reading whose status was
+	// rejected and that no later event of the same window withdrew. Execute
+	// needs it to tell a session cut by a usage window from an ordinary empty
+	// result: the CLI may end such a session with exit 0 and no text at all.
+	rateLimitRefusal *usagecap.Reading
+}
+
+// noteRateLimit records a rejected rate_limit_event and drops it when a later
+// event of the same window says the window is open again (a rejected window
+// the CLI keeps working through on overage reports allowed afterwards).
+func (m *sessionMeta) noteRateLimit(ev *claudesdk.RateLimitEvent) {
+	if ev == nil {
+		return
+	}
+	r := readingOfRateLimitEvent(ev)
+	if r.Status == usagecap.StatusRejected {
+		m.rateLimitRefusal = &r
+		return
+	}
+	if m.rateLimitRefusal != nil && m.rateLimitRefusal.Window == r.Window {
+		m.rateLimitRefusal = nil
+	}
 }
 
 // accumulateAssistantUsage records one streamed assistant message's
@@ -785,6 +808,7 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 				// subscription is left. Not progress: it arrives on a
 				// timer of the CLI's own, and letting it reset the
 				// forward-progress watchdog would mask a spinning session.
+				meta.noteRateLimit(m)
 				if err := b.handleRateLimitEvent(m, task, cancelStream); err != nil {
 					return bg.final(), meta, err
 				}
@@ -1058,6 +1082,23 @@ func (b *ClaudeCodeBackend) handleSystemMessage(m *claudesdk.SystemMessage, task
 	}
 }
 
+// readingOfRateLimitEvent is the usagecap.Reading the CLI's rate_limit_event
+// states. m must not be nil.
+func readingOfRateLimitEvent(m *claudesdk.RateLimitEvent) usagecap.Reading {
+	r := usagecap.Reading{
+		Window:     usagecap.Window(m.Info.RateLimitType),
+		Status:     m.Info.Status,
+		ObservedAt: time.Now().UTC(),
+	}
+	if m.Info.Utilization != nil {
+		r.Utilization = *m.Info.Utilization
+	}
+	if m.Info.ResetsAt != nil {
+		r.ResetsAt = time.Unix(*m.Info.ResetsAt, 0).UTC()
+	}
+	return r
+}
+
 // handleRateLimitEvent turns the CLI's rate_limit_event into a
 // usagecap.Reading and hands it to the executor's hook, which owns the
 // policy. A hook that answers with an error is stopping the session on a
@@ -1071,17 +1112,7 @@ func (b *ClaudeCodeBackend) handleRateLimitEvent(m *claudesdk.RateLimitEvent, ta
 	if m == nil || task.Hooks.OnUsageWindow == nil {
 		return nil
 	}
-	r := usagecap.Reading{
-		Window:     usagecap.Window(m.Info.RateLimitType),
-		Status:     m.Info.Status,
-		ObservedAt: time.Now().UTC(),
-	}
-	if m.Info.Utilization != nil {
-		r.Utilization = *m.Info.Utilization
-	}
-	if m.Info.ResetsAt != nil {
-		r.ResetsAt = time.Unix(*m.Info.ResetsAt, 0).UTC()
-	}
+	r := readingOfRateLimitEvent(m)
 	// Debug, not info: the CLI emits one of these whenever the numbers
 	// move, and the operator-facing line is the executor's — it is the
 	// only layer that knows whether this reading crossed anything.
