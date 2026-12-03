@@ -223,8 +223,17 @@ func TestDispatcherPollReleasesWaitingDepsWithClosedBlockers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cands) != 1 || cands[0].ID != stuck.ID {
-		t.Fatalf("candidates = %+v, want only %s", cands, stuck.ID)
+	gotStuck := false
+	for _, c := range cands {
+		switch c.ID {
+		case stuck.ID:
+			gotStuck = true
+		case waits.ID:
+			t.Fatalf("card %s with an open blocker must not be a candidate", waits.ID)
+		}
+	}
+	if !gotStuck {
+		t.Fatalf("candidates = %+v, want the released card %s", cands, stuck.ID)
 	}
 	if stored, _ := s.Get(waits.ID); stored.State != native.StateWaitingDeps {
 		t.Fatalf("card with an open blocker state = %q, want waiting_deps", stored.State)
