@@ -74,19 +74,17 @@ export function useIssueActions({
           body: input.body,
           labels: input.labels,
           priority: input.priority,
-          // assignee/bot/bot_args all default to a cleared value ("" / "" /
-          // {}) when the operator empties the field, so the corresponding
-          // Patch pointer is SET and the server actually clears a
-          // previously-stored value. The modal emits `undefined` for an
-          // empty field; without the `?? ""` the key is JSON-dropped, the
-          // server reads a nil pointer as "unchanged", and the stale value
-          // silently persists. For `assignee` that also kept routing the
-          // issue to the wrong per-assignee workflow (assignee selects the
-          // bot), so clearing it has to reach the store.
-          assignee: input.assignee ?? "",
+          // The modal sends only the fields the operator changed. A cleared
+          // assignee / bot arrives as "" and cleared bot_args as {}, so the
+          // Patch pointer is SET and the server really clears the stored
+          // value (assignee selects the per-assignee workflow, so a stale
+          // one must not survive). Absent keys are JSON-dropped and read by
+          // the server as "unchanged", so a bot's concurrent edit is not
+          // overwritten by a stale form.
+          assignee: input.assignee,
           fields: input.fields,
-          bot: input.bot ?? "",
-          bot_args: input.bot_args ?? {},
+          bot: input.bot,
+          bot_args: input.bot_args,
           external: input.external,
         });
         setEditing(null);
