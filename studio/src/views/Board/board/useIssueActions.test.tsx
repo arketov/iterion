@@ -34,7 +34,7 @@ describe("useIssueActions onSave", () => {
     await act(() => result.current.onSave({ priority: 5 }));
 
     expect(api.patchIssue).toHaveBeenCalledTimes(1);
-    const [id, body] = api.patchIssue.mock.calls[0];
+    const [id, body] = api.patchIssue.mock.calls[0] as [string, unknown];
     expect(id).toBe("id");
     expect(JSON.parse(JSON.stringify(body))).toEqual({ priority: 5 });
   });
@@ -52,7 +52,7 @@ describe("useIssueActions onSave", () => {
     act(() => result.current.setEditing({ id: "id", title: "t", state: "todo" } as NativeIssue));
     await act(() => result.current.onSave({ assignee: "", bot_args: {} }));
 
-    const body = api.patchIssue.mock.calls[0][1];
+    const [, body] = api.patchIssue.mock.calls[0] as [string, unknown];
     expect(JSON.parse(JSON.stringify(body))).toEqual({ assignee: "", bot_args: {} });
   });
 });

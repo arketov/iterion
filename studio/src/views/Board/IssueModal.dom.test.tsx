@@ -33,6 +33,8 @@ const initial: NativeIssue = {
   priority: 0,
   labels: ["a"],
   bot_args: { x: "1" },
+  created_at: "2026-12-03T10:00:00Z",
+  updated_at: "2026-12-03T10:00:00Z",
 };
 
 function mount(live: NativeIssue | null) {
@@ -67,7 +69,7 @@ describe("IssueModal on a card that changed while open", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    const sent = onSubmit.mock.calls[0][0];
+    const [sent] = onSubmit.mock.calls[0] as [Record<string, unknown>];
     expect(sent.priority).toBe(5);
     expect(sent).not.toHaveProperty("labels");
     expect(sent).not.toHaveProperty("bot_args");
@@ -108,6 +110,7 @@ describe("IssueModal on a card that changed while open", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][0]).toEqual({ labels: ["a", "mine"] });
+    const [patch] = onSubmit.mock.calls[0] as [Record<string, unknown>];
+    expect(patch).toEqual({ labels: ["a", "mine"] });
   });
 });

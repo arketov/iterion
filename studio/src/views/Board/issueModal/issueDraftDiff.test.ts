@@ -27,6 +27,8 @@ const issue: NativeIssue = {
   bot: "b",
   bot_args: { x: "1" },
   fields: { est: 3 },
+  created_at: "2026-12-03T10:00:00Z",
+  updated_at: "2026-12-03T10:00:00Z",
 };
 
 const base = () => formFromIssue(issue, board, "");
