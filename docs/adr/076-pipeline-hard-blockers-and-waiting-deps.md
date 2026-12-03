@@ -56,6 +56,19 @@ are now all satisfied move to:
 
 Emits `issue_unblocked` (+ `issue_state_changed` with `reason: unblocked`).
 
+The same release also runs when no blocker transition will ever announce it
+(a card that entered `waiting_deps` after its blockers were already `done`):
+
+- **At entry** — a state transition into `waiting_deps`, or a `blockers` patch on
+  a card already there, checks the blockers at once (both the filesystem and the
+  Mongo store). A card with an open blocker stays; a card with no blockers is
+  never released by this check.
+- **On every dispatcher poll** — `Adapter.ListCandidates` first calls
+  `SweepWaitingDeps`, which releases every `waiting_deps` card whose blockers are
+  all `done`. It is the safety net for any missed event. On the filesystem store
+  the entry-time and sweep releases emit `issue_unblocked` without
+  `closed_blocker`.
+
 ### D4 — Reverse index on read (V1)
 
 `blocking: [{id, title}]` is computed over the full issue list at projection
