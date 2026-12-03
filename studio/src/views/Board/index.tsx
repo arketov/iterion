@@ -6,6 +6,7 @@
 // (useIssueActions → IssueModalHost), bulk actions and keyboard shortcuts.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 
 import { cancelIssue } from "@/api/dispatcher";
@@ -34,7 +35,7 @@ import { IssueModalHost } from "./board/IssueModalHost";
 import { isDispatchable } from "./board/boardSort";
 import { useBoardBulkActions } from "./board/useBoardBulkActions";
 import { useBoardColumns } from "./board/useBoardColumns";
-import { useBoardData } from "./board/useBoardData";
+import { BOARD_DATA_KEY, useBoardData } from "./board/useBoardData";
 import { useBoardDragDrop } from "./board/useBoardDragDrop";
 import { useBoardFilters } from "./board/useBoardFilters";
 import { useBoardSelection } from "./board/useBoardSelection";
@@ -55,6 +56,9 @@ import {
 } from "./weeek/boardEntry";
 import { weeekStatus } from "./weeek/statusStore";
 import { useWeeekAccess, useWeeekStatus } from "./weeek/useWeeekStatus";
+
+// How often the card list is re-pulled while the edit modal is open.
+const EDIT_POLL_MS = 5000;
 
 export default function BoardView() {
   const [, setLocation] = useLocation();
@@ -225,6 +229,24 @@ export default function BoardView() {
   // Issue-modal glue: create/edit state + the CRUD handlers.
   const { creating, setCreating, editing, setEditing, onCreate, onSave, onDelete } =
     useIssueActions({ refresh, setError, confirm, setSelectedIds, setAnchorId });
+
+  // The open card, taken fresh from the board's list by id. `editing` is a
+  // snapshot from the click; the modal diffs against it and folds this in.
+  const liveEditing = useMemo(
+    () => (editing ? (issues.find((i) => i.id === editing.id) ?? null) : null),
+    [editing, issues],
+  );
+  // Bots rewrite cards while the modal is open and nothing else polls the
+  // list then. invalidate (not refresh()) so a save-error banner survives.
+  const queryClient = useQueryClient();
+  const editingId = editing?.id ?? null;
+  useEffect(() => {
+    if (!editingId) return;
+    const t = setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: BOARD_DATA_KEY });
+    }, EDIT_POLL_MS);
+    return () => clearInterval(t);
+  }, [editingId, queryClient]);
 
   const modalOpen = creating || editing !== null || helpOpen || settingsOpen;
   useUndoKeyboardShortcut({ historyRef, onDrop, modalOpen });
@@ -415,6 +437,7 @@ export default function BoardView() {
         board={board}
         creating={creating}
         editing={editing}
+        liveEditing={liveEditing}
         allAssignees={allAssignees}
         onCreate={onCreate}
         onSave={onSave}

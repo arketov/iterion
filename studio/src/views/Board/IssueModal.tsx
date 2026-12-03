@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type BotEntryWithSchema } from "@/api/bots";
 import { forgeTeamRepoKey } from "@/api/forgeConnections";
@@ -22,6 +22,16 @@ import { ApproveTriageBanner } from "./ApproveTriage";
 import { BotTab } from "./issueModal/BotTab";
 import { RepositoryField } from "./issueModal/RepositoryField";
 import { TicketTab } from "./issueModal/TicketTab";
+import {
+  buildEditPatch,
+  coerceFields,
+  conflictKeys,
+  formFromIssue,
+  keyLabel,
+  mergeLive,
+  resolveKeys,
+  type FormValues,
+} from "./issueModal/issueDraftDiff";
 
 // IssueDraft widens Partial<NativeIssue> for the modal's onSubmit callback:
 // `external` carries the operator's picker input (no server-populated
@@ -32,7 +42,12 @@ export type IssueDraft = Partial<Omit<NativeIssue, "external">> & {
 
 interface Props {
   board: NativeBoard;
+  // The card as it was when the operator opened it: the baseline Save diffs
+  // against. Null = create mode.
   initial: NativeIssue | null;
+  // The same card fresh from the board while the modal is open. Fields the
+  // operator has not touched follow it; touched ones raise a conflict.
+  live?: NativeIssue | null;
   onSubmit: (input: IssueDraft) => Promise<void> | void;
   onClose: () => void;
   onDelete?: () => void;
@@ -44,7 +59,7 @@ interface Props {
   allAssignees: string[];
 }
 
-export default function IssueModal({ board, initial, onSubmit, onClose, onDelete, onDispatch, allAssignees }: Props) {
+export default function IssueModal({ board, initial, live, onSubmit, onClose, onDelete, onDispatch, allAssignees }: Props) {
   const [tab, setTab] = useState<"ticket" | "bot">("ticket");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [body, setBody] = useState(initial?.body ?? "");
@@ -94,6 +109,35 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
   }, [initial, repoScopeEnabled, overview, activeRepo]);
   const [repoKey, setRepoKey] = useState(initialRepoKey);
 
+  // Values the operator started editing from. Save sends only the keys that
+  // differ from it; a newer server copy is folded in key by key.
+  const [baseline, setBaseline] = useState<FormValues>(() =>
+    formFromIssue(initial, board, initialRepoKey),
+  );
+  const form = useMemo<FormValues>(
+    () => ({ title, body, labels, priority, assignee, bot, botArgs, fields, repoKey }),
+    [title, body, labels, priority, assignee, bot, botArgs, fields, repoKey],
+  );
+  const formRef = useRef(form);
+  const baselineRef = useRef(baseline);
+  const boardRef = useRef(board);
+  useEffect(() => {
+    formRef.current = form;
+    baselineRef.current = baseline;
+    boardRef.current = board;
+  });
+  const applyForm = useCallback((f: FormValues) => {
+    setTitle(f.title);
+    setBody(f.body);
+    setLabels(f.labels);
+    setPriority(f.priority);
+    setAssignee(f.assignee);
+    setBot(f.bot);
+    setBotArgs(f.botArgs);
+    setFields(f.fields);
+    setRepoKey(f.repoKey);
+  }, []);
+
   // Bots catalog. Shared zustand store — fetched once across all consumers
   // (Home, BotPicker, Inspector, Catalog manager). Loading + error
   // surface separately so the Bot tab degrades gracefully.
@@ -106,25 +150,41 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
     if (bots === null) void fetchBots();
   }, [bots, fetchBots]);
 
-  // Re-seed when the parent swaps to a different issue without unmount.
+  // Re-seed when the parent swaps to a different issue without unmount. Not
+  // keyed on `board`: it is a new object after every refetch, which would
+  // wipe the operator's unsaved edits.
   useEffect(() => {
     setTab("ticket");
-    setTitle(initial?.title ?? "");
-    setBody(initial?.body ?? "");
-    setState(initial?.state ?? board.states[0]?.name ?? "");
-    setLabels(initial?.labels ?? []);
-    setPriority(initial?.priority ?? 0);
-    setAssignee(initial?.assignee ?? "");
-    setBot(initial?.bot ?? "");
-    setBotArgs(initial?.bot_args ?? {});
-    setRepoKey(initialRepoKey);
-    const out: Record<string, string> = {};
-    for (const f of board.fields ?? []) {
-      const v = initial?.fields?.[f.name];
-      out[f.name] = v == null ? "" : String(v);
-    }
-    setFields(out);
-  }, [initial, board, initialRepoKey]);
+    setState(initial?.state ?? boardRef.current.states[0]?.name ?? "");
+    const f = formFromIssue(initial, boardRef.current, initialRepoKey);
+    applyForm(f);
+    setBaseline(f);
+  }, [initial, initialRepoKey, applyForm]);
+
+  // Fold a newer server copy of the open card into the form: untouched keys
+  // follow it, touched ones are left for the conflict banner.
+  const liveForm = useMemo(
+    () => (initial && live ? formFromIssue(live, board, baseline.repoKey) : null),
+    [initial, live, board, baseline.repoKey],
+  );
+  useEffect(() => {
+    if (!liveForm) return;
+    const m = mergeLive(formRef.current, baselineRef.current, liveForm);
+    if (!m) return;
+    applyForm(m.form);
+    setBaseline(m.baseline);
+  }, [liveForm, applyForm]);
+
+  const conflicts = useMemo(
+    () => (liveForm ? conflictKeys(form, baseline, liveForm) : []),
+    [form, baseline, liveForm],
+  );
+  const resolveConflicts = (keepMine: boolean) => {
+    if (!liveForm) return;
+    const r = resolveKeys(form, baseline, liveForm, conflicts, keepMine);
+    applyForm(r.form);
+    setBaseline(r.baseline);
+  };
 
   // Assignee suggestions: people already on the board plus every enabled
   // catalog bot — the dispatcher routes an assignee named like a bot to
@@ -187,6 +247,44 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
       submitAction.setError("Required bot arguments are missing.");
       return;
     }
+    // Repo-first scoping. Only surface `external` when the picker was
+    // available AND the operator picked a repo — "No repository" (empty
+    // key) omits the field so the server leaves any prior link unchanged
+    // (there is no clear-link semantic today). A synced card ships its
+    // untouched external so the store's pointer-nil "unchanged" rule
+    // preserves the sync-owned number/url/state.
+    let external: ExternalLinkInput | undefined;
+    if (repositoryField) {
+      if (syncedExternal) {
+        // Locked picker — never re-link.
+      } else if (repoKey) {
+        const picked = connectedRepos.find((r) => forgeTeamRepoKey(r) === repoKey);
+        if (picked) {
+          external = {
+            provider: picked.provider,
+            connection_id: picked.connection_id,
+            repo: picked.repo_full_name,
+          };
+        } else if (initial?.external && repoKey === `${initial.external.connection_id}::${initial.external.repo}`) {
+          // Legacy option: keep the disconnected repo linkage intact.
+          external = {
+            provider: initial.external.provider,
+            connection_id: initial.external.connection_id,
+            repo: initial.external.repo,
+          };
+        }
+      }
+    }
+    if (initial) {
+      // Edit: only what the operator changed since the baseline goes out.
+      const patch = buildEditPatch(form, baseline, board, { external });
+      if (Object.keys(patch).length === 0) {
+        onClose();
+        return;
+      }
+      await submitAction.run(() => Promise.resolve(onSubmit(patch)));
+      return;
+    }
     const out: IssueDraft = {
       title: title.trim(),
       body: body.trim(),
@@ -201,33 +299,7 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
     if (Object.keys(typedFields).length > 0) {
       out.fields = typedFields;
     }
-    // Repo-first scoping. Only surface `external` when the picker was
-    // available AND the operator picked a repo — "No repository" (empty
-    // key) omits the field so the server leaves any prior link unchanged
-    // (there is no clear-link semantic today). A synced card ships its
-    // untouched external so the store's pointer-nil "unchanged" rule
-    // preserves the sync-owned number/url/state.
-    if (repositoryField) {
-      if (syncedExternal) {
-        // Locked picker — never re-link.
-      } else if (repoKey) {
-        const picked = connectedRepos.find((r) => forgeTeamRepoKey(r) === repoKey);
-        if (picked) {
-          out.external = {
-            provider: picked.provider,
-            connection_id: picked.connection_id,
-            repo: picked.repo_full_name,
-          };
-        } else if (initial?.external && repoKey === `${initial.external.connection_id}::${initial.external.repo}`) {
-          // Legacy option: keep the disconnected repo linkage intact.
-          out.external = {
-            provider: initial.external.provider,
-            connection_id: initial.external.connection_id,
-            repo: initial.external.repo,
-          };
-        }
-      }
-    }
+    if (external) out.external = external;
     await submitAction.run(() => Promise.resolve(onSubmit(out)));
   };
 
@@ -244,8 +316,12 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
         <div className="px-4 pt-2">
           {initial && (
             <ApproveTriageBanner
-              iss={{ ...initial, labels }}
-              onApproved={setLabels}
+              iss={{ ...(live ?? initial), labels }}
+              onApproved={(l) => {
+                setLabels(l);
+                // Approve already PATCHed these labels: not an unsaved edit.
+                setBaseline((b) => ({ ...b, labels: l }));
+              }}
             />
           )}
           <Tabs
@@ -283,6 +359,7 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
                 <TicketTab
                   board={board}
                   initial={initial}
+                  live={live}
                   title={title}
                   setTitle={setTitle}
                   body={body}
@@ -316,6 +393,38 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
           />
         </div>
 
+        {conflicts.length > 0 && (
+          <div className="px-4 pb-2">
+            <InlineBanner
+              tone="warning"
+              layout="inline"
+              title="Card changed while this window was open"
+            >
+              <p>
+                Changed on the server since you started editing:{" "}
+                {conflicts.map(keyLabel).join(", ")}.
+              </p>
+              <div className="mt-1.5 flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => resolveConflicts(true)}
+                >
+                  Keep mine
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => resolveConflicts(false)}
+                >
+                  Take new
+                </Button>
+              </div>
+            </InlineBanner>
+          </div>
+        )}
         {submitAction.error && (
           <div className="px-4 pb-2">
             <InlineBanner tone="danger" layout="inline">
@@ -369,36 +478,4 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
       </form>
     </Dialog>
   );
-}
-
-// coerceFields converts the modal's string-keyed state map into the
-// typed shape the API expects (numbers, bools, etc.). Date fields are
-// expected as RFC3339 strings — the datetime-local input emits
-// "YYYY-MM-DDThh:mm" which is acceptable since the server stores it
-// verbatim and only validates parseability.
-function coerceFields(
-  board: NativeBoard,
-  raw: Record<string, string>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const f of board.fields ?? []) {
-    const v = raw[f.name];
-    if (v == null || v === "") continue;
-    switch (f.type) {
-      case "number": {
-        const n = Number(v);
-        if (Number.isFinite(n)) out[f.name] = n;
-        break;
-      }
-      case "bool":
-        out[f.name] = v === "true";
-        break;
-      case "date":
-        out[f.name] = v.includes("Z") || v.includes("+") ? v : v + ":00Z";
-        break;
-      default:
-        out[f.name] = v;
-    }
-  }
-  return out;
 }

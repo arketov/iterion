@@ -12,6 +12,7 @@ export function IssueModalHost({
   board,
   creating,
   editing,
+  liveEditing,
   allAssignees,
   onCreate,
   onSave,
@@ -23,6 +24,9 @@ export function IssueModalHost({
   board: NativeBoard;
   creating: boolean;
   editing: NativeIssue | null;
+  // The same card taken fresh from the board's current list (null when it
+  // is gone); `editing` stays the snapshot the operator started from.
+  liveEditing: NativeIssue | null;
   allAssignees: string[];
   onCreate: (input: IssueDraft) => Promise<void>;
   onSave: (input: IssueDraft) => Promise<void>;
@@ -46,6 +50,7 @@ export function IssueModalHost({
         <IssueModal
           board={board}
           initial={editing}
+          live={liveEditing}
           allAssignees={allAssignees}
           onSubmit={onSave}
           onClose={onCloseEdit}
