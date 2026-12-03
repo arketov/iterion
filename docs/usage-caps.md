@@ -210,6 +210,11 @@ Consequences worth knowing:
   for a ceiling would otherwise send every run into the same wall. A run
   carries the observing guard as soon as there is a ledger to publish to;
   with no cap configured it blocks nothing.
+- **A cut session is not an answer.** A rejected `rate_limit_event` on a
+  session that then ends without an answer (no usable structured output, or
+  an error-flagged result) fails the node as `USAGE_LIMIT_BLOCKED` at once,
+  before any formatting pass; a rejected window the CLI keeps working through
+  (overage) is not a cut.
 
 ### A reading is trusted for a bounded time
 
