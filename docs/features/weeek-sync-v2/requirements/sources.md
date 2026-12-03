@@ -40,3 +40,7 @@ title: Источники — WEEEK sync v2
 - docs/features/weeek-board-sync/requirements/functional.md:62-72 — v1 ФТ-9 (принудительный done) и ФТ-10 (выход из done)
 - docs/features/weeek-board-sync/requirements/functional.md:98-102 — v1 ФТ-15 (отметка «выполнена» при done и снятие при `Reopen`)
 - docs/features/weeek-board-sync/requirements/non-functional.md:31-35 — v1 НФТ-5 (429, паузы не короче времени ожидания)
+
+## Добавлено в раунде 11
+
+- pkg/weeek/reconcile/import.go:33-41 — «CardID is the identifier of the card of a task: `native:` plus the UUID version 5 over `weeek:<binding key>:<board>:<task>`»; `func CardID(key string, boardID, taskID int64) string` — в v1 id доски входит в идентификатор карточки
