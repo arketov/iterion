@@ -473,13 +473,10 @@ project `.env` cannot set it (see
 |---|---|---|
 | `ITERION_WEEEK_API_URL` | Base address of the WEEEK API, for a test server or an internal WEEEK mirror. An absolute URL without user, password, query or fragment; the scheme is `https`, or `http` for a loopback host only (`localhost`, `127.0.0.0/8`, `::1`). The path is part of the base address; a trailing slash is dropped. While it is set, the client does not apply the private-address guard to the host (a test server lives on the loopback), and a token saved before it was set is locked to the host it was saved for, so it is refused here until it is saved again (the outgoing-address lock of [secrets.md](secrets.md)). An empty value is the default; any other value that does not fit the rules is a `client_misconfigured` error on every call. | `https://api.weeek.net/public/v1` |
 | `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` | Timeout of one request to WEEEK — from the start of the send to the last byte of the body — in whole seconds, 1 to 600; an operator request on the settings screen gets this plus 15 seconds. Raise it when WEEEK needs more than the default for a page of tasks. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every call. | `30` |
-| `ITERION_WEEEK_READ_CONCURRENCY` | Number of read requests (GET) the WEEEK client may have in flight at once: columns and task pages of different boards and comments of different tasks. A whole number, 1 or more, with no upper bound; writes always go one at a time. Raise it when a project is large and the pass does not fit its interval; a higher value makes `429` answers more likely because the WEEEK rate limit is not known. An empty value is the default; a value that is not a whole number of at least 1 is a `client_misconfigured` error on every call. | `1` |
 
 The client makes one attempt per call (it never retries inside a call and
-sends no request after an error that ends the pass or suspends the binding;
-a failure of one board or one task does not stop it), keeps one request in
-flight unless `ITERION_WEEEK_READ_CONCURRENCY` raises that for reads, and
-opens a connection per request, so the number of requests it counts is
+sends no request after its first error), keeps at most one request in flight,
+and opens a connection per request, so the number of requests it counts is
 exactly the number that reached the server.
 
 ## WEEEK sync retry pause (server)
