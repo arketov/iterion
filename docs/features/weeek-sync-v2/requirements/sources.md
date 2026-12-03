@@ -32,3 +32,11 @@ title: Источники — WEEEK sync v2
 - https://glama.ai/mcp/servers/iat3lghtwp, обращение 03-12-2026 — сторонняя обёртка, не первоисточник: «Public API has no comments.» и «Comments are not in Public API»; комментарии читаются «GET https://api.weeek.net/ws/{workspaceId}/tm/tasks/{taskId}?withSubtasks=1» (внутренний путь веб-приложения, сессия браузера)
 - https://anythingmcp.com/guides/weeek-to-mcp, обращение 03-12-2026 — сторонний коннектор, не первоисточник, противоречит предыдущему: «weeek_list_task_comments: List the comments of a task with author id, Markdown text, reply parent and dates»; «weeek_add_task_comment: Post a comment on a task, or a reply to a comment, as the token's user»; путей и методов на странице нет
 - https://developers.weeek.net/api, https://developers.weeek.net/project-448657/api-5330165, обращение 03-12-2026 — страницы справочника без исполнения скриптов отдают только вводную: «All requests must contain bearer auth header.»; эндпоинтов в полученном тексте нет
+
+## Добавлено в раунде 5
+
+- pkg/weeek/client/ops.go:133-148 — `walkTasks(ctx, boardID)` читает задачи одной доски постранично, запрос `GET /tm/tasks` с параметром `boardId`; список задач в v1 читается по доске, поэтому в v2 запросов задач по числу досок
+- pkg/weeek/client/ops.go:57-79 — `Boards(projectID)` и `Columns(boardID)`: список досок проекта и колонки одной доски отдельными запросами
+- docs/features/weeek-board-sync/requirements/functional.md:62-72 — v1 ФТ-9 (принудительный done) и ФТ-10 (выход из done)
+- docs/features/weeek-board-sync/requirements/functional.md:98-102 — v1 ФТ-15 (отметка «выполнена» при done и снятие при `Reopen`)
+- docs/features/weeek-board-sync/requirements/non-functional.md:31-35 — v1 НФТ-5 (429, паузы не короче времени ожидания)
