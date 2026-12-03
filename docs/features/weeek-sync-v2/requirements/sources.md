@@ -6,8 +6,8 @@ title: Источники — WEEEK sync v2
 
 ## Проект
 
-- pkg/weeek/binding/model.go:182-185 — `BoardID int64 json:"board_id"`, `EntryState string json:"entry_state"` в записи привязки v1
-- pkg/dispatcher/native/board_link.go:29-53 — `BoardLink`: `Kind`, `BoardID`, `TaskID`, `State`, `ColumnID`, `Completed`, `Conflict`, `ParentTaskID`, `BlockerPlaced`; меток и комментариев нет
+- pkg/weeek/binding/model.go:182,185 — `BoardID int64 json:"board_id"`, `EntryState string json:"entry_state"` в записи привязки v1 (`Binding`, строка 178); строки 96 и 152 — `ColumnID int64 json:"column_id"` в `MapRow` и `DegradedRow`
+- pkg/dispatcher/native/board_link.go:29-53 — `BoardLink` (`BoardID` json `board_id` — строка 34, `ColumnID` json `column_id` — строка 41; остаются в v2): `Kind`, `BoardID`, `TaskID`, `State`, `ColumnID`, `Completed`, `Conflict`, `ParentTaskID`, `BlockerPlaced`; меток и комментариев нет
 - pkg/dispatcher/native/issue.go:12-15 — «ConsumedEffects are durable one-shot receipts, written atomically with label removal»
 - pkg/dispatcher/native/issue.go:20 — `Labels []string`; строки 172-179 — `Comments []Comment`; строки 489-494 — `Comment{ID, Author, Body, CreatedAt}`
 - pkg/dispatcher/native/labels_adjust.go:59-63 — «a one-shot trigger label consumed between a bot's read and its write stays consumed»
