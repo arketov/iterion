@@ -1388,7 +1388,8 @@ weeek-binding.json.lock        # its cross-process lock
 
 `weeek-binding.json` belongs to the optional WEEEK board sync, not to the
 board: the dispatcher never reads it, and it is the same file whether or not
-the dispatcher runs. See [docs/native-tracker.md](native-tracker.md) for the
+the dispatcher runs. Its format is version 2; a build reads only that version
+and refuses a file of another one without rewriting it. See [docs/native-tracker.md](native-tracker.md) for the
 full reference.
 
 The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this

@@ -117,7 +117,7 @@ before you click.
 | Copied | Not copied |
 |---|---|
 | The board: `dispatcher/board.json`, `issues/`, `events.jsonl` | `worktrees/` — each holds a pointer to the old repository and breaks when copied |
-| The dispatcher's settings, `dispatcher.json`, with every absolute path under the old folder (`workflow`, `bots.paths`, `workspace.root`, hook paths, …) rewritten to the new folder; relative paths and `$ENV` references are kept | `secrets.json`, `skills/`, `marketplace/` — move them by hand if you want them; likewise `dispatcher/weeek-binding.json` (the WEEEK board sync's binding — copy it together with the project's WEEEK token, which lives in `secrets.json` and does not open on another machine) |
+| The dispatcher's settings, `dispatcher.json`, with every absolute path under the old folder (`workflow`, `bots.paths`, `workspace.root`, hook paths, …) rewritten to the new folder; relative paths and `$ENV` references are kept | `secrets.json`, `skills/`, `marketplace/` — move them by hand if you want them; likewise `dispatcher/weeek-binding.json` (the WEEEK board sync's binding — copy it together with the project's WEEEK token, which lives in `secrets.json` and does not open on another machine; a build reads only the file format it knows, version 2, and refuses any other without rewriting it) |
 | `runs/`, the run history | The dispatcher's saved running state (`dispatcher/runtime.json`) and claims; `memory/` and `scratch/`, which live under the old key in the iterion home |
 
 The old store is only read, never changed or deleted, and the entry of the old

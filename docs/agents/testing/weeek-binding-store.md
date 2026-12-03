@@ -11,11 +11,39 @@ nothing is tested twice per implementation.
 | Two file instances over one file, calls alternating | `TestBindingContract_FileTwoInstances` | `task test` |
 | Mongo | `TestBindingContract_Mongo` | the `mongo-conformance` job; skipped with a reason without `ITERION_TEST_MONGO_URI` |
 
-The suite is `runSuite` in `suite_test.go`: 28 numbered checks (`check01…check28`),
-numbered as in the specification's list, each building its own store through a
-`newHarness` (a fresh temp directory, or a fresh database for Mongo, so the list
-and the due scan never see another check's records). Add a behaviour once, as a
-check; every implementation then has to pass it.
+The suite is `runSuite` in `suite_test.go`: numbered checks (`check01…`),
+numbered as in the specification's list
+([data-model.md](../../features/weeek-sync-v2/spec/data-model.md), "Требования к
+контрактному набору"), each building its own store through a `newHarness` (a
+fresh temp directory, or a fresh database for Mongo, so the list and the due scan
+never see another check's records). Add a behaviour once, as a check; every
+implementation then has to pass it.
+
+What the v2 record adds to the suite, beyond the claim/lease/result checks that
+are unchanged:
+
+- **Record shape.** The field list equals the specification's; no key `board_id`,
+  `board_name`, `entry_state`, `mapping` or `column_id` exists at any depth of the
+  serialized record (file JSON, raw Mongo document); the five logical settings are
+  stored always, `false` included.
+- **First layer.** Every violation code with its field and explanation; duplicates
+  by the comparison key of a column name (case and edge spaces ignored, the name
+  stored as typed); the tag map's injectivity on both sides, empty values and the
+  label stored trimmed; participant ids stored lowercase, trimmed, unique.
+- **Moment of enabling.** The store stamps it in the same atomic write as the
+  settings when a comment flag goes false → true, keeps it on true → true, erases
+  it (key absent) on true → false; the two directions are independent.
+- **Result.** The `partial` outcome with its failure list and the comment cursor
+  inside `last_pass`; the streak is zeroed by `ok` and `partial`, grows by `error`;
+  a change of project erases the result, cursor and degradation but not the
+  settings or the moments.
+- **File.** Version 2 reads; a version 1 file is refused untouched, byte for byte,
+  with its own message; a newer one likewise.
+
+The card link's rows (base, comment pairs, the changeable `board_id`, the document
+shape on the file and on Mongo) live in the shared board-link conformance suite
+of `pkg/dispatcher/boardmongo`, next to the new row "create keeps the labels and
+comments it was given".
 
 - **Clock.** The operator operations stamp `created_at` and `updated_at` from the
   store's clock (`WithClock`); the harness gives a settable one that starts at an

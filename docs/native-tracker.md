@@ -80,14 +80,16 @@ document the sync page polls; none of them polls on its own or writes anything:
   hinders the board. The "Manage" menu has a "WEEEK sync…" item for the same
   page.
 - **The refused-move badge** ("WEEEK: move refused") marks a card in a column
-  when its link to a WEEEK task is **active** (the link's board is the bound
-  board) and carries a refusal (`board_link.conflict`): a move made in WEEEK
-  that the sync did not apply, for instance a task moved out of the completion
-  column. A link left by a previous board never shows it.
+  when its link to a WEEEK task is **active** (the card's identifier is the one
+  computed from the binding's key and the link's task) and carries a refusal
+  (`board_link.conflict`): a move made in WEEEK that the sync did not apply,
+  for instance a task moved out of the completion column. A link that belongs
+  to another binding never shows it.
 - **The "WEEEK" section of the card window** shows only for a card with a WEEEK
-  link. It reads "Linked to WEEEK task N on board M." for an active link, says
-  that the link is to a task of another board and is not syncing for an inert
-  one, and for a refused move names the reason and when the sync noticed it.
+  link. It reads "Linked to WEEEK task N on board M." for an active link (M is
+  the task's own board), says that the link belongs to another binding and is
+  not syncing for an inert one, and for a refused move names the reason and
+  when the sync noticed it.
   The section is read-only: the link and the refusal are written by the sync
   only, and the refusal is erased when the card is moved or reopened in iterion.
 
@@ -113,7 +115,8 @@ filenames, so the on-disk encoding swaps it for `__`.
 `weeek-binding.json` is not part of the board: it is the local half of the
 [WEEEK board sync](adr/183-weeek-board-sync.md)'s persistent state
 (`pkg/weeek/binding`) and is absent until a binding is created. It holds
-`{"version": 1, "bindings": [...]}` with one record, key `local`; the
+`{"version": 2, "bindings": [...]}` with one record, key `local`; a build
+refuses a file of any other version and never rewrites it; the
 token is never in it. The board never reads or writes it, and the board's
 writes never touch it.
 
@@ -130,23 +133,35 @@ one record to `events.jsonl`. The event types are:
 additive field that an integration writes to record which task of which
 external board the card mirrors, and the values both sides last agreed on:
 `kind` (the integration, 1–32 characters of `a-z`, `0-9`, `_`, `-`),
-`board_id`, `task_id`, `state`, and the optional `column_id`, `completed`,
-`conflict` (the last move the integration could not apply: `from`, `to`,
-`column_id`, `reason`, `at`), `parent_task_id` and `blocker_placed`. The
-identifiers are integers from 1 to 9007199254740991 (a missing optional one is
-0 and is not written). It is generic — shared code never reads or compares
+`board_id` (the board the task is on **now**: the integration changes it when
+the task moves to another board of its project), `task_id`, `state`, and the
+optional `column_id`, `completed`, `conflict` (the last move the integration
+could not apply: `from`, `to`, `column_id`, `reason`, `at`), `parent_task_id`,
+`blocker_placed`, `label_base` (the set of agreed pairs of a label and the
+external key of its tag: `label`, `external_key`) and `comment_pairs` (the
+comments carried across: `card_comment_id`, `external_id` and `fingerprint`
+of the text; an entry with only one of the two ids is a carry still in
+flight). The identifiers of boards and tasks are integers from 1 to
+9007199254740991 (a missing optional one is 0 and is not written); the ids of
+comments and the external keys are strings. It is generic — shared code never reads or compares
 `kind` — and it is not `external`, which belongs to the forges (one per card,
 replaced whole, read by the PR/CI panel and the forge sync). It lives in the
 card's file (`board_link`) and in the card's Mongo document (`issue.boardlink`,
 nested keys the lowercased names without underscores: `boardid`, `taskid`,
-`columnid`, `parenttaskid`, `blockerplaced`, identifiers stored as int64). A
+`columnid`, `parenttaskid`, `blockerplaced`, `labelbase` and `commentpairs`
+with the items `label`, `externalkey` and `cardcommentid`, `externalid`,
+`fingerprint`; board and task identifiers stored as int64, comment ids and
+external keys as strings; an empty list is not written). A
 card without it reads exactly as before; no migration or index is needed. A
 build that does not know the field still reads the card: Mongo writes only the
 keys the build knows, so the link survives its updates; the file store rewrites
 the card file and drops the link. Both stores apply the same checks on write
-(`kind` per its rule, identifiers in range, `state` non-empty — a refused link
-refuses the whole write) and deep-copy the link. Writing a link equal to the
-stored one (every field but `conflict.at`) changes nothing: the card is not
+(`kind` per its rule, identifiers in range, `state` non-empty, every base pair
+with a label free of edge spaces and a non-empty key and no pair repeated,
+every comment entry with at least one id, a fingerprint and no id repeated — a
+refused link refuses the whole write) and deep-copy the link. Writing a link
+equal to the stored one (every field but `conflict.at`; the base and the
+entries compare as sets) changes nothing: the card is not
 rewritten, `updated_at` does not move and no event is emitted; a real change
 is one `issue_updated` event naming `board_link`. Only an integration writes
 it: the REST create and patch bodies do not declare the field, so a client
@@ -839,18 +854,23 @@ an operator clicking "add") uses the **same** contract:
   never move; with no such state on the board, nothing is created and the pass
   is not an error). Completed and deleted tasks are not imported. The card id
   is **computed**, not issued: `native:` plus the UUID v5 of
-  `weeek:<binding key>:<board id>:<task id>` in a fixed namespace
-  (`reconcile.CardID`; a stored data format, never to change), so the primary
-  key of both stores refuses a second card for a task and a repeated pass
-  writes nothing. The card is created in one write together with its
-  `board_link` (`kind` `weeek`, the board, the task, and the agreed
-  `state`/`column_id` equal to what was observed, so nothing moves afterwards).
+  `weeek:<binding key>:<task id>` in a fixed namespace
+  (`reconcile.CardID`; a stored data format, never to change; the board is not
+  part of it, so a task moved to another board of the project keeps its one
+  card), so the primary key of both stores refuses a second card for a task
+  and a repeated pass writes nothing. The card is created in one write
+  together with its labels, its copied comments and its `board_link` (`kind`
+  `weeek`, the task's own board, the task, the agreed `state`/`column_id`
+  equal to what was observed, the label base and the comment pairs, so nothing
+  moves afterwards).
   A card that carries a computed id but no link has its link restored from the
   values seen now — no duplicate, nothing written to WEEEK. The title and
-  description are copied once; **no labels are set and no trust label**
+  description are copied once; labels are set only for the tags of the
+  binding's tag map, and the sync itself sets **no trust label**
   (`triage:auto` / `needs:approval`) — WEEEK has no author classification for
   the forge gate, and a card in `ready` without a bot stays plain board
-  content until an operator labels it. Subtasks are ordinary separate cards,
+  content until an operator labels it (a trust label reaches a card only if
+  the operator wrote it into the tag map). Subtasks are ordinary separate cards,
   but each one is also added to the `blockers` of the card of its parent task
   (the last step of the import, after the cards exist): the parent is not
   admitted by `CanLaunch` until every subtask card is `done`. The sync only

@@ -233,23 +233,33 @@ erDiagram
     }
     weeek_board_bindings {
         string _id PK, FK "teams._id - the tenant IS the id"
-        int64 project_id "WEEEK project, 1 to 2^53-1"
-        int64 board_id "WEEEK board"
-        object mapping "an ARRAY of state, column_id and column_name rows"
-        string entry_state
+        int64 project_id "WEEEK project, 1 to 2^53-1; there is no board field"
+        string project_name "a display cache"
+        object import_rules "an ARRAY of column_name and state rows, the operator's order"
+        bool assignee_filter "stored always, default true"
+        object assignee_members "an ARRAY of id (string) and name (cache) rows"
+        object status_map "an ARRAY of state and column_name rows"
+        object tag_map "an ARRAY of tag_id, tag_title (cache) and label rows"
+        bool mark_completed_on_done "stored always, default false"
+        bool close_on_completed "stored always, default true"
+        bool comments_from_weeek "stored always, default false"
+        bool comments_to_weeek "stored always, default false"
+        string comment_prefix "the prefix template"
+        datetime comments_from_weeek_since "set by the store when the flag turns on, erased when it turns off"
+        datetime comments_to_weeek_since "the same, for the other direction"
         int64 interval_seconds "60 to 315360000"
         bool enabled
-        string suspended_reason "token, board_unavailable or write_unconfirmed"
+        string suspended_reason "token, project_unavailable or write_unconfirmed"
         datetime suspended_at
         datetime last_synced_at "the watermark and the claim's compare token"
         datetime sync_lease_until
         string sync_lease_owner
         datetime retry_not_before
         int64 failure_streak
-        object last_pass "replaced whole by every pass"
+        object last_pass "replaced whole by every pass; outcome ok, partial or error, the failure list, the comment cursor"
         object last_error
         object unconfirmed
-        object degraded
+        object degraded "rows and skips by column name"
         datetime created_at
         datetime updated_at
     }
@@ -278,7 +288,7 @@ erDiagram
 ```
 
 - The binding's `_id` IS the team id, so one board per team needs no unique index.
-- `weeek_board_bindings` is the WEEEK board sync's twin of it: one document per team (`_id` is the team id), no tenant field, no unique index, and no credential — the WEEEK token is a sealed record in `generic_secrets`, which this collection never reads. The identifiers are always int64; times are BSON dates (milliseconds); the stores write single fields with `$set`/`$unset`, never the whole document, so a field a newer build added survives.
+- `weeek_board_bindings` is the WEEEK board sync's twin of it: one document per team (`_id` is the team id), no tenant field, no unique index, and no credential — the WEEEK token is a sealed record in `generic_secrets`, which this collection never reads. The numeric identifiers (project, tags, tasks, the comment cursor) are always int64 and the participants' ids are strings; times are BSON dates (milliseconds); the stores write single fields with `$set`/`$unset`, never the whole document, so a field a newer build added survives.
 - An approval row exists while the decision is pending.
 
 ## Collections
