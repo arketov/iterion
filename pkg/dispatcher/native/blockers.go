@@ -343,24 +343,101 @@ func PromoteUnblockedDependents(store BoardStore, closedID string) error {
 		if !ok {
 			continue
 		}
-		target := UnblockTarget(board, iss)
-		if target == "" || target == iss.State {
-			continue
-		}
-		// SetState may re-enter Promote on done only — target is backlog/ready.
-		// Prefer the reason-carrying setter: the promote is a CASCADE and its
-		// provenance must reach the spine on this twin like on the FS one.
-		if rs, ok := store.(StateReasoner); ok {
-			if _, err := rs.SetStateWithReason(iss.ID, target, tracker.ReasonUnblocked); err != nil {
-				return err
-			}
-		} else if _, err := store.SetState(iss.ID, target); err != nil {
+		if err := releaseWaiting(store, board, iss); err != nil {
 			return err
 		}
-		// Note: issue_unblocked is emitted by the filesystem store's locked
-		// path; for BoardStore backends that only emit issue_state_changed,
-		// that event is still enough for audit tails. Mongo emit of
-		// EvtIssueUnblocked can be added when a second consumer needs it.
 	}
 	return nil
+}
+
+// releaseWaiting moves one waiting_deps card (whose blockers the caller has
+// verified) to UnblockTarget. SetState may re-enter Promote on done only —
+// target is backlog/ready. Prefer the reason-carrying setter: the promote is a
+// CASCADE and its provenance must reach the spine on this twin like on the FS
+// one. Note: issue_unblocked is emitted by the filesystem store's locked path;
+// for BoardStore backends that only emit issue_state_changed, that event is
+// still enough for audit tails. Mongo emit of EvtIssueUnblocked can be added
+// when a second consumer needs it.
+func releaseWaiting(store BoardStore, board *Board, iss *Issue) error {
+	target := UnblockTarget(board, iss)
+	if target == "" || target == iss.State {
+		return nil
+	}
+	if rs, ok := store.(StateReasoner); ok {
+		_, err := rs.SetStateWithReason(iss.ID, target, tracker.ReasonUnblocked)
+		return err
+	}
+	_, err := store.SetState(iss.ID, target)
+	return err
+}
+
+// PromoteIfUnblocked is the entry-time twin of PromoteUnblockedDependents: a
+// card that has just entered StateWaitingDeps (a transition, a reset, a
+// blockers patch) while every blocker is already done would otherwise wait for
+// a blocker transition that never comes. A card in another state, without
+// blockers, or with an open blocker is left alone.
+func PromoteIfUnblocked(store BoardStore, id string) error {
+	if store == nil || id == "" {
+		return nil
+	}
+	board, err := store.Board()
+	if err != nil {
+		return err
+	}
+	if board == nil || board.StateByName(StateWaitingDeps) == nil {
+		return nil
+	}
+	iss, err := store.Get(id)
+	if err != nil {
+		return err
+	}
+	return promoteWaitingIfSatisfied(store, board, iss)
+}
+
+func promoteWaitingIfSatisfied(store BoardStore, board *Board, iss *Issue) error {
+	if iss == nil || iss.State != StateWaitingDeps || len(iss.Blockers) == 0 {
+		return nil
+	}
+	if ok, _ := BlockersSatisfiedForIssue(store, iss); !ok {
+		return nil
+	}
+	return releaseWaiting(store, board, iss)
+}
+
+// waitingDepsSweeper is implemented by a store that can run the sweep under its
+// own lock and emit issue_unblocked (the filesystem *Store).
+type waitingDepsSweeper interface {
+	PromoteSatisfiedWaitingDeps() error
+}
+
+// SweepWaitingDeps releases every waiting_deps card whose hard blockers are all
+// done. D3 fires only when a blocker transitions to done, so a card parked
+// after that (blocker added already closed, a manual move, a replaced blockers
+// list, a missed event) would wait for a human; the dispatcher calls this each
+// tick as the safety net. Cards with an open blocker stay.
+func SweepWaitingDeps(store BoardStore) error {
+	if store == nil {
+		return nil
+	}
+	if sw, ok := store.(waitingDepsSweeper); ok {
+		return sw.PromoteSatisfiedWaitingDeps()
+	}
+	board, err := store.Board()
+	if err != nil {
+		return err
+	}
+	if board == nil || board.StateByName(StateWaitingDeps) == nil {
+		return nil
+	}
+	waiting, err := store.List(ListFilter{States: []string{StateWaitingDeps}})
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, iss := range waiting {
+		if err := promoteWaitingIfSatisfied(store, board, iss); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }

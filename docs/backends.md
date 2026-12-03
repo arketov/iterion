@@ -2568,6 +2568,13 @@ running a silently different command. `--verbose` itself is always emitted,
 because the SDK always speaks `stream-json`. Fix: point the node's `command:` /
 the CLI path at the native `claude.exe`.
 
+**A session cut by the usage window.** A session that ends without an answer
+after a rejected `rate_limit_event` (exit 0 and an empty result included) is a
+`usage_window` refusal (`USAGE_LIMIT_BLOCKED`, resumable): the structured-output
+formatting pass and the recovery pass do not run over what the window cut off
+([usage caps](usage-caps.md#where-the-numbers-come-from)). A session that
+answers, even on overage, is not a cut.
+
 **MCP isolation.** User, project and plugin MCP server names must stay outside
 Iterion's reserved infrastructure namespace (`iterion`, `iterion_board`,
 `iterion_runs` and names whose normalized tool names share the `iterion*`

@@ -426,6 +426,14 @@ routing on an existing card:
   `assignee_dispatch:` mappings keyed on `--assignee` (see
   [docs/dispatcher.md](dispatcher.md)).
 
+The studio issue modal sends a `PATCH` with only the fields the operator
+changed since opening the card, so a bot that rewrote `bot_args`, labels or
+the body meanwhile is not overwritten by a stale form. The open card is
+re-read every 5 s; if a field the operator edited changed on the server in the
+meantime, a warning above the form offers **Keep mine** or **Take new**.
+`bot_args` is still replaced wholesale, so its conflict is judged on the whole
+object.
+
 ## REST surface
 
 When iterion runs an HTTP server (`iterion studio` or `iterion

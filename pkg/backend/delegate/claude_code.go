@@ -1226,6 +1226,16 @@ func (b *ClaudeCodeBackend) Execute(ctx context.Context, task Task) (result Resu
 		return result, typed
 	}
 
+	// A session the usage window cut off has no answer to format: a
+	// formatting pass over the stump would write a result of its own for the
+	// node. Fail resumable before either formatting pass can run.
+	if cut := usageWindowCut(rm, sessMeta, task.OutputSchema); cut != nil {
+		b.Logger.Warn("[%s#%d/claude-code] session cut by a rejected %s usage window with no answer — failing resumable instead of running a formatting pass",
+			task.NodeID, task.Iteration, sessMeta.rateLimitRefusal.Window)
+		typed := typedFailure(&result, task, totalIn, totalOut, cut, rm)
+		return result, typed
+	}
+
 	if needsTwoPass && rm.SessionID != "" {
 		if handled, twoPassResult, twoPassErr := b.runTwoPassFormatting(ctx, task, rm, result, &totalIn, &totalOut); handled {
 			return twoPassResult, twoPassErr
@@ -1251,6 +1261,43 @@ func (b *ClaudeCodeBackend) Execute(ctx context.Context, task Task) (result Resu
 
 	annotateCost(&result, task, totalIn, totalOut, rm, recoveryRM)
 	return result, nil
+}
+
+// usageWindowCut returns the typed refusal when the session ended on a
+// rejected rate_limit_event and has no answer (or the CLI flagged the result
+// an error), nil otherwise. The CLI can end such a session with exit 0 and an
+// empty result, so the text guards of renderedFailure see nothing. A rejected
+// window the CLI kept working through (overage) and that ended with an answer
+// is not a cut. The reading itself already reached OnUsageWindow when the
+// event arrived, so it is not recorded again.
+func usageWindowCut(rm *claudesdk.ResultMessage, meta sessionMeta, schema []byte) *ErrRateLimited {
+	r := meta.rateLimitRefusal
+	if r == nil || rm == nil {
+		return nil
+	}
+	var answered bool
+	if len(schema) > 0 {
+		output, _, fallback := parseSDKOutput(rm.Result, rm.StructuredOutput, schema)
+		answered = len(output) > 0 && !fallback
+	} else {
+		answered = rm.Result != nil && strings.TrimSpace(*rm.Result) != ""
+	}
+	if answered && !rm.IsError {
+		return nil
+	}
+	window, resets := string(r.Window), "unknown"
+	if window == "" {
+		window = "unknown"
+	}
+	if !r.ResetsAt.IsZero() {
+		resets = r.ResetsAt.Format(time.RFC3339)
+	}
+	return &ErrRateLimited{
+		Provider: BackendClaudeCode,
+		Kind:     RateLimitKindUsageWindow,
+		ResetAt:  r.ResetsAt,
+		Detail:   fmt.Sprintf("claude_code session ended by the %s window (rate_limit_event rejected) with no answer; resets %s", window, resets),
+	}
 }
 
 // renderedFailure re-types a result whose TEXT is the CLI's render of an

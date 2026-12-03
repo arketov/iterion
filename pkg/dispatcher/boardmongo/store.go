@@ -545,6 +545,12 @@ func (s *Store) Update(id string, p native.Patch) (*native.Issue, error) {
 			}); err != nil {
 				return nil, err
 			}
+			if iss.State == native.StateWaitingDeps && native.PromoteIfUnblocked(s, iss.ID) == nil {
+				// The new list may already be all done: release the card now.
+				if fresh, gerr := s.get(ctx, iss.ID); gerr == nil {
+					iss = fresh
+				}
+			}
 			break
 		}
 	}
@@ -642,6 +648,15 @@ func (s *Store) setStateReason(id, newState, reason string) (*native.Issue, erro
 	if newState == native.StateDone {
 		// Best-effort: do not roll back a successful done transition.
 		_ = native.PromoteUnblockedDependents(s, id)
+	}
+	if newState == native.StateWaitingDeps {
+		// Entered waiting_deps with every blocker already done: no blocker
+		// transition is left to release it (best-effort, like the cascade).
+		if native.PromoteIfUnblocked(s, id) == nil {
+			if fresh, gerr := s.get(ctx, id); gerr == nil {
+				iss = fresh
+			}
+		}
 	}
 	return iss, nil
 }

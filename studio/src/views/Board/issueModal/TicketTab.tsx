@@ -18,6 +18,9 @@ import { WeeekCardSection } from "../weeek/boardEntry";
 interface TicketTabProps {
   board: NativeBoard;
   initial: NativeIssue | null;
+  // Fresh copy of the open card; the run / failure / PR / WEEEK sections
+  // read it so they follow the board while the modal stays open.
+  live?: NativeIssue | null;
   title: string;
   setTitle: (v: string) => void;
   body: string;
@@ -42,6 +45,7 @@ interface TicketTabProps {
 export function TicketTab({
   board,
   initial,
+  live,
   title,
   setTitle,
   body,
@@ -59,6 +63,7 @@ export function TicketTab({
   setFields,
   repositoryField,
 }: TicketTabProps) {
+  const shown = initial ? (live ?? initial) : null;
   return (
     <div className="space-y-3 py-3">
       <Field label="Title" required>
@@ -139,7 +144,7 @@ export function TicketTab({
 
       {repositoryField}
 
-      {initial && (initial.launch_failures?.length ?? 0) > 0 && (
+      {shown && (shown.launch_failures?.length ?? 0) > 0 && (
         <div
           className="rounded border border-danger/40 bg-danger-soft p-2 space-y-2"
           data-testid="launch-failures-section"
@@ -147,7 +152,7 @@ export function TicketTab({
           <div className="text-micro uppercase tracking-wide text-danger-fg">
             Did not start
           </div>
-          {[...initial.launch_failures!].reverse().map((f, i) => (
+          {[...shown.launch_failures!].reverse().map((f, i) => (
             <div
               key={`${f.at}-${f.run_id ?? ""}`}
               className={i > 0 ? "border-t border-danger/20 pt-2" : undefined}
@@ -158,19 +163,19 @@ export function TicketTab({
         </div>
       )}
 
-      {initial &&
-        (initial.runs?.length || initial.last_run_id || initial.last_workdir) && (
+      {shown &&
+        (shown.runs?.length || shown.last_run_id || shown.last_workdir) && (
           <LastRunSection
-            runID={initial.last_run_id}
-            workdir={initial.last_workdir}
-            runs={initial.runs}
-            issueID={initial.id}
+            runID={shown.last_run_id}
+            workdir={shown.last_workdir}
+            runs={shown.runs}
+            issueID={shown.id}
           />
         )}
 
-      {initial && <PullRequestsSection issue={initial} />}
+      {shown && <PullRequestsSection issue={shown} />}
 
-      {initial && <WeeekCardSection link={initial.board_link} />}
+      {shown && <WeeekCardSection link={shown.board_link} />}
 
       {(board.fields ?? []).map((f) => (
         <Field key={f.name} label={(f.display ?? f.name) + ` (${f.type})`}>

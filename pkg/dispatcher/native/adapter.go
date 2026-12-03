@@ -52,6 +52,10 @@ func (a *Adapter) ListCandidates(ctx context.Context) ([]tracker.Issue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Safety net for D3: release waiting_deps cards whose blockers are all
+	// done but that no blocker transition will ever announce. Best-effort —
+	// a failed sweep must not stop the poll.
+	_ = SweepWaitingDeps(a.store)
 	eligible, err := a.LaunchStates()
 	if err != nil {
 		return nil, err
