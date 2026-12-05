@@ -848,11 +848,16 @@ an operator clicking "add") uses the **same** contract:
   provider switch in one place.
 - **WEEEK import (opt-in, off by default).** With a WEEEK binding enabled
   ([ADR-183](adr/183-weeek-board-sync.md)), each pass of the sync creates a
-  card for every open WEEEK task of the bound board that has none, in the
-  binding's **entry state** (`inbox` unless the operator chose another; read
-  once per pass and applied only to cards created after it — existing cards
-  never move; with no such state on the board, nothing is created and the pass
-  is not an error). Completed and deleted tasks are not imported. The card id
+  card for every open WEEEK task of the bound project that has none, whose
+  column name matches an **import rule** ("column name → state"; the first
+  matching row of the list wins when a task sits on several boards, names are
+  compared without case and edge spaces) and that passes the **assignee
+  filter** (with the filter on, at least one assignee must be a chosen member;
+  checked only at creation), in the state of that rule. A task in a column with
+  no rule gets no card; an empty rule list creates none and the linked cards
+  keep syncing. If the state of the winning rule is not on the board, nothing
+  is created for it and the pass is not an error. Completed and deleted tasks
+  are not imported. The card id
   is **computed**, not issued: `native:` plus the UUID v5 of
   `weeek:<binding key>:<task id>` in a fixed namespace
   (`reconcile.CardID`; a stored data format, never to change; the board is not
