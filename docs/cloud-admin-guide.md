@@ -380,6 +380,26 @@ sessions, tokens and identities the disable ended stay ended — so remove
 the `ITERION_BOOTSTRAP_ADMIN_*` declaration before disabling that account
 for good. Disabling keeps the person's data; erasing them is §1.11.
 
+**Change an account's email** — the support case of an owner who lost the
+mailbox, or a deployment without SMTP (where the owner cannot confirm a new
+address themselves):
+
+```bash
+curl -X PATCH https://iterion.example.com/api/admin/users/$USER_ID \
+  -d '{"email":"new.address@example.org"}'
+```
+
+The address moves at once — no confirmation link, you vouch for it — in
+the same write as any other field of the request. Both addresses get a
+notice, the audit log gets `user.email_changed` naming both, and the
+account's pending self-service change and password-reset links end. The
+address left stays the account's own until it is erased: no other account
+can take it ([ADR-185](adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md)).
+`409 email_taken` when another account holds or held it;
+`409 email_declared_by_operator` for the `ITERION_BOOTSTRAP_ADMIN_EMAIL`
+account (change the declaration instead). The studio's Users drawer has the
+same action.
+
 ### 1.7 DLQ triage
 
 When a run exhausts its NATS redelivery budget (default 8) the runner
@@ -645,7 +665,7 @@ curl -X POST https://iterion.example.com/api/teams/$TEAM_ID/bots/review-pr/bindi
 ```
 
 UI path: **Integrations → Secrets** (`/integrations?tab=secrets`) → "Add
-team secret"; then **Integrations → Bot bindings** → pick review-pr →
+team secret"; then **Integrations → Bot secrets** → pick review-pr →
 "Add binding" → kind `secret` → pick the stored secret. The same dialog's
 `context` kind binds a pinned document instead (source repository, ref,
 path, optional read credential), and the bindings table shows each row's

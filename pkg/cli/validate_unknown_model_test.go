@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/pkg/backend/modelspecs"
 	"github.com/arketov/iterion/pkg/cli"
 )
@@ -15,7 +16,7 @@ func validateWithModel(t *testing.T, model string) cli.ValidateResult {
 	src := strings.Replace(minimalWorkflow, `"test-model"`, `"`+model+`"`, 1)
 	path := writeFixture(t, t.TempDir(), "m.bot", src)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunValidate(path, p); err != nil {
 		t.Fatalf("RunValidate: %v", err)
 	}

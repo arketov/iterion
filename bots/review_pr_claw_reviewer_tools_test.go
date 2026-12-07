@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
@@ -17,7 +18,7 @@ import (
 // holds all four reviewer slots to it, so a future edit cannot silently
 // empty a claw-bound reviewer again.
 func TestReviewPRReviewerSlotsDeclareAClawSurface(t *testing.T) {
-	pr := parseBotUnit("review-pr/main.bot")
+	pr := catalogtest.ParseBotUnit("review-pr/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}

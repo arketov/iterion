@@ -168,6 +168,26 @@ operator may cap token lifetimes (`ITERION_PAT_MAX_TTL`). Details:
   admin to force a password rotation on your account.
 - **Change password** — `/account` → Profile: rotating your password
   signs out every *other* session; yours continues seamlessly.
+- **Change email** — `/account` → Profile → Change email (the studio only:
+  it takes a signed-in session, which the CLI's stored token is not): enter
+  the new address and your
+  current password; a confirmation link (valid 60 minutes, single use) is
+  sent to the **new** address, and nothing changes until you open it and
+  press **Confirm new address**. A new request replaces the pending one;
+  changing your password or signing out everywhere cancels it. Once
+  confirmed you sign in with the new address, your sessions stay open,
+  your old address gets a notice, and password-reset links sent to it stop
+  working. Your personal organization and team, where their name or slug
+  is still the one made from your old address, take the ones of the new
+  address (a script that names your personal team by its slug uses the new
+  one). An address that belongs, or belonged, to another account is
+  refused. An address you leave stays yours: no other account can take it
+  until your account is erased. An account with no password (SSO only)
+  sets one first with **Forgot password**; a deployment without email
+  cannot confirm a new address — a platform administrator changes it for
+  you (Users → the account → Change email, effective at once, both
+  addresses notified). Pending invitations sent to your old address no
+  longer match your account: ask for new ones.
 - **Sign out everywhere** — same page; ends every signed-in session,
   revokes every personal access token of your account, your CLI and CI
   tokens included — issue new ones afterwards — and disconnects every SSO
@@ -241,6 +261,14 @@ restarts and every team member can launch it.
 - **Fork a catalog bot** to get an editable copy of its whole bundle
   (`main.bot` + `manifest.yaml` + `skills/`…), then edit it.
 - **Author a new bot** from scratch in the multi-file editor.
+- **Upload a bot** from **Bots → Add a bot → Upload .botz or folder…**: a
+  `.botz` archive or a folder, sent as is. The server reads it the way the
+  CLI push does: `.git/`, `.devbox/`, `.iterion/`, `node_modules/` and
+  OS litter such as `.DS_Store` are left out, and a binary file is refused
+  by name, since a bot source stores text. The bot id defaults to the
+  manifest `name`; an id that already exists is replaced only after you
+  confirm.
+  The CLI does the same with `iterion remote bots push <dir|.botz>`.
 - Every save **compiles the bundle first** — a bot that doesn't compile
   is rejected with its diagnostics rather than failing later at launch.
 - Concurrent edits are guarded: if a teammate saved between your load
@@ -252,3 +280,40 @@ one is team automation policy, not a personal setting. (If your operator
 hasn't wired a bot store, the editor reports that bot editing is not
 enabled.) The underlying API is documented in
 [cloud-rest-api.md → Team bot sources](cloud-rest-api.md#team-bot-sources-cloud-bot-editing).
+
+## 12. Set up a bot
+
+The bot is where you connect it. Open **Bots**: in a team, the list shows
+**Team bots** (yours) apart from the **Catalog**, and each card carries a
+setup chip — **Ready**, **Needs attention (n)**, or **Not set up** for a
+team bot nothing is wired for. A catalog bot nobody wired shows no chip.
+
+A bot's page (`/bots/<name>`) carries a **Setup** checklist with six steps.
+The first step that needs you opens by itself; once every step is done the
+card folds to **Setup complete ✓**. The badge **Needs attention (n)** next
+to the bot's name jumps to it.
+
+| Step | What it checks | What you do there |
+|---|---|---|
+| 1 Source | where the bot comes from, whether it compiles | Edit a team bot, Duplicate a catalog bot, Replace it with an upload |
+| 2 Repositories | the repositories the bot is added to | **Add to repo** opens the add flow; **Connect GitHub/GitLab…** when the team has no forge yet |
+| 3 Triggers | the invocation kinds the manifest declares against what is wired | edit or activate a schedule's cron; forge events and commands come with **Add to repo**; board triggers in Automations; connector triggers through **Plug a source** |
+| 4 Secrets | each secret name the workflow needs, matched by name with the bot's secrets | pick a team secret and **Bind**, or **Create secret…** to create and bind it at once |
+| 5 Funding | the account *your* launch of this bot would spend | when none: **Add an API key** (team settings) or **Connect a subscription** (Integrations → Model providers) |
+| 6 First run | the bot's last run in the last 30 days | **Test run** opens a contained test pane; **Deliveries** shows the webhook's recent events |
+
+**Add to repo** opens a drawer: pick the repositories, then per repository
+the schedule cron of a scheduled bot, the merge-gate posture of a repository
+enabled for the first time, and the issue labels that start the bots; the
+review shows what will be provisioned (events, commands, who the bot posts
+as, the delivery address, the forge token each bot reads — the
+connection's, which **Enable** pins) before **Enable**. The bot's other
+secrets are its checklist's step 4. The drawer's
+state is in the URL (`?add=1&repos=…`), so a link reopens it. A repository
+page offers the same flow the other way round: **Add bots** picks several
+bots for that repository.
+
+**Integrations** keeps the plumbing shared by every bot: forge accounts,
+connectors, webhooks, secrets, **Bot secrets** (every bot's secret
+bindings), model providers and the project board.
+

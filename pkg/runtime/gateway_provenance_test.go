@@ -8,6 +8,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/claw/pkg/api"
 
+	"github.com/arketov/iterion/internal/enginefixture"
 	"github.com/arketov/iterion/pkg/backend/compatgw"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
@@ -75,7 +76,7 @@ func TestAGatewayNodesProvenanceReachesThePersistedOutput(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, c.bot)
+			wf := enginefixture.CompileBotText(t, c.bot)
 			ws := t.TempDir()
 			reg := model.NewRegistry()
 			mock := &askMock{scripts: c.scripts}

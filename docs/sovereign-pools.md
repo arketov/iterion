@@ -141,7 +141,8 @@ The isolation chain, in the order a run meets it:
    holding the run verifies the stamp against the message it admitted
    before acting; a command of another tenant or pool, or with no
    stamp at all, is ignored with an error log. The subjects stay
-   shared (`iterion.cancel.<run_id>` / `iterion.steer.<run_id>`): the
+   shared (`iterion.cancel.<run_id>` / `iterion.steer.<run_id>` /
+   `iterion.warm.<run_id>`, ADR-183's answer to a run held warm): the
    guard lives at the pod, the one place that knows what it actually
    admitted, so a shared subject can deliver a foreign command but
    cannot make another pool's pod act on it. Fleet-mix window: a
@@ -279,7 +280,7 @@ iterion remote admin teams runner-pool TEAM --pool alpha
 iterion remote admin teams runner-pool TEAM --clear
 iterion remote admin teams llm-fallback TEAM --policy none
 iterion remote admin teams llm-fallback TEAM --clear
-iterion remote admin dlq list --pool alpha
+iterion remote admin dlq --pool alpha
 iterion remote admin dlq show 42 --pool alpha
 iterion remote admin dlq replay 42 --pool alpha
 iterion remote admin dlq delete 42 --pool alpha

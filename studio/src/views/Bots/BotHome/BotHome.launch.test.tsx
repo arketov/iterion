@@ -8,6 +8,7 @@
 // One helper decides (botLaunch); this page's Launch button and its Test
 // pane both follow it.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,7 +68,13 @@ vi.mock("@/hooks/useActiveRepo", () => ({
 }));
 // The page's other cards read their own endpoints; this file is about the
 // actions row and the test pane.
-vi.mock("./AutomationsCard", () => ({ default: () => null }));
+vi.mock("./AutomationsCard", () => ({ default: () => <div data-testid="automations-card" /> }));
+// The cloud hub: the setup checklist and its drawers read their own
+// endpoints (setup/*.test.tsx); here only WHERE they render is asserted.
+vi.mock("./setup/SetupChecklist", () => ({ default: () => <div data-testid="setup-checklist" /> }));
+vi.mock("./setup/useBotSetup", () => ({ useBotSetup: () => ({ data: undefined }) }));
+vi.mock("@/views/addToRepo/AddToRepoDrawer", () => ({ default: () => null }));
+vi.mock("../UploadBotDialog", () => ({ default: () => null }));
 vi.mock("./ConfigSharesCard", () => ({ ConfigSharesCard: () => null }));
 vi.mock("./IdentityHeader", () => ({ default: () => null }));
 vi.mock("./MetadataCard", () => ({ default: () => null }));
@@ -75,12 +82,24 @@ vi.mock("./PresetsCard", () => ({ default: () => null }));
 vi.mock("./RecentRunsCard", () => ({ default: () => null }));
 vi.mock("./SecretBindingsCard", () => ({ default: () => null }));
 vi.mock("./VarsCard", () => ({ default: () => null }));
+vi.mock("@/components/shared/RunPolicySection", () => ({ default: () => <div data-testid="run-policy-section" /> }));
+// A started test run's live view reads its own endpoints and socket; here
+// only what the page does when that run starts and settles is asserted.
+vi.mock("@/components/Runs/runView/useRunSnapshot", () => ({
+  useRunSnapshot: () => ({ loadFailed: null, handleRetryLoad: () => {} }),
+}));
+vi.mock("@/hooks/useRunWebSocket", () => ({ useRunWebSocket: () => ({}) }));
+vi.mock("@/components/Runs/conversation/RunConversationView", () => ({ default: () => null }));
+vi.mock("@/components/shared/AgentChatboxInline", () => ({ default: () => null }));
 
 import type { BotEntryWithSchema } from "@/api/bots";
+import { botSetupKey, botSetupSummaryKey } from "@/api/botSetup";
+import { botRunsKey } from "@/api/runs";
 import type { ServerInfo } from "@/api/types";
 import { useBotsStore } from "@/store/bots";
 import { botLaunchKey } from "@/lib/sendLaunch";
 import { useLaunchesInFlight } from "@/store/launchesInFlight";
+import { getOrCreateRunStore } from "@/store/run";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { useUIStore } from "@/store/ui";
 
@@ -108,16 +127,18 @@ const workspaceBot: BotEntryWithSchema = {
   origin: "catalog",
 };
 
-function mount(info: ServerInfo, bot: BotEntryWithSchema) {
+function mount(info: ServerInfo, bot: BotEntryWithSchema, client = new QueryClient()) {
   useServerInfoStore.setState({ info });
   useBotsStore.setState({ bots: [bot], loading: false, error: null });
   const loc = memoryLocation({ path: "/bots/nestor", record: true });
   render(
-    <Router hook={loc.hook}>
-      <Route path="/bots/:name">
-        <BotHomeView />
-      </Route>
-    </Router>,
+    <QueryClientProvider client={client}>
+      <Router hook={loc.hook}>
+        <Route path="/bots/:name">
+          <BotHomeView />
+        </Route>
+      </Router>
+    </QueryClientProvider>,
   );
   return loc;
 }
@@ -326,11 +347,13 @@ describe("a bot's Test pane is that bot's, in that team", () => {
     useBotsStore.setState({ bots: [alpha, beta], loading: false, error: null });
     const loc = memoryLocation({ path, record: true });
     render(
-      <Router hook={loc.hook}>
-        <Route path="/bots/:name">
-          <BotHomeView />
-        </Route>
-      </Router>,
+      <QueryClientProvider client={new QueryClient()}>
+        <Router hook={loc.hook}>
+          <Route path="/bots/:name">
+            <BotHomeView />
+          </Route>
+        </Router>
+      </QueryClientProvider>,
     );
     return loc;
   }
@@ -391,5 +414,58 @@ describe("a bot's Test pane is that bot's, in that team", () => {
     await answer("run-team1");
     expect(toasts()).toEqual(["Run run-team1 started for the bot alpha."]);
     expect(paneButton().textContent).toBe("Test");
+  });
+});
+
+describe("the bot page is the hub in cloud, and unchanged locally", () => {
+  it("shows the setup checklist in place of the automations card in cloud", () => {
+    mount(cloudInfo, storedBot);
+    expect(screen.getByTestId("setup-checklist")).toBeTruthy();
+    expect(screen.queryByTestId("automations-card")).toBeNull();
+    expect(screen.getByTestId("run-policy-section")).toBeTruthy();
+  });
+
+  it("keeps the automations card and no checklist locally", () => {
+    mount(localInfo, workspaceBot);
+    expect(screen.getByTestId("automations-card")).toBeTruthy();
+    expect(screen.queryByTestId("setup-checklist")).toBeNull();
+    expect(screen.queryByTestId("run-policy-section")).toBeNull();
+  });
+});
+
+// The checklist's first-run step and the Recent runs card read the bot's
+// runs: a test run that starts or settles under them makes both stale, and
+// the page refetches them instead of saying "never run" until a reload.
+describe("a test run refreshes what the page reads from the bot's runs", () => {
+  function spiedClient() {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const keys = () => spy.mock.calls.map((c) => c[0]?.queryKey);
+    return { client, spy, keys };
+  }
+
+  it("in cloud, refetches the checklist and the recent runs when the run starts and when it settles", async () => {
+    const { client, spy, keys } = spiedClient();
+    runsApi.createRun.mockResolvedValueOnce({ run_id: "run-1" });
+    mount(cloudInfo, storedBot, client);
+    startTest();
+    await screen.findByText("Open full run ↗");
+    const refreshed = [botRunsKey("nestor"), botSetupKey("team-1", "nestor"), botSetupSummaryKey("team-1")];
+    expect(keys()).toEqual(expect.arrayContaining(refreshed));
+
+    spy.mockClear();
+    act(() => getOrCreateRunStore("run-1").setState({ snapshot: { run: { status: "running" } } } as never));
+    expect(keys()).toEqual([]);
+    act(() => getOrCreateRunStore("run-1").setState({ snapshot: { run: { status: "finished" } } } as never));
+    expect(keys()).toEqual(expect.arrayContaining(refreshed));
+  });
+
+  it("locally, where there is no checklist, refetches the recent runs only", async () => {
+    const { client, keys } = spiedClient();
+    runsApi.createRun.mockResolvedValueOnce({ run_id: "run-2" });
+    mount(localInfo, workspaceBot, client);
+    startTest();
+    await screen.findByText("Open full run ↗");
+    expect(keys()).toEqual([botRunsKey("nestor")]);
   });
 });

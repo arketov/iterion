@@ -334,7 +334,7 @@ func TestCapacityPickup_OrphanAdoptionWritesTheTransit(t *testing.T) {
 	}
 	pre := f.load(t)
 	f.r.lockLivenessOverride = true
-	out := f.r.adoptRunningUnderLock(f.msg, pre, &fakeDelivery{delivered: 2}, time.Now().Add(runningAdoptionFloor+time.Minute))
+	out := f.r.adoptRunningUnderLock(context.Background(), f.msg, pre, &fakeDelivery{delivered: 2}, time.Now().Add(runningAdoptionFloor+time.Minute))
 	if !out.proceed {
 		t.Fatalf("adoption: %+v, want proceed", out)
 	}
@@ -472,9 +472,12 @@ func TestCapacityEnd_RestoresWhatTheTransitReplaced(t *testing.T) {
 func TestCapacityParkHook_StartsTheHoldAtTheEnginePark(t *testing.T) {
 	f := newGuardFixture(t, "cap-hook", store.FailureInterrupted, "")
 	g := f.r.newCapacityGuard(f.msg, 2, iterlog.Nop())
+	// A usage-window park is not in this list: the hook holds it unless the
+	// usage-window road takes it, which this fixture's store cannot let it
+	// (TestCapacityParkHook_HoldsAUsageWindowParkTheUsageRoadDoesNotTake).
 	for _, code := range []store.FailureCode{
 		store.FailureBudgetExceeded, store.FailureAmbiguousEffect, store.FailureDLQParked,
-		store.FailureUsageLimitBlocked, store.FailureExpressionFailed, store.FailureModelUnavailable,
+		store.FailureExpressionFailed, store.FailureModelUnavailable,
 	} {
 		g.onResumablePark(context.Background(), code, nil)
 		if run := f.load(t); run.InCapacityTransit(time.Now()) {

@@ -155,8 +155,9 @@ their settings).`,
 // orgLimitDefaultsFromEnv reads the platform-wide launch limits
 // applied to teams without a per-org override. Unset / invalid /
 // zero values mean "no limit" — the safe default for existing
-// deployments. Per-org overrides live on the Team document and are
-// managed via PATCH /api/admin/orgs/{id}.
+// deployments. A team's own executor caps (the org admin's) stay under
+// these defaults; the platform lifts one past them through the team's
+// caps override (PUT /api/admin/teams/{id}/caps-override).
 //
 // The fork review lane's per-contributor bound is the exception
 // (ADR-162 Q4): its platform default is 20 runs / $20, because it is
@@ -457,6 +458,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("server: build mongo store: %w", err)
 	}
 	defer closeCloudStoreWithTimeout(st)
+	if err := serverMigrationFloor.enforce(rootCtx, mongostore.NewSchemaMigrations(st.DB()), logger); err != nil {
+		return err
+	}
 
 	// Prometheus registry: built early so cloudpublisher + runstream
 	// + the run-console WS handler all share the same registry.
@@ -533,7 +537,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	// and the publisher's credential walk, so an admin write reaches both at
 	// once — a floor honoured by one and not the other would hold a band the
 	// other hands out.
-	budgetFloorResolver := platformcfg.NewResolver[budgetfloor.Policy](stores.budgetFloor, logger.Warn)
+	budgetFloorResolver := platformcfg.NewResolver[budgetfloor.Policy](stores.budgetFloor, budgetfloor.ResolverWarn(logger.Warn))
 	// The shared-tier ordering knobs' env defaults are read on every launch;
 	// a value neither parses is refused here, at boot, rather than read as
 	// the built-in default.
@@ -619,6 +623,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		// team documents); nil when no feed answers and the operator table
 		// is the floor.
 		PriceFeedEffective: server.PublisherPriceFeedEffective(stores.priceFeedConfigs, stores.priceFeedStates, logger.Warn),
+		// The run policy (ADR-183): folded at every launch from the
+		// run_policies levels, stamped on the run for its runner.
+		RunPolicyEffective: server.PublisherRunPolicyEffective(server.MongoRunPolicyStores(st.DB()), logger.Warn),
 		SandboxImage: func(ctx context.Context) string {
 			return sandboxResolver.Get(ctx).EffectiveImage()
 		},
@@ -1279,6 +1286,7 @@ type authStack struct {
 	sessions      *iterauth.MongoSessionStore
 	signer        *iterauth.JWTSigner
 	resetStore    *iterauth.MongoPasswordResetStore
+	emailChanges  *iterauth.MongoEmailChangeStore
 	authSvc       *iterauth.Service
 }
 
@@ -1293,6 +1301,7 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 		identityStore: identity.NewMongoStore(st.DB()),
 		sessions:      iterauth.NewMongoSessionStore(st.DB()),
 		resetStore:    iterauth.NewMongoPasswordResetStore(st.DB()),
+		emailChanges:  iterauth.NewMongoEmailChangeStore(st.DB()),
 	}
 
 	if err := runSchemaEnsurers(ctx, []schemaEnsurer{
@@ -1317,6 +1326,7 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 	}
 	if err := runSchemaEnsurers(ctx, []schemaEnsurer{
 		{"password_resets", a.resetStore.EnsureSchema},
+		{"email_changes", a.emailChanges.EnsureSchema},
 	}); err != nil {
 		return nil, err
 	}
@@ -1331,6 +1341,8 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 		RefreshReuseGrace:        &cfg.Auth.RefreshReuseGrace,
 		Logger:                   logger,
 		Resets:                   a.resetStore,
+		EmailChanges:             a.emailChanges,
+		BootstrapAdminEmail:      cfg.Auth.BootstrapAdminEmail,
 		Mailer:                   mailer,
 		PublicURL:                cfg.Auth.PublicURL,
 		OrgSSO:                   stores.orgSSO,

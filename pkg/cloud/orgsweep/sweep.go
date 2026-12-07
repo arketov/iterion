@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/arketov/iterion/pkg/credpool"
+	"github.com/arketov/iterion/pkg/runpolicy"
 	"os"
 	"regexp"
 	"strconv"
@@ -140,7 +141,8 @@ var purgedByBespokeFilter = map[string]string{
 	"price_feeds":             "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
 	"price_feed_state":        "composite _id (\"platform/<feed>\" / \"<scope>:<id>/<feed>\"), purged by the org: and team: scope prefixes, ADR-163 — the platform feeds' states stay",
 	"pool_attachments":        "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-164 — the platform doc is NOT an org row and stays",
-	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\"), purged by the id-prefix alternation",
+	"run_policies":            "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-183 — the platform doc is NOT an org row and stays",
+	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\", \"team|<id>|<team>|<month>\"), purged by the id-prefix alternation",
 	"schedule_launch_intents": "the tenant rides the embedded schedule document (schedule.tenant_id), not a top-level field",
 }
 
@@ -171,6 +173,7 @@ var notPurged = map[string]string{
 	"sessions":            "a user's refresh sessions: the user outlives the org",
 	"session_revocations": "revocation markers of a user's sessions, TTL-reaped",
 	"password_resets":     "a user's reset tokens, TTL-reaped",
+	"email_changes":       "a user's pending address change, TTL-reaped; the account's erasure deletes it",
 	"oidc_states":         "in-flight OIDC states, TTL-reaped, carry no tenant",
 	"ws_tickets":          "single-use WebSocket tickets, TTL-reaped",
 	"desktop_sso_tickets": "single-use desktop SSO tickets, TTL-reaped",
@@ -181,6 +184,7 @@ var notPurged = map[string]string{
 	"cred_slots":         "the hard run-admission ledger, one row per credential fingerprint or shared capacity subject (gw:<host>, ADR-167), shared across tenants; a deleted org's runs leave its holders as the reconcile pulls a holder whose run document is gone",
 	"platform_settings":  "the deployment's own settings record",
 	"sent_notifications": "idempotency claims keyed by notification key, TTL-reaped, carry no tenant",
+	"schema_migrations":  "the platform-wide data-migration ledger, one row per migration step (pkg/migrate), carries no tenant",
 	// Uploads a launch form staged and no run claimed yet: the staging sweep
 	// of every replica removes the bytes THEN the record within the TTL. A
 	// tenant-filtered purge of the records would orphan the bytes under
@@ -434,6 +438,18 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 				bson.Regex{Pattern: "^" + regexp.QuoteMeta("bot:"+tm.ID+"/")},
 			}}})
 	}
+	// The run-policy levels (ADR-183): the pool attachments' composite-id
+	// shape — the org doc, each team's doc, each team's bot docs by prefix.
+	// The PLATFORM doc is the deployment's own and stays.
+	deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+		bson.M{"_id": runpolicy.OrgScopeID(orgID)})
+	for _, tm := range teams {
+		deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+			bson.M{"_id": bson.M{"$in": bson.A{
+				runpolicy.TeamScopeID(tm.ID),
+				bson.Regex{Pattern: "^" + regexp.QuoteMeta(runpolicy.BotScopeID(tm.ID, ""))},
+			}}})
+	}
 	// A launch intent carries its tenant INSIDE the schedule it embeds
 	// (cloudsched.LaunchIntent.Schedule), so neither loop above reaches it —
 	// and an intent is a pending LAUNCH: left behind, it names a schedule of
@@ -452,11 +468,12 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	for _, coll := range orgScopedCollections {
 		deleted += deleteRows(ctx, coll, orgFilter)
 	}
-	// org_usage holds TWO composite _id kinds, both second-segmented on the
-	// metering id: "org|<orgID>|<month>" (the org's own budget) and
+	// org_usage holds THREE composite _id kinds, all second-segmented on
+	// the org id: "org|<orgID>|<month>" (the org's own budget),
 	// "forkauthor|<orgID>|<provider>|<authorID>|<month>" (one outside
-	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject).
-	// Both KINDS are purged for an org id. What is NOT reached either way is
+	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject)
+	// and "team|<orgID>|<teamID>|<month>" (one team's ceiling counter —
+	// orgusage.TeamSubject). Every KIND is purged for an org id. What is NOT reached either way is
 	// a row whose second segment is a TEAM id — gateMonthlyCaps falls back to
 	// the team when the org cannot be resolved, PurgeOrg is only ever called
 	// with an org id, and org_usage is not in teamScopedCollections. That
@@ -464,7 +481,7 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	// TTL; it is named here rather than left for the next reader to discover.
 	// A new kind added to this collection has to be added to the alternation.
 	deleted += deleteRows(ctx, "org_usage",
-		bson.M{"_id": bson.M{"$regex": "^(org|forkauthor)\\|" + regexp.QuoteMeta(orgID) + "\\|"}})
+		bson.M{"_id": bson.M{"$regex": orgUsagePurgePattern(orgID)}})
 	if sweepErr != nil {
 		return deleted, sweepErr
 	}
@@ -708,4 +725,10 @@ func nextRun(now time.Time, hourUTC int) time.Time {
 		next = next.Add(24 * time.Hour)
 	}
 	return next
+}
+
+// orgUsagePurgePattern is the org_usage _id filter of one org's purge:
+// every subject kind whose second segment is the org id.
+func orgUsagePurgePattern(orgID string) string {
+	return "^(org|forkauthor|team)\\|" + regexp.QuoteMeta(orgID) + "\\|"
 }

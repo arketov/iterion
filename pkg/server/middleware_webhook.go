@@ -179,26 +179,34 @@ func (s *Server) webhookConfigUnavailable(w http.ResponseWriter, provider webhoo
 // webhookLive refuses a webhook that is disabled, or whose provisioning
 // epoch is retired or pending.
 func (s *Server) webhookLive(w http.ResponseWriter, r *http.Request, cfg webhooks.Config) bool {
-	if !cfg.Enabled {
-		httpError(w, http.StatusGone, "webhook disabled")
+	if status, reason := s.webhookLiveness(r.Context(), cfg); status != 0 {
+		httpError(w, status, "%s", reason)
 		return false
+	}
+	return true
+}
+
+// webhookLiveness is webhookLive's verdict without the response: 0 for a
+// live webhook, else the status and reason it is refused with. Every lane
+// that launches through a webhook's config asks here, so a disabled or
+// retired webhook launches nothing whichever door is knocked on.
+func (s *Server) webhookLiveness(ctx context.Context, cfg webhooks.Config) (int, string) {
+	if !cfg.Enabled {
+		return http.StatusGone, "webhook disabled"
 	}
 	if cfg.ProvisionIntegrationID != "" {
 		if s.forgeIntegrations == nil {
-			httpError(w, http.StatusServiceUnavailable, "webhook activation store unavailable")
-			return false
+			return http.StatusServiceUnavailable, "webhook activation store unavailable"
 		}
-		ri, err := s.forgeIntegrations.Get(r.Context(), cfg.ProvisionIntegrationID)
+		ri, err := s.forgeIntegrations.Get(ctx, cfg.ProvisionIntegrationID)
 		if errors.Is(err, forge.ErrIntegrationNotFound) || err == nil && (ri.TenantID != cfg.TenantID || ri.WebhookID != cfg.ID) {
-			httpError(w, http.StatusGone, "webhook epoch retired or pending")
-			return false
+			return http.StatusGone, "webhook epoch retired or pending"
 		}
 		if err != nil {
-			httpError(w, http.StatusServiceUnavailable, "webhook activation unavailable")
-			return false
+			return http.StatusServiceUnavailable, "webhook activation unavailable"
 		}
 	}
-	return true
+	return 0, ""
 }
 
 // webhookRateAllowed applies the per-webhook rate bucket.
@@ -210,7 +218,7 @@ func (s *Server) webhookRateAllowed(w http.ResponseWriter, cfg webhooks.Config) 
 	if bucket.rate <= 0 || bucket.burst <= 0 {
 		bucket = authBucketCfg{rate: defaultWebhookRate.Rate, burst: defaultWebhookRate.Burst}
 	}
-	if ok, retry := s.authLimiter.allow("wh:"+cfg.ID, bucket); !ok {
+	if ok, retry, _ := s.rateLimit("wh", "wh:"+cfg.ID, bucket); !ok {
 		if s.cfg.Metrics != nil {
 			s.cfg.Metrics.WebhookThrottledTotal.WithLabelValues(string(cfg.Provider), metrics.WebhookThrottledRateLimited).Inc()
 		}
@@ -318,9 +326,10 @@ func (s *Server) webhookActing(r *http.Request, cfg webhooks.Config, team *ident
 func (s *Server) markWebhookUsed(cfg webhooks.Config) {
 	actor := webhookActor(cfg.ID)
 	id, now := cfg.ID, time.Now().UTC()
+	configs := s.webhookConfigs
 	s.goSafe("webhook-markused", func() {
 		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.webhookConfigs.MarkUsed(store.WithIdentity(bg, cfg.TenantID, actor), id, now)
+		_ = configs.MarkUsed(store.WithIdentity(bg, cfg.TenantID, actor), id, now)
 	})
 }

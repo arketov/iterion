@@ -1400,6 +1400,12 @@ type Run struct {
 	// Expiry bounds stale markers; a state transition ends their execution.
 	AwaitAnswersWaits map[string]AwaitAnswersWait `json:"await_answers_waits,omitempty" bson:"await_answers_waits,omitempty"`
 
+	// WarmHold is set while a runner keeps this run, paused at a human gate,
+	// warm (ADR-183). A state transition ends it; read it through
+	// Run.WarmHoldLive, which honours it only on a paused run within its
+	// window.
+	WarmHold *WarmHold `json:"warm_hold,omitempty" bson:"warm_hold,omitempty"`
+
 	WorkflowName string       `json:"workflow_name" bson:"workflow_name"`
 	Attempts     []RunAttempt `json:"attempts,omitempty" bson:"attempts,omitempty"`
 	WorkflowHash string       `json:"workflow_hash,omitempty" bson:"workflow_hash,omitempty"` // SHA-256 of the .bot source at run start
@@ -1628,6 +1634,11 @@ type Run struct {
 	// The resume replays it: the pool and the strategy freeze, the entry
 	// choice re-resolves per attempt.
 	PoolAttachment *RunPoolAttachment `json:"pool_attachment,omitempty" bson:"pool_attachment,omitempty"`
+	// RunPolicy is the run policy (pkg/runpolicy) resolved for this run at
+	// its launch, like RetryPolicy. Nil for runs launched before it
+	// existed: they keep the behaviour they were launched with (a pause
+	// parks at once).
+	RunPolicy *RunPolicySnapshot `json:"run_policy,omitempty" bson:"run_policy,omitempty"`
 	// RetryState is the live retry bookkeeping for this run (cloud only).
 	// Nil until a retryable failure arms one. See RunRetryState.
 	RetryState *RunRetryState `json:"retry_state,omitempty" bson:"retry_state,omitempty"`
@@ -2234,6 +2245,12 @@ type RunSource struct {
 	// ScheduleName is the human label of the schedule when it differs
 	// from ScheduleID (display only).
 	ScheduleName string `json:"schedule_name,omitempty" bson:"schedule_name,omitempty"`
+	// RepoBindingKind/ID snapshot the installation attached at launch, not
+	// the repository cloned to execute or persist state. Empty kind means
+	// unknown legacy provenance; explicit "none" is a known absence.
+	// Scalars deliberately survive the source's value-copy handoffs.
+	RepoBindingKind string `json:"repo_binding_kind,omitempty" bson:"repo_binding_kind,omitempty"`
+	RepoBindingID   string `json:"repo_binding_id,omitempty" bson:"repo_binding_id,omitempty"`
 	// ClientID and ConversationID identify one browser profile's durable chat
 	// tab when Kind == studio_chat. They are launch provenance only: the engine
 	// treats them as opaque metadata, while the Studio uses them to recover a

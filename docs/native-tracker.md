@@ -21,7 +21,7 @@ directly constrains future runs:
 
 ![Studio board label manager grouped by namespace](images/studio/board-labels.png)
 
-The optional [WEEEK board sync](adr/183-weeek-board-sync.md) is set up on the
+The optional [WEEEK board sync](adr/193-weeek-board-sync.md) is set up on the
 board sub-page `/board/weeek` ("WEEEK sync"; there is no sidebar entry, like
 the other board sub-pages). It works in the cloud and locally: in the cloud it
 shows the active team's binding, locally the single `local` one. The page
@@ -111,7 +111,7 @@ are `native:<uuid>` on the wire; the colon is illegal in NTFS
 filenames, so the on-disk encoding swaps it for `__`.
 
 `weeek-binding.json` is not part of the board: it is the local half of the
-[WEEEK board sync](adr/183-weeek-board-sync.md)'s persistent state
+[WEEEK board sync](adr/193-weeek-board-sync.md)'s persistent state
 (`pkg/weeek/binding`) and is absent until a binding is created. It holds
 `{"version": 1, "bindings": [...]}` with one record, key `local`; the
 token is never in it. The board never reads or writes it, and the board's
@@ -760,7 +760,7 @@ loop (or the explicit "Launch now"). A board launch requires a git worktree:
 in a non-git folder, or a repository with no commits, it fails at setup instead
 of running in place in the project folder, and its run is labelled with the
 source `pipeline_board`. See
-[ADR-182](adr/182-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
+[ADR-192](adr/192-the-studio-board-loop-yields-to-a-configured-dispatcher.md).
 
 Task ingestion reuses native issues in this slice. A task appears before launch
 only when its `Issue.Bot` names a bot; once a run exists, manual/API/scheduled
@@ -832,7 +832,7 @@ an operator clicking "add") uses the **same** contract:
   Go wrapper is `server.ImportForgeIssues`, which keeps the forge-client
   provider switch in one place.
 - **WEEEK import (opt-in, off by default).** With a WEEEK binding enabled
-  ([ADR-183](adr/183-weeek-board-sync.md)), each pass of the sync creates a
+  ([ADR-193](adr/193-weeek-board-sync.md)), each pass of the sync creates a
   card for every open WEEEK task of the bound board that has none, in the
   binding's **entry state** (`inbox` unless the operator chose another; read
   once per pass and applied only to cards created after it — existing cards

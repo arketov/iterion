@@ -315,6 +315,6 @@ erDiagram
 - [webhooks.md](../webhooks.md) — the inbound side end to end: token versus HMAC, the lanes, the matching filters, per-bot routing, the idempotency keys, limits and admission, the delivery statuses.
 - [platform-bots.md](../platform-bots.md) and [plugins.md](../plugins.md) — the `platform:` override and its precedence, the git-hosted plugin sources and the quarantine contract.
 - [github-board-sync.md](../github-board-sync.md) and [adr/097-github-projects-v2-board-sync.md](../adr/097-github-projects-v2-board-sync.md) — binding by address, the status reconciliation, the cadence and the lease.
-- [adr/183-weeek-board-sync.md](../adr/183-weeek-board-sync.md) — the WEEEK board sync and its binding record.
+- [adr/193-weeek-board-sync.md](../adr/193-weeek-board-sync.md) — the WEEEK board sync and its binding record.
 - [adr/039-per-tenant-sealed-oauth-app-store-replaces-global-env.md](../adr/039-per-tenant-sealed-oauth-app-store-replaces-global-env.md), [secrets.md](../secrets.md), [cloud-rest-api.md](../cloud-rest-api.md) and [agents/engine/tenancy-credentials-spend.md](../agents/engine/tenancy-credentials-spend.md) — the sealed app store, the credential tiers, the route tables and the settings families.
 

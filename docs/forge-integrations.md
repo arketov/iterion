@@ -14,7 +14,17 @@ Diagram: [Flow — connect a forge, enable a bot on a repository](diagrams/flow-
 
 ## What it does
 
-In the studio, **Integrations → Repositories** (`/integrations`):
+In the studio a bot is added to repositories from the bot itself: its page
+(`/bots/<name>`) carries the setup checklist, whose **Add to repo** opens
+the add-to-repo drawer — pick repositories, set each one's cron, merge gate
+and issue labels, review the dry run, Enable. A repository page's **Add
+bots** opens the same drawer with the repository fixed. A team with no forge
+yet is sent to **Connect GitHub/GitLab…** (`/integrations/connect`), which
+comes back to the drawer with the new repository selected. The old
+`/integrations/bind?bot=…&repo=…` links redirect to these flows.
+
+The forge account itself is plumbing, under **Integrations → Repositories**
+(`/integrations`):
 
 1. **Connect a forge** once — OAuth (when an OAuth app is configured) or
    paste a personal access token (the fallback, and the only path for
@@ -165,13 +175,13 @@ Unknown events / scope keys / levels fail manifest parsing
 ([pkg/bundle/manifest.go:validateForgeRequirements](../pkg/bundle/manifest.go)).
 
 The scope keys are `pull_requests`, `repository`, `issues`, `webhooks`,
-`statuses`, `approvals`, `merge`, `reviewers` and `actions`, each at `read`,
-`write` or `admin`. Most are informational — they size the requested OAuth
-scope and are shown in the enable dialog. Four mint a **capability into the
-run's publish grant** at `write` (or `admin`) — read from the manifest of the
-bundle the launch runs, so a team bundle shadowing a catalogue slug without
-declaring them holds none — and a bot that does not declare one never holds
-it:
+`statuses`, `approvals`, `merge`, `reviewers`, `actions` and
+`security_alerts`, each at `read`, `write` or `admin`. Most are informational
+— they size the requested OAuth scope and are shown in the enable dialog.
+Five mint a **capability into the run's publish grant** — read from the
+manifest of the bundle the launch runs, so a team bundle shadowing a catalogue
+slug without declaring them holds none — and a bot that does not declare one
+never holds it:
 
 | scope | grant capability | what it lets the run ask the server to do |
 |---|---|---|
@@ -179,10 +189,17 @@ it:
 | `merge` | `merge` | arm merge-when-pipeline-succeeds |
 | `reviewers` | `reviewers` | request reviewers on escalation |
 | `actions` | `dispatch_workflow` | dispatch one workflow of the grant's repository (`POST /api/v1/forge/dispatch-workflow`) |
+| `security_alerts` at `read` | `security_alerts_read` | read the grant repository's code-scanning and Dependabot alerts and its scanning analyses (`POST /api/v1/forge/security-alerts`) |
+| `security_alerts` at `write` | `security_alerts_read` + `security_alerts_dismiss` | also dismiss an alert, under the server's policy and the schedule row's `security_alerts_mode` pin (`POST /api/v1/forge/dismiss-alerts`) |
+| `review_bots: [<slug>…]` (not a scope: a list beside `token_scopes`) | `review_launch` | launch a listed bot on a pull request the run opened (`POST /api/v1/forge/launch-review`, [forge-review-launch.md](forge-review-launch.md)) |
 
 (`statuses` is what makes a bot a required check; it mints no capability.)
+The four merge-gate and dispatch scopes mint at `write` (or `admin`).
 The operator pin `forge_publish_mutations` set to anything but `true` strips
-them all.
+every capability that changes the forge, and leaves `security_alerts_read`
+standing: a disarmed repository's posture bot keeps reporting and hides
+nothing. The security-alert surface, its guards and the App permissions it
+needs are in [forge-security-alerts.md](forge-security-alerts.md).
 
 `actions` is the opt-in of [`workflow-kick`](../bots/workflow-kick/README.md):
 the server dispatches the named `*.yml` on the repository's default branch

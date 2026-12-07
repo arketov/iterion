@@ -254,11 +254,49 @@ the GUI switches projects it attaches to or spawns the new project's
 daemon and leaves the previous daemon alive so background runs can
 continue.
 
+A daemon is stopped only on request — the quit dialog, or removing its
+project — and only while its registry entry still names a live daemon
+(pid running, port answering): a dead daemon's entry may hold a pid the
+system has since given to another process. Unix sends `SIGTERM`; Windows
+has none, so the daemon creates the named event
+`Local\iterion-desktop-daemon-stop-<pid>` before it registers, and the GUI
+sets it. Either way the daemon clears its entry first, so no GUI attaches
+to it, then waits for its server to shut down — in-flight runs turn
+`failed_resumable`, within `ITERION_SHUTDOWN_DELAY` +
+`ITERION_SHUTDOWN_TEARDOWN` — and only then exits and releases the
+project lock. On Windows a daemon without that event (started by an older
+Studio) is reported, never killed. Removing a project stops only a daemon
+whose entry records that project (two directories can share a registry
+key) and keeps the entry of a live daemon the stop did not reach. Spawns of
+one project are serialized. A child that exits before serving fails the
+open at once with its log's path, unless it found the project lock held
+(exit code 3): a daemon is then starting or draining elsewhere, and the
+GUI waits for it until its 20 s deadline.
+
 The in-process `ServerHost` path in `cmd/iterion-desktop/server_host.go`
 is now an escape hatch: set `ITERION_DESKTOP_ATTACH_DAEMON=0` (also
 `false`, `no`, or `off`) to opt out, or rely on it as the fallback when
 daemon attach/spawn fails. That path starts `cli.RunStudio` on
 `127.0.0.1` with `Port=-1` and `NoBrowser=true`.
+
+With the setting off, no path starts or attaches to a daemon: the one
+embedded server serves one project at a time — the one Studio started
+on, until a pane's project switcher (Ctrl+P) moves it, in place and on
+the same URL. Opening a project reads what the server serves now
+(`GET /api/server/info`, its `work_dir`): the project it serves opens on
+the server's current URL; any other project fails with a message that
+names the two ways out (that switcher, or the setting and a restart),
+and a run deep-link to another project's store stays on the embedded
+server. A
+restart of the embedded server (a project switch, the end of the
+first-run wizard, removing the current project) brings it back on a new
+port, so the panes registered on the stopped server leave the workspace
+registry and the project it now serves is registered on the new URL.
+
+In the workspace shell a connection being opened shows *Opening…* and
+cannot be opened twice: a second open of the same id shares the first.
+A failed open shows its reason in an alert bar under the tab strip until
+it is dismissed or that connection opens.
 
 Both the default headless daemon and the in-process fallback use
 `cli.RunStudio`, which constructs `pkg/server.Config` with
@@ -312,6 +350,7 @@ flips the right CGO/cross flags).
 | `cmd/iterion-desktop/single_instance.go` + `_unix.go` + `_windows.go` | Single-instance + IPC |
 | `cmd/iterion-desktop/server_host.go` | In-process `cli.RunStudio` fallback when daemon attach is disabled or fails |
 | `cmd/iterion-desktop/daemon_spawn.go` + `daemon_discovery.go` | Per-project studio daemon: spawn (logs to `~/.iterion/daemons/<key>.log`) + registry discovery, so a GUI pane attaches to a running `iterion studio` daemon |
+| `cmd/iterion-desktop/daemon_process_unix.go` + `_windows.go` | Daemon liveness and stop request, per platform: signal 0 and `SIGTERM` on Unix; `OpenProcess` with a zero-timeout wait and the named stop event on Windows |
 | `cmd/iterion-desktop/cloud.go` + `cloud_client.go` + `connections.go` | Multi-connection workspace: cloud-connection bindings + per-account token jar, and per-connection iframe panes served at `/x/<connID>/` |
 | `cmd/iterion-desktop/window_minimised.go` | Minimised-window poller behind the `window:minimised` event (no build tag — testable) |
 | `cmd/iterion-desktop/config.go` | User config (no build tag — testable) |

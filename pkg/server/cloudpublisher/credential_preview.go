@@ -96,7 +96,16 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 			Warnings: []string{"Observation only: no secret was opened, no provider was probed, and no capacity was reserved. Selected slots assume successful materialization and admission; model routing decides which slot is spent. Alternatives show current metadata, not a guaranteed future grant.", "Runner environment credentials and required workflow secrets are outside this preview."}},
 		api: map[secrets.Provider]int{}, pinnedAPI: map[secrets.Provider]int{}, oauth: map[string]int{}, skippedAPI: map[secrets.Provider][]int{}, skippedOAuth: map[string][]int{}, accountGroups: map[string]string{}, floorHeld: map[int]bool{}, busy: busyProviders{},
 	}
-	x.orgID = p.orgIDForTeam(ctx, spec.Context.TeamID)
+	// The team's org, through the launch's own fresh reader: the org tier,
+	// the org-scoped pools and the platform audience are judged on the org
+	// the launch stamps, never on a cached answer that names the org the
+	// team left. A failed read refuses the live launch; here the org-scoped
+	// fills are skipped, so the verdict is conditional.
+	orgID, oerr := p.spendOrgIDForTeam(ctx, spec.Context.TeamID)
+	if oerr != nil {
+		x.conditional("The team's org could not be read; the live launch refuses on this error, and the org tier and org-scoped pools are not consulted here: selection is conditional.")
+	}
+	x.orgID = orgID
 	// The same canonicalisation the live walk applies, or the preview would
 	// answer for a spelling the launch never uses.
 	previewBotID := botregistry.NormalizeName(spec.Context.BotID)
@@ -563,24 +572,38 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	posture := p.unfundedPostureFor(wf, sovereignPreview, previewTeamGateway, envFunded, spec.Launch.Trust, runnerPool)
 	refusal := unfundedRefusalFor(spec.Context.TeamID, previewRoutes, metadataFunding(x, posture), !metadataHoldsDefault(x), posture, gateway, x.busy)
+	for _, prov := range previewRoutes.providers {
+		x.out.Providers = append(x.out.Providers, strings.ToLower(prov))
+	}
+	sort.Strings(x.out.Providers)
+	if !envFunded {
+		// The set the unfunded decision judges, on the same attribution and
+		// the same funding reading (unfundedRefusalArm): whether or not an
+		// armed posture refuses for it.
+		x.out.Unfunded = unfundedAmong(previewRoutes.providers, metadataFunding(x, posture))
+	}
 	if refusal == nil && posture.TeamGateway {
 		if tolerated, why := teamGatewayTolerated(previewRoutes.providers, previewRoutes.pins, previewRoutes.primary, metadataFunding(x, posture)); tolerated != "" {
 			x.warn("The run is held to its team's gateway (team_gateway) and no credential it carries funds " + tolerated + " — " + why + ".")
 		}
 	}
 	wires := map[string][]string{}
-	selectSlot := func(i int) {
+	// selectSlot marks the candidate filling a slot of metadataFunding's
+	// maps, stamped with the provider it funds in that same reading
+	// (fundsProvider over its slot key and channel).
+	selectSlot := func(i int, oauth bool, ref string) {
 		c := &x.out.Candidates[i]
 		c.Selected = true
 		c.Selection = "selected"
+		c.FundsProvider = fundsProvider(oauth, ref, posture)
 		wires[c.Wire] = append(wires[c.Wire], c.ID)
 	}
 	for _, provider := range allKnownProviders {
 		if i, ok := x.api[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 		}
 		if i, ok := x.pinnedAPI[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 			x.out.Candidates[i].RouteOnly = true
 		}
 	}
@@ -590,7 +613,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	sort.Strings(kinds)
 	for _, kind := range kinds {
-		selectSlot(x.oauth[kind])
+		selectSlot(x.oauth[kind], true, kind)
 	}
 	names := make([]string, 0, len(wires))
 	for wire := range wires {
@@ -602,6 +625,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	switch {
 	case refusal != nil:
+		x.out.Refusal = &runview.CredentialPreviewRefusal{Reason: refusal.Error(), Conditional: x.fillsConditional}
 		// A refused launch publishes nothing, so whether the runner's
 		// environment could have funded it is a question the launch never
 		// asks: the verdict replaces the "unknown" line, it does not sit
@@ -1133,7 +1157,7 @@ func (x *credentialPreview) windows(ctx context.Context, c *runview.CredentialPr
 	}
 	// refusedUntil's order: the credential's own evidence first, then the
 	// reservation that holds the whole window back from this bot.
-	until, why, held := x.p.evaluateCredentialWindows(ctx, readings, x.out.ObservedAt, botID)
+	until, why, held, _ := x.p.evaluateCredentialWindows(ctx, readings, x.out.ObservedAt, botID)
 	if until.IsZero() {
 		until, why = x.p.heldOutUntil(ctx, botID, x.out.ObservedAt)
 		held = !until.IsZero()

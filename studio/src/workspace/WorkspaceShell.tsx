@@ -53,6 +53,23 @@ function errorMessage(err: unknown): string {
   return text || "unknown error";
 }
 
+// errorMessage reads a Wails rejection, which arrives as a string, an Error
+// or a plain object, as text a person can read.
+function errorMessage(err: unknown): string {
+  let text: string | undefined;
+  if (err instanceof Error) text = err.message;
+  else if (typeof err === "string") text = err;
+  else if (err && typeof err === "object" && "message" in err && typeof err.message === "string") text = err.message;
+  else {
+    try {
+      text = JSON.stringify(err); // undefined for undefined, functions, symbols
+    } catch {
+      text = String(err); // a circular object
+    }
+  }
+  return text || "unknown error";
+}
+
 const CloudConnectModal = lazy(() => import("@/views/ProjectSwitcher/CloudConnectModal"));
 const CloudReloginModal = lazy(() => import("@/components/shared/CloudReloginModal"));
 const Welcome = lazy(() => import("@/views/Welcome"));

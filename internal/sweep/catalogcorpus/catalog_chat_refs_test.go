@@ -6,6 +6,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
@@ -66,7 +67,7 @@ func TestCatalogChatManifestsMatchWorkflow(t *testing.T) {
 			continue // not a conversational bundle — nothing to cross-check
 		}
 
-		pr := parseBotUnit(mainBot)
+		pr := catalogtest.ParseBotUnit(mainBot)
 		if pr.File == nil {
 			continue // parse failure is another test's job
 		}

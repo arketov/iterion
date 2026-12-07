@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
-import { Redirect, Route, Router, Switch, useLocation } from "wouter";
+import { Redirect, Route, Router, Switch, useLocation, useSearch } from "wouter";
 
 import AppShell from "@/components/shared/AppShell";
 import BootLoading from "@/components/shared/BootLoading";
 import KeychainLocked from "@/components/shared/KeychainLocked";
 import ServerUnreachable from "@/components/shared/ServerUnreachable";
 import SignedOutNotice from "@/components/shared/SignedOutNotice";
+import WorkspaceBoundary from "@/views/botWorkspace/WorkspaceBoundary";
 import SignOutUnconfirmed from "@/components/shared/SignOutUnconfirmed";
 
 // Routes are React.lazy'd so each view ships its own chunk and the
@@ -26,6 +27,7 @@ const LaunchDocStoreProvider = lazy(
 const RunsTabsView = lazy(() => import("@/components/Runs/RunsTabsView"));
 const BotsView = lazy(() => import("@/views/Bots"));
 const BotHomeView = lazy(() => import("@/views/Bots/BotHome"));
+const BotWorkspaceView = lazy(() => import("@/views/botWorkspace"));
 const BotBuilderView = lazy(() => import("@/views/Bots/BotBuilder"));
 const BoardView = lazy(() => import("@/views/Board"));
 const PipelineBoardView = lazy(() => import("@/views/PipelineBoard"));
@@ -54,7 +56,7 @@ const SettingsPage = lazy(() => import("@/views/account/SettingsPage"));
 const TeamPage = lazy(() => import("@/views/teams/TeamPage"));
 const IntegrationsPage = lazy(() => import("@/views/integrations/IntegrationsPage"));
 const ConnectRepoWizardView = lazy(() => import("@/views/integrations/ConnectRepoWizard"));
-const BindBotWizardView = lazy(() => import("@/views/integrations/BindBotWizard"));
+const BindRedirectView = lazy(() => import("@/views/addToRepo/BindRedirect"));
 const RepoDetailView = lazy(() => import("@/views/RepoDetail"));
 const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 
@@ -63,6 +65,7 @@ const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 const ForcedPasswordChange = lazy(() => import("@/views/auth/ForcedPasswordChange"));
 const ForgotPassword = lazy(() => import("@/views/auth/ForgotPassword"));
 const ResetPassword = lazy(() => import("@/views/auth/ResetPassword"));
+const ConfirmEmail = lazy(() => import("@/views/auth/ConfirmEmail"));
 const AcceptInvitation = lazy(() => import("@/views/auth/AcceptInvitation"));
 const Login = lazy(() => import("@/views/Login"));
 const LegalPage = lazy(() => import("@/views/Legal"));
@@ -80,6 +83,7 @@ import ToastContainer from "@/components/shared/Toast";
 import MissingCLIBanner from "@/components/MissingCLIBanner";
 import CloudLanding, { PublicTopBar } from "@/views/CloudLanding";
 const RestrictedShell = lazy(() => import("@/views/RestrictedShell"));
+const VigiePortal = lazy(() => import("@/views/VigiePortal"));
 const ConfigEditorShell = lazy(() => import("@/views/ConfigEditorShell"));
 const CliAuthPage = lazy(() => import("@/views/CliAuthPage"));
 const ConfigShareView = lazy(() => import("@/views/ConfigShare"));
@@ -91,6 +95,7 @@ import { onDesktopEvent } from "@/lib/desktopBridge";
 import { DesktopEvent } from "@/lib/desktopEvents";
 import { STUDIO_BASE, isScopedPane, scopePrefix } from "@/lib/scope";
 import { showRunAlertNotification, type RunAlertPayload } from "@/lib/desktopNotify";
+import { managesTeam } from "@/hooks/useTenantSubject";
 import { AuthProvider, useAuth } from "@/auth/AuthContext";
 import type { ServerInfo } from "@/api/types";
 import { signInURL } from "@/auth/returnTo";
@@ -166,8 +171,9 @@ function isUnderStudioBase(location: string): boolean {
   return location === STUDIO_BASE || location.startsWith(STUDIO_BASE + "/");
 }
 
-// PasswordDoors are the password side-doors: they authenticate on the token
-// in the URL, not on the session, so they answer whatever the session is.
+// PasswordDoors are the credential side-doors (the password ones and the
+// email-change confirmation): they authenticate on the token in the URL, not
+// on the session, so they answer whatever the session is.
 // otherwise renders for an /auth/ path that names none of them.
 function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
   return (
@@ -176,6 +182,7 @@ function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
         <Route path="/auth/password/change" component={ForcedPasswordChange} />
         <Route path="/auth/forgot-password" component={ForgotPassword} />
         <Route path="/auth/reset" component={ResetPassword} />
+        <Route path="/auth/email/confirm" component={ConfirmEmail} />
         <Route>{otherwise}</Route>
       </Switch>
     </Suspense>
@@ -261,7 +268,7 @@ function identityIndependentDoor(location: string, serverInfo: ServerInfo | null
   if (location === "/login") {
     return <Suspense fallback={<BootLoading />}><Login /></Suspense>;
   }
-  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset") {
+  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset" || location === "/auth/email/confirm") {
     return <PasswordDoors otherwise={null} />;
   }
   if (location.startsWith("/config/")) {
@@ -361,6 +368,7 @@ function AuthGate() {
           <Route path="/auth/password/change" component={ForcedPasswordChange} />
           <Route path="/auth/forgot-password" component={ForgotPassword} />
           <Route path="/auth/reset" component={ResetPassword} />
+          <Route path="/auth/email/confirm" component={ConfirmEmail} />
           <Route path="/invitations/accept" component={AcceptInvitation} />
           {/* Self-authenticating config-share editor. Renders shell-less
               (no AppShell/Sidebar/Header) — the visitor is NOT an
@@ -537,6 +545,10 @@ function StudioShell({
   // A workspace pane records its route so a window reload (Ctrl+R) reopens it
   // where the author was, not on the home. No-op outside a pane.
   usePaneLocationMemory();
+  const { activeTeamID, orgs, user } = useAuth();
+  const curatorOnly = activeRole === "config_curator" && !managesTeam(orgs, !!user?.is_super_admin, activeTeamID ?? "");
+  const [location] = useLocation();
+  const search = useSearch();
   return (
     <>
       {
@@ -546,7 +558,11 @@ function StudioShell({
         // for them), so this branch must sit ABOVE the isRestricted check. The
         // auth side-doors above (/invitations/accept, /cli-auth, /config/:id)
         // stay reachable for them.
-        activeRole === "config_editor" ? (
+        curatorOnly && location !== "/veilles" ? (
+          <Redirect to={`/veilles${search ? `?${search}` : ""}`} replace />
+        ) : curatorOnly || location === "/veilles" ? (
+          <Suspense fallback={<BootLoading />}><VigiePortal /></Suspense>
+        ) : activeRole === "config_editor" ? (
           <Suspense fallback={<BootLoading />}>
             <ConfigEditorShell />
           </Suspense>
@@ -726,7 +742,7 @@ function AuthedApp() {
           </Route>
           <Route path="/runs/:id">
             <ErrorBoundary area="Run view">
-              <RunsTabsView />
+              <WorkspaceBoundary><RunsTabsView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/runs">
@@ -740,9 +756,12 @@ function AuthedApp() {
               <BotBuilderView />
             </ErrorBoundary>
           </Route>
+          <Route path="/bots/:name/workspace">
+            <ErrorBoundary area="Bot workspace"><BotWorkspaceView /></ErrorBoundary>
+          </Route>
           <Route path="/bots/:name">
             <ErrorBoundary area="Bot home view">
-              <BotHomeView />
+              <WorkspaceBoundary><BotHomeView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/bots">
@@ -754,11 +773,11 @@ function AuthedApp() {
           <Route path="/orgs/:id" component={OrgPage} />
           <Route path="/teams/:id" component={TeamPage} />
           <Route path="/integrations/connect" component={ConnectRepoWizardView} />
-          <Route path="/integrations/bind" component={BindBotWizardView} />
-          <Route path="/integrations" component={IntegrationsPage} />
+          <Route path="/integrations/bind" component={BindRedirectView} />
+          <Route path="/integrations"><WorkspaceBoundary><IntegrationsPage /></WorkspaceBoundary></Route>
           <Route path="/repos/:key">
             <ErrorBoundary area="Repository view">
-              <RepoDetailView />
+              <WorkspaceBoundary><RepoDetailView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           {/* The whole admin console behind one authorization gate
@@ -992,7 +1011,7 @@ function AuthedApp() {
           </Route>
           <Route path="/config-editor">
             <ErrorBoundary area="Config editor view">
-              <ConfigEditorView />
+              <WorkspaceBoundary><ConfigEditorView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/" component={HomeView} />

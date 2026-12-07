@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/bundlelint"
 	"github.com/arketov/iterion/pkg/dsl/ir"
@@ -60,7 +61,7 @@ func TestCatalogBotsBundleConsistencyClean(t *testing.T) {
 			continue
 		}
 
-		pr := parseBotUnit(mainBot)
+		pr := catalogtest.ParseBotUnit(mainBot)
 		if pr.File == nil {
 			continue // parse failure is another test's job
 		}

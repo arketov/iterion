@@ -7,6 +7,7 @@ import (
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/store/storetest"
 	"path/filepath"
 	"testing"
 )
@@ -41,9 +42,7 @@ type runFilesViewNoCapability struct{ store.RunStore }
 func runFilesViewSpec(t *testing.T, strict bool) (ExecutorSpec, *runFilesViewStore) {
 	t.Helper()
 	if strict {
-		if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-			t.Skip(err)
-		}
+		storetest.RequireIncarnation(t)
 	}
 	s, e := store.New(t.TempDir())
 	if e != nil {

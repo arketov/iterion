@@ -108,18 +108,30 @@ Then the six limits, in this exact order:
    number of concurrent admissions.
 4. **Launch rate** — token-bucket `Team.LaunchRatePerMin` per team, rate =
    `perMin/60` per second, burst = `perMin`.
-5. **Monthly run quota** — `AllowRun()` atomically increments the
+5. **The team's monthly ceilings** (ADR-175 D2) — the same `AllowRun()`
+   round trip on the team's own counter (`orgusage.TeamSubject`, keyed on
+   the team's org link and its id), against `Team.MonthlyRunQuota` and
+   `Team.MonthlyCostCapUSD`: `team_monthly_run_quota_exceeded` or
+   `team_monthly_cost_cap_exceeded` (402). Every launch of a team linked
+   to an org is counted there, ceiling or not, so a ceiling set mid-month
+   reads the month's true count. A refusal in the team's name costs the
+   org nothing; a refusal at a later step hands the team's run back.
+6. **Monthly run quota** — `AllowRun()` atomically increments the
    month's `org_usage` counter and refuses when the new total exceeds
    `MonthlyRunQuota`. This is also the **metering** step — a successful
    run consumes one slot at this point.
-6. **Monthly cost cap** — `MonthlyUsage.CostUSD < MonthlyCostCapUSD`,
-   decided off the same post-increment document as step 5, in one round
+7. **Monthly cost cap** — `MonthlyUsage.CostUSD < MonthlyCostCapUSD`,
+   decided off the same post-increment document as step 6, in one round
    trip. The run quota is tested first, so an org over both caps is
    answered `monthly_run_quota_exceeded`.
 
 Steps 3 and 4 are per **team** (`Team` fields, counted on the team id);
-steps 5 and 6 are per **org** (`Org` fields, one counter summing every
-team of the org; a team with no org meters on its own id). An untrusted (fork review lane) launch meets one more
+step 5 is the team's share of its org's month; steps 6 and 7 are per
+**org** (`Org` fields, one counter summing every team of the org; a team
+with no org meters on its own id, and has no ceiling counter). Every run
+a launch took from a counter — the team's, the org's, the fork author's —
+is handed back by one helper (`releaseCharges`) when a later step refuses
+or the caller abandons the launch. An untrusted (fork review lane) launch meets one more
 refusal between steps 1 and 2: whether its team's own keys can fund the
 run at all (`fork_run_unfunded` and its siblings — see
 [the fork lane](#limits-fields-and-platform-defaults) below), judged
@@ -153,6 +165,32 @@ wedge every launch — quotas are an operator policy, not a hard security
 boundary. The one nuance: when `AllowRun` errors at step 5 the launch
 still proceeds **unmetered** (logged WARN) instead of being denied; the
 denial path is only the deliberate "this would exceed the cap" case.
+
+Every check passed that way is **counted**, on
+`iterion_launch_gate_fail_open_total{arm}` (ADR-175 D5). One increment is
+one check skipped: a launch can count an arm more than once (the gate,
+then a webhook target's concurrency recheck), and a launch a later check
+refuses has still counted the checks it passed. The arms, with the log
+line each one leaves:
+
+| Arm | The check it skipped | Log |
+|---|---|---|
+| `team_read` | The team could not be read. At admission: every check — the launch runs ungated, with no suspend, quota, concurrency, rate or metering check. At a webhook target's concurrency recheck (admission already metered it): the recheck; a team the store answers is gone is refused there, as at admission. | `launch gate: team … unreadable` |
+| `org_read` | The org could not be read — a store error, or a team naming an org that no longer exists: its suspend check and its caps are skipped, and the run is metered on the **team's** key with the platform defaults. | `launch gate: org … unreadable`, naming the key charged |
+| `budget_floor_read` | A check applied the budget-floor policy while no read of it had landed on this replica (its first read failed or has not answered): the repository quota, the slot reserve under a concurrency cap, the dollar reserve under a cost cap, or — in the credential walk — the window reserve under a usage cap held nothing back. Counted by each check that applies it, past the guards that make it irrelevant (no repository, no cap, no meter, a super-admin; in the walk, an unmetered credential, no usage cap armed, or a credential its provider already refuses). The credential preview applies it too and counts nothing: it observes. | `budget floor: platformcfg: settings read failed` when the read failed; none while the first read has not answered yet |
+| `repo_usage` | The repository's monthly usage could not be read: its quota is unchecked. | `launch gate: repo usage for …` |
+| `active_count` | The team's active runs could not be counted: the concurrency cap is unchecked. | `launch gate: active-run count for …` |
+| `rate_limiter` | The limiter behind the launch rate did not answer: the rate is unchecked. | `rate limit: bucket orglaunch` |
+| `allow_run` | The org's monthly counter errored: the launch is neither checked against the org's monthly caps nor metered on the org. A team charge taken before it stands, on the admission. | `launch gate: run metering for …` |
+| `team_ceiling` | The team's monthly counter errored: the launch is neither checked against the team's ceilings nor counted on the team; the org's caps still apply. | `launch gate: team ceiling metering for …` |
+
+An untrusted subject (the fork lane, below) is **refused** where the arm
+would admit it unmetered — `team_read` and `org_read` at admission,
+`allow_run` and `team_ceiling` — and a refusal is not counted. The other arms leave the
+launch metered, so they pass an untrusted subject too, and count it. The
+rate limiters fail open the same way: a Valkey that does not answer admits
+the request, logs once a minute per bucket and counts
+`iterion_ratelimit_fail_open_total{bucket}`, once per tier asked.
 
 ## Which surfaces are gated
 
@@ -219,9 +257,19 @@ Every limit has three knobs: an **override field** (on the Org or the
 Team document — see the table), a **platform env var** (the default
 applied when the override field is zero), and a public **denial reason
 token**. The `ITERION_ORG_DEFAULT_*` names hold for the per-team rows
-too: the platform default applies to each team. Zero means "no limit"
-on every row of this table — the safe default for existing deployments —
-except the fork review lane rows, below. Two quotas outside this table
+too: the platform default applies to each team. One resolver folds them
+(ADR-175 D0, [`resolveLimit`](../pkg/server/limit_resolver.go)), and the
+override fields read one convention: **0 inherits** the platform default,
+**-1 is explicitly unbounded** at that field's layer (it lifts the platform
+default; the org routes and the team ceilings store any negative as -1,
+while no route writes -1 on a team's executor caps today —
+[#3753](https://github.com/SocialGouv/iterion/issues/3753)), a **positive**
+value is the limit. The env var keeps its own: a positive value is the limit,
+anything else is none. With no override and no env value, there is no limit
+— the safe default for existing deployments — except on the fork review
+lane rows, below. A team's monthly **ceilings** have no env layer: 0 and -1
+both mean the team has no ceiling of its own, and the org's limit still
+holds it. Two quotas outside this table
 read zero differently: a zero memory quota resolves to the 1 GiB default
 ([Memory quota](#memory-quota--pointer)), and the webhook call quota has
 no zero and no org override at all ([Webhook call
@@ -239,6 +287,8 @@ to a team and by the caller's role in it.
 | Launches per minute, per team | `Team.LaunchRatePerMin` | `ITERION_ORG_DEFAULT_LAUNCH_RATE_PER_MIN` | `launch_rate_limited` | 429 |
 | Monthly LLM cost cap (USD), per org | `Org.MonthlyCostCapUSD` | `ITERION_ORG_DEFAULT_MONTHLY_COST_CAP_USD` | `monthly_cost_cap_exceeded` | 402 |
 | Monthly run quota, per org | `Org.MonthlyRunQuota` | `ITERION_ORG_DEFAULT_MONTHLY_RUN_QUOTA` | `monthly_run_quota_exceeded` | 402 |
+| Monthly run ceiling, per team, under its org's quota (ADR-175 D2) | `Team.MonthlyRunQuota` | n/a — no platform default (a plan layer comes with D3) | `team_monthly_run_quota_exceeded` | 402 |
+| Monthly LLM cost ceiling (USD), per team, under its org's cap (ADR-175 D2) | `Team.MonthlyCostCapUSD` | n/a — no platform default | `team_monthly_cost_cap_exceeded` | 402 |
 | Per-repository quota | `budget_floor` platform settings (`repo_quotas`) | n/a — runtime-mutable, no env default | `repo_quota_exceeded` | 402 |
 | Fork review lane: one contributor's monthly run quota (ADR-162) | `Org.ForkAuthorRunQuota` | `ITERION_ORG_DEFAULT_FORK_AUTHOR_RUN_QUOTA` (default **20**) | `fork_author_run_quota_exceeded` | 402 |
 | Fork review lane: one contributor's monthly LLM cost cap (ADR-162) | `Org.ForkAuthorCostCapUSD` | `ITERION_ORG_DEFAULT_FORK_AUTHOR_COST_CAP_USD` (default **$20**) | `fork_author_cost_cap_exceeded` | 402 |
@@ -328,9 +378,47 @@ resume, answers in its body, is the way to continue it.
 fields (org-wide, super-admin managed — `pkg/identity.Org`); the org
 run/cost counters sum every team in the org. `MaxConcurrentRuns` and
 `LaunchRatePerMin` are **Team**-document fields (per-workspace executor
-caps — `pkg/identity.Team`), and `Team.Status` is now writable through
-`iterion remote teams status` (org admin) — it was read by the gate below
-and settable by nothing.
+caps — `pkg/identity.Team`), and `Team.Status` is writable through
+`iterion remote teams status` (org admin).
+
+A team's `MonthlyRunQuota` and `MonthlyCostCapUSD` are **ceilings** under
+its org's month (ADR-175 D2): the most this team may consume, counted on
+its own `org_usage` document (`team|<org>|<team>|<month>`) beside the
+org's. A ceiling contains a team and promises it nothing: the ceilings of
+one org may sum past the org's limit, and what guarantees capacity is a
+[budget floor](#budget-floors--holding-capacity-back-from-unreserved-work),
+whose dollar reserve comes off the org's cap and never off a team's
+ceiling. The run count is charged at admission; the dollars are charged
+after the fact by the runner (`recordOrgSpend`), on a subject it derives
+from the queue message's org and team ids, so a ceiling stops new launches
+once the reported spend crosses it and never a run in flight. Deleting a
+team purges its ceiling counter once the team is gone; the runs and dollars
+it counted stay on the org's. Like every `AllowRun` cap, the ceiling is
+checked on an increment other launches see at once: in a burst, a launch the
+org's quota later refuses still holds a unit of the team's month for that
+moment, so a concurrent launch can be refused in the team's name while the
+team ends the burst under its ceiling. The retry sweeper re-arms a run
+refused at a team ceiling, as at the org's quota.
+
+The org admin sets the team fields through
+`PATCH /api/orgs/{id}/teams/{team_id}/caps` (`max_concurrent_runs`,
+`launch_rate_per_min`, `monthly_run_quota`, `monthly_cost_cap_usd`), clamped
+by what the layers above the team resolve to: an executor cap may not lift
+the team past the platform default — a value above it is refused, and so is
+-1 — and a monthly ceiling may not exceed the org's own resolved monthly
+limit; -1 for a ceiling is always allowed. The resolver holds the team's own
+executor caps under the platform default whenever that default was set: a
+value an org admin wrote while no default existed is held at the default
+once one is set ([#4008](https://github.com/SocialGouv/iterion/issues/4008)).
+
+Lifting a team past the platform default is the platform's override, set by
+a super-admin alone through `PUT /api/admin/teams/{id}/caps-override`
+(`max_concurrent_runs_override`, `launch_rate_per_min_override`; `0` clears
+it, `-1` is explicitly unbounded, a positive value is the cap). An override
+wins over the team's own value and over the default, and every write is
+audited as `team.caps_override_set` on the team and its org
+([#3753](https://github.com/SocialGouv/iterion/issues/3753)). The team views
+carry both values, so the org admin sees the override that applies.
 
 A limit this table does NOT carry: **whose credential funds the run**. That
 is a separate question with its own two gates — the org's
@@ -361,8 +449,10 @@ effect, a scratch or a lineage that does not travel, an artifact contract, a
 required secret that resolves to nothing) stops at its first due, named.
 
 The override-field semantics are pinned in
-[pkg/server/launch_gate.go:orValue](../pkg/server/launch_gate.go) (the
-tenant override wins when > 0; else platform default; zero = unlimited).
+[pkg/server/limit_resolver.go:resolveLimit](../pkg/server/limit_resolver.go)
+(a positive override wins; 0 inherits the platform default; -1 is
+explicitly unbounded; no value anywhere = unlimited), the one site that
+reads the platform defaults — a source test refuses a second.
 The denial reason tokens are stable strings — clients (the studio, SDKs,
 CI scripts) switch on them. The HTTP status codes follow the standard
 "402 = paying issue (resets next month), 429 = retry later" convention.
@@ -405,7 +495,7 @@ to a UI-driven launch.
 
 | Counter | When it bumps | Where |
 |---|---|---|
-| `org_usage.runs` | At launch admission (step 5 above) | [pkg/orgusage/orgusage.go:AllowRun](../pkg/orgusage/orgusage.go) |
+| `org_usage.runs` | At launch admission (steps 5 and 6 above) | [pkg/orgusage/orgusage.go:AllowRun](../pkg/orgusage/orgusage.go) |
 | `org_usage.cost_usd` + tokens | At the end of each runner execution attempt, from that attempt's accumulated LLM events | [pkg/runner/loop_spend.go:recordOrgSpend](../pkg/runner/loop_spend.go) calls `orgusage.AddSpend` |
 | `webhook_quotas.count` — one `_id` per team-month (`org\|<team id>\|<month>`, despite the prefix), plus one per webhook-month when a per-webhook cap applies | At webhook admission, after the rate limit | [pkg/webhooks/store.go:Counter](../pkg/webhooks/store.go) |
 
@@ -895,9 +985,34 @@ Both views share the same JSON shape
   "api_key_count":                3,
   "generic_secret_count":         2,
   "bot_binding_count":            4,
-  "webhook_count":                3
+  "webhook_count":                3,
+  "team_usage": [
+    { "team_id": "…", "name": "platform", "runs_this_month": 210,
+      "cost_usd_this_month": 11.4, "input_tokens_this_month": 2504112,
+      "output_tokens_this_month": 560871, "aggregate_tokens_this_month": 0,
+      "monthly_run_quota": 400, "monthly_cost_cap_usd": 25.0 }
+  ]
 }
 ```
+
+`team_usage` is each team's month against its own ceilings (ADR-175 D2),
+in team creation order: runs the gate charged on the team's subject at
+admission, dollars and tokens the runner charged there, beside the team's
+ceilings as the gate resolves them (`0`: none of its own, the org's limit
+alone). The member route serves the rows of the teams the caller can view:
+an org admin and a super-admin see every team; an org member sees the teams
+they belong to, and a token pinned to one team that team alone — one team's
+spend is not its sibling's to read. A row whose month could not be read, or
+whose visibility could not be checked, carries `usage_error` and its
+counters are unknown, not zero; `teams_error` says the org's teams could
+not be listed, so the team count, the per-team sums and `team_usage` are
+partial. `read_errors` names the org's own reads that failed — its
+members, its month, its webhook calls — in a stable order, and a row's
+`count_errors` names that team's reads that failed (its active runs,
+memory, API keys, secrets, bot bindings, webhooks): the figure they feed
+is partial, not zero. They ride the team's row, so they reach only whom
+the row reaches. The Studio shows them above the figures. Governance shows each team's use under its monthly
+ceilings.
 
 Two routes serve it:
 
@@ -969,9 +1084,12 @@ accounting lives in the Mongo counters above.
 
 | Metric | Labels | Meaning |
 |---|---|---|
-| `iterion_launch_denied_total` | `reason` (denial token, `member_role_required` included) | The refusals of the **admission gate** that it renders on an HTTP response (`writeLaunchDenial`) — the rung it takes as well as the six limits; a refusal the WebSocket answer envelope or a daemon records on the socket, the card, the subscription or the schedule is not in this series. The same rung taken at a board / trigger **mount** answers the same envelope and is deliberately **not** counted here: a refused board write is not a refused launch. The two launch routes that sit behind such a mount — `POST /api/v1/pipeline-board/tasks/{id}/launch` and `POST /api/v1/triggers/emit` — refuse a caller below the rung at the mount, before the gate runs, so those refusals are not counted either: the series moves only when the gate itself refuses on an HTTP response; the alert below excludes the authorization reason |
+| `iterion_launch_denied_total` | `reason` (denial token, `member_role_required` included) | The refusals of the **admission gate** that it renders on an HTTP response (`writeLaunchDenial`) — the rung it takes as well as the limits; a refusal the WebSocket answer envelope or a daemon records on the socket, the card, the subscription or the schedule is not in this series. The same rung taken at a board / trigger **mount** answers the same envelope and is deliberately **not** counted here: a refused board write is not a refused launch. The two launch routes that sit behind such a mount — `POST /api/v1/pipeline-board/tasks/{id}/launch` and `POST /api/v1/triggers/emit` — refuse a caller below the rung at the mount, before the gate runs, so those refusals are not counted either: the series moves only when the gate itself refuses on an HTTP response; the alert below excludes the authorization reason |
 | `iterion_webhook_throttled_total` | `provider`, `reason` (`rate_limited` / `quota_exceeded` / `backlog_full`) | Inbound deliveries throttled before processing; `backlog_full` a connector ingress refused because its team's unprocessed backlog reached its cap |
 | `iterion_webhook_deliveries_total` | `provider`, `status` | Every inbound delivery's terminal status |
+| `iterion_launch_gate_fail_open_total` | `arm` (`team_read` / `org_read` / `budget_floor_read` / `repo_usage` / `active_count` / `rate_limiter` / `allow_run` / `team_ceiling`) | The admission checks a launch passed because a store or the limiter errored (ADR-033, counted by ADR-175 D5): one increment per check skipped, so a launch can count an arm more than once and may still be refused by a later check. Flat at 0 is a gate that made every check it was asked to ([the arms](#the-launch-admission-order)) |
+| `iterion_ratelimit_fail_open_total` | `bucket` (the limited route or surface — the namespace of its IP-keyed tier: `login`, `register`, `refresh`, `pwproof`, `legal`, `pushsub`, `pushtest`, `orglaunch`, `wh`, `wcip`, `csip`, `cs`) | Limiter tiers that admitted a request because the backend (Valkey) did not answer: a route with an account tier (`login`, `pwproof`, `pushsub`, `pushtest`) asks twice per request, both under its bucket |
+| `iterion_ratelimit_denied_total` | `bucket` (as above) | Requests a rate limiter refused with a 429. A refused launch (`orglaunch`) and a refused webhook delivery (`wh`) are also in their own series (`iterion_launch_denied_total`, `iterion_webhook_throttled_total`); a refused connector ingress (`wcip`) is only here |
 | `iterion_auth_logins_total` | `result` (`success` / `invalid` / `locked` / `password_change_required` / `error`) | Login attempts |
 | `iterion_auth_password_resets_total` | `step` (`requested` / `confirmed`) | Self-service reset flow |
 | `iterion_dlq_depth` | — | Runs parked on the DLQ (the orphan / max-deliver bridge) |
@@ -998,6 +1116,8 @@ fires:
 
 - **IterionLaunchDeniesSpiking** at `sum(rate(iterion_launch_denied_total{reason!="member_role_required"}[10m])) > 0.5` — the authorization reason is excluded, so a viewer retrying a launch is not a quota page.
 - **IterionWebhookThrottling** at `increase(iterion_webhook_throttled_total[1h]) > 50`.
+- **IterionLaunchGateFailingOpen** at `sum by (arm) (increase(iterion_launch_gate_fail_open_total[15m])) > 0` for 10 minutes: launches pass checks a store or the limiter kept the gate from making; the arm's log line is in [the table above](#the-launch-admission-order).
+- **IterionRateLimiterFailingOpen** at `sum by (bucket) (increase(iterion_ratelimit_fail_open_total[15m])) > 0` for 10 minutes: a limiter's backend does not answer, so its bucket passes requests unchecked — login, register and refresh included.
 - **IterionDLQNotEmpty** when `iterion_dlq_depth > 0` for 10 minutes.
 - **IterionRunnerHeartbeatErrors** on `increase(iterion_runner_heartbeat_errors_total[5m]) > 3`.
 - **IterionOrphanRunsRecovered** on `increase(iterion_runs_orphan_recovered_total[30m]) > 0`.
@@ -1005,17 +1125,26 @@ fires:
 - **IterionBotShadowCheckUnavailable** when `max(iterion_bot_shadow_check_unavailable) == 1` for 30 minutes: while it fires, no override can be certified current.
 - **IterionCapacityReassertErrors** at `sum by (stage) (increase(iterion_capacity_reassert_total{outcome="error"}[15m])) > 0` for 15 minutes: the run-admission ledger is not answering the runners' re-assertions, so redeliveries are re-offered every 30 s and parked on their last delivery. The wait equals the window, so it pages on errors that recur — two or more, at least a minute apart, such as a delivery failing on three of its re-offers, on whichever pods take them — and not on one error the next re-offer cured.
 - **IterionCapacityLaunchReassertErrors** at `sum(increase(iterion_capacity_launch_reassert_total{outcome="error"}[15m])) > 0` for 10 minutes: launches fail on the re-assertion right before they publish.
-- **IterionFrozenProgramNotRecorded** on `sum by (source, outcome) (increase(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h])) > 0`: a started run was parked without its program, and its re-admission takes the current bot.
-- The recording rule **`iterion:capacity_reassert_legacy:increase24h`** (`sum(increase(iterion_capacity_reassert_total{outcome="legacy"}[24h]))`), not an alert: `legacy` is expected during a rolling deploy, and the version checklist reads it at 0 before a per-gateway bound moves to `enforce`. `expired` and `unheld_out_of_transit` page nobody.
+- **IterionFrozenProgramNotRecorded** on `sum by (source, outcome) ((max_over_time(FROZEN[1h]) unless present_over_time(FROZEN[1h] offset 1h)) or increase(FROZEN[1h])) > 0`, where `FROZEN` is `iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}`: a started run was parked without its program, and its re-admission takes the current bot.
+- The recording rule **`iterion:capacity_reassert_legacy:increase24h`** (`sum((max_over_time(LEGACY[24h]) unless present_over_time(LEGACY[24h] offset 24h)) or increase(LEGACY[24h]))`, `LEGACY` being `iterion_capacity_reassert_total{outcome="legacy"}`), not an alert: `legacy` is expected during a rolling deploy, and the version checklist reads it at 0 before a per-gateway bound moves to `enforce`. `expired` and `unheld_out_of_transit` page nobody.
 
 Every child these rules read through `increase()` or `rate()` — each
 denial reason, each accepted webhook provider under each throttle reason,
 the capacity `error` and `legacy` children, each frozen-program source
-under `freeze_failed` and `hash_mismatch` — is served at 0 by every pod
+under `freeze_failed` and `hash_mismatch`, each fail-open arm of the gate
+and each rate-limit bucket's fail-open child — is served at 0 by every pod
 from its boot: a child created by its first increment is first scraped at
 1, and `increase()` never sees that event, so a single freeze failure
-would not page and a single legacy resume per pod would record 0. An event
-before a pod's first scrape stays invisible all the same.
+would not page and a single legacy resume per pod would record 0.
+
+The two any-event rules — that alert and the legacy recording — also see
+an event counted **before a fresh pod's first scrape**, which `increase()`
+misses as well: under KEDA a runner pod's first pickup counts within
+seconds, and its first sample is already 1. Each counts a series with no
+sample in the previous window by its whole value, and an older series by
+its `increase()` over the window. The residual is named: a relabel change,
+or an outage longer than the window, counts a series' lifetime value
+once.
 
 The thresholds are deliberately conservative starting points — tune
 them per deployment.

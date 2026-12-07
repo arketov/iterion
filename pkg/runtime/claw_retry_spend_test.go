@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/enginefixture"
 	"github.com/arketov/iterion/pkg/backend/compatgw"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
@@ -21,7 +22,7 @@ func TestClawFailedRetriesBookEveryCall(t *testing.T) {
 	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "sk-test")
 	compatgw.ResetCatalogCaches()
 	t.Cleanup(compatgw.ResetCatalogCaches)
-	wf := compileBotText(t, `schema result:
+	wf := enginefixture.CompileBotText(t, `schema result:
   payload: string
 
 agent gw:

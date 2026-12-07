@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/detect"
+	"github.com/arketov/iterion/pkg/botsetup"
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/forge"
 	"github.com/arketov/iterion/pkg/modelcatalog"
@@ -94,9 +95,15 @@ func routeSchemas() map[string]routeOp {
 		"POST /api/auth/password/reset/confirm": {request: passwordResetConfirmReq{}, response: AuthSessionResponse{}},
 		"POST /api/auth/desktop/exchange":       {request: desktopExchangeReq{}, response: AuthSessionResponse{}},
 		"POST /api/me/password":                 {request: changeMyPasswordReq{}, response: AuthSessionResponse{}},
-		"POST /api/auth/me/team/{team_id}":      {response: AuthSessionResponse{}},
-		"POST /api/auth/me/org/{org_id}":        {response: AuthSessionResponse{}},
-		"GET /api/auth/me":                      {response: AuthMeResponse{}},
+		"POST /api/me/email": {request: requestMyEmailChangeReq{}, response: emailChangePendingResponse{}, responseStatus: 202,
+			description: "Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.",
+			errors:      map[int]string{400: "invalid_email, email_unchanged", 401: "Wrong current password, or the credential is refused", 403: "A personal access token cannot change the account email", 409: "email_taken, password_required (an SSO-only account sets a password first), email_delivery_unavailable (no mailer), email_declared_by_operator", 429: "The proof is throttled like a sign-in"}},
+		"POST /api/auth/email/confirm": {request: confirmEmailChangeReq{}, response: emailChangedResponse{},
+			description: "Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.",
+			errors:      map[int]string{400: "email_change_link_invalid (unknown, used, expired or outdated)", 409: "email_taken (another account took the address meanwhile)", 429: "Throttled like a sign-in"}},
+		"POST /api/auth/me/team/{team_id}": {response: AuthSessionResponse{}},
+		"POST /api/auth/me/org/{org_id}":   {response: AuthSessionResponse{}},
+		"GET /api/auth/me":                 {response: AuthMeResponse{}},
 
 		// The caller's connected SSO identities: session_linked is the
 		// kept-identity marker "sign out everywhere" acts on, so the response
@@ -200,6 +207,56 @@ func routeSchemas() map[string]routeOp {
 		"GET /api/admin/llm/oauth/connections":  {response: oauthConnectionsView{}},
 		"POST /api/teams/{id}/credentials/preview": {
 			request: runview.CredentialPreviewRequest{}, response: runview.CredentialPreview{},
+		},
+
+		// The bot setup read model (#3973): a view over the team's stores,
+		// scoped to the team in the path. Each step degrades on its own.
+		"GET /api/teams/{id}/bots/{bot_id}/setup": {
+			response:    botsetup.BotSetup{},
+			description: "What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).",
+			errors: map[int]string{
+				http.StatusForbidden:          "not a member of this team",
+				http.StatusNotFound:           "no tier of this team knows the bot",
+				http.StatusServiceUnavailable: "the bot resolution tier did not answer",
+			},
+		},
+		"GET /api/teams/{id}/bots/setup-summary": {
+			response:    botsetup.BotSetupSummary{},
+			description: "The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).",
+			errors: map[int]string{
+				http.StatusForbidden:          "not a member of this team",
+				http.StatusServiceUnavailable: "the bot list did not answer",
+			},
+		},
+		"POST /api/teams/{id}/bots/{bot_id}/workspace/configuration/preview": {
+			request: workspaceEditProposal{}, response: workspaceConfiguration{},
+			description: "Manager-only, read-only hypothetical configuration and conditional funding for an exact versioned installation. No persistence or model call.",
+		},
+		"GET /api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+			response:    workspaceConfiguration{},
+			description: "Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.",
+			query:       []queryParam{{name: "target", schemaType: "string", description: "all, none, or exact installation ID"}, {name: "source", schemaType: "string", description: "webhook (default) or issue"}},
+			errors:      map[int]string{http.StatusBadRequest: "invalid source", http.StatusForbidden: "team viewer required", http.StatusNotFound: "bot or installation unavailable", http.StatusServiceUnavailable: "context unavailable"},
+		},
+		"GET /api/teams/{id}/bots/{bot_id}/workspace": {
+			response:    botWorkspace{},
+			description: "Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.",
+			query: []queryParam{
+				{name: "target", schemaType: "string", description: "all, none, or an exact installation ID"},
+				{name: "limit", schemaType: "integer", description: "Positive result limit; has_more reports remaining attributed runs"},
+			},
+			errors: map[int]string{http.StatusBadRequest: "invalid limit", http.StatusForbidden: "team viewer required", http.StatusNotFound: "bot or installation unavailable", http.StatusServiceUnavailable: "context or history unavailable"},
+		},
+		"POST /api/teams/{id}/bot-sources/{slug}/import": {
+			response:    botSourceView{},
+			description: "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
+			errors: map[int]string{
+				http.StatusBadRequest:            "both or neither of file and files, an invalid archive, an unsafe, repeated, too deep or too long path, a symlink, a non-UTF-8 file, a bundle over the store's limits, an invalid version, or a bot that does not compile",
+				http.StatusForbidden:             "bot editor, team admin, or owner required",
+				http.StatusConflict:              "the slug exists and replace is not \"true\", the stored row is not the version and id the caller read, or a concurrent write",
+				http.StatusRequestEntityTooLarge: "the body is over 16 MiB",
+				http.StatusNotImplemented:        "bot editing is not enabled on this server",
+			},
 		},
 
 		// Personal access tokens (the CLI mints/lists these).
@@ -335,6 +392,12 @@ func routeSchemas() map[string]routeOp {
 		// record, and the engine floor they produce.
 		"GET /api/admin/fleet": {response: adminFleetView{}},
 
+		// The maintenance fence as every signed-in user reads it (the studio
+		// banner); the full record stays on the super-admin route below.
+		"GET /api/me/maintenance": {response: maintenanceNotice{},
+			description: "Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+			errors:      map[int]string{401: "Authentication required", 403: "X-Iterion-Team names a team the caller has no standing in", 503: "The maintenance record could not be read"}},
+
 		// Platform runtime settings (super-admin) — DB-backed overrides of the
 		// operational env vars, effective without restart. Each GET returns the
 		// stored record + resolved effective + origin; each PUT applies MERGE
@@ -360,10 +423,18 @@ func routeSchemas() map[string]routeOp {
 		// one-of(object, null) the generator cannot type (a json.RawMessage
 		// renders as a base64 string, which would teach every generated
 		// client to send base64).
-		"GET /api/orgs/{id}/routing-policy":  {response: routingPolicyView{}},
-		"PUT /api/orgs/{id}/routing-policy":  {response: routingPolicyView{}},
-		"GET /api/teams/{id}/routing-policy": {response: routingPolicyView{}},
-		"PUT /api/teams/{id}/routing-policy": {response: routingPolicyView{}},
+		"GET /api/orgs/{id}/routing-policy":         {response: routingPolicyView{}},
+		"PUT /api/orgs/{id}/routing-policy":         {response: routingPolicyView{}},
+		"GET /api/teams/{id}/routing-policy":        {response: routingPolicyView{}},
+		"PUT /api/teams/{id}/routing-policy":        {response: routingPolicyView{}},
+		"GET /api/admin/run-policy":                 {response: runPolicyView{}},
+		"PUT /api/admin/run-policy":                 {response: runPolicyView{}},
+		"GET /api/orgs/{id}/run-policy":             {response: runPolicyView{}},
+		"PUT /api/orgs/{id}/run-policy":             {response: runPolicyView{}},
+		"GET /api/teams/{id}/run-policy":            {response: runPolicyView{}},
+		"PUT /api/teams/{id}/run-policy":            {response: runPolicyView{}},
+		"GET /api/teams/{id}/bots/{bot}/run-policy": {response: runPolicyView{}},
+		"PUT /api/teams/{id}/bots/{bot}/run-policy": {response: runPolicyView{}},
 
 		// Shared-gateway status (super-admin, ADR-167 T2) — per gateway host,
 		// the alive runs and subbot trees holding its capacity subject.

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/internal/gittest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
@@ -455,7 +456,7 @@ func TestDepUpdateGuardCommitProbeTokenTravelsByEnvironment(t *testing.T) {
 }
 
 func TestDepUpdateGuardCommitEvidenceReachesEveryConsumer(t *testing.T) {
-	wf := ir.Compile(parseBotUnit("dep-update-guard/main.bot").File).Workflow
+	wf := ir.Compile(catalogtest.ParseBotUnit("dep-update-guard/main.bot").File).Workflow
 	if wf == nil {
 		t.Fatal("workflow did not compile")
 	}

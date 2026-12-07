@@ -77,6 +77,12 @@ type Config struct {
 	// An error is a level the fold could not read: the launch or resume
 	// is refused with it (ADR-166 §4).
 	PriceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	// RunPolicyEffective answers the run policy (pkg/runpolicy, ADR-183)
+	// a launch is stamped with: the server-side fold over the bot, team,
+	// org and platform levels. It never fails a launch — a level it cannot
+	// read stamps a run that parks its pauses at once, and says so. Nil
+	// (local shape, no stores) stamps nothing: the run parks at once.
+	RunPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// MongoColl is the Mongo collection the publisher counts
 	// queued runs against (for queue_position computation). The
 	// caller passes it directly so the publisher doesn't have to
@@ -229,6 +235,10 @@ type Publisher struct {
 	// Tests replace it with zero delays while exercising the same choke point.
 	publishRetryDelays []time.Duration
 	cancelRun          func(string, store.LeaseIdentity) error
+	// warmRun sends a command on a run's warm subject (ADR-183, warm.go).
+	warmRun func(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
+	// runLocked reports whether a runner holds the run's lease (natsq).
+	runLocked func(ctx context.Context, runID string) (bool, error)
 	// maxPayload reports the NATS server-negotiated max message size so
 	// the offload path can size a RunMessage against it. Nil (the default
 	// in unit tests) disables IR offload — the message is published as-is.
@@ -267,17 +277,11 @@ type Publisher struct {
 	// — the bundle then serializes exactly as before this field existed.
 	// An error refuses the launch or resume.
 	priceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	runPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// irNonceSource is nil in production: an offloaded IR's content id
 	// draws its nonce from crypto/rand.Reader. Tests replace it to exercise
 	// a source that fails.
 	irNonceSource io.Reader
-
-	// orgCache memoizes team → org id so the publish hot path doesn't
-	// add a Mongo read per launch (team/org membership changes are
-	// rare; a 5-minute staleness only delays which usage doc new spend
-	// lands on).
-	orgCacheMu sync.Mutex
-	orgCache   map[string]orgCacheEntry
 
 	// probedNoReading remembers the account keys whose provider probe came back
 	// with NO READING — the provider reported no window at all, or it could not
@@ -313,44 +317,28 @@ type Publisher struct {
 	detached sync.WaitGroup
 }
 
-type orgCacheEntry struct {
-	orgID   string
-	expires time.Time
-}
-
-const orgCacheTTL = 5 * time.Minute
-
-// orgIDForTeam mirrors the launch gate's orgForTeam fallback: team →
-// OrgID, "" on any miss (resolver absent, unknown team, org-less
-// pre-backfill team) so the runner charges the tenant key — the same
-// key the gate metered such a launch on.
-func (p *Publisher) orgIDForTeam(ctx context.Context, teamID string) string {
-	if p.identity == nil || teamID == "" {
-		return ""
+// spendOrgIDForTeam is the org id stamped on a run's queue message, the
+// one its spend is charged on: the runner charges the org's budget on it
+// and DERIVES the team's ceiling counter from it (ADR-175 D2), which the
+// launch gate composes from the same Team.OrgID read fresh. So it is read
+// fresh too, like the runner pool and the fallback policy, and a store
+// error refuses the launch: a cached answer could name the org the team
+// left, and a swallowed error would charge the run's dollars on neither
+// the org nor the team the gate charged it on. "" when no team row answers,
+// the team has no org, or no resolver is wired — the gate then meters the
+// launch on the team's own key, and so does the runner.
+func (p *Publisher) spendOrgIDForTeam(ctx context.Context, teamID string) (string, error) {
+	if teamID == "" || p.identity == nil {
+		return "", nil
 	}
-	now := time.Now()
-	p.orgCacheMu.Lock()
-	if e, ok := p.orgCache[teamID]; ok && now.Before(e.expires) {
-		p.orgCacheMu.Unlock()
-		return e.orgID
-	}
-	p.orgCacheMu.Unlock()
 	t, err := p.identity.GetTeam(ctx, teamID)
+	if errors.Is(err, identity.ErrNotFound) {
+		return "", nil
+	}
 	if err != nil {
-		// Not cached: a transient identity-store miss must not pin ""
-		// for the TTL window.
-		if p.logger != nil {
-			p.logger.Warn("cloudpublisher: org resolve for team %s: %v (spend will charge the team key)", teamID, err)
-		}
-		return ""
+		return "", fmt.Errorf("cloudpublisher: resolve the org of team %s: %w (refusing the launch — its spend is charged on the team's org, never on a guess)", teamID, err)
 	}
-	p.orgCacheMu.Lock()
-	if p.orgCache == nil {
-		p.orgCache = make(map[string]orgCacheEntry)
-	}
-	p.orgCache[teamID] = orgCacheEntry{orgID: t.OrgID, expires: now.Add(orgCacheTTL)}
-	p.orgCacheMu.Unlock()
-	return t.OrgID
+	return t.OrgID, nil
 }
 
 // ErrPoolRemapped marks a resume refused because the team's runner-pool
@@ -537,6 +525,8 @@ func New(cfg Config) (*Publisher, error) {
 		return err
 	}
 	p.cancelRun = cfg.NATS.CancelRun
+	p.warmRun = cfg.NATS.WarmRun
+	p.runLocked = cfg.NATS.IsRunLocked
 	p.maxPayload = cfg.NATS.MaxPayload
 	return p, nil
 }
@@ -586,6 +576,7 @@ func newPublisher(cfg Config) *Publisher {
 		credPool:             cfg.CredPool,
 		usageCaps:            cfg.UsageCaps,
 		priceFeedEffective:   cfg.PriceFeedEffective,
+		runPolicyEffective:   cfg.RunPolicyEffective,
 		capPolicy:            cfg.CapPolicy,
 		budgetFloor:          cfg.BudgetFloor,
 		platformAudience:     cfg.PlatformCredentialAudience,
@@ -615,25 +606,6 @@ func genericSecretNamesForWorkflow(wf *ir.Workflow) []string {
 	names := make([]string, 0, len(wf.Secrets))
 	for name, s := range wf.Secrets {
 		if s.HasInlineValue() {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
-}
-
-// requiredSecretNamesForWorkflow returns the declared secret names that MUST
-// resolve to a non-empty value for the run to proceed: non-`optional` and with
-// no inline literal `value:` (a literal is always "resolved"). These are the
-// names the launch-time required-secret gate checks against the resolver's
-// output.
-func requiredSecretNamesForWorkflow(wf *ir.Workflow) []string {
-	if wf == nil || len(wf.Secrets) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(wf.Secrets))
-	for name, s := range wf.Secrets {
-		if s == nil || s.Optional || s.HasInlineValue() {
 			continue
 		}
 		names = append(names, name)
@@ -1055,7 +1027,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 				// this binary does not recognise must lose the secrets too.
 				if !trust.Trusted() {
 					if wf != nil {
-						if missing := secrets.UnresolvedRequired(requiredSecretNamesForWorkflow(wf), nil); len(missing) > 0 {
+						if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), nil); len(missing) > 0 {
 							return fmt.Errorf("cloudpublisher: run %s runs on an untrusted workspace (trust=%q), so no workflow secret is resolved — but its workflow REQUIRES %v: %w",
 								runID, string(trust), missing, errUntrustedRequiresSecrets)
 						}
@@ -1085,7 +1057,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 							haveValue[name] = true
 						}
 					}
-					if missing := secrets.UnresolvedRequired(requiredSecretNamesForWorkflow(wf), haveValue); len(missing) > 0 {
+					if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), haveValue); len(missing) > 0 {
 						return requiredSecretsRefusal(missing, unreadable)
 					}
 					now := time.Now().UTC()
@@ -1859,9 +1831,11 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 	//
 	// The fold reads the org this resolution's fresh team read names, and
 	// orgID only when that read names none (no identity seam, no team row,
-	// an org-less team). orgID comes from a cached resolve that answers ""
-	// after a failed identity read as it does for an org-less team: folded
-	// under it, the org level's declarations would leave the run's table.
+	// an org-less team). orgID is the launch's or the resume's fresh stamp
+	// (spendOrgIDForTeam), "" for an org-less team or no team row; a failed
+	// identity read refused the launch before this point. Folded under an
+	// org-less answer, the org level's declarations would leave the run's
+	// table.
 	//
 	// A fold that could not read a level refuses, launch and resume alike,
 	// as the identity and pool reads above do: a table sealed without the
@@ -2847,10 +2821,41 @@ func (p *Publisher) staleReadingsSuggestClosed(ctx context.Context, readings []u
 // per call so a runtime change reaches the walk without a restart (the
 // ADR-090 doctrine the usage caps already follow).
 type BudgetFloorSource interface {
-	// Get returns the stored policy, or nil when none is written — the
-	// platformcfg.Resolver shape, so the server's launch gate and this walk
-	// can share ONE resolver instance and see an admin write together.
-	Get(ctx context.Context) *budgetfloor.Policy
+	// Resolve returns the stored policy, or nil when none is written, and
+	// whether a read has landed: false while the replica's first read has
+	// failed or not answered, when the nil served means "nothing known",
+	// not "nothing stored". The platformcfg.Resolver shape, so the server's
+	// launch gate and this walk share ONE resolver instance and see an
+	// admin write together.
+	Resolve(ctx context.Context) (*budgetfloor.Policy, bool)
+}
+
+// walkFailOpenBudgetFloorRead is the launch gate's budget_floor_read arm of
+// iterion_launch_gate_fail_open_total (pkg/cloud/metrics): the walk applies
+// the policy the gate applies, so an unread one fails open in both, and one
+// alert names it.
+const walkFailOpenBudgetFloorRead = "budget_floor_read"
+
+// countUnreadFloor counts a fail-open where the launch walk judges a metered
+// credential against usage caps a reservation could lower while no read of
+// the budget-floor policy has landed on this replica: capPolicyFor then
+// lowers no window, and the other workloads' reserves hold nothing back.
+// One increment per judgment that applies the policy (refusedUntil): not
+// for a credential its provider already refused, whose verdict the policy
+// cannot change. A deployment whose caps cannot block applies nothing
+// (capPolicyFor leaves such a window untouched either way), and the
+// credential preview, which observes, never reaches this.
+func (p *Publisher) countUnreadFloor(ctx context.Context) {
+	if p.metrics == nil || p.budgetFloor == nil || p.capPolicy == nil {
+		return
+	}
+	if _, read := p.budgetFloor.Resolve(ctx); read {
+		return
+	}
+	if base := p.capPolicy.Effective(ctx); !base.FiveHour.Enabled() && !base.Week.Enabled() {
+		return
+	}
+	p.metrics.LaunchGateFailOpenTotal.WithLabelValues(walkFailOpenBudgetFloorRead).Inc()
 }
 
 // capPolicyFor lowers the operator's usage-cap ceilings by what every OTHER
@@ -2893,7 +2898,7 @@ func (p *Publisher) capPolicyFor(ctx context.Context, botID string) botCapPolicy
 	if p.budgetFloor == nil {
 		return out
 	}
-	stored := p.budgetFloor.Get(ctx)
+	stored, _ := p.budgetFloor.Resolve(ctx) // an unread policy is counted where the walk applies it (countUnreadFloor)
 	if stored == nil || len(stored.Reservations) == 0 {
 		return out
 	}
@@ -2963,9 +2968,16 @@ func (p *Publisher) refusedUntil(ctx context.Context, backend string, scope stri
 	if !p.meteredWindow(backend, fingerprint) {
 		return time.Time{}, "", false
 	}
-	if until, why, floor := p.refusedByEvidence(ctx, backend, scope, fingerprint, label, botID); !until.IsZero() {
+	until, why, floor, applied := p.refusedByEvidence(ctx, backend, scope, fingerprint, label, botID)
+	if !until.IsZero() {
+		if applied {
+			p.countUnreadFloor(ctx)
+		}
 		return until, why, floor
 	}
+	// The reservation is asked next, and it applies the policy whatever the
+	// evidence read.
+	p.countUnreadFloor(ctx)
 	if until, why := p.heldOutUntil(ctx, botID, time.Now()); !until.IsZero() {
 		return until, why, true
 	}
@@ -3000,9 +3012,10 @@ func (p *Publisher) meteredWindow(backend, fingerprint string) bool {
 // against this fingerprint, or the operator's usage cap reached over these
 // same readings. It knows the bot only to judge against that bot's lowered
 // ceiling — it never refuses on the reservation itself (refusedUntil does).
-func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope string, fingerprint, label, botID string) (until time.Time, why string, floorHeld bool) {
+// capsApplied is evaluateCredentialWindows's: false on a failed meter read.
+func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope string, fingerprint, label, botID string) (until time.Time, why string, floorHeld, capsApplied bool) {
 	if !p.meteredWindow(backend, fingerprint) {
-		return time.Time{}, "", false
+		return time.Time{}, "", false, false
 	}
 	lctx, cancel := context.WithTimeout(ctx, usageCapLookupTimeout)
 	defer cancel()
@@ -3011,14 +3024,16 @@ func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope
 		// The meter is an optimisation; its failure must not change which
 		// credential a run gets.
 		p.logger.Warn("cloudpublisher: usage-cap lookup for %s/%s: %v", label, fingerprint, err)
-		return time.Time{}, "", false
+		return time.Time{}, "", false, false
 	}
 	return p.evaluateCredentialWindows(ctx, readings, time.Now(), botID)
 }
 
 // evaluateCredentialWindows is the pure policy shared by launch and preview,
-// judged for botID's workload (capPolicyFor).
-func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []usagecap.Reading, now time.Time, botID string) (until time.Time, why string, floorHeld bool) {
+// judged for botID's workload (capPolicyFor). capsApplied reports whether
+// the judgment consulted that workload's caps, and with them the
+// budget-floor policy: false when a provider refusal already decided.
+func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []usagecap.Reading, now time.Time, botID string) (until time.Time, why string, floorHeld, capsApplied bool) {
 	trust := p.trust.Normalized()
 	// When several windows are refused, the one that reopens LAST rules:
 	// the credential stays unusable until every refusal has lapsed. Folded
@@ -3046,6 +3061,7 @@ func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []us
 		// reading's own staleness bound, the same synthesis the refusal
 		// branch above applies: bounded, self-healing, and symmetric.
 		caps := p.capPolicyFor(ctx, botID)
+		capsApplied = true
 		if d := usagecap.Preflight(readings, caps.effective, now, trust); d.Blocked {
 			reopen := d.ResetsAt
 			if reopen.IsZero() {
@@ -3064,7 +3080,7 @@ func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []us
 			}
 		}
 	}
-	return until, why, floorHeld
+	return until, why, floorHeld, capsApplied
 }
 
 // warnRefusedPins says out loud that a PINNED key is one the provider is
@@ -3180,7 +3196,7 @@ func (p *Publisher) warnRefusedPins(ctx context.Context, runID, tenantID, botID 
 		// guard enforces the deployment-wide policy (pkg/budgetfloor), so a
 		// key blocked only by the reservation runs to the deployment's cap
 		// like any other — there is no park to announce.
-		until, why, floorHeld := p.refusedByEvidence(ctx, backend, usagecap.TenantScope(tenantID), r.Fingerprint, string(prov), botID)
+		until, why, floorHeld, _ := p.refusedByEvidence(ctx, backend, usagecap.TenantScope(tenantID), r.Fingerprint, string(prov), botID)
 		if until.IsZero() || floorHeld {
 			continue
 		}
@@ -4247,7 +4263,16 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	//     run record is persisted so a required-secret launch failure leaves
 	//     NO run record behind (never a stray queued/running run for a launch
 	//     that could not resolve its mandatory credentials).
-	orgID := p.orgIDForTeam(ctx, tenantID)
+	orgID, err := p.spendOrgIDForTeam(ctx, tenantID)
+	if err != nil {
+		return runview.LaunchSubmission{}, err
+	}
+	// The run policy rides the queued doc like the retry and routing
+	// policies above: resolved here, where the org is known, and read by
+	// the runner from the document it loads (ADR-183's warm window).
+	if p.runPolicyEffective != nil {
+		r.RunPolicy = p.runPolicyEffective(ctx, orgID, tenantID, spec.BotID)
+	}
 	// The pinned set is derived ONCE, here, and stamped on the document
 	// before it is persisted: every later resolution of this run (every
 	// resume) replays it from the doc instead of re-reading a source that
@@ -4836,6 +4861,12 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 }
 
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
+	// A run its runner holds warm (ADR-183) continues in place there; any
+	// other answer, or one the holder does not continue, resumes cold below.
+	handled, judged, err := p.tryWarmResume(ctx, spec)
+	if handled {
+		return err
+	}
 	// The program this attempt runs: a frozen re-admission republishes the
 	// parked delivery's IR byte for byte, under the identity the envelope
 	// records (runview.FrozenResume); any other resume publishes what the run
@@ -4869,6 +4900,15 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	prior, loadErr := p.store.LoadRun(ctx, spec.RunID)
 	if loadErr != nil {
 		return fmt.Errorf("cloudpublisher: load prior run %s: %w", spec.RunID, loadErr)
+	}
+	// After a warm detour (ADR-183) the run may have moved: its holder may
+	// have continued it — this answer's continuation or another's — and it
+	// may wait at another gate already. The answer resumes only the pause it
+	// was judged against, never a later one.
+	if judged != nil {
+		if why := p.leftJudgedPause(ctx, prior, judged); why != nil {
+			return fmt.Errorf("cloudpublisher: resume raced for %s — %v, while its warm holder was asked; reload the run before answering again", spec.RunID, why)
+		}
 	}
 	if err := runtime.CheckApprovalReplay(prior); err != nil && !spec.Force {
 		return err
@@ -4970,6 +5010,19 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 			flip, claimed, claimErr = bound.FlipAcknowledgedRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
 		} else {
 			flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
+			// After a warm detour the holder's own writes — its hold's
+			// clear once the park's bank is done — move the run's revision
+			// without moving the run. The flip is retried on the fresh
+			// revision while the run is still the pause the answer was
+			// judged against (same birth, no claim past its run_paused),
+			// never past it.
+			for retry := 0; retry < warmFlipRetries && claimErr == nil && !claimed && judged != nil; retry++ {
+				_, cur, rerr := store.ObserveRun(ctx, p.store, spec.RunID)
+				if rerr != nil || cur.BirthID != prior.BirthID || p.leftJudgedPause(ctx, cur, judged) != nil {
+					break
+				}
+				flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), cur.CASVersion)
+			}
 		}
 	} else if flipper != nil {
 		flip, claimed, claimErr = flipper.FlipToQueued(claimCtx, spec.RunID, priorStatus, time.Now())
@@ -5126,7 +5179,10 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// secret bindings remain durable across pause/failure/TTL republishes.
 	secretsCtx := store.WithTenant(ctx, prior.TenantID)
 	secretsCtx = store.WithOwner(secretsCtx, prior.OwnerID)
-	priorOrgID := p.orgIDForTeam(ctx, prior.TenantID)
+	priorOrgID, err := p.spendOrgIDForTeam(ctx, prior.TenantID)
+	if err != nil {
+		return err
+	}
 	if err := p.resumePoolRefusal(ctx, prior); err != nil {
 		return err
 	}

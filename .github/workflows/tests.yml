@@ -35,11 +35,12 @@ name: 🧪 Tests
 # (release-it's bump), CHANGELOG.md (.release-it.mjs `infile`),
 # charts/iterion/Chart.yaml (scripts/sync-chart-version.sh at after:bump) and
 # internal/mdcode/testdata/committed-reading.txt (cmd/corpus-reading --cut at
-# before:git:beforeRelease). Over the last 100 releases: package.json,
-# CHANGELOG.md and the chart 100/100, the reading golden 72/100 — a release
-# that writes only the first three is a SUBSET of this list, so it is skipped
-# too. Exactly two releases ever carried a fifth path, both from
-# `cmd/release-floors --apply` realigning syntax-floor pins.
+# before:git:beforeRelease). Over the last 100 releases (counted 2026-12-01):
+# all four 100/100 — the golden pins CHANGELOG.md, and the cut re-pins the
+# whole corpus; a release that writes only some of them is a SUBSET of this
+# list, so it is skipped too. A fifth path is rare and always
+# `cmd/release-floors --apply` realigning syntax-floor pins: three of the last
+# 100 releases, eight of the 920 ever (counted 2026-12-02).
 #
 # A release touching anything outside the list simply creates its own run: the
 # failure mode of this filter is one extra run, never a new defect. What WOULD break it silently is renaming one of these paths, so
@@ -52,9 +53,10 @@ name: 🧪 Tests
 # `chore: release` — no ordinary push lost a witness. A path filter reads the
 # WHOLE push diff rather than the tip commit, so a landing train that happens
 # to END on a corpus re-pin still runs. And a bad release cut cannot hide in
-# the gap: internal/mdcode re-derives the reading from the tree and compares it
-# byte for byte, on every pull request branched after the release, not merely
-# on `main`'s next commit.
+# the gap: internal/mdcode re-derives the reading from the tree and compares
+# it with every pin whose content is unchanged, under a coverage floor, on
+# every pull request branched after the release, not merely on `main`'s next
+# commit.
 on:
   push:
     branches: [main]
@@ -92,7 +94,10 @@ permissions:
 # event cancels in progress, so a newer commit of a pull request still cancels
 # the older run, and so does a label (#3738): a `labeled` run is a
 # synchronize of the same head, judged on the labels it carries, so the run
-# it replaces loses nothing the new one does not redo.
+# it replaces loses nothing the new one does not redo. The one exception is
+# an unlabelled snapshot created after the labelled run, which cancels it and
+# refuses; pr-ci-heal.yml reruns the labelled run once that refusal completes
+# (#3807).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -561,6 +566,25 @@ jobs:
         if: matrix.shard == 2
         run: go vet -mod=vendor ./...
 
+      - name: A reader change names itself
+        # internal/mdcode's committed-reading golden pins a reading by its
+        # file's content, so a reader change that moves only the reading of
+        # files this pull request edits passes it, and the next release cut
+        # pins it unreviewed (#3979). scripts/ci/readerchange reads those
+        # files with the base's reader and the head's, on the head's content:
+        # a moved reading is red unless the pull request carries the
+        # `reader-change` label, which lists the moved files for the review
+        # instead. Pull requests only: a push has no base to compare with.
+        # The base is fetched alone, one commit deep: the witness reads its
+        # tree, not its history.
+        if: matrix.shard == 2 && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ACCEPTED: ${{ contains(github.event.pull_request.labels.*.name, 'reader-change') }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          go run -mod=vendor ./scripts/ci/readerchange -base "$BASE_SHA" -accepted="$ACCEPTED"
+
       - name: Test capability census
         if: always() && matrix.shard == 2
         # Static inventory is identical locally; runner observations contain
@@ -919,7 +943,7 @@ jobs:
           case "${PR_CI:-}" in
             run) ;;
             refused)
-              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, a run that started from an older snapshot superseded the labelled one: push, or remove and re-add the label."
+              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, this run started from an older snapshot and superseded the labelled one: pr-ci-heal (.github/workflows/pr-ci-heal.yml) reruns that one once this refusal completes; if no rerun starts within minutes, push, or remove and re-add the label."
               exit 1
               ;;
             *)
@@ -1102,7 +1126,7 @@ jobs:
           case "${PR_CI:-}" in
             run) ;;
             refused)
-              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, a run that started from an older snapshot superseded the labelled one: push, or remove and re-add the label."
+              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, this run started from an older snapshot and superseded the labelled one: pr-ci-heal (.github/workflows/pr-ci-heal.yml) reruns that one once this refusal completes; if no rerun starts within minutes, push, or remove and re-add the label."
               exit 1
               ;;
             *)

@@ -54,8 +54,8 @@ global:
 
 packages:
   bots:
-    reads: ["pkg/botreplay/testdata/bot-goldens/rgaa-audit/*.json", "scripts/ultra11y-engine/**", "scripts/ultra11y-engine.sh", "scripts/ultra11y-pin.sh", "README.md", "examples/cursors/cursors.bot"]
-    why: "the behaviour tests read bots/ (their own directory, ultra11y.pin included) and compile bundles whose imports stay under bots/; TestRgaaAuditEngineDrivenNodes' golden subtest reads the two rgaa-audit batch goldens of pkg/botreplay, and the rgaa engine-contract tests read and run scripts/ultra11y-engine{,.sh} and scripts/ultra11y-pin.sh. README.md is a symlink target written into a temp repository by delivery_gate_test.go and examples/cursors/cursors.bot a map key of catalog_shared_helpers_test.go — neither is read, the scan names both. The whole-tree catalogue sweeps live in internal/sweep/{catalogcorpus,catalogclaims,publishedtree,e2ematrix,sandboximages} (#3758)"
+    reads: ["pkg/botreplay/testdata/bot-goldens/rgaa-audit/*.json", "scripts/ultra11y-engine/**", "scripts/ultra11y-engine.sh", "scripts/ultra11y-pin.sh", "README.md"]
+    why: "the behaviour tests read bots/ (their own directory, ultra11y.pin included) and compile bundles whose imports stay under bots/; TestRgaaAuditEngineDrivenNodes' golden subtest reads the two rgaa-audit batch goldens of pkg/botreplay, and the rgaa engine-contract tests read and run scripts/ultra11y-engine{,.sh} and scripts/ultra11y-pin.sh. README.md is a symlink target written into a temp repository by delivery_gate_test.go — not read, the scan names it. The catalogue reading these tests share with the sweeps is internal/catalogtest, which the import graph follows. The whole-tree catalogue sweeps live in internal/sweep/{catalogcorpus,catalogclaims,publishedtree,e2ematrix,sandboximages} (#3758)"
   charts/iterion:
     reads: ["charts/**", "scripts/chart-kind-wait.sh", "scripts/chart-check-deps.sh", "scripts/chart-render-diff.sh", "Taskfile.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "devbox.json", "devbox.lock", "scripts/**"]
     why: "the kind-wait tests read the Taskfile, the workflows and devbox; the deps and render-diff tests run the chart scripts over charts/; plus paths named literally in render_diff_scratch_test.go"
@@ -70,14 +70,14 @@ packages:
     reads: ["docs/auto-maintenance.md", "scripts/auto-maintenance-check.sh"]
     why: "tests read paths named literally in preflight_test.go"
   internal/ciguard:
-    reads: [".github/**", "scripts/**", "ci/**", "Taskfile.yml", "AGENTS.md", "docs/merge-policy.md", "docs/agents/workflow/review-and-merge.md", "docs/agents/workflow/push-to-main.md", "renovate.json", "Formula/**", "Cask/**", ".release-it.mjs", "**/*_test.go", "CHANGELOG.md", "charts/iterion/Chart.yaml", "internal/mdcode/testdata/committed-reading.txt", "package.json", "docker/**", "openapi.json", "pkg/sandbox/**", "studio/e2e/**", "studio/src/api/schema.ts", "**/Dockerfile", "**/Dockerfile.*", "**/Containerfile"]
-    why: "parses the workflows, the gate map, the Taskfile, AGENTS.md, the merge-policy pages, ci/arc-runner and Formula/Cask, runs workflow run steps and scripts, walks every _test.go (native_exec_runner) and stats the paths-ignore files; plus paths named literally in e2e_shards_test.go, gate_map_test.go, light_pr_lanes_test.go, native_exec_runner_test.go, openapi_check_test.go, renovate_pins_test.go; TestEveryDockerfileVersionPinIsManagedByRenovate walks the tree from the repository root and reads every Dockerfile, Dockerfile.* and Containerfile outside renovate.json's ignorePaths, against renovate.json and go.mod"
+    reads: [".github/**", "scripts/**", "ci/**", "Taskfile.yml", "AGENTS.md", "docs/merge-policy.md", "docs/agents/workflow/review-and-merge.md", "docs/agents/workflow/push-to-main.md", "renovate.json", "Formula/**", "Cask/**", ".release-it.mjs", "**/*_test.go", "CHANGELOG.md", "charts/iterion/Chart.yaml", "internal/mdcode/testdata/committed-reading.txt", "package.json", "docker/**", "openapi.json", "pkg/sandbox/**", "studio/e2e/**", "studio/src/api/schema.ts", "**/Dockerfile", "**/Dockerfile.*", "**/Containerfile", "**/*.go", "docs/development.md", "cmd/iterion-desktop/wails.json"]
+    why: "parses the workflows, the gate map, the Taskfile, AGENTS.md, the merge-policy pages, ci/arc-runner and Formula/Cask, runs workflow run steps and scripts, walks every _test.go (native_exec_runner) and stats the paths-ignore files; plus paths named literally in e2e_shards_test.go, gate_map_test.go, light_pr_lanes_test.go, native_exec_runner_test.go, openapi_check_test.go, renovate_pins_test.go; TestEveryDockerfileVersionPinIsManagedByRenovate walks the tree from the repository root and reads every Dockerfile, Dockerfile.* and Containerfile outside renovate.json's ignorePaths, against renovate.json and go.mod; windows_lane_test walks every .go file of the main module for its file name and `//go:build` line (the Windows lane must test every file Windows compiles differently) and reads the lane's section of docs/development.md; exact_lane_test walks every .go file for its `//go:build` line and the iterion_exact lane helpers it calls (pkg/store, pkg/store/storetest), against the test:exact tasks of Taskfile.yml and scripts/ci/mongo-conformance.sh"
   internal/corpusreading:
     reads: [".release-it.mjs"]
     why: "tests read paths named literally in corpusreading_test.go"
   internal/docsguard:
-    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/teams/tabs/integrations/EnableRepoPanel.tsx", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md"]
-    why: "walks docs/, docs/adr and docs/diagrams, the Go sources of pkg/internal/cmd, the forge-enable studio views, and every target docs/references/dsl-authoring-probe.md names; plus paths named literally in adr_numbers_test.go"
+    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/addToRepo/useRepoEnablePlan.ts", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md", "AGENTS.md", "CLAUDE.md", "SKILL.md", "skills/**"]
+    why: "walks docs/, docs/adr and docs/diagrams, the Go sources of pkg/internal/cmd, the forge-enable studio views, and every target docs/references/dsl-authoring-probe.md names; the claw-only guards read AGENTS.md and docs/philosophy.md, and the retired-harness tripwire walks docs/ and skills/ and reads README.md, AGENTS.md, CLAUDE.md and SKILL.md; plus paths named literally in adr_numbers_test.go"
   internal/envtrust:
     reads: ["**/*.go", "cmd/**", "internal/**", "pkg/**"]
     why: "lookpath_class sweeps every .go file through sweepwalk.GoFiles; routing_completeness and execution_round8 read pkg/internal/cmd and named vendored sources; plus paths named literally in routing_completeness_test.go"
@@ -121,6 +121,9 @@ packages:
   internal/sweep/catalogcorpus:
     reads: ["bots/**", "examples/**", ".botz/**", "scripts/adhoc/*.bot", "pkg/cli/templates/dispatch_bots_default.bot", "studio/e2e/fixtures/bots/**", "e2e/testdata/exhaustive_dsl_coverage.bot", "*.md", "docs/**/*.md", "skills/**", "cmd/iterion/**", "pkg/dsl/**", "internal/sweep/**"]
     why: "TestMain chdirs into <root>/bots, so the scan cannot follow its paths: the guards glob and walk bots/ and ../examples, route discovery reads botregistry.DefaultPaths (bots, examples, .botz), the dial floor reads ../scripts/adhoc/*.bot and the dispatcher's default .bot, the parse floor the studio e2e fixtures and e2e/testdata/exhaustive_dsl_coverage.bot, and the untrusted-boundary guard every docfences.Files page (root *.md, docs/**/*.md, bots/ and examples/ .md). skills/**, cmd/iterion/** and pkg/dsl/** are scan hits of literals that are not reads (a Join tail \"skills\", the universality violation patterns); internal/sweep/** is where the scan misplaces a dormant read: exemptionHolds' \"..\" Join, which TestMain's chdir into bots/ sends to the root and which runs only for a briefPromiseExemptions row (the map is empty)"
+  internal/sweep/dslprofile:
+    reads: ["**/*.bot", "**/*.md"]
+    why: "TestTheRepositoryDSLIsWrittenInProfile2 lists every tracked .bot and .md from sweepwalk.ModuleRoot through git ls-files, reads each .bot's header and each page's ```iter, ```bot and ```iterion fences, and names e2e/testdata/exhaustive_dsl_coverage.bot as its witness"
   internal/sweep/e2ematrix:
     reads: ["**"]
     why: "the matrix contract sliced out of bots/e2e-coverage/main.bot opens every file docs/e2e-coverage-matrix.md cites and greps the whole tree (untracked files included) for each bare test name; the plan table is recounted from that matrix and docs/e2e-stabilisation-plan.md"
@@ -153,8 +156,8 @@ packages:
     reads: ["cmd/iterion/**", "pkg/cli/**", "pkg/server/**", "pkg/dispatcher/native/http.go", "pkg/dispatcher/manager.go", "docs/**"]
     why: "the CLI route sweeps read the .go files of cmd/iterion and pkg/cli; routescan.ServedRouteTable derives the served table from pkg/server's registrations, pkg/dispatcher/native/http.go and pkg/dispatcher/manager.go; the REST reference guards read docs/cloud-rest-api.md (the scan reads the Join tail \"docs\" as docs/); the bootstrap guard parses cmd/iterion/server.go"
   internal/sweep/sweepguard:
-    reads: ["internal/sweep/**"]
-    why: "TestNoParallelSweepTestSharesProcessState lists every directory of internal/sweep (os.ReadDir(\"..\"), so a new sweep package joins the verdict) and parses each one's _test.go files through testparallel.ReadCampaign; only _test.go files are read, but the listing is discovered, so the scan holds the whole tree"
+    reads: ["internal/sweep/**", "bots/**/*_test.go", "pkg/**/*_test.go"]
+    why: "TestNoParallelSweepTestSharesProcessState lists every directory of internal/sweep (os.ReadDir(\"..\"), so a new sweep package joins the verdict) and parses each one's _test.go files through testparallel.ReadCampaign; only _test.go files are read, but the listing is discovered, so the scan holds the whole tree. TestNoTestHelperIsCopiedAcrossPackages walks bots/, pkg/ and internal/sweep/ from sweepwalk.ModuleRoot and parses every _test.go file it reaches"
   internal/sweepwalk:
     why: "every test runs on t.TempDir fixtures; TestModuleRootJudgesTheExecutionTree chdirs into one, so no repository file is read"
   internal/tenantguard:
@@ -273,8 +276,8 @@ packages:
     module: true
     why: "theModule (modtypes.Load) runs go list -export over the whole module; salvage_optins runs git ls-files '*.go' and stats nested go.mod files"
   pkg/dsl/unparse:
-    reads: ["bots/**", "examples/**", "e2e/testdata/**", "pkg/dsl/ast/ast.go", "pkg/dsl/ast/contract.go"]
-    why: "lossless and transport tests walk the dsltest corpus; roundtrip globs examples/*.bot; the sweep parses ../ast/ast.go and contract.go"
+    reads: ["bots/**", "examples/**", "e2e/testdata/**", "pkg/dsl/ast/ast.go", "pkg/dsl/ast/contract.go", "pkg/dsl/parser/*.go"]
+    why: "lossless and transport tests walk the dsltest corpus; roundtrip globs examples/*.bot; the sweep parses ../ast/ast.go and contract.go; the name round-trip test scans the parser's sources for every name-shaped word"
   pkg/dsl/workflowfile:
     reads: ["**/*.yaml", "**/*.yml"]
     why: "the YAML bound tests walk the whole repo for .yaml/.yml files"
@@ -305,6 +308,9 @@ packages:
   pkg/reliability:
     reads: ["docs/workflow-reliability-1006.md", "**/*_test.go", "pkg/backend/model/executor_build_task.go", "pkg/backend/model/executor_verified_action.go", "pkg/retrycoord/**", "pkg/runner/**", "pkg/supervise/**", "pkg/runtime/admission.go", "pkg/runtime/artifact_contract.go", "pkg/runtime/executor_output_correction.go", "pkg/runtime/node_output.go", "pkg/runview/diagnostic.go", "pkg/store/execution_context.go"]
     why: "the divergence-ledger tests read the rollout doc, walk every _test.go and check every ../ link of the doc's baseline (a new link target must be added here)"
+  pkg/removed:
+    reads: ["docs/migrations/v8.md"]
+    why: "the registry guard reads the migration page from the repository root and checks every entry's anchor against its headings"
   pkg/repograph:
     why: "every test builds its graph from a temp tree fixture() writes; the scan's root hit is that fixture helper, not a repository read"
   pkg/repomap:
@@ -358,6 +364,9 @@ packages:
   scripts/ci/mainwatch:
     reads: [".github/workflows/tests.yml", "scripts/ci/testquarantine/**"]
     why: "logparse and watch tests read tests.yml; validateWithTestquarantine runs go run ./scripts/ci/testquarantine"
+  scripts/ci/readerchange:
+    reads: ["**/*.md", "**/*.yaml", "**/*.yml", "**/.gitattributes", "internal/mdcode/**", "go.mod", "go.sum"]
+    why: "TestTheProbeReadsAsTheGolden reads the corpus through corpusreading.Read from the repository root and runs the probe there (go run builds internal/mdcode); the other tests name internal/mdcode paths and docs of a scratch repository they create, not of this one"
   scripts/ci/testcaps:
     reads: ["**/*.go", ".github/workflows/tests.yml", "Taskfile.yml"]
     why: "TestRepositorySkipsCarryReasons scans every .go file from git ls-files; the census test reads tests.yml and the Taskfile"

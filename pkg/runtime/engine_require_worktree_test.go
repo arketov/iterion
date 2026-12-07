@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/enginefixture"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/store"
 )
@@ -24,7 +25,7 @@ workflow w:
 func runRequireWorktree(t *testing.T, ws string, require bool) (store.RunStatus, error) {
 	t.Helper()
 	const runID = "require-worktree"
-	wf := compileBotText(t, requireWorktreeBot)
+	wf := enginefixture.CompileBotText(t, requireWorktreeBot)
 	exe := model.NewClawExecutor(nil, wf, model.WithWorkDir(ws))
 	t.Cleanup(func() { _ = exe.Close() })
 	s, err := store.New(t.TempDir())

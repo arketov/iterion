@@ -78,8 +78,9 @@ interactive sessions).
 5. **Views are additive** — read models over execution and git, never a
    second source of truth.
 
-**Backend parity:** `claw` ↔ `claude_code` are interchangeable; a capability
-wired for one is wired, or typed-refused, for the other.
+**One harness:** `claw` is the only harness; `claude_code` is a frozen
+bridge until v9: nothing new is wired for it, a capability it lacks is
+typed-refused ([ADR-178](docs/adr/178-claw-is-the-only-harness.md)).
 
 ## Work tracking — interactive sessions
 
@@ -97,9 +98,10 @@ as a sub-issue **and** through the `Epic` field ([mechanics](docs/board-epics.md
   code directly — in a dedicated worktree, never the shared primary checkout
   ([worktrees](docs/agents/workflow/worktrees.md); bot runs are out of
   scope: the engine owns their workspace).
-- **C — close.** Link the evidence (PR, commit, bilan), update the status and
-  release the claim: Done, or Planned with a state-of-work comment. An In
-  progress ticket nobody holds is a board bug — fix it.
+- **C — close.** Link the evidence (PR, commit, bilan), set the status,
+  release the claim: Done (a chantier: its
+  [debt balanced](docs/agents/workflow/debt-balance.md)) or Planned with a
+  state-of-work comment. An unheld In progress ticket is a board bug.
 
 ## The tree
 

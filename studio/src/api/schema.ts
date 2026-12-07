@@ -574,6 +574,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/admin/run-policy */
+        get: operations["getAdminRunPolicy"];
+        /** PUT /api/admin/run-policy */
+        put: operations["putAdminRunPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runner-pools": {
         parameters: {
             query?: never;
@@ -731,6 +749,25 @@ export interface paths {
         get: operations["getAdminSettingsUsageCaps"];
         /** PUT /api/admin/settings/usage-caps */
         put: operations["putAdminSettingsUsageCaps"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/teams/{id}/caps-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** PUT /api/admin/teams/{id}/caps-override */
+        put: operations["putAdminTeamsByIdCapsOverride"];
         post?: never;
         delete?: never;
         options?: never;
@@ -923,6 +960,26 @@ export interface paths {
         put?: never;
         /** POST /api/auth/desktop/exchange */
         post: operations["postAuthDesktopExchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/auth/email/confirm
+         * @description Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.
+         */
+        post: operations["postAuthEmailConfirm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1570,6 +1627,26 @@ export interface paths {
         patch: operations["patchMeApiKeysByKeyId"];
         trace?: never;
     };
+    "/api/me/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/email
+         * @description Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.
+         */
+        post: operations["postMeEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/github-orgs": {
         parameters: {
             query?: never;
@@ -1579,6 +1656,26 @@ export interface paths {
         };
         /** GET /api/me/github-orgs */
         get: operations["getMeGithubOrgs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/me/maintenance
+         * @description Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.
+         */
+        get: operations["getMeMaintenance"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2647,6 +2744,26 @@ export interface paths {
         get: operations["getOrgsByIdRoutingPolicy"];
         /** PUT /api/orgs/{id}/routing-policy */
         put: operations["putOrgsByIdRoutingPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/orgs/{id}/run-policy */
+        get: operations["getOrgsByIdRunPolicy"];
+        /** PUT /api/orgs/{id}/run-policy */
+        put: operations["putOrgsByIdRunPolicy"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4667,6 +4784,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bot-sources/{slug}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/teams/{id}/bot-sources/{slug}/import
+         * @description Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` ("true" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.
+         */
+        post: operations["postTeamsByIdBotSourcesBySlugImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/setup-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/setup-summary
+         * @description The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).
+         */
+        get: operations["getTeamsByIdBotsSetupSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{bot_id}/bindings": {
         parameters: {
             query?: never;
@@ -4719,6 +4881,98 @@ export interface paths {
         patch: operations["patchTeamsByIdBotsByBotIdBindingsByBindingId"];
         trace?: never;
     };
+    "/api/teams/{id}/bots/{bot_id}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/setup
+         * @description What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).
+         */
+        get: operations["getTeamsByIdBotsByBotIdSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/{bot_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/workspace
+         * @description Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.
+         */
+        get: operations["getTeamsByIdBotsByBotIdWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/workspace/configuration
+         * @description Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.
+         */
+        get: operations["getTeamsByIdBotsByBotIdWorkspaceConfiguration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/teams/{id}/bots/{bot_id}/workspace/configuration/preview
+         * @description Manager-only, read-only hypothetical configuration and conditional funding for an exact versioned installation. No persistence or model call.
+         */
+        post: operations["postTeamsByIdBotsByBotIdWorkspaceConfigurationPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
         parameters: {
             query?: never;
@@ -4736,6 +4990,27 @@ export interface paths {
         post?: never;
         /** DELETE /api/teams/{id}/bots/{bot}/pool-attachment */
         delete: operations["deleteTeamsByIdBotsByBotPoolAttachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/{bot}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/bots/{bot}/run-policy */
+        get: operations["getTeamsByIdBotsByBotRunPolicy"];
+        /** PUT /api/teams/{id}/bots/{bot}/run-policy */
+        put: operations["putTeamsByIdBotsByBotRunPolicy"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4799,6 +5074,48 @@ export interface paths {
         head?: never;
         /** PATCH /api/teams/{id}/config-editor/shares/{sid}/config */
         patch: operations["patchTeamsByIdConfigEditorSharesBySidConfig"];
+        trace?: never;
+    };
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/config-editor/shares/{sid}/editorial */
+        get: operations["getTeamsByIdConfigEditorSharesBySidEditorial"];
+        put?: never;
+        /** POST /api/teams/{id}/config-editor/shares/{sid}/editorial */
+        post: operations["postTeamsByIdConfigEditorSharesBySidEditorial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve */
+        post: operations["postTeamsByIdConfigEditorSharesBySidEditorialByTurnApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/teams/{id}/config-editor/shares/{sid}/runs": {
@@ -5802,6 +6119,26 @@ export interface paths {
         get: operations["getTeamsByIdRoutingPolicy"];
         /** PUT /api/teams/{id}/routing-policy */
         put: operations["putTeamsByIdRoutingPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/run-policy */
+        get: operations["getTeamsByIdRunPolicy"];
+        /** PUT /api/teams/{id}/run-policy */
+        put: operations["putTeamsByIdRunPolicy"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7649,6 +7986,11 @@ export interface components {
             model?: string;
             node_count: number;
         };
+        Binding: {
+            enabled: boolean;
+            pool_id: string;
+            strategy: components["schemas"]["Strategy"];
+        };
         BlockerInfo: {
             bot?: string;
             id: string;
@@ -7743,6 +8085,36 @@ export interface components {
             tenant_id: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        BotSetup: {
+            attention_count: number;
+            bot: string;
+            first_run: components["schemas"]["FirstRunStep"];
+            funding: components["schemas"]["FundingStep"];
+            /** Format: date-time */
+            observed_at: string;
+            origin: string;
+            overall: string;
+            repositories: components["schemas"]["RepositoriesStep"];
+            secrets: components["schemas"]["SecretsStep"];
+            source: components["schemas"]["SourceStep"];
+            team_id: string;
+            triggers: components["schemas"]["TriggersStep"];
+            viewer: components["schemas"]["SetupViewer"];
+        };
+        BotSetupSummary: {
+            bots: {
+                [key: string]: components["schemas"]["BotSetupSummaryEntry"];
+            };
+            /** Format: date-time */
+            observed_at: string;
+            team_id: string;
+        };
+        BotSetupSummaryEntry: {
+            attention_count: number;
+            configured: boolean;
+            overall: string;
+            partial: string[];
         };
         BotVars: {
             /** Format: date-time */
@@ -7990,6 +8362,9 @@ export interface components {
             /** Format: date-time */
             observed_at: string;
             pool: components["schemas"]["CredentialPreviewPool"];
+            providers?: string[];
+            refusal?: components["schemas"]["CredentialPreviewRefusal"];
+            unfunded?: string[];
             warnings: string[];
             wires: components["schemas"]["CredentialPreviewWire"][];
         };
@@ -7997,6 +8372,7 @@ export interface components {
             account_group?: string;
             capacity?: components["schemas"]["CredentialPreviewCapacity"];
             conditional: boolean;
+            funds_provider?: string;
             id: string;
             label: string;
             pinned: boolean;
@@ -8031,11 +8407,15 @@ export interface components {
             reason?: string;
             wants: string[];
         };
+        CredentialPreviewRefusal: {
+            conditional: boolean;
+            reason: string;
+        };
         CredentialPreviewRequest: {
             bot_id?: string;
             codemode?: string;
             codemode_bounds?: components["schemas"]["CodemodeBoundsRequest"];
-            llm_routing?: components["schemas"]["Policy"];
+            llm_routing?: components["schemas"]["LlmroutePolicy"];
             permission?: string;
             review_mode?: string;
             source: components["schemas"]["CredentialPreviewSource"];
@@ -8222,6 +8602,13 @@ export interface components {
             timeout: number;
             type: string;
         };
+        FirstRunStep: {
+            error?: string;
+            last_run?: components["schemas"]["SetupRun"];
+            state: string;
+            summary: string;
+            window_days: number;
+        };
         FleetMember: {
             build: string;
             draining: boolean;
@@ -8295,6 +8682,19 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             webhook_base_url?: string;
+        };
+        FundingStep: {
+            credential_label?: string;
+            credential_tier?: string;
+            daily_cap_reached: boolean;
+            error?: string;
+            provider?: string;
+            reason?: string;
+            state: string;
+            summary: string;
+            unfunded: string[];
+            wants: string[];
+            warnings: string[];
         };
         GiveUp: {
             /** Format: date-time */
@@ -8415,6 +8815,21 @@ export interface components {
             kind?: string;
             raw?: string;
             str_val?: string;
+        };
+        LlmroutePolicy: {
+            cross_harness?: string;
+            locks?: string[];
+            model_classes?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            overrides?: components["schemas"]["Override"][];
+            pair_order?: string[];
+            providers?: string[];
+            refused_pinned_key?: string;
+            strict?: boolean;
+            triggers?: string[];
         };
         Maintenance: {
             fence_launches: boolean;
@@ -8665,7 +9080,7 @@ export interface components {
             facade_default?: string;
             keys_first?: boolean;
             orgs: string[];
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             teams: string[];
             /** Format: date-time */
             updated_at: string;
@@ -8695,19 +9110,7 @@ export interface components {
             version?: string;
         };
         Policy: {
-            cross_harness?: string;
-            locks?: string[];
-            model_classes?: {
-                [key: string]: {
-                    [key: string]: string;
-                };
-            };
-            overrides?: components["schemas"]["Override"][];
-            pair_order?: string[];
-            providers?: string[];
-            refused_pinned_key?: string;
-            strict?: boolean;
-            triggers?: string[];
+            human_pause_warm?: string;
         };
         PreEngineRefusal: {
             code: string;
@@ -8760,6 +9163,12 @@ export interface components {
             source: string;
             suggested_model?: string;
         };
+        ProvisionExpectation: {
+            integration_id: string;
+            version: number;
+            webhook_id: string;
+            webhook_version: number;
+        };
         RepoSummary: {
             can_admin: boolean;
             default_branch?: string;
@@ -8778,6 +9187,14 @@ export interface components {
             backend: string;
             fingerprint?: string;
             session_id: string;
+        };
+        RepositoriesStep: {
+            error?: string;
+            forge_connections: number;
+            needs_repo: boolean;
+            repos: components["schemas"]["SetupRepo"][];
+            state: string;
+            summary: string;
         };
         ResumePauseCostReading: {
             backend: string;
@@ -8934,6 +9351,22 @@ export interface components {
             provider?: string;
             selector: string;
         };
+        RunPoolAttachment: {
+            limits: components["schemas"]["RunPoolDrawLimits"];
+            pool_id: string;
+            scope_id?: string;
+            strategy: components["schemas"]["RunPoolStrategy"];
+        };
+        RunPoolDrawLimits: {
+            max_runs_per_day?: number;
+            max_usd_per_day?: number;
+        };
+        RunPoolStrategy: {
+            margin_pct?: number;
+            mode?: string;
+            reset_hold?: boolean;
+            triggers: string[];
+        };
         RunRef: {
             /** Format: date-time */
             at: string;
@@ -8958,6 +9391,8 @@ export interface components {
             issue_title?: string;
             kind?: string;
             pair_id?: string;
+            repo_binding_id?: string;
+            repo_binding_kind?: string;
             schedule_id?: string;
             schedule_name?: string;
         };
@@ -9017,6 +9452,20 @@ export interface components {
             updated_at: string;
             updated_by?: string;
         };
+        SecretsStep: {
+            bound: components["schemas"]["SetupBoundSecret"][];
+            dangling: string[];
+            dangling_bindings: components["schemas"]["SetupDanglingBinding"][];
+            error?: string;
+            optional: string[];
+            overrides: components["schemas"]["SetupSecretOverride"][];
+            required: string[];
+            sources: components["schemas"]["SetupSecretSource"][];
+            state: string;
+            summary: string;
+            unbound: string[];
+            unbound_optional: string[];
+        };
         SessionCostObservation: {
             backend: string;
             cost_usd: number;
@@ -9033,6 +9482,95 @@ export interface components {
             updated_at: string;
             updated_by?: string;
             week_pct?: number;
+        };
+        SetupBoundSecret: {
+            binding_id?: string;
+            name: string;
+            repo_full_name?: string;
+            repo_integration_id?: string;
+            secret_name: string;
+            subscription_id?: string;
+            webhook_id?: string;
+            webhook_name?: string;
+        };
+        SetupDanglingBinding: {
+            binding_id: string;
+            name: string;
+        };
+        SetupRepo: {
+            connection_id: string;
+            connection_status: string;
+            integration_id: string;
+            provider: string;
+            provision_pending: boolean;
+            repo_full_name: string;
+            web_url?: string;
+        };
+        SetupRun: {
+            /** Format: date-time */
+            finished_at?: string;
+            id: string;
+            /** Format: date-time */
+            started_at: string;
+            status: string;
+        };
+        SetupSchedule: {
+            cron: string;
+            enabled: boolean;
+            id: string;
+            integration_id?: string;
+            interval_seconds?: number;
+            last_error?: string;
+            /** Format: date-time */
+            next_run_at?: string;
+            repo_full_name?: string;
+            timezone: string;
+        };
+        SetupSecretOverride: {
+            name: string;
+            secret_name: string;
+            subscription_id?: string;
+            webhook_id?: string;
+            webhook_name?: string;
+        };
+        SetupSecretSource: {
+            binding_id?: string;
+            name: string;
+            origin: string;
+            repo_full_name?: string;
+            repo_integration_id?: string;
+            secret_name: string;
+            subscription_id?: string;
+            unavailable?: boolean;
+            webhook_id?: string;
+            webhook_name?: string;
+        };
+        SetupSubscription: {
+            enabled: boolean;
+            id: string;
+            kind: string;
+        };
+        SetupViewer: {
+            can_edit_bots: boolean;
+            can_manage: boolean;
+        };
+        SetupWebhook: {
+            enabled: boolean;
+            id: string;
+            /** Format: date-time */
+            last_delivery_at?: string;
+            name: string;
+            repo_full_name?: string;
+        };
+        SourceStep: {
+            editable: boolean;
+            error?: string;
+            invocation_warnings?: string[];
+            schema_error?: string;
+            slug?: string;
+            state: string;
+            summary: string;
+            version?: number;
         };
         Spec: {
             cache_read_cost_per_m?: number;
@@ -9110,7 +9648,7 @@ export interface components {
             retry_max_attempts?: number;
             retry_max_wait?: string;
             retry_usage_window?: string;
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             secret_overrides?: {
                 [key: string]: string;
             };
@@ -9161,6 +9699,15 @@ export interface components {
             team_id?: string;
             token_last4: string;
             user_id: string;
+        };
+        TriggersStep: {
+            declared: string[];
+            error?: string;
+            schedules: components["schemas"]["SetupSchedule"][];
+            state: string;
+            subscriptions: components["schemas"]["SetupSubscription"][];
+            summary: string;
+            webhooks: components["schemas"]["SetupWebhook"][];
         };
         UsageComponent: {
             call_id?: string;
@@ -9508,6 +10055,7 @@ export interface components {
             runs: components["schemas"]["adminRunRow"][];
         };
         adminUpdateUserReq: {
+            email?: string;
             is_super_admin?: boolean;
             name?: string;
             status?: string;
@@ -9691,6 +10239,15 @@ export interface components {
             };
             stored?: components["schemas"]["BotVars"];
         };
+        botWorkspace: {
+            bot: string;
+            has_more: boolean;
+            history_notice: string;
+            installations: components["schemas"]["workspaceInstallation"][];
+            runs: components["schemas"]["RunSummary"][];
+            target: string;
+            team_id: string;
+        };
         changeMyPasswordReq: {
             current_password: string;
             new_password: string;
@@ -9699,6 +10256,9 @@ export interface components {
             current_password: string;
             email: string;
             new_password: string;
+        };
+        confirmEmailChangeReq: {
+            token: string;
         };
         connectionCreateReq: {
             alias?: string;
@@ -9799,6 +10359,13 @@ export interface components {
             revi_converse: string;
             reviewer: string;
         };
+        emailChangePendingResponse: {
+            expires_at: string;
+            pending_email: string;
+        };
+        emailChangedResponse: {
+            email: string;
+        };
         forgeAvatarReq: {
             force?: boolean;
             variant?: string;
@@ -9861,6 +10428,7 @@ export interface components {
             allow_app_delivery?: boolean;
             allow_project_board?: boolean;
             allow_repo_creation?: boolean;
+            allow_security_alerts?: boolean;
             allow_security_read?: boolean;
             client_id?: string;
             client_secret?: string;
@@ -9924,6 +10492,12 @@ export interface components {
         loginReq: {
             email: string;
             password: string;
+        };
+        maintenanceNotice: {
+            fence_launches: boolean;
+            reason?: string;
+            /** Format: date-time */
+            since?: string;
         };
         maintenanceRequest: {
             fence_launches?: boolean;
@@ -10091,7 +10665,7 @@ export interface components {
             facade_default_effective: string;
             keys_first_effective: boolean;
             origin: string;
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             routing_effective?: components["schemas"]["RunLLMRoutePolicy"];
             routing_effective_scope: string;
             stored?: components["schemas"]["PlatformCredentials"];
@@ -10102,6 +10676,7 @@ export interface components {
         };
         poolAttachmentRequest: {
             enabled?: boolean;
+            expected_absent?: boolean;
             /** Format: date-time */
             expected_updated_at?: string;
             margin_pct?: number;
@@ -10308,6 +10883,10 @@ export interface components {
             name?: string;
             password: string;
         };
+        requestMyEmailChangeReq: {
+            current_password: string;
+            new_email: string;
+        };
         resumeCodemodeStoreRequest: {
             store_bytes?: number;
             store_entries?: number;
@@ -10333,8 +10912,23 @@ export interface components {
         };
         routingPolicyView: {
             origin: string;
+            policy?: components["schemas"]["LlmroutePolicy"];
+            scope: string;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+        };
+        runPolicyResolved: {
+            human_pause_warm: string;
+            sources: {
+                [key: string]: string;
+            };
+        };
+        runPolicyView: {
+            effective: components["schemas"]["runPolicyResolved"];
             policy?: components["schemas"]["Policy"];
             scope: string;
+            scope_id: string;
             /** Format: date-time */
             updated_at?: string;
             updated_by?: string;
@@ -10360,8 +10954,12 @@ export interface components {
             created_at?: string;
             id: string;
             launch_rate_per_min?: number;
+            launch_rate_per_min_override?: number;
             llm_fallback?: string;
             max_concurrent_runs?: number;
+            max_concurrent_runs_override?: number;
+            monthly_cost_cap_usd?: number;
+            monthly_run_quota?: number;
             name: string;
             org_id?: string;
             personal?: boolean;
@@ -10428,6 +11026,64 @@ export interface components {
         webhookAcceptedResponse: {
             delivery_id: string;
             status: string;
+        };
+        workspaceConfiguration: {
+            bot: string;
+            can_manage: boolean;
+            defaults_visible: boolean;
+            edit?: components["schemas"]["workspaceEditSnapshot"];
+            funding?: components["schemas"]["CredentialPreview"];
+            funding_notice?: string;
+            inherited_routing?: components["schemas"]["RunLLMRoutePolicy"];
+            model_roles?: components["schemas"]["workspaceModelRole"][];
+            notices: string[];
+            /** Format: date-time */
+            observed_at: string;
+            pool?: components["schemas"]["RunPoolAttachment"];
+            preview?: boolean;
+            routing?: components["schemas"]["RunLLMRoutePolicy"];
+            settings: components["schemas"]["workspaceSetting"][];
+            source: string;
+            source_version?: number;
+            target: string;
+            team_id: string;
+            webhook_enabled?: boolean;
+        };
+        workspaceEditProposal: {
+            expected: components["schemas"]["ProvisionExpectation"];
+            launch_vars?: {
+                [key: string]: string;
+            };
+            /** Format: byte */
+            pool?: string;
+            /** Format: byte */
+            routing?: string;
+        };
+        workspaceEditSnapshot: {
+            bots: string[];
+            expected: components["schemas"]["ProvisionExpectation"];
+            launch_vars: {
+                [key: string]: string;
+            };
+            pool?: components["schemas"]["Binding"];
+            routing?: components["schemas"]["LlmroutePolicy"];
+        };
+        workspaceInstallation: {
+            connection_id: string;
+            id: string;
+            provider: string;
+            repository: string;
+        };
+        workspaceModelRole: {
+            label: string;
+            selector: string;
+        };
+        workspaceSetting: {
+            inherited?: string;
+            name: string;
+            override?: string;
+            source: string;
+            value?: string;
         };
     };
     responses: never;
@@ -11949,6 +12605,74 @@ export interface operations {
             };
         };
     };
+    getAdminRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putAdminRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getAdminRunnerPools: {
         parameters: {
             query?: never;
@@ -12529,6 +13253,33 @@ export interface operations {
             };
         };
     };
+    putAdminTeamsByIdCapsOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     putAdminTeamsByIdLlmFallback: {
         parameters: {
             query?: never;
@@ -12894,6 +13645,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AuthSessionResponse"];
                 };
+            };
+        };
+    };
+    postAuthEmailConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["confirmEmailChangeReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["emailChangedResponse"];
+                };
+            };
+            /** @description email_change_link_invalid (unknown, used, expired or outdated) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description email_taken (another account took the address meanwhile) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Throttled like a sign-in */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -13759,6 +14555,65 @@ export interface operations {
             };
         };
     };
+    postMeEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["requestMyEmailChangeReq"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["emailChangePendingResponse"];
+                };
+            };
+            /** @description invalid_email, email_unchanged */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The change conflicts with the account's state (see the error code in the body). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proof is throttled like the sign-in it stands for; Retry-After names the wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getMeGithubOrgs: {
         parameters: {
             query?: never;
@@ -13770,6 +14625,47 @@ export interface operations {
         responses: {
             /** @description Response */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMeMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["maintenanceNotice"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description X-Iterion-Team names a team the caller has no standing in */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The maintenance record could not be read */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15558,6 +16454,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["routingPolicyView"];
+                };
+            };
+        };
+    };
+    getOrgsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putOrgsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
                 };
             };
         };
@@ -18304,6 +19244,100 @@ export interface operations {
             };
         };
     };
+    postTeamsByIdBotSourcesBySlugImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["botSourceView"];
+                };
+            };
+            /** @description both or neither of file and files, an invalid archive, an unsafe, repeated, too deep or too long path, a symlink, a non-UTF-8 file, a bundle over the store's limits, an invalid version, or a bot that does not compile */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot editor, team admin, or owner required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the slug exists and replace is not "true", the stored row is not the version and id the caller read, or a concurrent write */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the body is over 16 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot editing is not enabled on this server */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsSetupSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSetupSummary"];
+                };
+            };
+            /** @description not a member of this team */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the bot list did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTeamsByIdBotsByBotIdBindings: {
         parameters: {
             query?: never;
@@ -18476,6 +19510,189 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdBotsByBotIdSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSetup"];
+                };
+            };
+            /** @description not a member of this team */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no tier of this team knows the bot */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the bot resolution tier did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsByBotIdWorkspace: {
+        parameters: {
+            query?: {
+                /** @description all, none, or an exact installation ID */
+                target?: string;
+                /** @description Positive result limit; has_more reports remaining attributed runs */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["botWorkspace"];
+                };
+            };
+            /** @description invalid limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description team viewer required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot or installation unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description context or history unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsByBotIdWorkspaceConfiguration: {
+        parameters: {
+            query?: {
+                /** @description all, none, or exact installation ID */
+                target?: string;
+                /** @description webhook (default) or issue */
+                source?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["workspaceConfiguration"];
+                };
+            };
+            /** @description invalid source */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description team viewer required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot or installation unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description context unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdBotsByBotIdWorkspaceConfigurationPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["workspaceEditProposal"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["workspaceConfiguration"];
+                };
+            };
+        };
+    };
     getTeamsByIdBotsByBotPoolAttachment: {
         parameters: {
             query?: never;
@@ -18551,6 +19768,52 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdBotsByBotRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putTeamsByIdBotsByBotRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
     postTeamsByIdBotsByNameTriggersFromInvocation: {
         parameters: {
             query?: never;
@@ -18620,6 +19883,70 @@ export interface operations {
             path: {
                 id: string;
                 sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdConfigEditorSharesBySidEditorial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdConfigEditorSharesBySidEditorial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdConfigEditorSharesBySidEditorialByTurnApprove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+                turn: string;
             };
             cookie?: never;
         };
@@ -20270,6 +21597,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["routingPolicyView"];
+                };
+            };
+        };
+    };
+    getTeamsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putTeamsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
                 };
             };
         };

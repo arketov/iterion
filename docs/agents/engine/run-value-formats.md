@@ -5,7 +5,8 @@
 malformed header is refused. Null, arrays, floating point headers, and repeated
 JSON/BSON header keys do not mean legacy. Selector aliases (including Unicode case folds) refuse in reads and Mongo atomic predicates; projections preserve their original spelling. This storage layer is inactive at
 runtime: new format-2 births remain disabled until transport, runtime, API and
-reader composition is completed and reviewed.
+reader composition is completed and reviewed. Protocol 1 is storage only under
+[`iterion_exact`](exact-qualification-lane.md).
 
 A format binding copies the original run ID and normalized format into the
 context. It is not execution, tenant, or financial authority. Delayed work and
@@ -106,7 +107,7 @@ inter-format comparison after deletion.
 ## Run listings
 
 The run listings (`/api/runs`, `/api/admin/runs`) ask Mongo one indexed
-question per page (`store.RunWindowListingStore`, #3822, #3831): status,
+question per page (`store.RunWindowObservingStore`, #3822, #3831): status,
 workflow, `updated_at >= since`, a tenant set and the `(created_at, _id)`
 keyset, newest first, through `created_id_desc`, `tenant_created_id_desc`,
 `tenant_status_created_id_desc` and `tenant_workflow_created_id_desc`. A page

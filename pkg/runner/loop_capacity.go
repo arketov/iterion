@@ -331,8 +331,11 @@ func (g *capacityGuard) deliveryStage(ctx context.Context) (preconditionOutcome,
 // write did not match it, so its places are not proven.
 func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, bool) {
 	lctx, cancel := g.storeCtx(ctx)
-	run, err := g.r.cfg.Store.LoadRun(lctx, g.msg.RunID)
+	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	cancel()
+	if identityRefused(err) {
+		return g.r.rebirthOutcome(ctx, g.msg, err), false
+	}
 	if err != nil || run == nil {
 		return preconditionOutcome{
 			finalStatus: "store_load_transient",
@@ -366,7 +369,8 @@ func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, 
 // on its last delivery — it never resumes unproven.
 func (g *capacityGuard) ledgerUnavailable(ctx context.Context, cause error) preconditionOutcome {
 	if g.lastDelivery() {
-		// The last delivery: parkLostPlace re-offers nothing.
+		// The last delivery: parkLostPlace never re-offers (parkStoreFailed),
+		// so the delivery is final and its pool lease closed.
 		status, _ := g.parkLostPlace(ctx, "")
 		g.closeUnexecutedPoolLease()
 		return preconditionOutcome{
@@ -449,6 +453,22 @@ func (g *capacityGuard) claimGuard(ctx context.Context, run *store.Run) error {
 		g.r.countCapacity(metrics.CapacityStageClaim, metrics.CapacityExpired, g.subjects()...)
 		return fmt.Errorf("%w: run %s reads %s with continuation %q until %v — its capacity hold lapsed or is within %s of lapsing before the claim", store.ErrCapacityLedgerUnavailable, run.ID, run.Status, run.ContinuationState, run.ContinuationUntil, margin)
 	}
+	return g.reassertForClaim(ctx, run)
+}
+
+// warmClaimGuard is the claim guard of a warm continuation (ADR-183). The run
+// waits paused inside this delivery, so no transit applies; but a pause holds
+// none of its places, and another admission may have taken one while it
+// waited. Every hold is re-asserted, as a redelivery's claim does: one lost
+// refuses the continuation before any write, and the server resumes the run
+// cold through its own admission.
+func (g *capacityGuard) warmClaimGuard(ctx context.Context, run *store.Run) error {
+	return g.reassertForClaim(ctx, run)
+}
+
+// reassertForClaim re-asserts every hold of the delivery's admission on the
+// run about to be claimed.
+func (g *capacityGuard) reassertForClaim(ctx context.Context, run *store.Run) error {
 	_, ledger, err := g.stores()
 	if err != nil {
 		return fmt.Errorf("%w: %v", store.ErrCapacityLedgerUnavailable, err)
@@ -478,16 +498,51 @@ func (g *capacityGuard) claimGuard(ctx context.Context, run *store.Run) error {
 // refusal are acked; an interruption, a node's failure or timeout is
 // re-offered, so the queue redelivers it. A provider usage window is read
 // before the classifier, by the usage-window road, which arms the retry and
-// acks: it counts as acked here. A run whose usage-window policy is off is
-// re-offered instead, without a hold from this hook.
+// acks — when it takes the park; that verdict depends on the run, so the
+// hook reads it through usageWindowRoadTakes.
 func engineParkIsAckedOnTheSpot(code store.FailureCode, returned error) bool {
-	if code == store.FailureUsageLimitBlocked {
-		return true
-	}
 	if returned == nil {
 		returned = &runtime.RuntimeError{Code: code}
 	}
 	return !isNakAction(classifyExecResult(returned, "").action)
+}
+
+// usageWindowRoadTakes reports whether the usage-window road
+// (parkUsageLimitRetry) will take a USAGE_LIMIT_BLOCKED park: it needs a
+// durable retry surface, and a retry under the run's own policy, read with
+// the road's own predicate (usageWindowRetryAt). The road then arms the
+// retry and acks the delivery, and the hook holds nothing. When it will not
+// — the policy is off (`usage_window: off`), there is no retry surface, the
+// run cannot be read — the delivery falls through to the classifier, is
+// re-offered, and the hook holds the run's places for that redelivery as for
+// any park the queue takes back (#3922). A road that declines after all
+// (its own write fails) ends a hold it does not need through
+// endUnlessRedelivered; one that takes a park the hook held ends it the same
+// way, since it acks the delivery.
+func (g *capacityGuard) usageWindowRoadTakes(ctx context.Context, code store.FailureCode, returned error) bool {
+	if store.AsRunRetryStore(g.r.cfg.Store) == nil {
+		return false
+	}
+	if returned == nil {
+		returned = &runtime.RuntimeError{Code: code}
+	}
+	sctx, cancel := g.storeCtx(ctx)
+	defer cancel()
+	run, err := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
+	if err != nil {
+		g.logger.Warn("runner: run %s: read its retry policy for a usage-window park: %v — holding it as a park the queue re-offers", g.msg.RunID, err)
+		return false
+	}
+	var skipped time.Time
+	if run.SkippedCredReopensAt != nil {
+		skipped = *run.SkippedCredReopensAt
+	}
+	attempts := 0
+	if run.RetryState != nil {
+		attempts = run.RetryState.Attempts
+	}
+	_, _, ok := usageWindowRetryAt(returned, runRetryPolicy(run), time.Now().UTC(), skipped, attempts)
+	return ok
 }
 
 // onResumablePark is the engine's park hook (runtime.WithOnResumablePark): a
@@ -499,7 +554,11 @@ func engineParkIsAckedOnTheSpot(code store.FailureCode, returned error) bool {
 // verdict: a park it held that the delivery then acks has its transit ended
 // by endUnlessRedelivered, so the hold never outlives the delivery.
 func (g *capacityGuard) onResumablePark(ctx context.Context, code store.FailureCode, returned error) {
-	if engineParkIsAckedOnTheSpot(code, returned) || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
+	acked := engineParkIsAckedOnTheSpot(code, returned)
+	if code == store.FailureUsageLimitBlocked && g.usageWindowRoadTakes(ctx, code, returned) {
+		acked = true
+	}
+	if acked || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
 		return
 	}
 	sctx, cancel := g.storeCtx(ctx)
@@ -623,7 +682,10 @@ func freeCapacityParkSource(code store.FailureCode) bool {
 // what it then reads (parkStoreFailed). On the last delivery that error, a
 // park the store cannot arm, or a charged park over a spent budget, ends the
 // transit as final with the cause said; a run that moved past the transit is
-// left to whoever moved it.
+// left to whoever moved it. The run is read under the binding the delivery's
+// pickup observed: a run born again under its ID since is left to the
+// successor's own delivery, and a refusal nothing confirms is a store error
+// like any other (leaveToSuccessorOrReoffer).
 func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status string, reoffer bool) {
 	owned, _, _ := g.ownedTransit()
 	if owned.IsZero() {
@@ -645,8 +707,11 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 		what = fmt.Sprintf("the capacity place its admission reserved on %s was taken while the queue redelivered it", lost)
 	}
 	lctx, lcancel := g.storeCtx(ctx)
-	run, err := g.r.cfg.Store.LoadRun(lctx, g.msg.RunID)
+	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	lcancel()
+	if identityRefused(err) {
+		return g.leaveToSuccessorOrReoffer(ctx, owned, what, err)
+	}
 	if err != nil {
 		return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, err))
 	}
@@ -705,7 +770,10 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 		return "capacity_parked", false
 	}
 	if charge {
-		after, rerr := g.r.cfg.Store.LoadRun(sctx, g.msg.RunID)
+		after, rerr := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
+		if identityRefused(rerr) {
+			return g.leaveToSuccessorOrReoffer(ctx, owned, what, rerr)
+		}
 		if rerr != nil {
 			return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, its charged park was refused, and the run could not be re-read to tell a spent budget from a move (%v)", what, rerr))
 		}
@@ -720,6 +788,27 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	g.disown()
 	g.logger.Warn("runner: run %s moved past its capacity transit before the park — left to whoever moved it", g.msg.RunID)
 	return "capacity_place_lost_moved", false
+}
+
+// leaveToSuccessorOrReoffer is the park's answer to a read of the run refused
+// as another incarnation (identityRefused), as confirmRebirth judges it. A
+// run born again under its ID since the delivery's pickup observed it: the
+// transit this delivery wrote was on the run it picked up, which no longer
+// exists, so nothing is parked, ended or re-offered, and the delivery is
+// dropped — the successor carries its own delivery. A refusal nothing
+// confirms is a store error (parkStoreFailed): nothing is parked; while the
+// queue redelivers, the transit stays this delivery's and the delivery is
+// re-offered; on its last delivery, the transit ends as final — a write that
+// matches only a run still holding the transit this delivery wrote
+// (endFinal) — and the caller closes the delivery's pool lease.
+func (g *capacityGuard) leaveToSuccessorOrReoffer(ctx context.Context, owned time.Time, what string, cause error) (string, bool) {
+	cause = g.r.confirmRebirth(ctx, g.msg, cause)
+	if !incarnationChanged(cause) {
+		return g.parkStoreFailed(ctx, owned, "capacity_place_lost_identity_unconfirmed", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, cause))
+	}
+	g.disown()
+	g.logger.Warn("runner: run %s: %v — NOT parking it: a successor carries its own delivery", g.msg.RunID, cause)
+	return "capacity_place_lost_incarnation_changed", false
 }
 
 // parkStoreFailed is the park's answer to a store error, cause said: while the

@@ -1217,6 +1217,76 @@ re-invoked after the answer:
 This keeps multi-turn interaction attached to the same node rather than
 mistaking the pause for a completed human node.
 
+### A pause at a human gate stays warm (cloud, ADR-183)
+
+On the cloud fleet, a run that pauses at a `human` node keeps its runner, its
+sandbox and its workspace for a window — 15 minutes by default — instead of
+being parked at once:
+
+- **An answer inside the window continues the run in place.** The same runner
+  adopts the live sandbox and resumes the run through the ordinary resume path:
+  no new clone, no new pod, no scratch restore, no new attempt. Its
+  `run_resumed` carries `in_place: true`, `paused_at` and `waited_ms`.
+- **The window's end parks the run exactly as before**: the scratch banked
+  (ADR-106), the sandbox and the runner slot freed. An answer then resumes it
+  cold, as a new attempt.
+- **Capacity comes first.** When a pool's runner queue holds a delivery nobody
+  can take, the server's warm evictor parks the pool's oldest warm hold.
+- A delivery with a deadline (`RunMessage.TimeoutSec`) parks its pause at
+  once: a continuation would inherit a deadline the human's wait spent, where
+  a cold resume's delivery starts a fresh one.
+- A draining runner parks its holds at once; a cancel ends the hold as a
+  cancel; a rewind parks the hold first, and answers 409 when the park does not
+  land within 60 s.
+- `run_warm_held` and `run_warm_released` (`outcome`: continued, expired,
+  evicted, drained, superseded, cancelled, refused) mark the hold on the
+  timeline — a continued hold is released at the continuation's claim, so its
+  `held_ms` is the wait alone; the run document's `warm_hold` records it (since, until, node,
+  runner, pool) while it is live.
+
+Only a pause the run reached at a `human` node stays warm, a review gate's
+every turn included: a reply that leaves the gate waiting again ends its resume
+on that pause, and the next turn is held in the same sandbox. An agent's
+`ask_user`, a tool approval, a recovery pause and a delegate handoff park at
+once.
+
+**The window** is the run policy's `human_pause_warm`, set per level: the
+platform (`PUT /api/admin/run-policy`), an org (`/api/orgs/{id}/run-policy`), a
+team (`/api/teams/{id}/run-policy`) and a bot in its team
+(`/api/teams/{id}/bots/{bot}/run-policy`). The body is
+`{"policy": {"human_pause_warm": "15m"}}`; `{"policy": null}` clears the level,
+and `expected_updated_at` makes the write a compare-and-set. The CLI is
+`iterion remote run-policy get|set|clear` with one level flag
+([cloud-cli](cloud-cli.md#command-tree)). The nearest level
+that sets it wins, and `"0s"` parks at once. It is resolved at launch and
+frozen on the run (`run_policy`, with the level that won); a run launched
+before it existed parks at once, and a run whose levels could not be read is
+stamped `unavailable` and parks at once.
+
+**How the answer finds its runner.** The server sends it on the run's warm
+subject, `iterion.warm.<run_id>`; the holder replies once the run is claimed
+and the answers recorded. No holder or a refusal: the server asks the holder to let
+the run go and resumes it cold — the pause the answer was read for, never a
+later one. The hold names the `run_paused` event that opened its pause
+(`warm_hold.pause_seq`); a `run_resumed` past it is a claim of that pause, so
+a run claimed since (a review gate waiting again on the same interaction
+included) refuses the cold resume. The check asks the store for the events
+past the pause only — an index range on Mongo; the filesystem store, which
+serves single-process installs, still parses its event file to find them.
+The holder's own late write — its hold's clear once the park's bank is done —
+moves the run's revision without moving the run: the cold flip it races is
+retried on the fresh revision while the run is still that pause (same birth,
+no claim past it), never past it. A lost reply is attributed by
+the answer's receipt, which the continuation stamps on its `run_resumed`:
+found, the run continued; the pause untouched, it resumes cold; anything else
+is reported as an unknown outcome, never resumed a second time. A continuation also re-asserts the delivery's capacity places (keys,
+gateways) at its claim: a pause holds none of them, and one taken while it
+waited sends the answer down the cold path, which admits the run again.
+
+A runner that dies while it holds a run leaves it paused with no bank of that
+pause: the cold resume refuses the scratch's loss by name, as for a death
+mid-execution, until the operator accepts it.
+
 ### Recovery pauses re-execute the node
 
 A **recovery pause** is written by the recovery dispatcher for a node whose
@@ -1428,7 +1498,7 @@ would re-hit it identically and only spend a pod per attempt.
 | The pod could not be inspected at all (RBAC, apiserver blip) | — | `failed` — no evidence, nothing claimed |
 | No driver can honour an EXPLICIT `sandbox: { mode: inline, … }` (no runtime on the host / no usable cluster) | `SANDBOX_DRIVER_UNAVAILABLE` | `failed` — every redelivery reaches the same absent runtime, so `pkg/retrypolicy` classes it Deterministic and the runner acks. `sandbox: auto` does not land here: it degrades to an unsandboxed run with a `sandbox_skipped` event (#1425) |
 | A run the launch judges (the fork lane, a run stamped to its own credentials) has a node no credential reaches ([admission](sandbox.md)) | `SANDBOX_CREDENTIAL_UNREACHABLE` | `failed` — hand the run a credential that crosses the boundary (an API key the backend forwards) or keep `host_state: auto` where the runner still mounts the login |
-| A stamped run's node only the pod's environment would fund — an own-config backend (`kimi`, `grok`, `opencode`) included, and a `pi` or `codex` leg until their credential arms land ([ADR-161](adr/161-one-resolver-decides-the-credential-a-call-spends.md)) | `CREDENTIAL_AMBIENT_REFUSED` | `failed` — attach a credential for the route to the run, or route the node to `claw` or `claude_code` on a model the run's own credentials serve |
+| A stamped run's node only the pod's environment would fund — an own-config backend (`kimi`, `grok`, `opencode`) included, and a `pi` or `codex` leg until their credential arms land ([ADR-161](adr/161-one-resolver-decides-the-credential-a-call-spends.md)) | `CREDENTIAL_AMBIENT_REFUSED` | `failed` — attach a credential for the route to the run, or route the node to `claw` on a model the run's own credentials serve |
 | A node funded by a subscription alone that `ITERION_FORBID_SUBSCRIPTION_OAUTH` refuses | `CREDENTIAL_SUBSCRIPTION_FORBIDDEN` | `failed` — give the run a metered API key for the route, route the node to `claude_code`, or lift the switch |
 | The run holds attachments and the driver can neither bind-mount their directory into the container nor copy it in | `ATTACHMENTS_UNDELIVERABLE` | `failed` — a redelivery reaches the same driver; run the bot on one that delivers files, or launch it without attachments (#2086) |
 | On a store with no filesystem root, the store did not hand the run's attachments over before the sandbox (a bucket blip) | `ATTACHMENTS_UNFETCHABLE` | `failed_resumable` — nothing of this attempt executed; a redelivery fetches them again after two minutes (#2086) |
