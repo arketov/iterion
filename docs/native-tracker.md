@@ -29,41 +29,61 @@ reads the binding's state document (`GET …/weeek-binding`) when it opens and
 then every 15 s — never more often than every 10 s, paused while the browser
 tab is hidden, backing off to 60 s after failures — and talks only to the
 `/api/teams/{id}/weeek-binding` routes (and, for the settings blocks, the
-board's read-only state list). It never reads WEEEK on its own: the lists of
-projects, boards and columns load only when the operator asks. A team member
+board's read-only lists of states and labels). It never reads WEEEK on its own:
+the lists of projects, column names, members and tags load only when the
+operator asks (entering "Edit settings", or showing the form of a new binding
+once a token is saved). A team member
 sees the state read-only; a team admin (always, locally) can also save the
 token. The token is typed into a password field, sent in the body of
 `PUT …/weeek-binding/token` and cleared after every answer; it is not kept in
 the browser's storage, the address or the request cache.
 
-Below the token, a team admin (always, locally) sets up the binding in four
-blocks: **Project and board**, **Column map**, **Entry state and interval** and
-**Actions**. Without a binding the blocks are a creation form (locked until a
-token is saved; the projects load by themselves right after the token is
-accepted, otherwise by "Load projects"); with a binding they are a summary, and
-"Edit settings" turns them into a form whose lists (projects, the saved
-project's boards, the saved board's columns, the native board's states) are read
-afresh on every entry and never cached. A failed list shows its own error with
-"Retry" and never retries by itself. What the operator types is kept in memory
-over the saved settings, so a poll never erases it; if the saved settings change
-elsewhere meanwhile, a warning stands above the form (the last save wins, there
-are no versions). The map is checked in the browser before anything is sent: a
-state or a column chosen in two rows marks both rows, a row with one side
-chosen is incomplete, and either blocks "Create binding" and "Save settings";
-an empty map is valid, nothing is pre-filled or matched by name, and changing
-the board clears every row's column. The row whose state is `done` is the
-completion column. The interval is a fixed list (1, 2, 5, 15, 30, 60 minutes);
-a saved value outside it stays selected and is saved unchanged. A binding is
-created off; "Enable sync" asks for confirmation before the first pass (it
-creates cards for every open task of the board), and so does a save that changes
-the project or the board. "Enable sync", "Resume sync" and "Disable sync" are
-unavailable while the form holds unsaved edits. Each failed operation shows
-text built from its `error_code` (over the form for create/save, in the block
-for the rest, at the field or the row for `validation_failed` violations); a
-401 is left to the studio's session handling. The page's texts live in one
-English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`); the studio
-shows the English set until it has an interface language. The operator's guide
-to the whole integration is [weeek-board-sync.md](weeek-board-sync.md).
+Below the status, a team admin (always, locally) sets up the binding in five
+blocks plus the **Actions**: **Connection** (the token, the project — no board
+is chosen, the sync covers every board of the project, including boards added
+later — and the polling interval), **Import** (the rules "column name → state",
+any number, ordered with arrows; the assignee filter and its members), **Statuses**
+(the map "state ↔ column name" and two checkboxes), **Tags ↔ labels** and
+**Comments** (two checkboxes and the prefix template). Without a binding the
+blocks are a creation form (locked until a token is saved); with a binding they
+are a summary, and "Edit settings" turns them into one form whose lists
+(projects, the project's column names merged over all its boards, workspace
+members, tags, the native board's states and labels) are read afresh on every
+entry and never cached. A failed list shows its own error with "Retry" and never
+retries by itself; names can still be typed by hand. What the operator types is
+kept in memory over the saved settings, so a poll never erases it; if the saved
+settings change elsewhere meanwhile, a warning stands above the form (the last
+save wins, there are no versions).
+
+Column names are picked from one merged list with where each name exists ("on
+every board" or "on n of m boards"); a rule acts on the column of that name on
+any board of the project, so a name missing from some boards is normal and only
+a name on no board is flagged. The rows are checked in the browser before
+anything is sent — names are compared ignoring case and surrounding spaces; a
+column name repeated in two rules, a state or a name used twice in the map, a
+tag or a label used twice in the tag map, and a row with one side chosen block
+"Create binding" and "Save settings"; empty rule, map and tag lists are valid.
+Rows the pass could not resolve (a renamed column, a state removed from the
+native board) stay in the list marked as inert, and the tasks whose move was
+skipped because their board lacks the column are listed under the map. The
+assignee filter is on by default with the token's owner chosen. The completion
+mark checkbox is off and the close-on-completed checkbox is on by default; both
+comment directions are off by default and writing to WEEEK carries a standing
+warning that it happens on behalf of the token's owner. A binding is created
+off; confirmation is asked before the first "Enable sync" (it creates cards for
+every open task in the rules' columns that passes the filter), before a save
+that changes the project, before a save that widens the import (filter turned
+off, a member or a rule added) and before a save that turns on comments to
+WEEEK. "Enable sync", "Resume sync" and "Disable sync" are unavailable while the
+form holds unsaved edits. A pass that processed only part of the project shows
+the reading "Synced with gaps" with the complete list of what failed. Each failed
+operation shows text built from its `error_code` (over the form for create/save,
+in the block for the rest, at the field or the row for `validation_failed`
+violations); a 401 is left to the studio's session handling. The page's texts
+live in one English/Russian catalog (`studio/src/views/Board/weeek/texts.ts`);
+the studio shows the English set until it has an interface language. The
+operator's guide to the whole integration is
+[weeek-board-sync.md](weeek-board-sync.md).
 
 ### WEEEK on the board and the card
 
@@ -73,23 +93,28 @@ document the sync page polls; none of them polls on its own or writes anything:
 - **The header chip** ("WEEEK sync on" / "WEEEK sync off" / "WEEEK sync needs
   attention") links to `/board/weeek`. It reads the state once when the board
   opens and again on the board's "Refresh". It is neutral for an enabled
-  binding that is `ok` or `waiting` with no degraded row, no card with a refused
-  move and a saved token, warning for anything else, and "off" for a disabled
-  one. With no binding, or when the read fails (an old server, no right, no
+  binding that is `ok` or `waiting` with no degraded row or skipped move, no card
+  with a refused move and a saved token, warning for anything else (including
+  `partial`), and "off" for a disabled one. With no binding, or when the read fails (an old server, no right, no
   network, a stale reading), it is hidden: it never shows an error and never
   hinders the board. The "Manage" menu has a "WEEEK sync…" item for the same
   page.
 - **The refused-move badge** ("WEEEK: move refused") marks a card in a column
-  when its link to a WEEEK task is **active** (the card's identifier is the one
-  computed from the binding's key and the link's task) and carries a refusal
-  (`board_link.conflict`): a move made in WEEEK that the sync did not apply,
-  for instance a task moved out of the completion column. A link that belongs
-  to another binding never shows it.
+  when it has a link to a WEEEK task that carries a refusal
+  (`board_link.conflict`) and a binding exists: a move made in WEEEK that the sync
+  did not apply, for instance a task moved out of the completion column. The
+  studio does not tell an active link from an inert one (the card's identifier
+  is not recomputed), and the link's board is not compared with anything: a
+  binding has no board.
 - **The "WEEEK" section of the card window** shows only for a card with a WEEEK
-  link. It reads "Linked to WEEEK task N on board M." for an active link (M is
-  the task's own board), says that the link belongs to another binding and is
-  not syncing for an inert one, and for a refused move names the reason and
-  when the sync noticed it.
+  link. It reads "Linked to WEEEK task N; statuses move on its board #M." (M is
+  the task's own board, which the sync changes when the task moves to another
+  board), lists the labels kept in step with WEEEK tags (`board_link.label_base`)
+  and the number of comments carried between the card and WEEEK
+  (`board_link.comment_pairs` with both halves), and for a refused move names the
+  reason and when the sync noticed it. Labels and comments the sync wrote have
+  no badge of their own: a label is an ordinary label, a comment from WEEEK is
+  signed "WEEEK · name" in its author.
   The section is read-only: the link and the refusal are written by the sync
   only, and the refusal is erased when the card is moved or reopened in iterion.
 
