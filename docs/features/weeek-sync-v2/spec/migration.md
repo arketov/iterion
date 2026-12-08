@@ -252,7 +252,7 @@ flowchart LR
 | `board_id` | `docs/native-tracker.md` (поле связи карточки), тексты приёмки ФТ-19 | принадлежит связи карточки (ФТ-5, ФТ-21): остаётся |
 | `board_id`, `entry_state`, `column_id` | `docs/cloud-rest-api.md`, `docs/agents/testing/weeek-binding-store.md`, `weeek-rest.md`, `weeek-acceptance.md`, ТЗ v2 | фразы «ключей нет» и проверки их отсутствия: остаются |
 | `entry_state` и поля записи v1 | `docs/features/weeek-board-sync/spec/data-model.md`, `contracts.md`, `screens.md` | текст v1 внутри разделов с пометкой «заменено v2»: остаётся как история v1 |
-| `entry_state` | `docs/adr/193-weeek-board-sync.md`, решение 7 («entry state») | запись решения v1; рядом пометка «Revised by ADR-194» |
+| «entry state» (слова, не ключ) | `docs/adr/193-weeek-board-sync.md`, решение 7; `docs/adr/194-weeek-sync-v2-narrows-the-adr-193-refusals.md`, контекст и решение 3 | запись решения v1 и пересказ в ADR-194, что v2 заменил; рядом с решением 7 пометка «Revised by ADR-194» |
 | `weeek-binding/boards` | `docs/cloud-rest-api-generated.md` | устарело до `task restapi:gen`: пересборка на этапе 9 (генерируемый файл руками не правится) |
 | `weeek-binding/boards` | ТЗ v1, `contracts.md` (маршрут R4); ТЗ v2, `contracts.md` («нет такого маршрута») | v1 — в разделе с пометкой «заменено v2»; v2 — фраза «404 без кода» |
 | `--entry-state` | `docs/cli-reference.md`, `docs/cloud-cli.md`, ТЗ v2 | фразы «флага нет»: остаются |
