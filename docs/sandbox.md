@@ -111,11 +111,11 @@ is an `llm_or_human` node's LLM half, which falls back to the human pause.
 The stamp binds every backend (ADR-161 decision 5). `kimi`, `grok` and
 `opencode` read their own configuration, never a run credential: a stamped
 node made of them refuses with `CREDENTIAL_AMBIENT_REFUSED` (route it to
-`claw` or `claude_code`), a `fallbacks:` rung on one is warned and never
+`claw`), a `fallbacks:` rung on one is warned and never
 serves, and an unstamped one is admitted with the
 `sandbox_no_credential_warning`. Until their credential arms land, a
 stamped `pi` or `codex` leg is refused too — same code, its own remedy
-(route the node to `claw` or `claude_code` on the run's own credentials):
+(route the node to `claw` on the run's own credentials):
 their dispatch reads the pod's stores and keys past the run's seal. Each
 of these refusals also stands at the dispatch, before the CLI starts.
 
@@ -155,6 +155,8 @@ The shortest path to a sandboxed run:
 2. Set `sandbox: auto` on your workflow:
 
    ```iter fragment
+   dsl: 2
+
    workflow review:
      worktree: auto
      sandbox: auto
@@ -960,6 +962,8 @@ Blocked requests surface to the run as a `network_blocked` event in
 The DSL accepts both short-form modes and block-form inline specs:
 
 ```iter fragment
+dsl: 2
+
 workflow x:
   # Short form: read .devcontainer/devcontainer.json, or fall back to
   # the default image when no devcontainer is present.

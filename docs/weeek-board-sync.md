@@ -3,7 +3,7 @@
 Making one board of a **WEEEK** workspace (where people plan and close work) and
 iterion's **native board** (the surface bots dispatch from) the same tickets.
 
-Decision record: [ADR-183](adr/183-weeek-board-sync.md). It is the same idea as
+Decision record: [ADR-193](adr/193-weeek-board-sync.md). It is the same idea as
 the [GitHub project board sync](github-board-sync.md) — a neighbour with its
 own code, its own binding and its own record, joined to it only through the
 native board. Where the two differ, this page says so.

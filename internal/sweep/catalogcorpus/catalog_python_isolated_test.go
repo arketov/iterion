@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
@@ -165,7 +166,7 @@ func shellWord(s string) string {
 func TestCatalogPythonRunsIsolated(t *testing.T) {
 	found := 0
 	for _, path := range catalogWorkflowFiles(t) {
-		pr := parseBotUnit(path)
+		pr := catalogtest.ParseBotUnit(path)
 		if pr.File == nil {
 			t.Logf("%s: not inspected (unparseable — the parse/compile test owns that)", path)
 			continue

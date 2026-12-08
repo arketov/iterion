@@ -88,7 +88,10 @@ func (s *Server) auditActorEvent(r *http.Request, scope audit.Scope, tenantID, a
 // its goroutine starts: a line reaches the store within s.auditInsertBound()
 // of being queued, or never — the bound an erasure's second scrub waits out.
 func (s *Server) auditInsert(e audit.Event) {
-	if s.auditStore == nil {
+	// The store is read once, here: the detached write uses the store this
+	// call checked, never a field read again later from another goroutine.
+	auditStore := s.auditStore
+	if auditStore == nil {
 		return
 	}
 	e.ID = uuid.NewString()
@@ -97,7 +100,7 @@ func (s *Server) auditInsert(e audit.Event) {
 	s.goSafe("audit-insert", func() {
 		bg, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
-		if err := s.auditStore.Insert(bg, e); err != nil && s.logger != nil {
+		if err := auditStore.Insert(bg, e); err != nil && s.logger != nil {
 			s.logger.Warn("audit: insert %s: %v", e.Action, err)
 		}
 	})
@@ -171,12 +174,14 @@ func (s *Server) registerAuditRoutes() {
 	s.mux.Handle("GET /api/admin/audit", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminAudit)))
 }
 
-// auditPageFromQuery parses ?action&actor&from&to&offset&limit.
+// auditPageFromQuery parses action, actor, target, target_id, time and pagination filters.
 func auditPageFromQuery(r *http.Request) audit.Page {
 	q := r.URL.Query()
 	p := audit.Page{
-		Action:  q.Get("action"),
-		ActorID: q.Get("actor"),
+		Action:   q.Get("action"),
+		ActorID:  q.Get("actor"),
+		Target:   q.Get("target"),
+		TargetID: q.Get("target_id"),
 	}
 	if v, err := strconv.Atoi(q.Get("offset")); err == nil && v > 0 {
 		p.Offset = v

@@ -146,6 +146,10 @@ type adminUpdateUserReq struct {
 	Status       *string `json:"status,omitempty"`
 	IsSuperAdmin *bool   `json:"is_super_admin,omitempty"`
 	Name         *string `json:"name,omitempty"`
+	// Email moves the account to this address at once: the administrator
+	// vouches for it, no confirmation link is sent; both addresses are
+	// notified.
+	Email *string `json:"email,omitempty"`
 }
 
 // ---- Helpers ----
@@ -294,10 +298,8 @@ func (s *Server) buildOrgTree(ctx context.Context, userID string) ([]OrgTreeView
 	if st == nil {
 		return nil, nil
 	}
-	// Org membership is the source of truth for which orgs a user can see:
-	// every team grant mirrors up to an org membership (signup, invite, SSO,
-	// migration), so iterating org memberships covers every reachable org
-	// without a GetTeam per team grant.
+	// Organization memberships define the ordinary navigation tree. Curator
+	// grants are added below without inventing organization membership.
 	orgMems, err := st.ListOrgMembershipsByUser(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("build org tree: list org memberships for user %s: %w", userID, err)
@@ -309,6 +311,29 @@ func (s *Server) buildOrgTree(ctx context.Context, userID string) ([]OrgTreeView
 	teamRole := make(map[string]identity.Role, len(teamMems))
 	for _, m := range teamMems {
 		teamRole[m.TeamID] = m.Role
+	}
+	// Curators intentionally have no organization membership. Include the
+	// parents of their explicit grants as navigation containers with NO org
+	// role; never persist a mirrored membership or expose ungranted teams.
+	knownOrgs := make(map[string]bool, len(orgMems))
+	for _, om := range orgMems {
+		knownOrgs[om.OrgID] = true
+	}
+	for _, m := range teamMems {
+		if m.Role != identity.RoleConfigCurator {
+			continue
+		}
+		team, err := st.GetTeam(ctx, m.TeamID)
+		if errors.Is(err, identity.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("build org tree: read curator team %s: %w", m.TeamID, err)
+		}
+		if team.OrgID != "" && !knownOrgs[team.OrgID] {
+			orgMems = append(orgMems, identity.OrgMembership{OrgID: team.OrgID, UserID: userID})
+			knownOrgs[team.OrgID] = true
+		}
 	}
 	orgIDs := make([]string, 0, len(orgMems))
 	for _, om := range orgMems {
@@ -343,6 +368,9 @@ func (s *Server) buildOrgTree(ctx context.Context, userID string) ([]OrgTreeView
 		tv := make([]MembershipView, 0, len(teams))
 		for _, t := range teams {
 			role, granted := teamRole[t.ID]
+			if orgRole == "" && role != identity.RoleConfigCurator {
+				continue
+			}
 			if !granted {
 				// Org admins can see/manage every team in their org.
 				if !orgRole.AtLeast(identity.OrgRoleAdmin) {
@@ -399,6 +427,9 @@ func mapAuthErrorStatus(err error) int {
 		errors.Is(err, auth.ErrPasswordWeak),
 		errors.Is(err, identity.ErrInvalidRole),
 		errors.Is(err, identity.ErrReservedEmail),
+		errors.Is(err, identity.ErrInvalidEmail),
+		errors.Is(err, auth.ErrEmailUnchanged),
+		errors.Is(err, auth.ErrEmailChangeLinkInvalid),
 		errors.Is(err, identity.ErrErasedStatusReserved):
 		return http.StatusBadRequest
 	case errors.Is(err, auth.ErrLinkRequiresConsent),
@@ -419,6 +450,10 @@ func mapAuthErrorStatus(err error) int {
 		errors.Is(err, identity.ErrOrgSlugAlreadyTaken),
 		errors.Is(err, identity.ErrRunnerPoolHeld),
 		errors.Is(err, identity.ErrUserStatusChanged),
+		errors.Is(err, identity.ErrUserEmailChanged),
+		errors.Is(err, auth.ErrPasswordRequired),
+		errors.Is(err, auth.ErrEmailDeliveryUnavailable),
+		errors.Is(err, auth.ErrEmailDeclaredByOperator),
 		errors.Is(err, identity.ErrInvitationUsed),
 		errors.Is(err, auth.ErrLastOrgOwner):
 		return http.StatusConflict

@@ -872,6 +872,11 @@ type ListFilter struct {
 	// fine for hundreds of runs; wire an inverted index later if the
 	// store grows past low thousands.
 	Node string
+	// Match keeps only the runs it accepts. It is Go-only, never on the wire:
+	// a server-side reader states a predicate over the whole record (a bot's
+	// identity across BotID, BotSourceTenant and the bundle name) that no
+	// single field filter expresses.
+	Match func(*store.Run) bool
 }
 
 // ArtifactSummary is the lightweight shape returned by ListArtifacts —
@@ -1136,6 +1141,10 @@ type Service struct {
 	// subscribers; the tailer stops when the last subscriber releases.
 	fileSrcMu sync.Mutex
 	fileSrcs  map[string]*fileSrcHandle
+	// eventTailers owns every events tailer startEventSource spawns (the
+	// fileSrcs ones and the detached producers' ones): Stop and Drain join
+	// them, so none emits or persists an alert's run_health twin after.
+	eventTailers eventTailerSet
 	// logSrcs is the run.log twin of fileSrcs: on-demand run.log tailers
 	// started by ensureLogSource for active runs not produced in this process,
 	// so the WS log stream is live instead of a one-shot replay. Guarded by

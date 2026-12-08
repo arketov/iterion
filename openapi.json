@@ -214,6 +214,25 @@
         ],
         "type": "object"
       },
+      "Binding": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/Strategy"
+          }
+        },
+        "required": [
+          "pool_id",
+          "enabled",
+          "strategy"
+        ],
+        "type": "object"
+      },
       "BlockerInfo": {
         "properties": {
           "bot": {
@@ -528,6 +547,115 @@
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "BotSetup": {
+        "properties": {
+          "attention_count": {
+            "type": "integer"
+          },
+          "bot": {
+            "type": "string"
+          },
+          "first_run": {
+            "$ref": "#/components/schemas/FirstRunStep"
+          },
+          "funding": {
+            "$ref": "#/components/schemas/FundingStep"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "overall": {
+            "type": "string"
+          },
+          "repositories": {
+            "$ref": "#/components/schemas/RepositoriesStep"
+          },
+          "secrets": {
+            "$ref": "#/components/schemas/SecretsStep"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceStep"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "triggers": {
+            "$ref": "#/components/schemas/TriggersStep"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/SetupViewer"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "origin",
+          "overall",
+          "attention_count",
+          "viewer",
+          "observed_at",
+          "source",
+          "repositories",
+          "triggers",
+          "secrets",
+          "funding",
+          "first_run"
+        ],
+        "type": "object"
+      },
+      "BotSetupSummary": {
+        "properties": {
+          "bots": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BotSetupSummaryEntry"
+            },
+            "type": "object"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "observed_at",
+          "bots"
+        ],
+        "type": "object"
+      },
+      "BotSetupSummaryEntry": {
+        "properties": {
+          "attention_count": {
+            "type": "integer"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "overall": {
+            "type": "string"
+          },
+          "partial": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall",
+          "attention_count",
+          "configured",
+          "partial"
         ],
         "type": "object"
       },
@@ -1140,6 +1268,21 @@
           "pool": {
             "$ref": "#/components/schemas/CredentialPreviewPool"
           },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "refusal": {
+            "$ref": "#/components/schemas/CredentialPreviewRefusal"
+          },
+          "unfunded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -1173,6 +1316,9 @@
           },
           "conditional": {
             "type": "boolean"
+          },
+          "funds_provider": {
+            "type": "string"
           },
           "id": {
             "type": "string"
@@ -1304,6 +1450,21 @@
         ],
         "type": "object"
       },
+      "CredentialPreviewRefusal": {
+        "properties": {
+          "conditional": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "conditional"
+        ],
+        "type": "object"
+      },
       "CredentialPreviewRequest": {
         "properties": {
           "bot_id": {
@@ -1316,7 +1477,7 @@
             "$ref": "#/components/schemas/CodemodeBoundsRequest"
           },
           "llm_routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "permission": {
             "type": "string"
@@ -1961,6 +2122,31 @@
         ],
         "type": "object"
       },
+      "FirstRunStep": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "last_run": {
+            "$ref": "#/components/schemas/SetupRun"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "window_days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "window_days"
+        ],
+        "type": "object"
+      },
       "FleetMember": {
         "properties": {
           "build": {
@@ -2191,6 +2377,61 @@
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "FundingStep": {
+        "properties": {
+          "credential_label": {
+            "type": "string"
+          },
+          "credential_tier": {
+            "type": "string"
+          },
+          "daily_cap_reached": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "unfunded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "wants",
+          "unfunded",
+          "warnings",
+          "daily_cap_reached"
         ],
         "type": "object"
       },
@@ -2559,6 +2800,59 @@
           },
           "str_val": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LlmroutePolicy": {
+        "properties": {
+          "cross_harness": {
+            "type": "string"
+          },
+          "locks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model_classes": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/Override"
+            },
+            "type": "array"
+          },
+          "pair_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "refused_pinned_key": {
+            "type": "string"
+          },
+          "strict": {
+            "type": "boolean"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -3401,7 +3695,7 @@
             "type": "array"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "teams": {
             "items": {
@@ -3511,53 +3805,8 @@
       },
       "Policy": {
         "properties": {
-          "cross_harness": {
+          "human_pause_warm": {
             "type": "string"
-          },
-          "locks": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "model_classes": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "object"
-          },
-          "overrides": {
-            "items": {
-              "$ref": "#/components/schemas/Override"
-            },
-            "type": "array"
-          },
-          "pair_order": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "refused_pinned_key": {
-            "type": "string"
-          },
-          "strict": {
-            "type": "boolean"
-          },
-          "triggers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           }
         },
         "type": "object"
@@ -3731,6 +3980,29 @@
         ],
         "type": "object"
       },
+      "ProvisionExpectation": {
+        "properties": {
+          "integration_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "integration_id",
+          "version",
+          "webhook_id",
+          "webhook_version"
+        ],
+        "type": "object"
+      },
       "RepoSummary": {
         "properties": {
           "can_admin": {
@@ -3806,6 +4078,39 @@
         "required": [
           "backend",
           "session_id"
+        ],
+        "type": "object"
+      },
+      "RepositoriesStep": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "forge_connections": {
+            "type": "integer"
+          },
+          "needs_repo": {
+            "type": "boolean"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/SetupRepo"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "needs_repo",
+          "forge_connections",
+          "repos"
         ],
         "type": "object"
       },
@@ -4299,6 +4604,62 @@
         ],
         "type": "object"
       },
+      "RunPoolAttachment": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/RunPoolDrawLimits"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RunPoolStrategy"
+          }
+        },
+        "required": [
+          "pool_id",
+          "strategy",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "RunPoolDrawLimits": {
+        "properties": {
+          "max_runs_per_day": {
+            "type": "integer"
+          },
+          "max_usd_per_day": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "RunPoolStrategy": {
+        "properties": {
+          "margin_pct": {
+            "type": "number"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reset_hold": {
+            "type": "boolean"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers"
+        ],
+        "type": "object"
+      },
       "RunRef": {
         "properties": {
           "at": {
@@ -4376,6 +4737,12 @@
             "type": "string"
           },
           "pair_id": {
+            "type": "string"
+          },
+          "repo_binding_id": {
+            "type": "string"
+          },
+          "repo_binding_kind": {
             "type": "string"
           },
           "schedule_id": {
@@ -4557,6 +4924,87 @@
         ],
         "type": "object"
       },
+      "SecretsStep": {
+        "properties": {
+          "bound": {
+            "items": {
+              "$ref": "#/components/schemas/SetupBoundSecret"
+            },
+            "type": "array"
+          },
+          "dangling": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dangling_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/SetupDanglingBinding"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "optional": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSecretOverride"
+            },
+            "type": "array"
+          },
+          "required": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSecretSource"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "unbound": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unbound_optional": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "sources",
+          "required",
+          "optional",
+          "bound",
+          "unbound",
+          "unbound_optional",
+          "dangling",
+          "dangling_bindings",
+          "overrides"
+        ],
+        "type": "object"
+      },
       "SessionCostObservation": {
         "properties": {
           "backend": {
@@ -4615,6 +5063,312 @@
         },
         "required": [
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "SetupBoundSecret": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "repo_integration_id": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name"
+        ],
+        "type": "object"
+      },
+      "SetupDanglingBinding": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "binding_id"
+        ],
+        "type": "object"
+      },
+      "SetupRepo": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "connection_status": {
+            "type": "string"
+          },
+          "integration_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provision_pending": {
+            "type": "boolean"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "repo_full_name",
+          "provider",
+          "integration_id",
+          "connection_status",
+          "provision_pending"
+        ],
+        "type": "object"
+      },
+      "SetupRun": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "SetupSchedule": {
+        "properties": {
+          "cron": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integration_id": {
+            "type": "string"
+          },
+          "interval_seconds": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "next_run_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cron",
+          "timezone",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "SetupSecretOverride": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name"
+        ],
+        "type": "object"
+      },
+      "SetupSecretSource": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "repo_integration_id": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "unavailable": {
+            "type": "boolean"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name",
+          "origin"
+        ],
+        "type": "object"
+      },
+      "SetupSubscription": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "SetupViewer": {
+        "properties": {
+          "can_edit_bots": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_edit_bots",
+          "can_manage"
+        ],
+        "type": "object"
+      },
+      "SetupWebhook": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_delivery_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SourceStep": {
+        "properties": {
+          "editable": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "invocation_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "schema_error": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "editable"
         ],
         "type": "object"
       },
@@ -4841,7 +5595,7 @@
             "type": "string"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "secret_overrides": {
             "additionalProperties": {
@@ -4987,6 +5741,52 @@
           "name",
           "token_last4",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "TriggersStep": {
+        "properties": {
+          "declared": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSchedule"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSubscription"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "webhooks": {
+            "items": {
+              "$ref": "#/components/schemas/SetupWebhook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "declared",
+          "subscriptions",
+          "schedules",
+          "webhooks"
         ],
         "type": "object"
       },
@@ -6254,6 +7054,9 @@
       },
       "adminUpdateUserReq": {
         "properties": {
+          "email": {
+            "type": "string"
+          },
           "is_super_admin": {
             "type": "boolean"
           },
@@ -6869,6 +7672,47 @@
         ],
         "type": "object"
       },
+      "botWorkspace": {
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "history_notice": {
+            "type": "string"
+          },
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/workspaceInstallation"
+            },
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "target",
+          "installations",
+          "runs",
+          "has_more",
+          "history_notice"
+        ],
+        "type": "object"
+      },
       "changeMyPasswordReq": {
         "properties": {
           "current_password": {
@@ -6900,6 +7744,17 @@
           "email",
           "current_password",
           "new_password"
+        ],
+        "type": "object"
+      },
+      "confirmEmailChangeReq": {
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -7265,6 +8120,32 @@
         ],
         "type": "object"
       },
+      "emailChangePendingResponse": {
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "pending_email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pending_email",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "emailChangedResponse": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "forgeAvatarReq": {
         "properties": {
           "force": {
@@ -7466,6 +8347,9 @@
             "type": "boolean"
           },
           "allow_repo_creation": {
+            "type": "boolean"
+          },
+          "allow_security_alerts": {
             "type": "boolean"
           },
           "allow_security_read": {
@@ -7693,6 +8577,24 @@
         "required": [
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "maintenanceNotice": {
+        "properties": {
+          "fence_launches": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fence_launches"
         ],
         "type": "object"
       },
@@ -8285,7 +9187,7 @@
             "type": "string"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "routing_effective": {
             "$ref": "#/components/schemas/RunLLMRoutePolicy"
@@ -8330,6 +9232,9 @@
       "poolAttachmentRequest": {
         "properties": {
           "enabled": {
+            "type": "boolean"
+          },
+          "expected_absent": {
             "type": "boolean"
           },
           "expected_updated_at": {
@@ -9056,6 +9961,21 @@
         ],
         "type": "object"
       },
+      "requestMyEmailChangeReq": {
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_email",
+          "current_password"
+        ],
+        "type": "object"
+      },
       "resumeCodemodeStoreRequest": {
         "properties": {
           "store_bytes": {
@@ -9132,7 +10052,7 @@
             "type": "string"
           },
           "policy": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "scope": {
             "type": "string"
@@ -9148,6 +10068,53 @@
         "required": [
           "scope",
           "origin"
+        ],
+        "type": "object"
+      },
+      "runPolicyResolved": {
+        "properties": {
+          "human_pause_warm": {
+            "type": "string"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "human_pause_warm",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "runPolicyView": {
+        "properties": {
+          "effective": {
+            "$ref": "#/components/schemas/runPolicyResolved"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "scope_id",
+          "effective"
         ],
         "type": "object"
       },
@@ -9222,10 +10189,22 @@
           "launch_rate_per_min": {
             "type": "integer"
           },
+          "launch_rate_per_min_override": {
+            "type": "integer"
+          },
           "llm_fallback": {
             "type": "string"
           },
           "max_concurrent_runs": {
+            "type": "integer"
+          },
+          "max_concurrent_runs_override": {
+            "type": "integer"
+          },
+          "monthly_cost_cap_usd": {
+            "type": "number"
+          },
+          "monthly_run_quota": {
             "type": "integer"
           },
           "name": {
@@ -9471,6 +10450,207 @@
         "required": [
           "status",
           "delivery_id"
+        ],
+        "type": "object"
+      },
+      "workspaceConfiguration": {
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "defaults_visible": {
+            "type": "boolean"
+          },
+          "edit": {
+            "$ref": "#/components/schemas/workspaceEditSnapshot"
+          },
+          "funding": {
+            "$ref": "#/components/schemas/CredentialPreview"
+          },
+          "funding_notice": {
+            "type": "string"
+          },
+          "inherited_routing": {
+            "$ref": "#/components/schemas/RunLLMRoutePolicy"
+          },
+          "model_roles": {
+            "items": {
+              "$ref": "#/components/schemas/workspaceModelRole"
+            },
+            "type": "array"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/RunPoolAttachment"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "routing": {
+            "$ref": "#/components/schemas/RunLLMRoutePolicy"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/workspaceSetting"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "webhook_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "target",
+          "source",
+          "observed_at",
+          "can_manage",
+          "defaults_visible",
+          "settings",
+          "notices"
+        ],
+        "type": "object"
+      },
+      "workspaceEditProposal": {
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/ProvisionExpectation"
+          },
+          "launch_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "pool": {
+            "format": "byte",
+            "type": "string"
+          },
+          "routing": {
+            "format": "byte",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected"
+        ],
+        "type": "object"
+      },
+      "workspaceEditSnapshot": {
+        "properties": {
+          "bots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/ProvisionExpectation"
+          },
+          "launch_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/Binding"
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LlmroutePolicy"
+          }
+        },
+        "required": [
+          "expected",
+          "bots",
+          "launch_vars"
+        ],
+        "type": "object"
+      },
+      "workspaceInstallation": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connection_id",
+          "repository",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "workspaceModelRole": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "selector",
+          "label"
+        ],
+        "type": "object"
+      },
+      "workspaceSetting": {
+        "properties": {
+          "inherited": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "override": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
         ],
         "type": "object"
       }
@@ -10902,6 +12082,58 @@
         ]
       }
     },
+    "/api/admin/run-policy": {
+      "get": {
+        "operationId": "getAdminRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "GET /api/admin/run-policy",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "putAdminRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "PUT /api/admin/run-policy",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/runner-pools": {
       "get": {
         "operationId": "getAdminRunnerPools",
@@ -11381,6 +12613,33 @@
         ]
       }
     },
+    "/api/admin/teams/{id}/caps-override": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putAdminTeamsByIdCapsOverride",
+        "responses": {
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "PUT /api/admin/teams/{id}/caps-override",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/teams/{id}/llm-fallback": {
       "parameters": [
         {
@@ -11755,6 +13014,47 @@
           }
         },
         "summary": "POST /api/auth/desktop/exchange",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/email/confirm": {
+      "post": {
+        "description": "Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.",
+        "operationId": "postAuthEmailConfirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/confirmEmailChangeReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/emailChangedResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "email_change_link_invalid (unknown, used, expired or outdated)"
+          },
+          "409": {
+            "description": "email_taken (another account took the address meanwhile)"
+          },
+          "429": {
+            "description": "Throttled like a sign-in"
+          }
+        },
+        "summary": "POST /api/auth/email/confirm",
         "tags": [
           "auth"
         ]
@@ -12565,6 +13865,53 @@
         ]
       }
     },
+    "/api/me/email": {
+      "post": {
+        "description": "Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.",
+        "operationId": "postMeEmail",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/requestMyEmailChangeReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/emailChangePendingResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "invalid_email, email_unchanged"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "409": {
+            "description": "The change conflicts with the account's state (see the error code in the body)."
+          },
+          "429": {
+            "description": "The proof is throttled like the sign-in it stands for; Retry-After names the wait."
+          }
+        },
+        "summary": "POST /api/me/email",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/github-orgs": {
       "get": {
         "operationId": "getMeGithubOrgs",
@@ -12574,6 +13921,37 @@
           }
         },
         "summary": "GET /api/me/github-orgs",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/maintenance": {
+      "get": {
+        "description": "Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+        "operationId": "getMeMaintenance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/maintenanceNotice"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "X-Iterion-Team names a team the caller has no standing in"
+          },
+          "503": {
+            "description": "The maintenance record could not be read"
+          }
+        },
+        "summary": "GET /api/me/maintenance",
         "tags": [
           "me"
         ]
@@ -14460,6 +15838,56 @@
           }
         },
         "summary": "PUT /api/orgs/{id}/routing-policy",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{id}/run-policy": {
+      "get": {
+        "operationId": "getOrgsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/orgs/{id}/run-policy",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putOrgsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/orgs/{id}/run-policy",
         "tags": [
           "orgs"
         ]
@@ -17699,6 +19127,99 @@
         ]
       }
     },
+    "/api/teams/{id}/bot-sources/{slug}/import": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
+        "operationId": "postTeamsByIdBotSourcesBySlugImport",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/botSourceView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "both or neither of file and files, an invalid archive, an unsafe, repeated, too deep or too long path, a symlink, a non-UTF-8 file, a bundle over the store's limits, an invalid version, or a bot that does not compile"
+          },
+          "403": {
+            "description": "bot editor, team admin, or owner required"
+          },
+          "409": {
+            "description": "the slug exists and replace is not \"true\", the stored row is not the version and id the caller read, or a concurrent write"
+          },
+          "413": {
+            "description": "the body is over 16 MiB"
+          },
+          "501": {
+            "description": "bot editing is not enabled on this server"
+          }
+        },
+        "summary": "POST /api/teams/{id}/bot-sources/{slug}/import",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/bots/setup-summary": {
+      "get": {
+        "description": "The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).",
+        "operationId": "getTeamsByIdBotsSetupSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSetupSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "not a member of this team"
+          },
+          "503": {
+            "description": "the bot list did not answer"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/setup-summary",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/teams/{id}/bots/{bot_id}/bindings": {
       "get": {
         "operationId": "getTeamsByIdBotsByBotIdBindings",
@@ -17880,6 +19401,249 @@
         ]
       }
     },
+    "/api/teams/{id}/bots/{bot_id}/setup": {
+      "get": {
+        "description": "What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).",
+        "operationId": "getTeamsByIdBotsByBotIdSetup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSetup"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "not a member of this team"
+          },
+          "404": {
+            "description": "no tier of this team knows the bot"
+          },
+          "503": {
+            "description": "the bot resolution tier did not answer"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/setup",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/bots/{bot_id}/workspace": {
+      "get": {
+        "description": "Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.",
+        "operationId": "getTeamsByIdBotsByBotIdWorkspace",
+        "parameters": [
+          {
+            "description": "all, none, or an exact installation ID",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Positive result limit; has_more reports remaining attributed runs",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/botWorkspace"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "invalid limit"
+          },
+          "403": {
+            "description": "team viewer required"
+          },
+          "404": {
+            "description": "bot or installation unavailable"
+          },
+          "503": {
+            "description": "context or history unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/workspace",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+      "get": {
+        "description": "Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.",
+        "operationId": "getTeamsByIdBotsByBotIdWorkspaceConfiguration",
+        "parameters": [
+          {
+            "description": "all, none, or exact installation ID",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "webhook (default) or issue",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspaceConfiguration"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "invalid source"
+          },
+          "403": {
+            "description": "team viewer required"
+          },
+          "404": {
+            "description": "bot or installation unavailable"
+          },
+          "503": {
+            "description": "context unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/workspace/configuration",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration/preview": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Manager-only, read-only hypothetical configuration and conditional funding for an exact versioned installation. No persistence or model call.",
+        "operationId": "postTeamsByIdBotsByBotIdWorkspaceConfigurationPreview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/workspaceEditProposal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspaceConfiguration"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "POST /api/teams/{id}/bots/{bot_id}/workspace/configuration/preview",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
       "delete": {
         "operationId": "deleteTeamsByIdBotsByBotPoolAttachment",
@@ -17965,6 +19729,64 @@
           }
         },
         "summary": "PUT /api/teams/{id}/bots/{bot}/pool-attachment",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/bots/{bot}/run-policy": {
+      "get": {
+        "operationId": "getTeamsByIdBotsByBotRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot}/run-policy",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdBotsByBotRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/bots/{bot}/run-policy",
         "tags": [
           "teams"
         ]
@@ -18065,6 +19887,90 @@
           }
         },
         "summary": "PATCH /api/teams/{id}/config-editor/shares/{sid}/config",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial": {
+      "get": {
+        "operationId": "getTeamsByIdConfigEditorSharesBySidEditorial",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "GET /api/teams/{id}/config-editor/shares/{sid}/editorial",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdConfigEditorSharesBySidEditorial",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/config-editor/shares/{sid}/editorial",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "turn",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "postTeamsByIdConfigEditorSharesBySidEditorialByTurnApprove",
+        "responses": {
+          "default": {
+            "description": "Response"
+          }
+        },
+        "summary": "POST /api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve",
         "tags": [
           "teams"
         ]
@@ -20150,6 +22056,56 @@
           }
         },
         "summary": "PUT /api/teams/{id}/routing-policy",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/run-policy": {
+      "get": {
+        "operationId": "getTeamsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/teams/{id}/run-policy",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/run-policy",
         "tags": [
           "teams"
         ]

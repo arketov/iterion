@@ -45,8 +45,9 @@ task test              # all Go unit tests
 task test:e2e          # deterministic/stub E2E suite
 task test:goldens      # recorded bot-schema/invariant replays; no credentials
 task studio:check      # ESLint + TypeScript + Vitest
+task deadcode          # no dead function outside scripts/ci/deadcode/{allowlist,baseline}.tsv — the ratchet below
 task vuln              # govulncheck over the Go module — reachable CVEs only; needs the network
-task check             # lint + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
+task check             # lint + deadcode + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
 ```
 
 **A script that reads a task's exit code needs `task -x`.** Measured on the
@@ -103,6 +104,129 @@ go test -race -mod=vendor -count=1 ./pkg/<tree>/...                    # one tre
 
 `-count=1` matters whenever a child process builds code (e.g. `cmd/iterion`
 e2e binaries): Go replays cached `ok` results for inputs it cannot see.
+
+### The dead-code gate
+
+`task deadcode` (a member of `task check` and of the `test-unit` row of
+`.github/ci-gate-map.yaml`) runs `golang.org/x/tools/cmd/deadcode`, pinned by
+the `tool` directive of `go.mod` and vendored, as
+`go tool deadcode -test -generated -tags live,integration,clilive -json ./...`:
+the whole module, test executables included (a function only a test reaches
+is live), files headed `// Code generated ... DO NOT EDIT.` judged like any
+other, with the build tags of the live, integration and clilive layers.
+`scripts/ci/deadcode` judges the report against two committed files next to
+it, and refuses (exit 1) on three findings:
+
+- **NEW dead code** — a function the analyser reports that neither list holds.
+  Delete it or call it; the baseline never grows to absorb it.
+- **FIXED, still in the baseline** — a `baseline.tsv` line the analyser no
+  longer reports. Remove the line: `task deadcode:prune` drops every such line
+  and only ever removes. A baseline that kept a fixed entry would hide the
+  function if it died again.
+- **STALE allowlist entry** — an `allowlist.tsv` pattern that matches no dead
+  function any more. Remove it.
+
+`allowlist.tsv` is `package-pattern<TAB>reason`: an import path, or one ending
+in `/...` for its subtree, and an argument for why dead code there is
+accepted — a build the analysis cannot see, or a tree with a dated removal.
+`baseline.tsv` is `package-path<TAB>function` (receiver-qualified, positions
+are not compared): the dead functions the module carried when the gate was
+introduced, outside the allowlist. The ratchet moves one way — each deletion
+removes its line, nothing adds one — and the gate reaches its goal, nothing
+outside the allowlist, when the file is empty. The gate accepts whatever
+`baseline.tsv` holds, so its length is pinned by `committedBaselineEntries` in
+`scripts/ci/deadcode/main_test.go` (`task test`): a prune lowers the pin with
+the file, and raising it is the edit the ratchet forbids. The same tests
+refuse an allowlist pattern over the module or a whole top-level tree
+(`pkg/...`, `cmd/...`). The helper exits 2 when the gate could not judge (an
+unreadable list, a baseline entry inside an allowlist pattern, an analyser
+that failed to load the program), which does not mean the tree is clean;
+`task deadcode` runs it through `go run`, which exits 1 for any failure after
+printing `exit status 2`, so through the task that printed line is what tells
+"could not judge" from "refused".
+
+The analysis is valid for one GOOS/GOARCH and one tag set: code built only
+under another tag (the `desktop` tag of `cmd/iterion-desktop`, for one) is
+invisible to it, which is what its allowlist entry says.
+
+## The Windows lane
+
+Windows (CLI and desktop) is a maintained platform. Its proof is
+`.github/workflows/windows.yml` (#3580): the Go tests, run on
+`windows-latest`, of the store (`./pkg/store/...`), of the desktop
+(`-tags desktop ./cmd/iterion-desktop/...`) and of every other package that
+carries code Go compiles for Windows and not for Linux (a `*_windows.go`
+file, a `//go:build !unix` or `!linux` file — no workflow runs Go tests on
+Darwin, so the lane is the only CI for the `!linux` files Darwin shares). Suites gated on `ITERION_TEST_MONGO_URI` or
+`ITERION_TEST_NATS_URI` skip there as they do in a plain `go test` on Linux, and the
+quarantined flakes are skipped as in `tests.yml`.
+
+- **When it runs.** A pull request or a push to `main` that touches a package
+  of the lane, `go.mod`/`go.sum` or the workflow itself, plus a nightly
+  witness (02:37 UTC) for the changes that filter does not see. A pull request
+  asks for it as it asks for the light layer: the `ci:run` (or `ci:full`)
+  label — bots' and forks' pull requests run it without one. A newer commit
+  cancels the run of the older one on a pull request. On `main` a run in
+  progress always concludes; at most one run per event waits behind it, and
+  a newer push replaces the waiting one.
+- **It is advisory.** No ruleset requires its checks, so a red run blocks no
+  merge; nothing in it uses `continue-on-error`, so red means red.
+- **Its build cache.** `actions/setup-go` saves the Go build cache only
+  after a green job (`post-if: success()`), and the lane's three jobs share
+  one cache key: while every job is red, no run saves it, so each run
+  compiles cold, bounded by its job's 60-minute ceiling. Once the first
+  green job saves that key, every job that restores it skips the save (a
+  hit on the primary key), so no job saves again until `go.mod` (the file
+  `setup-go` hashes into the key) or the Go version changes the key or the
+  cache is evicted: the other jobs keep compiling their own packages cold.
+- **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
+  owner reads this lane and files a ticket when a test that passed in the
+  previous run on `main` fails (the push witness or the nightly): every job is
+  red at its landing, so the first `windows-latest` run on `main` sets the
+  baseline, and the job's colour alone says nothing. `windows-unported` holds
+  the packages whose test binary does not compile for Windows yet, apart, so
+  that `windows-code` reads test failures, not build failures.
+- **Known red at its landing (2026-12-02).** About fifteen store tests fail on
+  Windows until the contributor's fixes land (#3075 #3082 #3083, tracked in
+  #3078), so `store-and-desktop` is red. `windows-code` is red: tests of
+  `pkg/authoringlock`, `pkg/cli`, `pkg/server`, `pkg/claw/internal/tools` and
+  `pkg/sandbox/kubernetes` assert Unix permission bits, which Go on Windows
+  reports as 0666 or 0444; the run-files drain tests of
+  `pkg/sandbox/kubernetes` meet the `!unix` drain's refusal (no directory
+  descriptors); `TestCollectSkipsHardlink` of `pkg/backend/sessionpack` meets
+  the `!unix` `isHardlink`, which detects no hard link, so a hard-linked
+  session file is packed on Windows. `windows-unported` is red and runs no
+  test: the test binaries of `pkg/backend/model`, `pkg/backend/tool`,
+  `pkg/bundle`, `pkg/runview` and `pkg/scripthost` do not compile for Windows
+  (`syscall.Mkfifo`, `syscall.Rlimit`, `syscall.Kill`, a unix-only test
+  helper, in tests without a `!windows` constraint), so these packages'
+  Windows code is untested until their tests are ported.
+- **What holds it.** `internal/ciguard/windows_lane_test.go` keeps its
+  pull request predicate byte for byte equal to `tests.yml`'s, fails when a
+  package gains a Windows-only file the lane does not test (or does not
+  compile on windows/amd64 with its tags) unless the guard exempts the
+  package by name with a reason (`e2e`), keeps both `paths` filters equal,
+  free of negations and over every package of the lane, keeps its
+  pull request branch filters equal to `tests.yml`'s, pins every step's
+  script to one template — `set -euo pipefail`, the quarantine read from
+  `scripts/ci/test-quarantine.tsv` in `-skip` mode, then one `go test
+  -mod=vendor -count=1 -timeout <d> [-tags <tags>] -skip "$quarantine"`
+  over package paths, whose `-tags` names only tags the `//go:build` line
+  of a Windows-only file of those packages names (today `desktop`; `race`
+  is refused) — so no other command or argument can filter a step's tests
+  or hide their failure, and refuses what would change a step from outside
+  its script (an `env:` key other than `CGO_ENABLED`, an action
+  other than checkout and setup-go or an input of theirs that checks out
+  another commit or installs another Go, a step shell, a step condition, a
+  key of the workflow the guard does not read such as `working-directory:`, a
+  `needs:`), keeps its workflow name its own (no other workflow's, no
+  `workflow_run` listener's, so its concurrency group never holds a
+  `🧪 Tests` run), keeps one daily schedule and a `contents: read` token,
+  keeps every job's check name off the required and held contexts, and
+  requires `-count=1` on every `go test` of every workflow.
+
+Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
+-mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).
 
 ## Running the Mongo conformance harness locally
 

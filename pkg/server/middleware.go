@@ -325,6 +325,9 @@ func (s *Server) stampIdentity(w http.ResponseWriter, r *http.Request, id auth.I
 			return nil, false
 		}
 	}
+	if !s.allowCuratorRequest(w, r, id) {
+		return nil, false
+	}
 	ctx := auth.WithIdentity(r.Context(), id)
 	if id.TeamID == "" {
 		if !tenantFreePathMethod(r.Method, r.URL.Path) {
@@ -419,6 +422,7 @@ func isPublicPath(path string) bool {
 		"/api/auth/password/change",
 		"/api/auth/password/reset/request",
 		"/api/auth/password/reset/confirm",
+		"/api/auth/email/confirm",
 		"/api/auth/register",
 		"/api/auth/refresh",
 		"/api/auth/logout",
@@ -467,7 +471,9 @@ func isPublicPath(path string) bool {
 	// runner-launched run carries no JWT.
 	if strings.HasPrefix(path, "/api/v1/mcp/") ||
 		path == "/api/v1/forge/publish-review" || path == "/api/v1/forge/pull-request" || path == "/api/v1/forge/delivery-preflight" ||
-		path == "/api/v1/forge/dispatch-workflow" {
+		path == "/api/v1/forge/dispatch-workflow" ||
+		path == "/api/v1/forge/security-alerts" || path == "/api/v1/forge/dismiss-alerts" ||
+		path == "/api/v1/forge/launch-review" {
 		return true
 	}
 	if strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/static/") {
