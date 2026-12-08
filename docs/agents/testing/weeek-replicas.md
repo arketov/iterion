@@ -96,12 +96,11 @@ violation ([testing.md](../../features/weeek-sync-v2/spec/testing.md), "Охра
 keys of the v1 record are gone) and О10 (the journal guard) are in
 [weeek-acceptance.md](weeek-acceptance.md).
 
-### The guard of the idle pass (О3) and the rollback check (Пв6)
+### The guard of the idle pass (О3)
 
 | Test | What it keeps | Where |
 |---|---|---|
 | О3 `TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard` | one pair of every kind of divergence the status table resolves (rows С-1, С-2, С-5…С-13, with and without a column), then a hundred passes over the state it left: 0 writes and 0 task reads in the fake journal, 0 writes through the counting native store, the board byte-identical, every counter zero but `unchanged`, no refusal line logged again (negative controls: the first pass over the same state writes, and so does a pass after one new divergence); and `TestGuardO3_AHundredPassesAfterTheImport…` — after an import of 5 open tasks (2 subtasks) a hundred passes create no card, write nothing and leave the blockers as they were (control: the first pass creates the cards, a new task creates one more) | `pkg/weeek/reconcile/guard_noop_test.go` |
-| Пв6 `TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks` | a server without the integration while the binding stays enabled writes nothing; the return continues from the agreed values of the links: sides unchanged — 0 writes, one card moved in iterion meanwhile — exactly its two writes and one confirming read, then rest | `pkg/weeek/status_service_test.go` |
 
 The status itself is layer П over the fake server, the real local board and the
 real client: `status_pass_test.go` (stage A, the rows that write nothing to

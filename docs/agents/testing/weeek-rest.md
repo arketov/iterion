@@ -12,7 +12,6 @@ a stand-in: the sign-in, the two rungs of the right and the audit line.
 | Golden Г3 — the success bodies of R2…R12 and the error body of every catalog row | `TestAnswerBodies_MatchGoldenG3` | `pkg/weeek/api/testdata/answer_bodies.golden` |
 | The same sequence over the real server, the `Origin` check of the changing routes, the cloud ladder, the registry of the reference, the readers of the registrations | `weeek_routes_test.go` | `pkg/server` |
 | Guard О7 — the routes are exactly the eleven of the contract (R1…R12 without R4), no route of the boards, no webhook, no listener | `guard_routes_test.go` | `pkg/weeek` |
-| Check Пв5 — a mixed fleet over one Mongo | `TestRollout_Pv5_…` | `pkg/weeek`, `mongo-conformance` |
 
 - **The rig** (`rig_test.go`) builds one `*rig` per scenario: a local or cloud mode,
   a memory binding store on a controlled clock, a native board in a temp dir, a

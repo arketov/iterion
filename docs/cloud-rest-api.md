@@ -801,8 +801,8 @@ field is the field absent.
 
 A `404` **without** `error_code` is not an answer of a route: it is the general
 code saying either that the route is not on this server (no binding store — a
-local studio whose native board did not open — or an older build in a mixed
-fleet; the text is `no such API endpoint: <path>`) or, on a changing request in
+local studio whose native board did not open; the text is
+`no such API endpoint: <path>`) or, on a changing request in
 the cloud, that the team does not exist (`unknown team …`). A client therefore
 reads a `404` with no code on R1 as "this server has no WEEEK integration" and
 never as "no binding" (no binding is `200` with `binding: null`).
