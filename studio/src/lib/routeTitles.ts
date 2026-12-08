@@ -33,6 +33,7 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/runs/:id", title: "Run" },
   { pattern: "/runs", title: "Runs" },
   { pattern: "/bots/new", title: "New bot" },
+  { pattern: "/bots/:name/workspace", title: "Bot workspace" },
   // Derived: the catalog name is in the URL itself.
   { pattern: "/bots/:name" },
   { pattern: "/bots", title: "Bots" },
@@ -53,13 +54,14 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/skills", title: "Skills" },
   { pattern: "/secrets", title: "Secrets" },
   { pattern: "/integrations", title: "Integrations" },
+  { pattern: "/integrations/bind", title: "Add a bot to repositories" },
   { pattern: "/integrations/connect", title: "Connect a repository" },
-  { pattern: "/integrations/bind", title: "Bind a bot" },
   { pattern: "/account", title: "Account" },
   { pattern: "/orgs/:id", title: "Organization" },
   { pattern: "/teams/:id", title: "Team" },
   { pattern: "/repos/:key", title: "Repository" },
   { pattern: "/sitemap", title: "Sitemap" },
+  { pattern: "/veilles", title: "Mes veilles" },
   { pattern: "/config-editor", title: "Config editor" },
 ];
 

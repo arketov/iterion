@@ -197,6 +197,7 @@ func (s *Server) routes() {
 	if s.authSvc != nil {
 		s.registerRoutingPolicyRoutes()
 		s.registerPriceFeedRoutes()
+		s.registerRunPolicyRoutes()
 	}
 	// Key pools (ADR-164): the named pools, their entries and the
 	// per-scope attachments. Registered inside the auth gate like the
@@ -211,6 +212,9 @@ func (s *Server) routes() {
 	}
 	if s.authSvc != nil {
 		s.registerCredentialPreviewRoutes()
+		// The bot setup read model (#3973): a view over the stores above,
+		// each step degrading to n/a when its store is not wired.
+		s.registerBotSetupRoutes()
 	}
 	// Per-credential usage views (#641): what the org bucket cannot answer.
 	if s.credUsage != nil && s.authSvc != nil {
@@ -460,6 +464,16 @@ func (s *Server) routes() {
 		// forgeDispatchWorkflowPath): the REST inventory reads literal
 		// registrations only.
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dispatch-workflow", s.handleForgeDispatchWorkflow)
+		// The security-alert read and dismissal of the same grant, honoured
+		// only for a grant carrying the matching capability (the
+		// security_alerts scope). Spelled literally (= forgeSecurityAlertsPath,
+		// forgeDismissAlertsPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/security-alerts", s.handleForgeSecurityAlerts)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dismiss-alerts", s.handleForgeDismissAlerts)
+		// The review launch of the same grant, honoured only for a grant
+		// carrying publishCapReviewLaunch (forge.review_bots). Spelled
+		// literally (= forgeLaunchReviewPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/launch-review", s.handleForgeLaunchReview)
 	}
 	// Event-driven trigger subscription CRUD backing the Triggers /
 	// Automations view. No-op without a TriggerStore.

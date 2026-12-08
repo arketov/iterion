@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/internal/gittest"
 	"github.com/arketov/iterion/pkg/backend/secretguard"
 	"github.com/arketov/iterion/pkg/dsl/ir"
@@ -716,7 +717,7 @@ func firstRef(s string) string {
 // compiled bundle, the counterpart of toolCommand for script-form nodes.
 func toolScript(t *testing.T, rel, node string) string {
 	t.Helper()
-	pr := parseBotUnit(rel)
+	pr := catalogtest.ParseBotUnit(rel)
 	if pr.File == nil {
 		t.Fatalf("parse produced no File")
 	}

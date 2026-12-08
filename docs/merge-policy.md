@@ -193,7 +193,7 @@ on the integrated tree.
   `native_exec_runner_test.go` to the same base with its own
   `CI_NATIVE_EXEC_RUNNER` tail, whatever class its neighbours take: no class
   variable can send its Bubblewrap mount to an ARC pod. The other workflows on
-  `arc-runners` (`arc-canary`, `arc-kind-probe`, `test-quarantine`) are
+  `arc-runners` (`test-quarantine`) are
   outside this guard and stay on `arc-runners`. `arc-canary` probes
   `arc-runners` only: once a class variable is set, a dead scale set behind
   it stalls that class unpaged — for `CI_SMALL_RUNNER`, the required `test`,
@@ -255,7 +255,11 @@ dispatch run of this repository, created inside the window plus two hours
 (a rerun of an old run proves an old sha), whose latest attempt concluded
 success with every `race-shard (N)` job a success. **A red heavy run keeps
 every push heavy until a green heavy run lands**: it never buys a light
-window. When the gate cannot read the history or the window it warns and
+window. **Neither does a rerun** (#3797). A green heavy run whose latest
+attempt is not its first makes the push heavy: a full rerun of an old light
+push runs heavy and proves that old sha, not the pushes after it. A rerun
+still in flight inside the window makes it heavy too. A flake rerun therefore
+costs one extra heavy run. When the gate cannot read the history or the window it warns and
 decides heavy; a gate that fails leaves no answer, and the push runs heavy
 too. `CI_HEAVY_EVERY_HOURS=0` makes every push heavy. The
 heavy layer thus runs about as often as a nightly would, and only when `main`
@@ -370,9 +374,26 @@ one head in no guaranteed order, each judging the labels of its own
 snapshot, and the later one cancels the other: if the unlabelled snapshot
 comes last, a pull request that asked for CI ends refused. So add `ci:run`
 BEFORE pushing, and the synchronize payload already carries it; open a new
-pull request first and label it once its `opened` run exists. The refusal
-says so when the pull request already carries the label: push, or remove
-and re-add it.
+pull request first and label it once its `opened` run exists.
+
+**A stale refusal heals itself** (#3807). When the refusal completes, the
+`pr-ci-heal` workflow (`scripts/ci/prciheal`) reruns the labelled run it
+cancelled. It acts only when all of the following hold:
+
+- the run is a refusal by the policy;
+- the pull request still carries `ci:run` or `ci:full`, on the same head;
+- nothing newer runs on that head;
+- an older first attempt of that head was cancelled after its legs had
+  started.
+
+A rerun replays the labelled event, so it runs the light layer. It never
+reruns a second attempt. Every check run the rerun creates is newer than
+the refusal's, which has completed by then. So the newest check of each
+name, the one GitHub reads, is the rerun's, and the order the refusal
+relies on (below) holds. The refusal says so. If no rerun starts within
+minutes, push, or remove and re-add the label. To judge a run by hand,
+dispatch `pr-ci-heal` with its `run_id`; a dispatch is a dry run unless
+`dry_run` is off.
 
 `vendor-check`, `golangci` and `fmt-check` wait for `brand`. On a refused
 pull request they skip, and a skipped job reports success the moment it is
@@ -387,9 +408,13 @@ ci:affected` (#3739) selects the tests a diff can reach, but as an
 **advisory local tool**, not a gate: it picks which tests a session runs
 first, before the full gate (`task check`). Its static scan cannot see every
 way a test finds the repository root, so a selection is no proof that the
-tests it leaves out are unaffected, and CI does not use it. Wiring it into
-CI needs a dynamic read audit first — every test binary traced against the
-declarations ([#3739](https://github.com/SocialGouv/iterion/issues/3739)).
+tests it leaves out are unaffected, and CI does not use it. One blind spot
+is kept on purpose ([#3891](https://github.com/SocialGouv/iterion/issues/3891)):
+a read whose path is a lone `../` outside a `filepath.Join`, such as
+`os.ReadDir("../")` or `"../" + name`, is unseen. Counting those literals
+failed the scan's guard on pull requests that read nothing there. Wiring it
+into CI needs a dynamic read audit first — every test binary traced against
+the declarations ([#3739](https://github.com/SocialGouv/iterion/issues/3739)).
 
 **Before pushing**, a session runs `task check` (the
 [review-and-merge](agents/workflow/review-and-merge.md) discipline), adds
@@ -409,8 +434,8 @@ witness, and a deterministic workflow,
 | red on attempt 1 | reruns the failed jobs, once, only if it is `main`'s newest run (push or nightly): a rerun joins the concurrency group and could cancel a newer run, so an older red run is left to the newer one, which main-watch names |
 | green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub) |
 | red on the rerun, or green with a job that failed on attempt 1 not a `success` on it (skipped, absent, or anything else): a **regression** | one `main red` ticket naming the failing tests (attempt 1's, for a green rerun that did not pass them) and the pull requests merged since the last green run — for a heavy red, the last green **heavy** run; such a green rerun is no green verdict either, so it closes nothing, and its ticket is never revertable: no change is known to have turned `main` red |
-| still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); a proposal whose record failed is recorded by the next pass as it stands — open (the original told), merged by a person (the step done, the original told), closed unmerged (refused) |
-| green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
+| still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); an open or merged proposal on the suspect's revert branch is recorded as it stands — open (the original told the ticket records it), merged by a person (the step done, the original told), closed unmerged (refused) — whether this ticket's earlier pass opened it and failed to record it, or an earlier ticket naming the same suspect did (its record says it was opened on an earlier pass, never that this pass opened it); that happens before any refusal reason is read (a heavy run that kept the light episode red since included), so no refusal is written beside it; only a ticket of one suspect, the only kind the step opens a proposal for, reads its suspect's revert branch that early, and an open proposal carrying main-watch's closing marker of a ticket's green run is never taken as the ticket's own (the revert step refuses, naming it) |
+| green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes. main-watch closes a proposal only there, on the green run that closes a ticket: its own, or a later `main red` ticket naming its suspect among its suspects — so a proposal whose ticket a person closed first stays open until a person closes it, or until main-watch closes it on the green run that closes such a later ticket. Its closing comment, posted before the close, carries a marker naming the ticket, so an open proposal carrying the marker of another ticket (a person reopened it, or the close failed and that ticket was closed by hand) is left to a person. A marker of the same ticket is an earlier pass that commented: when the proposal's timeline shows no reopening after it, the close failed and the next pass closes it without a new comment; when it does, a person reopened what main-watch closed, and the proposal stays open, as its closing comment says, while the ticket's comment names it |
 
 Failing tests are read from the failed jobs' logs (`--- FAIL` lines, and the
 tests a `-timeout` panic lists). A job that failed with no FAIL line is
@@ -437,7 +462,12 @@ checkout and Go only, so the row would redden it instead.
 `scripts/ci/heavy-gate.sh`'s predicate (a light run lists `race-shard` once,
 skipped). A red episode is heavy when its red run was (for a green rerun that
 did not pass its failures, the attempt that failed), when a heavy run stayed
-red in it since, or when its ticket predates the weight. Only a green heavy run
+red in it since, or when its ticket predates the weight. A heavy run stayed
+red when its rerun did, or when its green rerun left a failure unproven; a run
+red on its first attempt only, never rerun because a newer run judges `main`,
+is not confirmed and does not count. main-watch reads it from the marker it
+writes on the ticket, and from `main`'s runs themselves while its run listing
+still holds that run, so a marker whose comment failed to post still counts. Only a green heavy run
 closes a heavy episode: a light green run skipped the legs that failed. Its
 suspects start from the last green heavy run, and the revert clock reads the
 newest heavy run, passing over the light runs since and over a red run whose
@@ -638,14 +668,24 @@ gate.** What it owes:
    chasing. So **build the integrated tree locally and run the gate on it**: a
    fresh worktree on `origin/main`, `git merge --no-ff` each branch going in, then
    `task ci:gate` on that tree — not `task check` alone, which runs nothing
-   under `-race`. That tests the merge ref, which the non-strict
+   under `-race`. The gate prepares that tree before its first member — the
+   map's `prepare`, which fetches the chart's untracked sub-chart archives as
+   CI does before its Go suites — and a step that fails is a refusal (exit 2),
+   never a red member (#3892). That tests the merge ref, which the non-strict
    policy never does. Measured on 2026-11-10 with four branches: `main` had
    re-pinned `docs/merge-gate.md` in the reading golden and one branch changed the
    **adjacent** line (`docs/merge-policy.md`), so the hunks overlapped — green
-   apart, conflicting combined. Resolve a golden conflict by regenerating it
-   (`git checkout --ours`, then `corpus-reading --write`, then check only your own
-   files moved), never by picking a side; and note `rerere` will offer a replay
-   from the train merge that is not valid for a rebase.
+   apart, conflicting combined. Since #3932 the golden pins by content and a
+   doc edit no longer moves it; it conflicts only between two re-pins (a
+   reader change against a release cut). Resolve such a conflict by taking
+   main's golden (`git checkout --ours` in a rebase onto main, `--theirs` in
+   a merge of main), then `task corpus:reading`: content pins need no
+   regeneration for the branch's doc edits. A branch that is itself a reader
+   change re-pins its moved readings with `corpus-reading --write
+   --accept-moved` and checks they are its own; a `--write` over the
+   conflicted file judges the readings against HEAD's golden and refuses a
+   moved one without that flag. Note `rerere` will offer a replay from the
+   train merge that is not valid for a rebase.
 4. **The trailers, greppable** — `Adversarial-Rounds:` / `Adversarial-Model:`
    (the reviewer marked **self** when the loop was a self-review), plus
    `Gate-Bypass: revi/review parked (quota) — #<pr>` in the squash body, since
@@ -799,12 +839,30 @@ exercised by `internal/ciguard/release_major_hold_test.go`:
   blank input on `main` is **refused** (red) while a major is pending;
 - only the dispatch of the **exact** `N+1.0.0` cuts the major; the word
   `major` and any higher version are refused with that message;
-- a ref other than `main` is not guarded here — the hold protects main alone,
-  and the `release/*` line owns its own rules.
+- on a `release/vN` maintenance line, no major is ever cut. A dispatch
+  releases `patch`, `minor` or an explicit `vN.x.y`. It is refused when it
+  asks for a major, when the line itself recommends one, or when the line's
+  last release is not a `vN`. An automatic run never releases a line
+  ([release line](agents/workflow/release-line.md));
+- any other ref is refused.
 
-With no breaking change pending, every run releases exactly as before. The
-release hold decides *whether this run may tag* — how the major is cut, and
-when, is a separate decision, not this hold's.
+On every ref, the hold also refuses two inputs:
+- before any rule reads it, an input that is not blank, `patch`, `minor`,
+  `major` or an explicit `X.Y.Z` with at most eight digits per number and no
+  leading zero;
+- an explicit version that is not above the branch's last release, because
+  release-it would make it the base of every later bump.
+
+Beyond those refusals, a run with no breaking change pending releases exactly
+as before. The release hold decides *whether this run may tag*. How the major
+is cut, and when, is a separate decision, not this hold's.
+
+A hold also stops the reading golden's periodic re-pin: each cut re-pins
+internal/mdcode's committed-reading golden (`cmd/corpus-reading --cut`), and
+after about ten days without one the witness falls under its 75 % floor on
+every pull request. During a long hold, one pull request running `task
+corpus:reading -- --write` re-pins the corpus; a reading that moved on
+unchanged content still needs `--accept-moved`, and its review.
 
 ## A rebuilt group's older runs are cancelled
 
@@ -1015,8 +1073,8 @@ shape, and lands the pull requests **without waiting for their CI**:
    meanwhile means a new train. A `chore: release` commit the release bot
    pushes during the landing is not such an advance only when `git show
    --stat` lists `CHANGELOG.md`, `charts/iterion/Chart.yaml`, `package.json`
-   and the reading golden alone (the cut moves two of its reading-golden
-   lines). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
+   and the reading golden alone (the cut may move any of its reading-golden
+   lines: it re-pins the whole corpus). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
    bot or example manifest; see [release](agents/workflow/release.md) — moves
    code, and the pull requests not yet landed are trained again on it. The
    landing carries the lane's trailers
@@ -1028,9 +1086,20 @@ shape, and lands the pull requests **without waiting for their CI**:
 
 A pull request lands **reviewed**: `task ci:train -- land` refuses, before
 it pushes or disarms anything, one whose gated head has neither a green
-`revi/review` (its newest status there) nor a recorded local loop
-(`Adversarial-Rounds:` of 1 or more with `Adversarial-Model:`, in its
-description: a commit trailer does not count). `-override-review "<reason>"` lands it anyway
-and writes `review: OVERRIDE (<reason>)` into its `Landing-Train:` line. A
-Revi finding that arrives after the landing is **fixed forward**, in a new
-pull request.
+`revi/review` (its newest status there) nor a recorded local loop at the
+parity bar (`Adversarial-Rounds:` of 2 or more with `Adversarial-Model:`, in
+its description: a commit trailer does not count, and a single round is
+below the [bar](agents/workflow/adversarial-review-loop.md#where-the-loop-meets-the-gate)).
+The evidence is read again, always on the gated head, before the train
+pushes its resolution onto a branch and right before each merge: evidence
+that no longer holds stops the landing there — the record gone with no Revi
+green, or Revi no longer green with no record. A Revi failure does not stop a
+pull request whose description still records a loop. The pull request itself
+is read again at both points — open, not a draft, on main, at the head the
+landing expects, auto-merge off — so the train never writes a branch for a
+pull request that no longer lands. A push of the resolution that git reports
+failed is read back: a branch that carries it is recorded as updated.
+`-override-review "<reason>"`, given once, lands it anyway and writes
+`review: OVERRIDE (<reason>)` into its `Landing-Train:` line and the comment
+on the pull request; a recorded loop writes its rounds and model there. A Revi finding
+that arrives after the landing is **fixed forward**, in a new pull request.

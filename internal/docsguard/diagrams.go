@@ -181,6 +181,12 @@ func IterionSpec() Spec {
 				"at its own .Collection site, which resolves the name for the swept lists; NewMongoStoreIn's other " +
 				"caller is store_conformance_test.go, which passes a fresh per-build name no page draws.",
 			Names: []string{"connections"},
+		}, {
+			Site: "pkg/migrate/readonly.go:Collection",
+			Evidence: "the read-only census handle takes the name a migration item asks for. The census items in " +
+				"pkg/migrate/preflight reach collections through it, each named at its own static .Collection site " +
+				"that resolves the name, so this row names none; an item that passes a computed name adds it here.",
+			Names: []string{},
 		}},
 		Gates: []GateRef{
 			{"canViewTeam", "pkg/server/auth_authz.go"},

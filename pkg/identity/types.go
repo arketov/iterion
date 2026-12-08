@@ -18,6 +18,7 @@ package identity
 
 import (
 	"errors"
+	"net/mail"
 	"slices"
 	"strings"
 	"time"
@@ -31,15 +32,12 @@ const (
 	RoleMember Role = "member"
 	RoleAdmin  Role = "admin"
 	RoleOwner  Role = "owner"
-	// RoleConfigEditor is an ORTHOGONAL least-privilege capability, NOT a rung
-	// on the viewer<member<admin<owner ladder (ADR-078): it grants exactly one
-	// thing — edit this team's config-shares — and nothing else. It ranks 0, so
-	// AtLeast never places it in the ladder (it is neither ≥ viewer nor is any
-	// ladder role ≥ it), yet Valid() accepts it so it round-trips through the
-	// JWT claim and the member-management API. Standard team gates admit
-	// AtLeast(RoleViewer) (equivalent to the old Valid() for the four ladder
-	// roles), which excludes this; only canEditConfigShares admits it.
+	// RoleConfigEditor is the legacy configuration and bot-authoring capability.
+	// It is orthogonal to the viewer/member/admin/owner ladder (rank 0).
+	// RoleConfigCurator narrows it to shared configuration for end users.
 	RoleConfigEditor Role = "config_editor"
+	// RoleConfigCurator edits shared configuration without bot authoring or the operator console.
+	RoleConfigCurator Role = "config_curator"
 )
 
 // rank gives a totally-ordered weight so callers can express
@@ -71,7 +69,9 @@ func (r Role) AtLeast(want Role) bool {
 // Valid reports whether r is an assignable role — the four ladder roles plus
 // the orthogonal config_editor capability (rank 0, so ladder comparisons
 // exclude it, but it is still a real, storable, JWT-round-trippable role).
-func (r Role) Valid() bool { return r.rank() > 0 || r == RoleConfigEditor }
+func (r Role) IsConfigOnly() bool { return r == RoleConfigEditor || r == RoleConfigCurator }
+
+func (r Role) Valid() bool { return r.rank() > 0 || r.IsConfigOnly() }
 
 // OrgRole is the org-level RBAC level — coarser than the per-team
 // Role: an org member is granted access to 0..N teams within the org,
@@ -223,6 +223,14 @@ type User struct {
 	// (the "create a GitHub App" org picker) or at GitHub SSO login. Used only as
 	// UI hints (the org dropdown); never an authorization input.
 	GitHubOrgs []string `bson:"github_orgs,omitempty" json:"github_orgs,omitempty"`
+	// EmailHistory is every address the account has held, the current one
+	// included, normalized. A unique multikey index holds each address to one
+	// account until that account is erased, so an address the account left
+	// cannot name another person: an erasure reaches the traces of every
+	// address in the list (invitations, run-note authors, audit rows) and
+	// no one else's. Empty on a row written before the field existed: its
+	// current address is held by the email index alone.
+	EmailHistory []string `bson:"email_history,omitempty" json:"-"`
 }
 
 // TeamStatus controls whether a team (org) can run work. An empty
@@ -276,15 +284,37 @@ type Team struct {
 	SuspendedBy   string     `bson:"suspended_by,omitempty" json:"suspended_by,omitempty"`
 	SuspendReason string     `bson:"suspend_reason,omitempty" json:"suspend_reason,omitempty"`
 
-	// Per-team executor caps. Zero means "inherit the platform default".
-	// These stay team-level (they protect each workspace's executor);
-	// the monthly run/cost budget is org-level (see Org).
+	// Per-team limits, read by the one limit resolver (ADR-175 D0): 0
+	// inherits the next layer, a negative value is explicitly unbounded at
+	// this layer, a positive value is the limit.
 	// MaxConcurrentRuns caps simultaneously active (queued + running)
 	// runs for the team.
 	MaxConcurrentRuns int `bson:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
 	// LaunchRatePerMin caps run-launch requests per minute (token
 	// bucket, burst = the same value).
 	LaunchRatePerMin int `bson:"launch_rate_per_min,omitempty" json:"launch_rate_per_min,omitempty"`
+	// MaxConcurrentRunsOverride and LaunchRatePerMinOverride are the
+	// platform's word on the two executor caps above, written by a
+	// super-admin alone (PUT /api/admin/teams/{id}/caps-override). The
+	// team's own value, the org admin's, never lifts the team past the
+	// platform default, even one set after it was written; an override
+	// does, and it wins over the team's own value. 0 is no override; a
+	// negative value is explicitly unbounded; a positive value is the cap.
+	MaxConcurrentRunsOverride int `bson:"max_concurrent_runs_override,omitempty" json:"max_concurrent_runs_override,omitempty"`
+	LaunchRatePerMinOverride  int `bson:"launch_rate_per_min_override,omitempty" json:"launch_rate_per_min_override,omitempty"`
+	// MonthlyRunQuota and MonthlyCostCapUSD are the team's CEILINGS under
+	// its org's monthly budget (ADR-175 D2): the most this team may consume
+	// of the org's month, counted on orgusage.TeamSubject. A ceiling
+	// contains a team and promises it nothing; the ceilings of one org may
+	// sum past the org's limit.
+	//
+	// Their storage keys are NOT monthly_run_quota / monthly_cost_cap_usd:
+	// team documents written while the team was the org (June 2026) still
+	// carry the org's budget under those keys — the org backfill left them
+	// in place — and reading them as ceilings would bind teams to limits
+	// nobody set as ceilings.
+	MonthlyRunQuota   int     `bson:"ceiling_monthly_run_quota,omitempty" json:"monthly_run_quota,omitempty"`
+	MonthlyCostCapUSD float64 `bson:"ceiling_monthly_cost_cap_usd,omitempty" json:"monthly_cost_cap_usd,omitempty"`
 
 	// RunnerPool names the sovereign runner pool (#2029) every run of this
 	// team MUST execute on. Empty = the shared default pool. Written ONLY
@@ -676,6 +706,14 @@ var (
 	// ErrUserPasswordChanged is UserPatch.IfPasswordHash refusing the write:
 	// the row's password hash is no longer the one the caller verified.
 	ErrUserPasswordChanged = errors.New("identity: user password changed under this write")
+	// ErrUserEmailChanged is UserPatch.IfEmail refusing the write: the row's
+	// address is no longer the one the caller read.
+	ErrUserEmailChanged = errors.New("identity: user email changed under this write")
+	// ErrEmailPatchUnguarded is a UserPatch naming Email without IfEmail: an
+	// address change is written over the address it replaces, never blind.
+	ErrEmailPatchUnguarded = errors.New("identity: an email change names the address it replaces (IfEmail)")
+	// ErrInvalidEmail is an address that does not parse as one bare mailbox.
+	ErrInvalidEmail = errors.New("identity: invalid email address")
 	// ErrReservedEmail is a store refusing to create an account under
 	// ErasedEmailDomain: the domain is the erasure markers', and a row
 	// registered there would block the erasure whose marker it takes.
@@ -691,6 +729,43 @@ var (
 // users collection is on the normalized form.
 func NormalizeEmail(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// ValidateEmail answers addr normalized when it is one bare mailbox
+// ("a@b.example", no display name, no angle brackets) outside the erasure
+// markers' domain: ErrInvalidEmail otherwise, or ErrReservedEmail.
+func ValidateEmail(addr string) (string, error) {
+	norm := NormalizeEmail(addr)
+	parsed, err := mail.ParseAddress(norm)
+	if err != nil || parsed.Name != "" || parsed.Address != norm {
+		return "", ErrInvalidEmail
+	}
+	if IsErasedEmail(norm) {
+		return "", ErrReservedEmail
+	}
+	return norm, nil
+}
+
+// createdEmailHistory is the EmailHistory a new row is written with: the
+// addresses the caller handed, normalized, then the account's own address.
+func createdEmailHistory(u User) []string {
+	history := make([]string, 0, len(u.EmailHistory)+1)
+	for _, a := range u.EmailHistory {
+		history = addEmailHistory(history, NormalizeEmail(a))
+	}
+	return addEmailHistory(history, NormalizeEmail(u.Email))
+}
+
+// addEmailHistory answers history with each of addrs appended once, in
+// order: the `$addToSet` with `$each` the Mongo twin writes.
+func addEmailHistory(history []string, addrs ...string) []string {
+	out := slices.Clone(history)
+	for _, a := range addrs {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // SlugifyTeamName produces a URL-safe slug from a team name. We
@@ -765,6 +840,17 @@ type UserPatch struct {
 	// stamps under the hash it verified, so a sign-in whose password was
 	// replaced while it was being checked is refused rather than recorded.
 	IfPasswordHash *string
+	// Email, when non-nil, moves the account to this address (normalized by
+	// the store) and adds both it and the address it replaces (IfEmail) to
+	// EmailHistory. It requires IfEmail (ErrEmailPatchUnguarded). An address
+	// another account holds, now or in its history, answers
+	// ErrEmailAlreadyTaken; the erasure markers' domain, ErrReservedEmail.
+	Email *string
+	// IfEmail, when non-nil, is a precondition evaluated with the write: the
+	// row's address must still equal it, or the row is left untouched and the
+	// call returns ErrUserEmailChanged. It is what keeps two address changes
+	// from both landing, each over a history the other no longer matches.
+	IfEmail *string
 }
 
 // UserLockout is the brute-force lockout pair UserPatch.Lockout writes
@@ -780,7 +866,7 @@ type UserLockout struct {
 func (p UserPatch) Empty() bool {
 	return p.Name == nil && p.PasswordHash == nil && p.Status == nil && p.IsSuperAdmin == nil &&
 		p.DefaultTeamID == nil && p.DefaultOrgID == nil && p.GitHubOrgs == nil &&
-		p.LastLoginAt == nil && p.Lockout == nil
+		p.LastLoginAt == nil && p.Lockout == nil && p.Email == nil
 }
 
 // refusedStatuses lists every status the patch does not write over: the ones
@@ -805,12 +891,30 @@ func (p UserPatch) statusRefused(status UserStatus) bool {
 
 // validate refuses a patch no store may write whatever the row: one that
 // sets UserStatusErased, which Store.EraseUser alone writes, together with
-// the anonymization it stands for.
+// the anonymization it stands for; one that moves the address blind (no
+// IfEmail) or into the erasure markers' domain.
 func (p UserPatch) validate() error {
 	if p.Status != nil && *p.Status == UserStatusErased {
 		return ErrErasedStatusReserved
 	}
+	if p.Email != nil {
+		if p.IfEmail == nil {
+			return ErrEmailPatchUnguarded
+		}
+		if IsErasedEmail(*p.Email) {
+			return ErrReservedEmail
+		}
+	}
 	return nil
+}
+
+// newEmail is the normalized address an Email patch writes, and the one
+// it replaces; ok is false when the patch moves no address.
+func (p UserPatch) newEmail() (to, from string, ok bool) {
+	if p.Email == nil {
+		return "", "", false
+	}
+	return NormalizeEmail(*p.Email), NormalizeEmail(*p.IfEmail), true
 }
 
 // precondition is the refusal the patch's preconditions give the row u: nil
@@ -821,6 +925,9 @@ func (p UserPatch) precondition(u User) error {
 	}
 	if p.IfPasswordHash != nil && u.PasswordHash != *p.IfPasswordHash {
 		return ErrUserPasswordChanged
+	}
+	if p.IfEmail != nil && u.Email != NormalizeEmail(*p.IfEmail) {
+		return ErrUserEmailChanged
 	}
 	return nil
 }
@@ -861,17 +968,27 @@ type TeamPatch struct {
 	// team-private) the run visibility axis (ADR-148). Same pointer rule
 	// as RunnerPool: "" is a meaningful write.
 	RunVisibility *string
-	// MaxConcurrentRuns / LaunchRatePerMin, when non-nil, set the team's
-	// executor caps (nil = untouched; the caps route is the writer).
+	// MaxConcurrentRuns / LaunchRatePerMin / MonthlyRunQuota /
+	// MonthlyCostCapUSD, when non-nil, set the team's limits (nil =
+	// untouched; the caps route is the writer).
 	MaxConcurrentRuns *int
 	LaunchRatePerMin  *int
+	MonthlyRunQuota   *int
+	MonthlyCostCapUSD *float64
+	// MaxConcurrentRunsOverride / LaunchRatePerMinOverride, when non-nil,
+	// set the platform's override of the executor caps (nil = untouched;
+	// the super-admin caps-override route is the writer).
+	MaxConcurrentRunsOverride *int
+	LaunchRatePerMinOverride  *int
 }
 
 // Empty reports whether the patch would write nothing.
 func (p TeamPatch) Empty() bool {
 	return p.Name == nil && p.Slug == nil && p.OrgID == nil && p.Status == nil &&
 		p.RunnerPool == nil && p.LLMFallback == nil && p.RunVisibility == nil &&
-		p.MaxConcurrentRuns == nil && p.LaunchRatePerMin == nil
+		p.MaxConcurrentRuns == nil && p.LaunchRatePerMin == nil &&
+		p.MonthlyRunQuota == nil && p.MonthlyCostCapUSD == nil &&
+		p.MaxConcurrentRunsOverride == nil && p.LaunchRatePerMinOverride == nil
 }
 
 // OrgPatch is TeamPatch's org-level twin, for the same reason: the org

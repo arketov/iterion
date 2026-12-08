@@ -8,6 +8,7 @@ This index describes the current repository state. Guides and references below a
 |---|---|
 | [getting-started.md](getting-started.md) | One copy-paste prompt that has your AI agent install the CLI and skill, connect to iterion.cloud, check the connection, then propose a first bot on one of your repositories. |
 | [current-state.md](current-state.md) | Living as-built overview: shipped surfaces, runtime/backend status, security defaults, cloud control plane, and known limits. |
+| [migrations/v8.md](migrations/v8.md) | What the v8 pruning release removes, decided and not yet shipped: every retired name with its remedy and the anchor its typed refusal links, the named losses, and the behaviour changes shipped in 7.x. |
 | [why-iterion.md](why-iterion.md) | Product rationale, workflow patterns, and the asymptote lens. |
 | [install.md](install.md) | Install through the CLI, studio, desktop, Docker, cloud, dispatcher, scheduler, or TypeScript SDK. |
 | [examples.md](examples.md) | Maintained bot catalogue and focused DSL examples. |
@@ -167,7 +168,7 @@ Start with the [Iterion Cloud overview](cloud-overview.md) for the event → que
 | [agents/](agents/) | **Working on iterion itself**: the doctrine tree every agent session and contributor follows — the required before-merge review loop, bot-authoring rules, testing and dogfood discipline, the operational runbook index. [AGENTS.md](../AGENTS.md), the instruction root every agent loads, routes to it. |
 | [architecture.md](architecture.md) | End-to-end compiler, runtime, backend, persistence, control-plane, automation, and extension architecture. |
 | [code-architecture.md](code-architecture.md) | For contributors, the shape of the code: one binary and its roles, the seams with their local and cloud adapters, composition roots, where state lives, the executable architecture guards, the style and its accepted deviations, the reference harness. |
-| [development.md](development.md) | Reproducible toolchain, task graph, tests, and repository structure. |
+| [development.md](development.md) | Reproducible toolchain, task graph, tests, the advisory Windows lane, and repository structure. |
 | [e2e_coverage.md](e2e_coverage.md) | Stubbed end-to-end coverage map. |
 | [e2e-coverage-matrix.md](e2e-coverage-matrix.md) | Feature coverage inventory, Studio browser advisory lane, skip semantics and regression witnesses. |
 | [live-e2e-coverage.md](live-e2e-coverage.md) | Credentialed/live E2E coverage and compile guards. |

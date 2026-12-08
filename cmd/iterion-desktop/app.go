@@ -32,11 +32,11 @@ type App struct {
 	// must NOT stop the server on shutdown and must NOT mutate the
 	// daemon's desktop.json discovery file — both belong to the daemon.
 	usingDaemon bool
-	// embeddedProjectID / embeddedURL name the project the in-process
-	// server serves and where, set each time it (re)starts. serverURL can
-	// point elsewhere (a cloud connection); these never do.
-	embeddedProjectID string
-	embeddedURL       string
+	// embeddedURL is where the in-process server listens, set each time it
+	// (re)starts and "" while it is stopped. serverURL can point elsewhere
+	// (a cloud connection); this never does. What it serves is read from
+	// the server (openOnEmbeddedServer): a pane can switch it in place.
+	embeddedURL string
 
 	mu       sync.RWMutex
 	config   *Config
@@ -116,12 +116,6 @@ func (a *App) onStartup(ctx context.Context) {
 		wruntime.WindowShow(a.ctx)
 		wruntime.WindowUnminimise(a.ctx)
 	})
-
-	// Tell the SPA when the window is minimised: WebView2 does not hide
-	// itself, so the canvas animations would keep painting.
-	go watchWindowMinimised(ctx, windowMinimisedPollInterval,
-		func() bool { return wruntime.WindowIsMinimised(ctx) },
-		func(minimised bool) { wruntime.EventsEmit(a.ctx, eventWindowMinimised, minimised) })
 
 	// Apply persisted window state, if any.
 	if a.config.Window.Width > 0 && a.config.Window.Height > 0 {
@@ -236,8 +230,8 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 		return false
 	}
 
-	// Silent auto-stop path: if no daemon holds an in-flight run, SIGTERM
-	// them all and let the GUI exit without prompting. Probe failure (-1)
+	// Silent auto-stop path: if no daemon holds an in-flight run, ask
+	// them all to stop and let the GUI exit without prompting. Probe failure (-1)
 	// falls through to the dialog — we don't want to kill a daemon whose
 	// HTTP surface is wedged but might still be processing work.
 	if totalActiveRunsAcrossDaemons(daemons) == 0 {
@@ -289,13 +283,13 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 }
 
 // stopAllDaemons asks every daemon in the list to stop, best-effort
-// (stopDaemonProcess: SIGTERM, or the stop event on Windows). Each
-// daemon tears down its server and clears its discovery file. We don't
+// (stopRegisteredDaemon: SIGTERM, or the stop event on Windows). Each
+// daemon clears its discovery file, then drains its server. We don't
 // wait for shutdown to complete; the dialog flow needs to be responsive
-// and the daemon's drain timeout already bounds shutdown time.
+// and the daemon's drain budget already bounds shutdown time.
 func stopAllDaemons(daemons []daemonInfo) {
 	for _, d := range daemons {
-		if err := stopDaemonProcess(d.PID); err != nil {
+		if err := stopRegisteredDaemon(d); err != nil {
 			log.Printf("desktop: stop daemon pid=%d project=%s: %v", d.PID, d.ProjectDir, err)
 			continue
 		}
@@ -385,10 +379,6 @@ func (a *App) desktopAlertSink() alert.Sink {
 func (a *App) startServerForCurrentProject(ctx context.Context) error {
 	a.mu.Lock()
 	dir, storeDir := a.currentProjectServerDirsLocked()
-	var projectID string
-	if p := a.config.CurrentProject(); p != nil {
-		projectID = p.ID
-	}
 	a.mu.Unlock()
 
 	addr, err := a.server.Start(ctx, dir, storeDir)
@@ -397,7 +387,7 @@ func (a *App) startServerForCurrentProject(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.serverURL = "http://" + addr + "/"
-	a.embeddedProjectID, a.embeddedURL = projectID, a.serverURL
+	a.embeddedURL = a.serverURL
 	url := a.serverURL
 	a.mu.Unlock()
 	writeDesktopURLFile(url)
@@ -464,19 +454,32 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	}
 
 	a.server.Stop()
-	// The stopped server serves nothing until Start succeeds below.
+	// Until Start returns there is no embedded server to open a pane on:
+	// with daemons off an open is refused. The panes registered on the
+	// stopped server stay in the registry meanwhile, so an open with daemons
+	// on reuses its entry instead of spawning a daemon for a project the
+	// server is coming back on.
 	a.mu.Lock()
-	a.embeddedProjectID, a.embeddedURL = "", ""
+	stoppedURL := a.embeddedURL
+	a.embeddedURL = ""
 	a.mu.Unlock()
 	addr, err := a.server.Start(ctx, dir, storeDir)
+	a.mu.Lock()
+	// The server comes back on another port, or not at all: a pane
+	// registered on the stopped one would reload onto a closed port, so it
+	// leaves the registry.
+	a.dropConnsOnServerLocked(stoppedURL)
 	if err != nil {
+		a.mu.Unlock()
 		return nil, err
 	}
-	a.mu.Lock()
 	a.serverURL = "http://" + addr + "/"
-	a.embeddedProjectID, a.embeddedURL = "", a.serverURL
-	if current != nil {
-		a.embeddedProjectID = current.ID
+	a.embeddedURL = a.serverURL
+	// As at startup, the project the server now serves is open: the
+	// reloaded workspace shows its pane. An entry the drop above left is on
+	// another server (the project's own daemon) and keeps its pane there.
+	if current != nil && a.conns[current.ID] == nil {
+		a.registerConnLocked(&activeConn{id: current.ID, kind: ProjectKindLocal, serverURL: a.serverURL})
 	}
 	url := a.serverURL
 	a.mu.Unlock()

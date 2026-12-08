@@ -7,6 +7,7 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/queue"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/store/storetest"
 	"testing"
 )
 
@@ -55,9 +56,7 @@ func (s *runFilesRunnerStore) UploadRunFilesFrom(ctx context.Context, id string,
 	return 0, nil
 }
 func TestRunFilesPrincipalRunnerClosesAfterUpload(t *testing.T) {
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		t.Skip(err)
-	}
+	storetest.RequireIncarnation(t)
 	t.Setenv("ITERION_SANDBOX_DEFAULT", "none")
 	ctx := store.WithIdentity(context.Background(), "team", "owner")
 	base, e := store.New(t.TempDir())

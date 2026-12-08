@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/backend/toolcatalog"
@@ -121,7 +122,7 @@ func bundleHasCallableSubagents(wfs []*ir.Workflow) bool {
 }
 
 func TestSubagentPromiseChecksAConditionalFallback(t *testing.T) {
-	wf := compileBotFile(t, "whats-next/main.bot")
+	wf := catalogtest.CompileBotFile(t, "whats-next/main.bot")
 	node := wf.Nodes["nexie"].(*ir.AgentNode)
 	node.Fallbacks = []ir.Fallback{{Backend: "pi", Model: "test/model", When: "vars.rescue == true"}}
 	run := model.NewProgramExecutor(wf)
@@ -147,7 +148,7 @@ func TestSubagentPromiseChecksAConditionalFallback(t *testing.T) {
 
 func TestSubagentPromiseChecksAConditionalEnvironmentFallback(t *testing.T) {
 	t.Setenv("ITERION_TEST_SUBAGENT_BACKEND", "pi")
-	wf := compileBotFile(t, "whats-next/main.bot")
+	wf := catalogtest.CompileBotFile(t, "whats-next/main.bot")
 	node := wf.Nodes["nexie"].(*ir.AgentNode)
 	node.Fallbacks = []ir.Fallback{{Backend: "${ITERION_TEST_SUBAGENT_BACKEND:-claude_code}", Model: "test/model", When: "vars.rescue == true"}}
 	run := model.NewProgramExecutor(wf)

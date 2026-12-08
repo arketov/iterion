@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/internal/gittest"
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/runtime"
@@ -67,7 +68,7 @@ func TestResume_inTheBackgroundARefusalBeforeTheClaimIsLogged(t *testing.T) {
 		}
 	}
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err = cli.RunResumeWithFile(ctx, bot, cli.ResumeOptions{RunID: r.ID, StoreDir: storeDir, Background: true}, p)
 	var rt *runtime.RuntimeError
 	if !errors.As(err, &rt) || rt.Code != runtime.ErrCodeScratchNotPortable {

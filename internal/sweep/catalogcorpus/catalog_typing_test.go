@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
@@ -42,7 +43,7 @@ func TestCatalogBotsNoTypingRegressions(t *testing.T) {
 
 	checked := 0
 	for _, path := range targets {
-		pr := parseBotUnit(path)
+		pr := catalogtest.ParseBotUnit(path)
 		if pr.File == nil {
 			continue
 		}

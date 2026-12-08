@@ -89,6 +89,149 @@ tasks:
     cmds:
       - go test -race -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
+  test:exact:
+    desc: "The iterion_exact qualification lane, unit leg (ADR-181 D9): every package with an admission-gated test, compiled with the tag that admits protocol 1, then the skip census (internal/ciguard TestExactLaneSkipCensus) refusing any admission or service skip. Needs ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream): under the tag a missing service fails, never skips. Owed by every Exact PR until a CI job runs it; docs/agents/engine/exact-qualification-lane.md"
+    deps: [templates:dispatch-bots]
+    cmds:
+      - task: test:exact:run
+
+  test:exact:race:
+    desc: "test:exact under the race detector: the same packages, the same tag, the same skip census"
+    deps: [templates:dispatch-bots]
+    cmds:
+      - task: test:exact:run
+        vars:
+          EXACT_RACE: -race
+
+  test:exact:run:
+    internal: true
+    vars:
+      # The lane's packages, in two invocations. internal/ciguard
+      # TestExactLanePackagesAreComplete derives the set from the tree (a Go
+      # file the lane compiles that references a lane helper, or a file only
+      # the lane's build compiles) and holds the union of both lists to it.
+      EXACT_PACKAGES: ./pkg/cli ./pkg/dispatcher ./pkg/runner ./pkg/runtime ./pkg/runview ./pkg/runview/runstream ./pkg/store ./pkg/store/storetest
+      # The Mongo store harness runs alone afterwards, as in CI's
+      # mongo-conformance job: its transactions and change streams saturate a
+      # shared mongod and starve the suites beside it; sharing one, it runs
+      # past its 20-minute budget.
+      EXACT_ALONE_PACKAGES: ./pkg/store/mongo
+    preconditions:
+      - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
+        msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
+      # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
+      # precondition even when it evaluates to 0. The go command splits
+      # GOFLAGS with quotes: a field may open with a quote, and a field
+      # starts right after a closing one.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]\"''])[\"'']?--?(test\.)?(run|skip|short|list)([=[:space:]\"'']|$)"; then exit 1; fi'
+        msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
+      # EXACT_RACE reaches this task from test:exact:race, and from the caller's
+      # environment or command line, since the task declares no value of its
+      # own. The template decides, so the shell sees a literal true or false
+      # and never the value.
+      - sh: '{{if or (not .EXACT_RACE) (eq .EXACT_RACE "-race")}}true{{else}}false{{end}}'
+        msg: "EXACT_RACE is empty or -race (test:exact:race sets it): any other value would reach the lane's go test command; the iterion_exact lane runs every test of its packages"
+    cmds:
+      - |
+        # go-task runs a block under errexit: a red invocation must still
+        # reach the next one and the census.
+        set +e
+        out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-lane.XXXXXX")
+        # Each stream goes to a file and its exit code is read on the next
+        # line: never a pipe on a gate command.
+        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1200s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
+        shared=$?
+        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_ALONE_PACKAGES}} > "$out/alone.json" 2> "$out/alone.stderr"
+        alone=$?
+        lane=0
+        [ "$shared" -eq 0 ] && [ "$alone" -eq 0 ] || lane=1
+        go test -count=1 -v -run '^TestExactLaneSkipCensus$' ./internal/ciguard -args -exact-census="$out/lane.json,$out/alone.json" -exact-census-lane > "$out/census.log" 2>&1
+        census=$?
+        # A census that skipped or matched no test exits 0 too: only its own
+        # PASS line is a verdict.
+        [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
+        echo "test:exact: go test exits $shared and $alone (alone: {{.EXACT_ALONE_PACKAGES}}), skip census exit $census; streams and census under $out" >&2
+        if [ "$lane" -ne 0 ]; then
+          # Every fail event, the package's own included: a package that
+          # fails to build, panics in init, exits from TestMain or times out
+          # has no failing test to name it. A line that is not a JSON object
+          # is the census's to refuse: the listing reads past it.
+          jq -R -r 'fromjson? | objects | select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
+          # Under -json the compiler's and vet's errors are build-output
+          # events, and a panic or a runtime fatal error is an output event:
+          # they name the cause, the output lines only for a package that
+          # failed. They name no test: test2json tags such a line with the
+          # last test it framed, under t.Parallel an innocent one; the census
+          # names the tests that never ended. Each stream is read on its own:
+          # a package's output lines count only in the stream where it failed.
+          for stream in "$out/lane.json" "$out/alone.json"; do
+            jq -R -n -r '[inputs | fromjson? | objects] as $events | [$events[] | select(.Action == "fail") | .Package] as $failed | $events[] | select(.Action == "build-output" or (.Action == "output" and (.Package | IN($failed[])) and (.Output | test("^(panic|fatal error): ")))) | "  \(.Package // .ImportPath): \(.Output | rtrimstr("\n"))"' "$stream" >&2
+          done
+          cat "$out/lane.stderr" "$out/alone.stderr" >&2
+        fi
+        if [ "$census" -ne 0 ]; then
+          cat "$out/census.log" >&2
+        fi
+        [ "$lane" -eq 0 ] && [ "$census" -eq 0 ]
+
+  test:exact:mongo:
+    desc: "The iterion_exact lane's mongo-conformance leg (ADR-181 D9): CI's mongo-conformance job through its local member (scripts/ci/mongo-conformance.sh, invocations read from the job, its own replica set), compiled with -tags=iterion_exact and run with -json, both through GOFLAGS, then the skip census over each invocation's go test -json stream. Needs docker and ITERION_TEST_NATS_URI (JetStream). A member refusal (nothing was tested) prints 'the conformance member refused' and exits 2 under task -x; plain task exits 201 on every failure (docs/development.md)"
+    preconditions:
+      - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
+        msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
+      # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
+      # precondition even when it evaluates to 0. The go command splits
+      # GOFLAGS with quotes: a field may open with a quote, and a field
+      # starts right after a closing one.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]\"''])[\"'']?--?(test\.)?(run|skip|short|list)([=[:space:]\"'']|$)"; then exit 1; fi'
+        msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
+    cmds:
+      - |
+        # go-task runs a block under errexit: a red conformance run must still
+        # reach the census.
+        set +e
+        out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-mongo.XXXXXX")
+        # -json through GOFLAGS: each invocation logs a go test -json stream
+        # whose events carry their package, where test2json over the -v text
+        # of several packages would name none.
+        GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=iterion_exact -json" ITERION_CI_GATE_EVIDENCE="$out" bash scripts/ci/mongo-conformance.sh
+        conformance=$?
+        if [ "$conformance" -eq 2 ]; then
+          echo "test:exact:mongo: the conformance member refused (exit 2): nothing was tested" >&2
+          exit 2
+        fi
+        streams=""
+        for log in "$out"/mongo-conformance.[0-9]*.log; do
+          [ -f "$log" ] || continue
+          streams="${streams:+$streams,}$log"
+        done
+        if [ -z "$streams" ]; then
+          echo "test:exact:mongo: no invocation log under $out to census" >&2
+          exit 1
+        fi
+        go test -count=1 -v -run '^TestExactLaneSkipCensus$' ./internal/ciguard -args -exact-census="$streams" > "$out/census.log" 2>&1
+        census=$?
+        [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
+        echo "test:exact:mongo: conformance exit $conformance, skip census exit $census; evidence $out" >&2
+        if [ "$conformance" -ne 0 ]; then
+          # The member's own failure grep reads text lines, and these logs
+          # are -json streams: the listing is read from their events, as in
+          # test:exact:run. The member writes each log with its stderr merged
+          # in: a line that is not a JSON object (the go command's own
+          # warning) is the census's to refuse, and the listing reads past
+          # it. Each log is read on its own for the causes: the job runs
+          # ./pkg/store/mongo in more than one invocation, and a package's
+          # output lines count only in the log where it failed.
+          jq -R -r 'fromjson? | objects | select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
+          for log in "$out"/mongo-conformance.[0-9]*.log; do
+            jq -R -n -r '[inputs | fromjson? | objects] as $events | [$events[] | select(.Action == "fail") | .Package] as $failed | $events[] | select(.Action == "build-output" or (.Action == "output" and (.Package | IN($failed[])) and (.Output | test("^(panic|fatal error): ")))) | "  \(.Package // .ImportPath): \(.Output | rtrimstr("\n"))"' "$log" >&2
+          done
+        fi
+        if [ "$census" -ne 0 ]; then
+          cat "$out/census.log" >&2
+        fi
+        [ "$conformance" -eq 0 ] && [ "$census" -eq 0 ]
+
   test:e2e:
     desc: Run end-to-end tests
     cmds:
@@ -661,12 +804,14 @@ tasks:
       - ./{{.BINARY}} diagram {{.CLI_ARGS}}
 
   check:
-    desc: Run all checks (bot format + lint + test + golden replay + studio + pi extension + chart render gate)
+    desc: Run all checks (bot format + lint + deadcode + test + golden replay + studio + pi extension + chart render gate)
     cmds:
+      # gen:check carries map:check, so the map freshness gate runs once.
       - task: gen:check
       - task: chart:check
       - task: fmt:check
       - task: lint
+      - task: deadcode
       - task: test
       - task: test:goldens
       - task: studio:check
@@ -676,7 +821,16 @@ tasks:
       - task: brand:og:check
       - task: prompt:parity
       - task: dsl:check
-      - task: map:check
+
+  deadcode:
+    desc: "Dead-code gate — the vendored golang.org/x/tools deadcode (go.mod `tool`) over ./... with -test, -generated and the live,integration,clilive tags; fails on a dead function outside scripts/ci/deadcode/allowlist.tsv and baseline.tsv, on a baseline entry no longer dead and on an allowlist entry that excuses nothing (docs/development.md#the-dead-code-gate)"
+    cmds:
+      - go run -mod=vendor ./scripts/ci/deadcode
+
+  deadcode:prune:
+    desc: "Drop the baseline entries the analyser no longer reports from scripts/ci/deadcode/baseline.tsv, then judge — it only ever removes lines, a new dead function still fails"
+    cmds:
+      - go run -mod=vendor ./scripts/ci/deadcode -prune
 
   prompt:parity:
     desc: Fail if the cloud setup prompt drifted apart between the studio landing and the docs walkthrough
@@ -698,8 +852,8 @@ tasks:
       - task: prompt:parity
       - golangci-lint run --fast-only
 
-  # The reading golden is review-only at the release cut (corpus-reading --cut).
-  # Never include corpus/golden rewrites in these everyday generators.
+  # The reading golden is re-pinned by the release cut (corpus-reading --cut)
+  # and by a deliberate reader change, never by these everyday generators.
   gen:
     desc: Regenerate repository maps, OpenAPI and the shared skills
     cmds:
@@ -758,7 +912,7 @@ tasks:
       - go run -mod=vendor ./cmd/iterion map gen
 
   ci:gate:
-    desc: "The local gate the operator direct-landing lane asks for — runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
+    desc: "The local gate the operator direct-landing lane asks for — prepares the tree it judges first (the map's `prepare`: the Helm chart's untracked sub-chart archives, fetched as CI does before its Go suites; a step that fails refuses, exit 2), then runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust, a `prepare` step that failed) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
     cmds:
       - bash scripts/ci/gate.sh {{.CLI_ARGS}}
 
@@ -1507,12 +1661,17 @@ tasks:
       - go run ./cmd/release-floors {{.CLI_ARGS}}
 
   corpus:reading:
-    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml; `task corpus:reading -- --write` rewrites it — a change that edits a pinned file carries the update, and the release cut runs `cmd/corpus-reading --cut` from release-it's before:git:beforeRelease hook, re-pinning only its own edits"
+    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml, each pin keyed by its file's content hash: a doc edit or a rename needs no re-pin; it fails on a reading that moved on unchanged content (a reader change), a golden under the floor, a pinned file git tracks and the tree holds that the walk no longer reads, or a golden that does not parse. `task corpus:reading -- --write` re-pins the whole corpus (a moved reading also needs `--accept-moved`), and the release cut re-pins it on every release (`cmd/corpus-reading --cut`, release-it's before:git:beforeRelease hook)"
     cmds:
       - go run ./cmd/corpus-reading {{.CLI_ARGS}}
 
+  corpus:reader-change:
+    desc: "The witness of a reader change confined to the files a branch edits (#3979), CI's `A reader change names itself` step: when internal/mdcode's code changed since BASE (default origin/main), read every corpus file the branch edits with BASE's reader and HEAD's, and fail on a moved reading unless `-- -accepted` (the pull request's `reader-change` label) says the change is deliberate"
+    cmds:
+      - go run ./scripts/ci/readerchange -base {{.BASE | default "origin/main"}} {{.CLI_ARGS}}
+
   ci:train:
-    desc: "Land a lot of ready pull requests on ONE local gate (#3736) — `task ci:train -- plan N…` checks the lot; `run N…` squashes each onto origin/main in a worktree under $XDG_STATE_HOME/iterion/ci-train/<id>/ (outside the checkout), refusing forks without -allow-fork and any pull request that touches the train's judge (.github/, scripts/ci/, Taskfile.yml, devbox.*), runs scripts/ci/gate.sh, and on a red lot bisects the red members over the prefixes, ejects the culprit and regates the rest; `land -id <id> [-dry-run]` refuses, before touching anything, a pull request with no review evidence on its gated head (`revi/review` green there, or `Adversarial-Rounds:` of 1 or more with `Adversarial-Model:` in the pull request's description; a commit trailer does not count) unless `-override-review '<reason>'` (one quoted argument), written into its Landing-Train line, then merges each (admin squash pinned to its head) on an empty queue and checks main's tree is the gated tree after every merge; `clean -id <id>` drops the worktree. Exit 0 green/landed, 1 red or a landing refused before touching main, 2 no verdict, 3 a landing stopped after main changed (lot.json says what landed). Hours long: run it in a unit (systemd-run --user), outside a sandbox that keeps .git/worktrees read-only"
+    desc: "Land a lot of ready pull requests on ONE local gate (#3736) — `task ci:train -- plan N…` checks the lot; `run N…` squashes each onto origin/main in a worktree under $XDG_STATE_HOME/iterion/ci-train/<id>/ (outside the checkout), refusing forks without -allow-fork and any pull request that touches the train's judge (.github/, scripts/ci/, Taskfile.yml, devbox.*), runs scripts/ci/gate.sh, and on a red lot bisects the red members over the prefixes, ejects the culprit and regates the rest; `land -id <id> [-dry-run]` refuses, before touching anything, a pull request with no review evidence on its gated head (`revi/review` green there, or `Adversarial-Rounds:` of 2 or more with `Adversarial-Model:` in the pull request's description — a single round is below the parity bar; a commit trailer does not count) unless `-override-review '<reason>'` (one quoted argument, given once), written into its Landing-Train line, then merges each (admin squash pinned to its head, the evidence read again right before) on an empty queue and checks main's tree is the gated tree after every merge; `clean -id <id>` drops the worktree. Exit 0 green/landed, 1 red or a landing refused before touching main, 2 no verdict, 3 a landing stopped after main changed (lot.json says what landed). Hours long: run it in a unit (systemd-run --user), outside a sandbox that keeps .git/worktrees read-only"
     cmds:
       - go run -mod=vendor ./scripts/ci/train {{.CLI_ARGS}}
 
@@ -1522,7 +1681,7 @@ tasks:
       - bash scripts/diagnostics/queue-stats.sh {{.CLI_ARGS}}
 
   ci:affected:
-    desc: "ADVISORY, local only — pick which tests to run first, before the full gate `task check` (#3739). Its scan cannot see every way a test finds the repository root, so a selection is not proof of completeness, and CI does not call it. Selects the tests a diff can reach: the Go packages whose test binaries link, own or declare-read a changed file, and the tests.yml legs whose inputs changed; a global trigger or a file nothing claims selects everything, loudly. JSON on stdout, the why on stderr. Default `origin/main...HEAD` on a clean tree at HEAD (`-base`/`-head`, `-allow-dirty`); `-scan` lists the reads outside package directories that scripts/ci/affected/inputs.yaml must declare; `-replay-since <date> -weights scripts/ci/test-shards-unit-weights.tsv` measures a window of main (local midnights). Exit 0 selected, 1 `-scan` found an undeclared read, 2 error — through `task -x`; the binary is built and run, not `go run`, which folds every failure into 1"
+    desc: "ADVISORY, local only — pick which tests to run first, before the full gate `task check` (#3739). Its scan cannot see every way a test finds the repository root, so a selection is not proof of completeness, and CI does not call it. A read whose path is a lone `../` outside a Join is unseen by design (#3891). Selects the tests a diff can reach: the Go packages whose test binaries link, own or declare-read a changed file, and the tests.yml legs whose inputs changed; a global trigger or a file nothing claims selects everything, loudly. JSON on stdout, the why on stderr. Default `origin/main...HEAD` on a clean tree at HEAD (`-base`/`-head`, `-allow-dirty`); `-scan` lists the reads outside package directories that scripts/ci/affected/inputs.yaml must declare; `-replay-since <date> -weights scripts/ci/test-shards-unit-weights.tsv` measures a window of main (local midnights). Exit 0 selected, 1 `-scan` found an undeclared read, 2 error — through `task -x`; the binary is built and run, not `go run`, which folds every failure into 1"
     cmds:
       - |
         dir="$(mktemp -d)"

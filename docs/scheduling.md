@@ -842,6 +842,11 @@ you have accepted their loss.
   that pauses for human input will pause and persist a resumable
   checkpoint (resume it later with [`iterion resume`](resume.md)),
   not block the cron job.
+- **A scheduled cloud run that pauses at a human gate keeps its runner
+  warm** for its run policy's window (15 min by default, ADR-183): plan
+  the runner pool for the approvals that are answered quickly. A
+  launch that finds every runner busy parks the oldest warm hold — see
+  [a pause stays warm](resume.md#a-pause-at-a-human-gate-stays-warm-cloud-adr-183).
 - **A repo-bound schedule mints its clone token at the tick.** A schedule
   whose `repo_url` matched a team repo integration at creation carries
   `repo_integration_id`; each tick resolves that integration's connection
@@ -876,6 +881,20 @@ you have accepted their loss.
   repository it names. A pinned key deleted, or whose audience no longer
   admits the schedule, refuses the tick by name (`last_error`) rather than
   spending another key ([byok.md](byok.md#per-webhook-key-override)).
+- **A repo-bound schedule mints its run's publish grant at the tick.** A
+  bot declaring a schedule-lane scope gets a grant bound to the row, its
+  integration and its repository, and to no pull request
+  (`scheduledRunGrant`). `actions: write` mints the workflow dispatch,
+  bound to the row's `workflow` var
+  ([forge-integrations.md](forge-integrations.md)). `security_alerts` mints
+  the alert read (and the dismissal at `write`), whose authority is the
+  row's own `security_alerts_mode` var, re-read at each dismissal. `forge.review_bots` mints
+  the review launch, capped by the row's `max_review_launches`
+  ([forge-review-launch.md](forge-review-launch.md)). A tick that the alert
+  surface cannot serve (no integration, a connection that cannot mint a
+  narrowed token, an installation short of the permissions the row's mode
+  needs) is refused before the run starts, typed on `last_error`
+  ([forge-security-alerts.md](forge-security-alerts.md)).
 - **A repo-bound schedule survives a re-provision.** Re-provisioning the
   repo integration (enabling another bot, `POST …/forge/repo-bots`)
   deletes the integration's schedule rows and rebuilds one per

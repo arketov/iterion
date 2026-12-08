@@ -165,6 +165,12 @@ type Service struct {
 	resets    PasswordResetStore
 	mailer    mail.Mailer
 	publicURL string
+	// emailChanges holds the pending self-service address changes
+	// (email_change.go); nil refuses every request.
+	emailChanges EmailChangeStore
+	// bootstrapAdminEmail is the operator-declared bootstrap admin address,
+	// normalized: an address no change moves.
+	bootstrapAdminEmail string
 	// teamGrantSweep takes the pending invitations kept on a team grant a
 	// write of this service revokes (SetTeamGrantSweep). The selection and
 	// its audit line live in pkg/server, which owns the invitation rules and
@@ -256,6 +262,12 @@ type Config struct {
 	Resets    PasswordResetStore
 	Mailer    mail.Mailer
 	PublicURL string
+	// EmailChanges enables the self-service address change (with Mailer).
+	// Optional: nil refuses every request.
+	EmailChanges EmailChangeStore
+	// BootstrapAdminEmail is ITERION_BOOTSTRAP_ADMIN_EMAIL: the account
+	// holding it keeps it — its reconcile at boot is keyed on it.
+	BootstrapAdminEmail string
 }
 
 // NewService validates the config and returns a wired Service.
@@ -320,6 +332,8 @@ func NewService(cfg Config) (*Service, error) {
 		resets:                   cfg.Resets,
 		mailer:                   cfg.Mailer,
 		publicURL:                strings.TrimRight(cfg.PublicURL, "/"),
+		emailChanges:             cfg.EmailChanges,
+		bootstrapAdminEmail:      identity.NormalizeEmail(cfg.BootstrapAdminEmail),
 	}, nil
 }
 
@@ -1892,9 +1906,12 @@ func (s *Service) pickActiveTeamInOrg(ctx context.Context, u identity.User, orgI
 // Register creates a new user. When SignupMode is invite_only, an
 // invitation token must be supplied and matching the email.
 func (s *Service) Register(ctx context.Context, email, password, name, invitationToken, userAgent, ip string) (LoginResult, error) {
-	email = identity.NormalizeEmail(email)
-	if email == "" {
-		return LoginResult{}, ErrInvalidCredentials
+	// An account's address is where its password resets, invitations and
+	// notices go: one that does not parse as a single bare mailbox is refused
+	// before anything is written, as an address change refuses it.
+	email, err := identity.ValidateEmail(email)
+	if err != nil {
+		return LoginResult{}, err
 	}
 	if len(password) < MinPasswordLen {
 		return LoginResult{}, ErrPasswordWeak
@@ -2229,7 +2246,7 @@ func (s *Service) AcceptInvitationForExistingUser(ctx context.Context, userID, t
 		// A first grant — the accept creates it, it lowers nothing.
 	case err != nil:
 		return identity.Membership{}, err
-	case existing.Role != "" && existing.Role != identity.RoleConfigEditor && !inv.Role.AtLeast(existing.Role):
+	case existing.Role != "" && !existing.Role.IsConfigOnly() && !inv.Role.AtLeast(existing.Role):
 		// The acceptee holds a LADDER grant and the role written does not
 		// cover it — the rank falls, off the ladder (config_editor) or to a
 		// lower rung. The sibling cap's own exemptions carry over: a
@@ -2836,6 +2853,13 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 	if req.OrgRole != "" && orgRole == "" {
 		return "", identity.Invitation{}, fmt.Errorf("%w: a %s invitation carries no org role (ADR-078), so it cannot name org %s", identity.ErrInvalidRole, req.Role, req.OrgRole)
 	}
+	// The invitation is accepted by the account holding its address, and its
+	// token may be mailed there: an address that does not parse as a single
+	// bare mailbox is one no account can hold (Register refuses it too).
+	email, err := identity.ValidateEmail(req.Email)
+	if err != nil {
+		return "", identity.Invitation{}, err
+	}
 	if _, err := s.store.GetTeam(ctx, req.TeamID); errors.Is(err, identity.ErrNotFound) {
 		return "", identity.Invitation{}, ErrTeamNotFound
 	} else if err != nil {
@@ -2853,7 +2877,7 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 	inv = identity.Invitation{
 		ID:         uuid.NewString(),
 		TeamID:     req.TeamID,
-		Email:      identity.NormalizeEmail(req.Email),
+		Email:      email,
 		Role:       req.Role,
 		OrgRole:    orgRole,
 		MintedWith: mintedWith,
@@ -2884,7 +2908,9 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 // erased account — one whose erasure has not yet anonymized the row, since
 // an anonymized row no longer carries the address.
 func (s *Service) refuseAddressUnderErasure(ctx context.Context, email string) error {
-	u, err := s.store.GetUserByEmail(ctx, email)
+	// The account holding the address, as its current one or in its history:
+	// the erasure reaches both until it frees them.
+	u, err := s.store.GetUserHoldingEmail(ctx, email)
 	if errors.Is(err, identity.ErrNotFound) {
 		return nil
 	}
@@ -2932,6 +2958,11 @@ func (s *Service) CreateUserAndPersonalTeam(ctx context.Context, email, name, pa
 			}
 		}
 		return existing, identity.Team{}, nil
+	}
+	// Only a new account is held to the address rule: an existing one is
+	// answered as it is, whatever address it was created under.
+	if _, err := identity.ValidateEmail(email); err != nil {
+		return identity.User{}, identity.Team{}, fmt.Errorf("auth: provision an account for %q: %w", email, err)
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
