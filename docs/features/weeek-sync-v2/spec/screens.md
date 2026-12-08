@@ -303,7 +303,7 @@ stateDiagram-v2
 
 | Элемент | Правило |
 |---|---|
-| `comments.fromWeeek` | галочка «Из WEEEK в iterion», на новой привязке выключена (ФТ-13); подсказка `comments.fromWeeek.hint` (подпись автора, копирование при создании, правки и удаления не синхронизируются) |
+| `comments.fromWeeek` | галочка «Из WEEEK в iterion», на новой привязке выключена (ФТ-13); подсказка `comments.fromWeeek.hint` (подпись автора и откуда её имя, копирование при создании, правки и удаления не синхронизируются) |
 | `comments.toWeeek` | галочка «Из iterion в WEEEK», выключена на новой привязке; постоянная подсказка `comments.toWeeek.hint`: от имени владельца токена, префикс отличает автора, переносятся комментарии людей и ботов, служебные комментарии диспетчера не уходят, существовавшие до включения не уходят |
 | `comments.since` | у включённого направления под галочкой: «Переносятся комментарии, написанные с {когда}» — момент включения направления из документа состояния (`comments_from_weeek_since`, `comments_to_weeek_since`), только на чтение; пока включение не сохранено, строки нет |
 | Шаблон префикса | поле ввода `comments.prefix`, одна строка; под ним `comments.prefix.hint`, переменные, пример |
@@ -324,7 +324,7 @@ stateDiagram-v2
 | Причина приостановки | `token`, `project_unavailable`, `write_unconfirmed`: `suspend.project_unavailable` вместо `suspend.board_unavailable` |
 | Исход «частично» | баннер `banner.partial` (warning) с числом элементов `last_pass.failures` и списком «Не обработано в последнем проходе» (`failures.heading`); пауза не ставится, серия не растёт: текст `status.retrying` |
 | Деградация | сводные баннеры `banner.degradedRows` (число строк правил и карты в `degraded.rows`) и `banner.skips` (число `degraded.skips`); сами строки и пропуски стоят в блоках «Импорт» и «Статусы» (отметки строк, список пропусков). Баннер деградации по одному на строку v1 не нужен: строк любое число |
-| Курсор комментариев | строка `status.cursor` при наличии `last_pass.comment_cursor`: на какой задаче шаг комментариев остановился по сроку; следующий проход продолжает с неё |
+| Курсор комментариев | строка `status.cursor` при наличии `last_pass.comment_cursor`: первая задача, не обработанная шагом комментариев целиком к остановке, независимо от причины остановки; следующий проход продолжает с неё |
 | Включённость комментариев | в блок «Состояние» не дублируется: она в блоке «Комментарии» |
 
 Порядок баннеров сверху вниз: приостановка; ошибка прохода; частично; деградация (строки, затем пропуски); отказанные перемещения; пропущенные связи; неподтверждённая запись; токен не задан. Баннеры приостановки не закрываются, снимаются состоянием; `resume.sameCause` под приостановкой — как v1. Приостановка `project_unavailable` (M8): баннер `banner.suspended.project`, кнопки `conn.change` и «Resume sync».
@@ -624,6 +624,8 @@ sequenceDiagram
 | Метки-подсказки | реестр меток нативной доски |
 | Раздел карточки | `board_link` карточки (`label_base`, `comment_pairs`) |
 
+Кэш имён всех участников экран не читает и не показывает: в документе состояния его нет ([модель данных](data-model.md), «Кэш имён участников»); оператор видит его действие только как подпись комментария на карточке.
+
 Принятое от оператора: токен (R2), проект, правила, фильтр и участники, карта статусов, галочки, карта тегов, комментарии и шаблон, интервал — уходят в R6 или R7 и хранятся либо отвергаются; каждое принятое значение читается экраном обратно (сводки). Не принимается и не показывается: идентификатор доски, входное состояние, названия кэшей на ввод, моменты включения. Ничто из принятого не остаётся в браузере.
 
 ## Технические требования
@@ -852,7 +854,7 @@ sequenceDiagram
 | `comments.heading` | Comments | Комментарии |
 | `comments.lead` | Which comments move between a card and its task. Both directions are off until you turn them on. | Какие комментарии переносятся между карточкой и задачей. Оба направления выключены, пока вы их не включите. |
 | `comments.fromWeeek` | From WEEEK to iterion | Из WEEEK в iterion |
-| `comments.fromWeeek.hint` | A new WEEEK comment appears on the linked card signed «WEEEK · name». When a card is created, the existing comments of its task are copied; later only comments written after you turn this on. Edits and deletions are not synced. | Новый комментарий WEEEK появляется на связанной карточке с подписью «WEEEK · имя». При создании карточки копируются существующие комментарии задачи; дальше — только написанные после включения. Правки и удаления не синхронизируются. |
+| `comments.fromWeeek.hint` | A new WEEEK comment appears on the linked card signed «WEEEK · name». The name comes from the list of workspace members read when the settings were last saved; an author who joined later is shown by a short id until the next save. When a card is created, the existing comments of its task are copied; later only comments written after you turn this on. Edits and deletions are not synced. | Новый комментарий WEEEK появляется на связанной карточке с подписью «WEEEK · имя». Имя берётся из списка участников рабочего пространства, прочитанного при последнем сохранении настроек; автор, появившийся позже, подписан коротким идентификатором до следующего сохранения. При создании карточки копируются существующие комментарии задачи; дальше — только написанные после включения. Правки и удаления не синхронизируются. |
 | `comments.toWeeek` | From iterion to WEEEK | Из iterion в WEEEK |
 | `comments.toWeeek.hint` | Comments of cards, from people and bots, are written to the task in WEEEK on behalf of the token's owner; the prefix tells who wrote them. Only comments written after you turn this on are sent. Service comments of the dispatcher are not sent. | Комментарии карточек, людей и ботов, пишутся в задачу в WEEEK от имени владельца токена; префикс показывает, кто их написал. Уходят только комментарии, написанные после включения. Служебные комментарии диспетчера не уходят. |
 | `comments.since` | Comments written since {when} are carried. | Переносятся комментарии, написанные с {when}. |
@@ -889,7 +891,7 @@ sequenceDiagram
 | `class.unknown` | Class {class} | Класс {class} |
 | `banner.degradedRows` | Rows without a column or a state: {n}. They are inert and marked in the blocks Import and Statuses. | Строк без колонки или без состояния: {n}. Они не действуют и отмечены в блоках «Импорт» и «Статусы». |
 | `banner.skips` | Moves skipped because a board has no such column, or two: {n}. The list is in the block Statuses. | Пропущено переносов из-за того, что на доске нет такой колонки или их две: {n}. Список — в блоке «Статусы». |
-| `status.cursor` | The comment step stopped at task #{task} when the pass time ran out; the next pass continues from it. | Шаг комментариев остановился на задаче №{task}, когда вышло время прохода; следующий проход продолжит с неё. |
+| `status.cursor` | The comment step did not finish task #{task}; the next pass continues from it. | Шаг комментариев не обработал задачу №{task} целиком; следующий проход продолжит с неё. |
 
 ### Диалоги, карточка, нарушения
 

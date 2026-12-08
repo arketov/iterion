@@ -910,7 +910,9 @@ field reads R1 first):
 are unknown fields. The names of the project, of the members and of the tags,
 and the moments when a direction of comments was switched on, are not sent: the
 server records the names from the reads it makes while it checks and the store
-sets the moments. The checks are two layers — the record on its own
+sets the moments. Every save also reads the workspace members once and keeps the
+names of all of them with the record, only for the signature of a comment from
+WEEEK: that list is never returned by any route. The checks are two layers — the record on its own
 (`project_id_invalid`, `interval_too_short`, `interval_too_long`,
 `import_rule_column_empty`, `import_rule_state_empty`,
 `import_rule_column_duplicated`, `status_map_state_empty`,
@@ -920,7 +922,9 @@ sets the moments. The checks are two layers — the record on its own
 `assignee_member_duplicated`, `comment_prefix_invalid`), then, only for what is
 new or changed, WEEEK and the native board (`project_not_found`,
 `member_not_found`, `tag_not_found`, `state_not_on_board`). A change of only the
-order of the rows, the checkboxes, the prefix or the interval reads nothing. The
+order of the rows, the checkboxes, the prefix or the interval runs no check and
+reads only the members once, for the names of comment authors: a failed read there
+does not fail the save, the old names stay. The
 whole request that reads WEEEK is bounded by the timeout of one request of the
 client plus 15 seconds (45 by default, following `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS`).
 

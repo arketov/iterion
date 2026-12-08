@@ -80,7 +80,16 @@ and [weeek-rest.md](weeek-rest.md)); each has a negative control.
   (the flags `--board`, `--entry-state`, `--map` as well); `GET …/boards` is a 404
   without `error_code`, a create body carrying one of the keys is `400
   invalid_request`, the REST of a card still carries `board_id` of its link, and a
-  version 1 binding file is refused byte for byte untouched (no migration).
+  version 1 binding file is refused byte for byte untouched (no migration). The
+  member-name cache `member_names` (ФТ-17) is found nowhere outside the record:
+  not in the schemas and bodies of the REST family, not in the output of the CLI,
+  not in the journal line of a pass, events or audit.
+- **The member-name cache (ФТ-17).** A save with a token reads the members exactly
+  once (without a token, never), a pass never; a refused read for the cache alone
+  (401, 403, 429, 5xx, deadline) lets the save through with the old cache; a members
+  answer that repeats an id, in another letter case too, leaves the first
+  occurrence, lowercase, and the store does not refuse; a change of project or of
+  the token leaves the cache, a repeated save replaces it.
 - **О10 — the journal guard.** At the end of every pass-layer test the journal of
   the fake holds no unknown route (a tag creation among them), no request outside
   the fourteen calls of the client, no value of the token, and no more requests in

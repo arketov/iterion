@@ -30,6 +30,11 @@ are unchanged:
   by the comparison key of a column name (case and edge spaces ignored, the name
   stored as typed); the tag map's injectivity on both sides, empty values and the
   label stored trimmed; participant ids stored lowercase, trimmed, unique.
+- **Name cache.** `member_names` (the names of all workspace members, written only
+  by the save operation): replaced whole, in the order written; its ids are unique
+  and non-empty after the form of the specification (lowercase, trimmed): a record
+  with a repeated id (`ABC…` and `abc…`) or an empty one is refused and unchanged;
+  a change of project leaves it, and only a save replaces it.
 - **Moment of enabling.** The store stamps it in the same atomic write as the
   settings when a comment flag goes false → true, keeps it on true → true, erases
   it (key absent) on true → false; the two directions are independent.

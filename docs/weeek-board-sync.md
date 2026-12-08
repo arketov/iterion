@@ -136,7 +136,8 @@ All five blocks are one form and one save: **Edit settings** opens every block a
 once, **Save settings** sends everything. The page reads the binding's state
 every 15 s (never faster than every 10 s, paused while the tab is hidden, backing
 off after failures); the lists of columns, members and tags are read from WEEEK
-only when the page needs them for editing, never by the poll. What you type is
+only when the page needs them for editing, never by the poll (a save reads the
+members once more, for the names of comment authors). What you type is
 kept over the saved settings, so a poll never erases it; if the settings change
 elsewhere while you edit, a warning stands above the form and the last save wins.
 
@@ -327,9 +328,15 @@ Two boxes in the block *Comments*, **both off** for a new binding:
   `{{author}}` (the author of the comment), `{{state}}` (the card's state when
   sent); `{{{{` writes a literal pair of braces. A change of the template affects
   only comments sent later.
-- **The author's name** on a comment from WEEEK comes from the members chosen in
-  the filter; any other author is shown as `WEEEK · member <8 characters of the
-  id>`.
+- **The author's name** on a comment from WEEEK comes from the names of all
+  workspace members that the last **save** of the settings read and stored with
+  the binding (a pass reads no members). An author who joined the workspace after
+  that save is shown as `WEEEK · member <8 characters of the id>` until the next
+  save; a member renamed in WEEEK keeps the old name until then. Saving the same
+  settings again refreshes the names. If WEEEK cannot be read during a save, the
+  save still goes through and the old names stay. A change of project or of the
+  token does not erase them, and they are shown nowhere else: not in the page, the
+  REST, the CLI, the log or the audit.
 - **Edits and deletions** on either side do not cross.
 - **Order.** The walk over comments continues from where the last pass stopped
   (the *cursor*), so a pass cut by its deadline loses no task for good.

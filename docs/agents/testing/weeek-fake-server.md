@@ -47,8 +47,9 @@ parallel (`t.Setenv`).
   placements (board, column) and carries assignees (a list, `null` or no key),
   tag ids and, on the comment routes, an ordered list of comments (id, author id,
   text, time that may be past, future, unparseable or absent, optional parent).
-  The workspace has members (string ids), the owner of the token (an id that may
-  match no member) and tags (titles may repeat). Two columns of one board may
+  The workspace has members (string ids that may repeat, in another letter case
+  too), the owner of the token (an id that may match no member) and tags (titles
+  may repeat). Two columns of one board may
   share a name. The operator actions of the world move any of it between passes:
   add a board, rename a column, move a task to another board, assign, tag, add a
   comment as a member, edit or delete one.
