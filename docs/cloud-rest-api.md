@@ -733,8 +733,9 @@ team are `404`, never a silent success.
 
 ## WEEEK board binding
 
-An optional, off-by-default two-way status sync between the team's native
-board and one board of a WEEEK workspace. The operator's guide (what syncs, the
+An optional, off-by-default two-way sync between the team's native board and
+all the boards of one WEEEK project: import by the name of the column, the
+status, the tags and the comments. The operator's guide (what syncs, the
 rules, the troubleshooting): [weeek-board-sync.md](weeek-board-sync.md); the
 token's storage and protection:
 [secrets.md](secrets.md). The handlers live in
@@ -748,13 +749,19 @@ local studio. The CLI twin of these routes is `iterion remote weeek` ([cloud-cli
 | `GET` | `/api/teams/{id}/weeek-binding` | team member | The state document: token set or not, the settings, the health, the last pass and error (**R1**) |
 | `PUT` | `/api/teams/{id}/weeek-binding/token` | team admin | Check the token against WEEEK, then save it sealed; lifts a `token` suspension (**R2**) |
 | `GET` | `/api/teams/{id}/weeek-binding/projects` | team admin | The projects of the saved token (**R3**) |
-| `GET` | `/api/teams/{id}/weeek-binding/boards?project_id=<id>` | team admin | The boards of a project (**R4**) |
-| `GET` | `/api/teams/{id}/weeek-binding/columns?board_id=<id>` | team admin | The columns of a board (**R5**) |
+| `GET` | `/api/teams/{id}/weeek-binding/columns?project_id=<id>` | team admin | The union of the column names of all the boards of a project (**R5**) |
 | `POST` | `/api/teams/{id}/weeek-binding` | team admin | Create the binding, disabled (**R6**, `201`) |
 | `PUT` | `/api/teams/{id}/weeek-binding` | team admin | Replace the settings whole (**R7**) |
 | `POST` | `/api/teams/{id}/weeek-binding/enable` | team admin | Enable, and resume from any suspension (**R8**) |
 | `POST` | `/api/teams/{id}/weeek-binding/disable` | team admin | Disable (**R9**) |
 | `DELETE` | `/api/teams/{id}/weeek-binding` | team admin | Delete the token, then the binding (**R10**, `204`) |
+| `GET` | `/api/teams/{id}/weeek-binding/members` | team admin | The members of the workspace, the owner of the token flagged (**R11**) |
+| `GET` | `/api/teams/{id}/weeek-binding/tags` | team admin | The tags of the workspace (**R12**) |
+
+The set is closed: eleven routes, the label **R4** is not issued, and there is
+no route for the boards of a project (a request to `…/boards` is the general
+`404` below). The lists R3, R5, R11 and R12 are read from WEEEK at every call
+and never cached or stored in the binding.
 
 **Keys and modes.** `{id}` is the team id or its short name; the binding is
 stored under the team id. In a local studio there are no teams: `{id}` is
@@ -772,15 +779,15 @@ field is the field absent.
 
 | Status | `error_code` | When |
 |---|---|---|
-| 400 | `invalid_request` | the body cannot be read, an unknown field, a wrong type, a missing `project_id` or `board_id`, a bad query parameter |
+| 400 | `invalid_request` | the body cannot be read, an unknown field, a wrong type, a missing `project_id`, a bad query parameter |
 | 400 | `token_shape_invalid` | the token fails the form rule (the text names the rule and the position, never the value) |
 | 400 | `validation_failed` | the settings break a rule; the body lists every one in `violations[]` (`code`, `field`, `message`) |
 | 403 | — | `not a member`, or `admin or owner required` (no `error_code`: the common checks) |
 | 404 | `unknown_team` | local mode, `{id}` is not `local` |
 | 404 | `binding_not_found` | R7, R8, R9 with no binding |
-| 404 | `weeek_not_found` | WEEEK answered 404 on a read of R3–R7 |
+| 404 | `weeek_not_found` | WEEEK answered 404 on a read of R3, R5, R6, R7, R11 or R12 |
 | 409 | `binding_exists` | R6 with a binding already there |
-| 409 | `token_not_set` | R3–R7 with no saved token |
+| 409 | `token_not_set` | R3, R5, R6, R7 (when it reads WEEEK), R11, R12 with no saved token |
 | 422 | `token_rejected` | WEEEK answered 401 (never `401`: the studio reads that as the end of the session) |
 | 422 | `weeek_forbidden` | WEEEK answered 403 (never `403`: that means "you may not" on these routes) |
 | 422 | `token_unreadable` | the saved token does not open (the sealing key changed): enter it again |
@@ -807,25 +814,42 @@ record and of the token record:
 {
   "token_set": true,              // null: the secret store did not answer
   "binding": {                    // null: the team has no binding
-    "project_id": 101, "project_name": "…", "board_id": 202, "board_name": "…",
-    "mapping": [ { "state": "backlog", "column_id": 301, "column_name": "Backlog" } ],
-    "entry_state": "inbox",
+    "project_id": 101, "project_name": "…",
+    "import_rules": [ { "column_name": "Bugs", "state": "inbox" } ],
+    "assignee_filter": true,
+    "assignee_members": [ { "id": "3f0a…", "name": "…" } ],
+    "status_map": [ { "state": "ready", "column_name": "Ready" } ],
+    "tag_map": [ { "tag_id": 31, "tag_title": "bug", "label": "bug" } ],
+    "mark_completed_on_done": false, "close_on_completed": true,
+    "comments_from_weeek": true, "comments_to_weeek": true,
+    "comments_from_weeek_since": "…", "comments_to_weeek_since": "…",  // read-only, while the checkbox is on
+    "comment_prefix": "[iterion · {{bot}}] ",                         // absent: the default template
     "interval_seconds": 120,
     "enabled": true,
-    "health": "ok",               // disabled | suspended | waiting | pass_error | ok
-    "suspended": { "reason": "token", "since": "…" },  // token | board_unavailable | write_unconfirmed
+    "health": "ok",               // disabled | suspended | waiting | pass_error | partial | ok
+    "suspended": { "reason": "token", "since": "…" },  // token | project_unavailable | write_unconfirmed
     "retry_not_before": "…",      // while the retry pause lasts
     "failure_streak": 0,
-    "last_pass": { "started_at": "…", "finished_at": "…", "outcome": "ok",
-                   "counters": { "created": 2, "moved": 1, "forced_done": 0, "conflicts": 0, "refused": 0, "errors": 0 } },
+    "last_pass": { "started_at": "…", "finished_at": "…", "outcome": "partial",  // ok | partial | error
+                   "counters": { "created": 2, "moved": 1, "forced_done": 0, "conflicts": 0, "refused": 0, "errors": 0 },
+                   "failures": [ { "kind": "board", "operation": "…", "class": "…", "message": "…", "board_title": "…" } ],  // only with partial
+                   "comment_cursor": 4711 },
     "last_error": { "class": "token_rejected", "message": "…", "at": "…" },
     "unconfirmed": { "streak": 2 },
-    "degraded": { "rows": [ { "state": "…", "column_id": 305, "reason": "column_missing", "affected": 3, "since": "…" } ] },
+    "degraded": { "rows": [ { "list": "import_rules", "state": "…", "column_name": "…", "reason": "column_missing", "affected": 3, "since": "…" } ],
+                  "skips": [ { "task_id": 4802, "board_title": "…", "column_name": "…", "reason": "column_ambiguous" } ] },
     "cards_with_conflict": 0,     // null: the native board did not answer
     "created_at": "…", "updated_at": "…"
   }
 }
 ```
+
+The record has no board, no `entry_state` and no `column_id`: the binding
+works with every board of the project, and a board that appears later is picked
+up by the next pass. The lists are always present, possibly empty; the four
+checkboxes are always explicit. `health: partial` is an enabled, unsuspended
+binding whose last pass ended `partial`: the part it could not process is in
+`last_pass.failures`, the full list, never truncated.
 
 The token is never shown: the API says only that one is set (no tail, no
 fingerprint, no time, no workspace name), the token is accepted by R2 alone and
@@ -838,32 +862,67 @@ ignores unknown fields and shows unknown values of the lists (`health`,
 only then writes it sealed; at any failure before the write nothing is written
 and the previous token stays. A `503` after the check may mean the token is
 saved while the suspension was not lifted: read R1 and repeat R2 (it is
-idempotent). **R3–R5** read WEEEK every time with the saved token, and a `401`
-there does not suspend the binding (only a pass does).
+idempotent). **R3, R5, R11 and R12** read WEEEK every time with the saved
+token, and a `401` there does not suspend the binding (only a pass does).
 
-**R6 and R7** take the same body; R7 replaces the settings whole (a missing
-field takes its default — a client that changes one field reads R1 first):
+**R5** needs `project_id` and answers the union of the column names over all
+the boards of the project (1 + B reads, B the number of boards), by the key
+"the name without edge spaces, case folded", ascending:
 
 ```jsonc
 {
-  "project_id": 101,
-  "board_id": 202,
-  "mapping": [ { "state": "backlog", "column_id": 301 } ],  // optional; absent = no rows
-  "entry_state": "inbox",           // optional; absent or empty = inbox
+  "columns": [ { "name": "Bugs", "boards": [ { "id": 202, "name": "Sprint 12", "count": 2 } ], "duplicate": true } ],
+  "complete": false,   // false: some boards could not be read
+  "unread_boards": [ { "id": 204, "name": "Archive", "error_code": "weeek_unavailable" } ]
+}
+```
+
+`duplicate` is true when some board has two or more columns of that name (a
+move into such a column is skipped, the import is not). One unreadable board
+does not fail the call; a failed list of boards, a `401`, a `429` or the budget
+of the request running out does. **R11** answers `{"members": [ { "id", "name",
+"owner" } ]}` — the `id` is a string, `owner` is true for the owner of the
+token (two reads: the members and the profile) — and **R12** answers
+`{"tags": [ { "id", "title" } ]}`.
+
+**R6 and R7** take the same body, the settings of the binding; R7 replaces the
+settings whole (a missing field takes its default — a client that changes one
+field reads R1 first):
+
+```jsonc
+{
+  "project_id": 101,                // the only required field
+  "import_rules": [ { "column_name": "Bugs", "state": "inbox" } ],      // ordered; absent = none
+  "assignee_filter": true,          // absent = true
+  "assignee_members": [ { "id": "3f0a…" } ],  // R6, absent: the owner of the token; R7, absent: none
+  "status_map": [ { "state": "ready", "column_name": "Ready" } ],       // absent = none
+  "tag_map": [ { "tag_id": 31, "label": "bug" } ],                      // absent = none
+  "mark_completed_on_done": false,  // absent = false
+  "close_on_completed": true,       // absent = true
+  "comments_from_weeek": false,     // absent = false
+  "comments_to_weeek": false,       // absent = false
+  "comment_prefix": "[iterion · {{bot}}] ",  // absent or empty = the default template
   "interval_seconds": 120           // optional; absent = 120; floor 60
 }
 ```
 
-The names of the project, the board and the columns are not sent: the server
-records them from the reads it makes while it checks. The checks are two layers
-— the record on its own (`project_id_invalid`, `board_id_invalid`,
-`interval_too_short`, `interval_too_long`, `mapping_state_empty`,
-`mapping_column_invalid`, `state_duplicated`, `column_duplicated`), then, only
-for what is new or changed, WEEEK and the native board (`project_not_found`,
-`board_not_in_project`, `column_not_on_board`, `state_not_on_board`). A change
-of only the order of the rows or of the interval reads nothing. The whole
-request that reads WEEEK is bounded by the timeout of one request of the client
-plus 15 seconds (45 by default, following `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS`).
+`board_id`, `entry_state`, `mapping` and `column_id` are not fields: sent, they
+are unknown fields. The names of the project, of the members and of the tags,
+and the moments when a direction of comments was switched on, are not sent: the
+server records the names from the reads it makes while it checks and the store
+sets the moments. The checks are two layers — the record on its own
+(`project_id_invalid`, `interval_too_short`, `interval_too_long`,
+`import_rule_column_empty`, `import_rule_state_empty`,
+`import_rule_column_duplicated`, `status_map_state_empty`,
+`status_map_column_empty`, `status_map_state_duplicated`,
+`status_map_column_duplicated`, `tag_map_tag_invalid`, `tag_map_label_empty`,
+`tag_map_tag_duplicated`, `tag_map_label_duplicated`, `assignee_member_invalid`,
+`assignee_member_duplicated`, `comment_prefix_invalid`), then, only for what is
+new or changed, WEEEK and the native board (`project_not_found`,
+`member_not_found`, `tag_not_found`, `state_not_on_board`). A change of only the
+order of the rows, the checkboxes, the prefix or the interval reads nothing. The
+whole request that reads WEEEK is bounded by the timeout of one request of the
+client plus 15 seconds (45 by default, following `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS`).
 
 **R8** enables a disabled binding and resumes a suspended one (any reason); on
 an enabled binding it changes nothing, in particular it does not reset the

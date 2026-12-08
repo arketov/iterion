@@ -78,3 +78,14 @@ title: Источники ТЗ — WEEEK sync v2
 - Причины перемещения `weeek_moved` и `weeek_completed` описательные, не машинные — [модель данных v1](../../weeek-board-sync/spec/data-model.md), «Причина перемещения `weeek_completed`»; пакет `pkg/dispatcher/tracker`.
 - Ключ неподтверждённой записи `<задача>:<колонка-цель или ->:<1, 0 или ->` и приостановка `write_unconfirmed` на третьем проходе — [правила статуса v1](../../weeek-board-sync/spec/status-sync.md), «Неподтверждённая запись».
 - Перенос в колонку по идентификатору колонки одной доски меняет колонку только на этой доске — справочник API, живой проверки нет: [клиент v2](weeek-api-client.md), ОВ-2.4.
+
+## Часть 10 — контракты
+
+- Семейство маршрутов `/api/teams/{id}/weeek-binding`: десять маршрутов R1…R10 регистрирует пакет интеграции через точку подключения сервера в обоих режимах; охрана набора маршрутов (О7) требует ровно эти маршруты и отвергает регистрацию, которую не читают генератор приложения справочника и проверка достижимости путей CLI — [контракты v1](../../weeek-board-sync/spec/contracts.md), «OpenAPI и клиенты»; `docs/agents/testing/weeek-rest.md`.
+- Общая форма ошибки REST, две ступени прав команды, проверка `Origin` у изменяющих запросов, `404` без `error_code` от общего кода — [контракты v1](../../weeek-board-sync/spec/contracts.md), «Общие правила REST»; `docs/cloud-rest-api.md`, раздел «WEEEK board binding».
+- Срок запроса оператора, обращающегося к WEEEK, — тайм-аут запроса клиента плюс 15 секунд, по умолчанию 45, переменная `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` — [контракты v1](../../weeek-board-sync/spec/contracts.md), «Сохранение настроек», п. 7; `docs/environment-variables.md`.
+- Запросы создания и правки карточки не объявляют поле `board_link` и обрабатывают его как неизвестное поле тела; ответы чтения его несут — [контракты v1](../../weeek-board-sync/spec/contracts.md), «События и аудит» (ОВ-8.7); `docs/native-tracker.md`.
+- Действия аудита `weeek.token.saved`, `weeek.token.deleted`, `weeek.binding.created`, `weeek.binding.updated`, `weeek.binding.enabled`, `weeek.binding.disabled`, `weeek.binding.deleted` с целями `weeek_token` и `weeek_binding` — `docs/cloud-admin-guide.md`, раздел 1.5.
+- Команды `iterion weeek` и `iterion remote weeek` принимают флаги `--store-dir`, `--team`, `--json`, повторяемые флаги задаются как массив строк, который сохраняет порядок появления в командной строке, коды выхода 0, 1, 2, 3 — `docs/cli-reference.md`, раздел `iterion weeek`; `docs/cloud-cli.md`; код команд `cmd/iterion`.
+- Списки участников, владельца токена и тегов WEEEK — вызовы 9, 10, 11 [клиента v2](weeek-api-client.md), «Таблица вызовов»: живой проверки нет, имя участника собирается из полей имени и фамилии (ОВ-10.4).
+- Пересборка справочника и приложения — задачи `openapi:gen`, `restapi:gen`, `map:gen` в `Taskfile.yml`.
