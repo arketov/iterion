@@ -1394,8 +1394,9 @@ full reference.
 
 The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
 adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
-dispatcher takes no work from WEEEK. The sync fills the **native** board from a
-WEEEK board (cards created from open tasks, status moved both ways) and the
+dispatcher takes no work from WEEEK. The sync fills the **native** board from
+the boards of a WEEEK project (cards created from open tasks, status, labels
+and comments moved both ways) and the
 dispatcher then picks those cards up like any other card of the board, by the
 same claim rules.
 

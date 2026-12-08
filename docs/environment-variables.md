@@ -461,10 +461,10 @@ and the publish log says so.
 
 The WEEEK client (`pkg/weeek/client`) is the only place iterion talks to the
 WEEEK API; it exists only while a WEEEK binding is enabled or an operator acts
-on the settings screen. Unlike the dials above, a wrong value of these two
+on the settings screen. Unlike the dials above, a wrong value of these
 variables is **not** replaced by the default: every call of the client ends
 in a `client_misconfigured` error that names the variable, so a mistyped
-address can never send the token somewhere else. Both are per process: they
+address can never send the token somewhere else. All are per process: they
 apply to every binding of every team and are not in the binding record, the
 REST API, the CLI or the studio. `ITERION_WEEEK_API_URL` ends in `_URL`, so a
 project `.env` cannot set it (see
@@ -474,22 +474,27 @@ project `.env` cannot set it (see
 |---|---|---|
 | `ITERION_WEEEK_API_URL` | Base address of the WEEEK API, for a test server or an internal WEEEK mirror. An absolute URL without user, password, query or fragment; the scheme is `https`, or `http` for a loopback host only (`localhost`, `127.0.0.0/8`, `::1`). The path is part of the base address; a trailing slash is dropped. While it is set, the client does not apply the private-address guard to the host (a test server lives on the loopback), and a token saved before it was set is locked to the host it was saved for, so it is refused here until it is saved again (the outgoing-address lock of [secrets.md](secrets.md)). An empty value is the default; any other value that does not fit the rules is a `client_misconfigured` error on every call. | `https://api.weeek.net/public/v1` |
 | `ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS` | Timeout of one request to WEEEK — from the start of the send to the last byte of the body — in whole seconds, 1 to 600; an operator request on the settings screen gets this plus 15 seconds. Raise it when WEEEK needs more than the default for a page of tasks. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every call. | `30` |
+| `ITERION_WEEEK_READ_CONCURRENCY` | Number of read requests (GET) the WEEEK client may have in flight at once: columns and task pages of different boards and comments of different tasks. A whole number, 1 or more, with no upper bound; writes always go one at a time. Raise it when a project is large and the pass does not fit its interval; a higher value makes `429` answers more likely because the WEEEK rate limit is not known. An empty value is the default; a value that is not a whole number of at least 1 is a `client_misconfigured` error on every call. | `1` |
 
 The client makes one attempt per call (it never retries inside a call and
-sends no request after its first error), keeps at most one request in flight,
-and opens a connection per request, so the number of requests it counts is
+sends no request after an error that ends the pass or suspends the binding;
+a failure of one board or one task does not stop it), keeps one request in
+flight unless `ITERION_WEEEK_READ_CONCURRENCY` raises that for reads, and
+opens a connection per request, so the number of requests it counts is
 exactly the number that reached the server.
 
 ## WEEEK sync retry pause (server)
 
-After a pass of the WEEEK board sync ends with an error that cost at least one
-request to WEEEK, the binding is not taken again before a pause that doubles
+After a pass of the WEEEK sync ends with an error that cost at least one
+request to WEEEK (a pass that ends `partial` — one board or one task failed,
+the rest was done — is not an error and sets no pause), the binding is not taken
+again before a pause that doubles
 with the series of failed passes (`min(interval × 2^(n−1), ceiling)` counted
 from the claim of the pass that failed; a wait hint of WEEEK — `Retry-After` on
 a 429 or 5xx — is honoured whatever the ceiling). The ceiling is the one
 variable below. It is per process, applies to every binding of every team and
 is not in the binding record, the REST API, the CLI or the studio; it is read at
-the start of every pass, so a change needs no restart. Like the two WEEEK
+the start of every pass, so a change needs no restart. Like the WEEEK
 variables above, a wrong value is **not** replaced by the default: the pass ends
 with a `client_misconfigured` error that names the variable, with no request to
 WEEEK.
@@ -497,6 +502,25 @@ WEEEK.
 | Variable | Effect | Default |
 |---|---|---|
 | `ITERION_WEEEK_RETRY_MAX_PAUSE_SECONDS` | Ceiling of the retry pause, in whole seconds from 1 to 315360000 (the upper bound of a binding's interval). A value below a binding's interval is raised to that interval, as the default is. Raise it to try a dead WEEEK less often; lower it to retry sooner after a long outage. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every pass. | `1800` (30 minutes) |
+
+## WEEEK pass lease and deadline (server)
+
+A pass of the WEEEK sync holds its binding for a lease and bounds itself to the
+lease minus 60 seconds (the margin is for writing the result and releasing the
+lease); the lease is never renewed. By default the lease is 5 minutes and the
+deadline of a pass 4. After the deadline a pass starts no request to WEEEK, no
+write to the native board and no step; what is left is done by the next pass,
+and the walk over task comments resumes from the cursor kept in the last
+result. The variable is per process, applies to every binding of every team, is
+read at every claim, and is not in the binding record, the REST API, the CLI or
+the studio. Like the WEEEK variables above, a wrong value is **not** replaced by
+the default: the claim runs with the default, and the pass ends with a
+`client_misconfigured` error that names the variable, with no request to WEEEK
+and no pause.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `ITERION_WEEEK_PASS_LEASE_SECONDS` | Lease of one pass, in whole seconds from 120 to 86400; the deadline of the pass is this minus 60 seconds. Raise it when the reads of a large project (up to about 1100 per pass at the scale budget of the sync) do not fit in 4 minutes — a request latency above roughly 220 ms; lower it so that a replica that died mid-pass releases the binding sooner. Give every replica the same value. An empty value is the default; a value that is not a whole number in range is a `client_misconfigured` error on every pass. | `300` (5 minutes) |
 
 ## GitLab quick actions (server)
 
