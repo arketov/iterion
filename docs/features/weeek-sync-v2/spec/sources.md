@@ -109,3 +109,13 @@ title: Источники ТЗ — WEEEK sync v2
 - Список меток нативной доски читается существующим чтением реестра меток (страница `/board/labels`), список состояний — существующим чтением доски — `docs/native-tracker.md`.
 - Общий набор компонентов студии содержит выпадающий список с поиском и вводом своего значения, список «чипов» с удалением, галочку, таблицу и раскрываемое значение — каталог `studio/src/components/ui`.
 - Поле `board_link` в ответах чтения карточки уже читает студия; `label_base` и `comment_pairs` — новые поля [контрактов](contracts.md), «Связь карточки в REST карточки».
+
+## Часть 12 — тестовая стратегия
+
+- Цели `task test`, `task test:race`, `task ci:mongo-conformance`, `task studio:test`, `task gen:check`, детектор гонок в заданиях `race-shard`, переменная `ITERION_TEST_MONGO_URI` — [тестовая стратегия v1](../../weeek-board-sync/spec/testing.md), «Запуск и непрерывная сборка»; `docs/development.md`.
+- Задание `mongo-conformance` уже выполняет деревья `./pkg/weeek/...` и `./pkg/dispatcher/boardmongo/...`: изменения непрерывной сборки v2 не требует — `.github/workflows/tests.yml`, список пакетов задания.
+- Поддельный сервер — пакет `pkg/weeek/weeektest`: мир, две подмены (HTTP на петле и набор операций клиента в памяти), журнал, правила отказов, паритетный тест — `docs/agents/testing/weeek-fake-server.md`.
+- Контрактный набор записи привязки — пакет `pkg/weeek/binding`, общий тест связи карточки — пакет `pkg/dispatcher/boardmongo` — `docs/agents/testing/weeek-binding-store.md`.
+- Правило доказательства (детерминированный слой бесплатен, живой платный), реестр нагруженных границ, реестр нестабильных тестов, правила Windows-хоста — `docs/agents/testing/testing.md`, `docs/agents/testing/load-margins.md`, `docs/agents/testing/flakes.md`, `docs/agents/testing/windows-host.md`.
+- Матрица прослеживаемости проверяется тестом пакета `pkg/weeek`: каждая строка называет существующий тест — `docs/agents/testing/weeek-acceptance.md`.
+- Пробная запись в WEEEK запрещена владельцем; живое чтение подтвердило контракт чтения вызовов 1–6 при подготовке требований — [источники требований](../requirements/sources.md); [тестовая стратегия v1](../../weeek-board-sync/spec/testing.md), «Живой слой».

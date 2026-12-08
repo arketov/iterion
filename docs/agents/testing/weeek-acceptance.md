@@ -10,13 +10,16 @@ passes on a controlled clock and the fake WEEEK server
 real local server — enter the token, read the lists, create and enable the
 binding, passes with changes on both sides, a 401 (suspension), the replacement
 `T2` (resumes it), 403, 429, 5xx and a cut connection, a value of the wrong shape
-and one WEEEK refuses, the record deleted, the sealing key swapped, a panic in the
+and one WEEEK refuses, comments sent to WEEEK with a prefix and copied onto cards,
+the record deleted, the sealing key swapped, a panic in the
 handler of the token and in a pass, disable, delete — and then searches what the
-acceptance algorithm of the token ("Проверка приёмки НФТ-1", steps 3–10) searches:
+acceptance algorithm of the token ("Проверка приёмки НФТ-1", steps 3–10) searches,
+plus the texts of the comments in the fake and on the cards and the prefix
+([testing.md](../../features/weeek-sync-v2/spec/testing.md), "Охранные тесты", О2):
 
 | step | searched |
 |---|---|
-| 3, 10 | every answer of R1–R10, status, headers and body, the errors included |
+| 3, 10 | every answer of R1–R12 (without R4), status, headers and body, the errors included |
 | 4 | the server log at `LevelTrace`, which carries the pass lines |
 | 5 | every record the log hook receives — the one seam `pkg/errtrack` hangs on. The tracker itself is a once-per-process global, so a test of a shared package does not turn it on |
 | 6 | every byte and name under the directories of the local studio |
@@ -54,9 +57,32 @@ proves how the two passes behave on one.
 
 ## The traceability matrix (`pkg/weeek/matrix_test.go`)
 
-`TestMatrix_EveryRowNamesAnExistingTest` is the matrix of the spec in code: 57
-rows of ФТ and 14 of НФТ, each naming the tests that prove it (Go tests by
+`TestMatrix_EveryRowNamesAnExistingTest` is the matrix of the spec in code: 77
+rows of ФТ and 22 of НФТ (every statement of the acceptance line of ФТ-1…ФТ-21
+and НФТ-1…НФТ-7), each naming the tests that prove it (Go tests by
 package and name, studio tests by file and a text of the test). It fails when a
 named test is renamed or deleted and when a row has none. It proves the tests
 **exist**; that they pass is the job of their layer (`task test`, `task test:race`,
-`mongo-conformance`, `studio:test`).
+`mongo-conformance`, `studio:test`). The rows are those of
+[testing.md](../../features/weeek-sync-v2/spec/testing.md), "Матрица
+прослеживаемости"; the coexistence test above stays under the row ФТ-18.1 (the
+v1 scenarios pass on v2).
+
+## The guards of v2 (`pkg/weeek`)
+
+Two guards join О1–О7 (their rows are in [weeek-replicas.md](weeek-replicas.md)
+and [weeek-rest.md](weeek-rest.md)); each has a negative control.
+
+- **О9 — the v1 keys are gone (ФТ-19).** `board_id`, `entry_state`, `column_id`
+  are found nowhere in the binding record (the parsed JSON of the file at any
+  depth, the raw Mongo document read around the store), in the schemas and bodies
+  of the REST family, in the help of `iterion weeek` and `iterion remote weeek`
+  (the flags `--board`, `--entry-state`, `--map` as well); `GET …/boards` is a 404
+  without `error_code`, a create body carrying one of the keys is `400
+  invalid_request`, the REST of a card still carries `board_id` of its link, and a
+  version 1 binding file is refused byte for byte untouched (no migration).
+- **О10 — the journal guard.** At the end of every pass-layer test the journal of
+  the fake holds no unknown route (a tag creation among them), no request outside
+  the fourteen calls of the client, no value of the token, and no more requests in
+  flight than the parallelism the test set. The negative control plants one
+  unknown request.
