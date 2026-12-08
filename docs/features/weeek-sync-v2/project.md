@@ -45,7 +45,7 @@ title: "Проектирование: WEEEK sync v2"
 - CLI — `cmd/iterion/weeek.go` (`projects`, `boards --project`, `columns --board`, `bind` и `update` с `--board`, `--map STATE=COLUMN_ID`, `--entry-state`), удалённый вариант `cmd/iterion/remote_weeek.go`, обращения — `pkg/cli/weeek.go` и `pkg/cli/weeek_backend.go`.
 - Граница НФТ-4 v1: закрытый перечень мест вне `pkg/weeek`, где допустимо слово weeek ([архитектура v1](../weeek-board-sync/spec/architecture.md), раздел «Доказательство отсутствия ветвления по WEEEK (НФТ-4)»).
 
-Принципы: [философия](../../philosophy.md) — никакого искусственного лимита, новое постоянное состояние получает облачную пару в том же изменении. Решения об отсутствии меток и комментариев — [ADR-183](../../adr/183-weeek-board-sync.md), раздел «Rejected».
+Принципы: [философия](../../philosophy.md) — никакого искусственного лимита, новое постоянное состояние получает облачную пару в том же изменении. Решения об отсутствии меток и комментариев — [ADR-193](../../adr/193-weeek-board-sync.md), раздел «Rejected».
 
 ## Ключевые решения
 
