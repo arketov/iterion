@@ -367,7 +367,7 @@ code { font-size: var(--text-caption); }
 @media (max-width: 640px) { .kvs { grid-template-columns: minmax(0, 1fr); } .kvs dd { margin-bottom: 4px; } }
 .sk-l { height: 12px; }
 .sk-f { height: 28px; border-radius: var(--radius-md); }
-.is-history .bn { opacity: 0.85; }
+.is-history .bn { background: var(--color-surface-2); color: var(--color-fg-muted); border-color: var(--color-border-default); }
 .dlg.wide { width: min(520px, calc(100vw - 2rem)); }
 .dlg-b ul { list-style: disc; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .lbl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
