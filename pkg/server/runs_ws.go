@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -115,12 +116,8 @@ func runWSMaxLifetime() time.Duration {
 	return envDurationOrDefault("ITERION_RUN_WS_MAX_LIFETIME", defaultRunWSMaxLifetime)
 }
 
-// runWSStandingTickPeriod is how often a SUBSCRIBED passive connection
-// re-derives its standing. The ADR-148 review's F1: subscribe and
-// subscribe_logs carry no envelope of their own, so without a tick a
-// stream would outlive the standing it was opened under until the
-// lifetime cap. Overridable like the lifetime cap; the standing read
-// inside a tick is bounded by runWSStandingTimeout.
+// runWSStandingTickPeriod sets the standing interval for both run
+// sockets and the file-event hub, including idle connections (ADR-191).
 const defaultRunWSStandingTick = 5 * time.Minute
 
 func runWSStandingTickPeriod() time.Duration {
@@ -337,6 +334,14 @@ type runConn struct {
 	// client — the forwarded address in the audit row, the ingress pod
 	// and its source port in the run-control log (#2673).
 	clientIP string
+
+	// credentials is the caller's verdict over the run's credential
+	// identities (runCredentialsFor): taken by every event subscription,
+	// re-taken on every standing tick (watchStanding) so a demotion reaches
+	// an open socket within one tick. The event pump redacts each batch
+	// through the verdict it holds when it sends it; nil until a subscription
+	// decides, so a pump nothing decided for shows none.
+	credentials atomic.Pointer[runCredentials]
 
 	// identity snapshots the full RBAC identity (TeamID + IsSuperAdmin)
 	// at upgrade time. The store tenant tag above does not carry it, so
@@ -572,7 +577,7 @@ func (c *runConn) watchLifetime() {
 // watchStanding is the passive connection's half of the standing rule.
 // subscribe and subscribe_logs carry no envelope of their own, so the
 // mutating-envelope gate never re-derives their scope. Every tick, a
-// SUBSCRIBED connection re-asks what the upgrade answered once — does the
+// connection re-asks what the upgrade answered once — does the
 // credential still stand, and does a viewer standing in the run's team
 // still hold? The run-visibility axis is part of that standing (ADR-148):
 // closing it, or removing the org-membership it leaned on, ends the
@@ -584,14 +589,6 @@ func (c *runConn) watchStanding() {
 	if c.identity.Credential == "" {
 		return
 	}
-	// A cross-store connection (?store=) watches a FOREIGN store's run:
-	// runTenant below reads the primary store and would answer not-found,
-	// closing the socket at the first tick with a reason that names no
-	// bound — the same exemption the mutating-envelope gate makes for
-	// c.xStore (the ADR-148 review's R63ff56).
-	if c.xStore != nil {
-		return
-	}
 	t := time.NewTicker(runWSStandingTickPeriod())
 	defer t.Stop()
 	for {
@@ -600,17 +597,11 @@ func (c *runConn) watchStanding() {
 			return
 		case <-t.C:
 		}
-		c.mu.Lock()
-		idle := c.eventOwner == nil && c.logOwner == nil
-		c.mu.Unlock()
-		if idle {
-			continue
-		}
 		ctx, cancel := context.WithTimeout(c.authCtx(), runWSStandingTimeout)
-		user, err := c.server.checkStanding(ctx, c.identity)
+		user, err := c.server.runSocketAdmission(ctx, c.identity, c.xStore != nil)
 		if err != nil {
 			cancel()
-			if mapAuthErrorStatus(err) >= http.StatusInternalServerError {
+			if transientStandingError(err) {
 				if c.server.logger != nil {
 					c.server.logger.Error("server: ws of run %s: the standing of its credential could not be read: %v", c.runID, err)
 				}
@@ -619,9 +610,15 @@ func (c *runConn) watchStanding() {
 			c.closeWithReason(websocket.ClosePolicyViolation, wsCloseCredentialRefused, err.Error())
 			return
 		}
+		// A foreign store's run has no scope in the primary store.
+		// Its opening credential must still pass every tick.
+		if c.xStore != nil {
+			cancel()
+			continue
+		}
 		scoped := c.identity
-		scoped.IsSuperAdmin = user.IsSuperAdmin
-		team, terr := c.server.runTenant(ctx, c.runID)
+		scoped.IsSuperAdmin = scoped.IsSuperAdmin && user.IsSuperAdmin
+		_, run, terr := store.ObserveRun(store.TeamBlind(ctx), c.server.runs.RunStore(), c.runID)
 		if terr != nil {
 			cancel()
 			if errors.Is(terr, store.ErrRunNotFound) || errors.Is(terr, store.ErrRunDeleted) {
@@ -633,19 +630,40 @@ func (c *runConn) watchStanding() {
 			}
 			continue
 		}
-		resolved, ok, serr := identityInTeamOn(c.server.authStore(), ctx, scoped, team, true)
-		cancel()
+		team := run.TenantID
+		resolved, ok, serr := c.server.socketGrant(ctx, scoped, team, identity.RoleViewer)
 		if serr != nil {
+			cancel()
+			if !transientStandingError(serr) {
+				c.closeWithReason(websocket.ClosePolicyViolation, wsCloseCredentialRefused, serr.Error())
+				return
+			}
 			if c.server.logger != nil {
 				c.server.logger.Error("server: ws of run %s: the caller's standing in %s could not be read: %v", c.runID, team, serr)
 			}
 			continue
 		}
 		if !ok || !resolved.Role.AtLeast(identity.RoleViewer) {
+			cancel()
 			c.closeWithReason(websocket.ClosePolicyViolation, wsCloseScopeLost, "your standing in the run's team no longer holds")
 			return
 		}
+		// The standing holds: the verdict over the run's credential
+		// identities is re-taken with it, on the run as it stands now (a
+		// resume re-stamps its credentials and tiers).
+		verdict := c.server.runCredentialsFor(ctx, scoped, run.TenantID, run.CredFingerprints, run.CredentialTiers)
+		cancel()
+		c.credentials.Store(&verdict)
 	}
+}
+
+// credentialView is the verdict the event pump redacts through: the latest
+// one taken, none shown before the first.
+func (c *runConn) credentialView() runCredentials {
+	if v := c.credentials.Load(); v != nil {
+		return *v
+	}
+	return runCredentials{}
 }
 
 // closeWithReason queues the close frame behind the envelopes the server has
@@ -793,9 +811,9 @@ func (c *runConn) mutationAllowed(env runWSEnvelope) bool {
 	}
 	ctx, cancel := context.WithTimeout(c.authCtx(), runWSStandingTimeout)
 	defer cancel()
-	user, err := c.server.checkStanding(ctx, c.identity)
+	user, err := c.server.runSocketAdmission(ctx, c.identity, c.xStore != nil)
 	if err != nil {
-		if mapAuthErrorStatus(err) >= http.StatusInternalServerError {
+		if transientStandingError(err) {
 			if c.server.logger != nil {
 				c.server.logger.Error("server: ws of run %s: the standing of its credential could not be read: %v", c.runID, err)
 			}
@@ -828,9 +846,14 @@ func (c *runConn) mutationAllowed(env runWSEnvelope) bool {
 		return false
 	}
 	envID := c.identity
-	envID.IsSuperAdmin = user.IsSuperAdmin
-	resolved, ok, serr := identityInTeamOn(c.server.authStore(), ctx, envID, team, true)
+	envID.IsSuperAdmin = envID.IsSuperAdmin && user.IsSuperAdmin
+	resolved, ok, serr := c.server.socketGrant(ctx, envID, team, identity.RoleMember)
 	if serr != nil {
+		if !transientStandingError(serr) {
+			c.sendError(wsCloseCredentialRefused, serr.Error(), env.AckID)
+			c.closeWithReason(websocket.ClosePolicyViolation, wsCloseCredentialRefused, serr.Error())
+			return false
+		}
 		if c.server.logger != nil {
 			c.server.logger.Error("server: ws of run %s: the caller's standing in %s could not be read: %v", c.runID, team, serr)
 		}
@@ -944,7 +967,18 @@ func (c *runConn) handleSubscribe(env runWSEnvelope) {
 	if c.identity.Role != "" {
 		snap.Viewer = &runview.RunViewer{Role: string(c.identity.Role), Via: c.identity.Via}
 	}
-	if !c.sendEnvelope(wsTypeSnapshot, snap, env.AckID) {
+	// The run's credential identities — the header's fingerprints, the
+	// credential_fingerprint keys of its events, the ambient session labels
+	// — go to whoever administers every scope they belong to
+	// (runCredentialsFor); the standing tick re-takes the verdict.
+	verdict := c.server.runCredentialsFor(owner.ctx, c.identity, snap.Run.TenantID, snap.Run.CredFingerprints, snap.Run.CredentialTiers)
+	c.credentials.Store(&verdict)
+	view, err := verdict.snapshot(snap)
+	if err != nil {
+		c.sendError("snapshot_failed", err.Error(), env.AckID)
+		return
+	}
+	if !c.sendEnvelope(wsTypeSnapshot, view, env.AckID) {
 		return
 	}
 	position := runstream.EventCursor{Seq: req.FromSeq}
@@ -1017,6 +1051,7 @@ func (c *runConn) pumpEventsCtx(ctx context.Context, sub runstream.EventSubscrip
 				}
 				return
 			}
+			batch = c.credentialView().events(batch)
 			if len(batch) == 1 {
 				if !c.sendEnvelope(wsTypeEvent, batch[0], "") {
 					return

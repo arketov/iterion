@@ -64,6 +64,7 @@ import (
 // files, refused here and recorded on #2789.
 var serialFamily = map[string]string{
 	"codemode_sandbox_crossing_test.go":     "Setenv",
+	"exact_transport_sandbox_test.go":       "Setenv",
 	"generation_image_acceptance_test.go":   "SetDefault, Setenv",
 	"sandbox_transport_env_test.go":         "Setenv",
 	"output_correction_composition_test.go": "Setenv",
@@ -216,7 +217,7 @@ var serialFamily = map[string]string{
 // file its own line names and no other.
 var serialByDesign = map[string]string{
 	"claw_sandbox_crossing_test.go":      "counts THIS process's open descriptors (/proc/self/fd) before and after a sandboxed run; any parallel test opening a file moves the count",
-	"claw_sandbox_crossing_unix_test.go": "lowers RLIMIT_NOFILE for the whole process and counts THIS process's open descriptors; any parallel test opening a file moves the count",
+	"claw_sandbox_crossing_unix_test.go": "counts THIS process's open descriptors (/proc/self/fd) before and after a sandboxed run; any parallel test opening a file moves the count",
 	"generation_tracing_test.go":         "errtrack installs its client once per PROCESS: these tests share one span transport and read the transactions appended since their own start",
 }
 

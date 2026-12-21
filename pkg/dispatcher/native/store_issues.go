@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/arketov/iterion/pkg/store"
-	"github.com/google/uuid"
 )
 
 // Create persists a new issue. The State must be one of the configured

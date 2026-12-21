@@ -28,33 +28,117 @@ There are two paths, and which one you get depends on whether
 **Declarative (recommended for GitOps).** Set
 `ITERION_BOOTSTRAP_ADMIN_EMAIL` **and**
 `ITERION_BOOTSTRAP_ADMIN_PASSWORD` (typically from a k8s Secret). The
-account is created **active** with that password and reconciled to it on
-**every** boot: super-admin flag restored, status forced back to active,
-password reset only on drift so idempotent restarts are no-ops. The
+account is created **active** with that password — on any deployment:
+the declared address is reserved, no signup, invitation or SSO sign-in
+creates an account under it — and reconciled to it on **every** boot: super-admin flag restored, status
+forced back to active, password reset only on drift so idempotent restarts
+are no-ops. A brute-force lockout is cleared only when a boot installs the
+password: one that finds the declared password already in place leaves a
+lock standing; a new declared password and a restart clear it. The
 secret is authoritative — rotate by updating it and restarting, and note
 that a password changed through the UI **reverts on the next restart**
-by design. A password this reconciliation replaces at boot ends none of
-the account's sessions and none of its personal access tokens: after a
-rotation meant to shut someone out, sign the account out everywhere.
-Nothing is logged on this path.
+by design. A reconcile that installs the declared password (a rotation, a
+drift), grants the super-admin flag or re-activates the account ends,
+before its write and after it, every session, personal access token and
+SSO link of the account: a rotation meant to shut someone out does. What
+that someone did with the account's rights stays in the audit log
+([cloud-admin.md §3](cloud-admin.md#3-bootstrap-the-first-super-admin)).
+The password is never logged on this path.
 
-**One-time temp password (when no password is declared).** Set only
-`ITERION_BOOTSTRAP_ADMIN_EMAIL` and roll the chart. The server creates
-the account on **first boot** if the `users` collection is empty and
-prints a one-time password at WARN level
-([cmd/iterion/server.go](../cmd/iterion/server.go)):
+**Bootstrap without a declared password.** Set only
+`ITERION_BOOTSTRAP_ADMIN_EMAIL` on an empty deployment. The first boot
+creates a pending administrator. Logs contain the issuance event and
+account id only. Obtain a temporary password once on a protected
+interactive terminal with `iterion admin mfa reset --email <address>`
+after the pods finish starting. Change it on first sign-in.
 
-```
-{"level":"warn","msg":"server: BOOTSTRAP super-admin created — email=ops@example.com temp_password=4xT0n… (rotate via POST /api/auth/password/change)"}
-```
+Before the records step, a restart may replace that temporary password
+while the administrator remains pending. Repeat the offline reset if this
+happens. A concurrent change to an active account wins. Once the ledger
+records the apply of `mfa-records-armed`, boot no longer re-issues a
+password. The offline reset requires the ring even before password
+sealing, to bind the request id. Run it from a binary that knows every
+step the ledger records an apply of, with the database, the `secrets`
+key ring and the queue configuration it reads the fleet registry
+through. Under that record, too, a declared secret signs in only beside
+a second factor the account has enrolled: recover a lost factor by
+rotating the secret to a value never declared before (a previously
+declared one is refused at boot, logged at error), which removes the
+factors and revokes every token of the account at the next boot, or
+with the same offline reset. From that step's read, a bootstrap
+administrator that holds no factor is marked: its sessions and tokens
+from before the upgrade are restricted and refused until it signs in
+again on its password and enrols a factor; it then re-enables each
+token it keeps.
 
-**Recovery case** (temp-password path only). If the operator missed the
-log (pod restarted, log aggregator misconfigured, …) and the bootstrap
-user is still in `pending_password_change`, restart the server pod — the
-bootstrap code path re-issues a fresh temp password for that one
-specific state. An already-active account is **never** force-reset this
-way. With `ITERION_BOOTSTRAP_ADMIN_PASSWORD` set this recovery is
-unnecessary: the declared secret already is the password.
+With ADR-191 slice 1 deployed, a credential change — a password change or its forced
+rotation, a password reset by email, a first enrolment, the removal of a
+factor, an SSO unlink, an administrator's or the offline reset, an
+administrator's status, address or role change, a bootstrap reconcile,
+and a sign out everywhere or an administrator's disable — commits as one
+database transaction: one interrupted before its commit (a pod killed
+mid-request) changed nothing and is simply made again; one interrupted
+after it, or answered `credential_not_durable` (HTTP 503) while a
+replica set member is down, may stand: make it again with the
+`Idempotency-Key` its client sent, or the `act_id` its answer named (the
+CLI and the desktop send a key from slice 1, the Studio from slice 2; a
+client that sends none and lost the answer makes a new act), which
+answers done only once a majority of the set holds the change and
+`credential_not_durable` while the primary alone does — reading the
+account shows what the primary holds, durable or not, so it decides
+nothing. A temporary password, recovery codes, a token, or a webhook's
+or a config share's token its answer would have shown once are lost with
+it: reset again, regenerate the codes, mint another token and revoke the
+one whose plaintext you never saw, rotate the webhook, or replace the
+share. A sign out everywhere, a session signed out, a reuse of a retired
+refresh token, a disable, a token's revocation or disabling, a member's
+removal or demotion and an invitation's withdrawal take effect on the
+primary at once, but while a member is down, or lags past the act's
+bound, each answers applied and not yet durable, and a failover to a
+member that has not replicated the change rolls it back: the server logs
+each one no majority acknowledged, at error, with its account, kind,
+target and time, and counts it by kind in a metric
+(`iterion_access_removals_not_durable_total`). Keep the server's logs
+outside its pods: after a failover they are the only record of these
+removals, whose audit rows the failover rolled back with them. Once the
+set is whole again, replay every logged one by its kind: for a sign out
+everywhere, a session signed out or a reused refresh token, end the
+account's sessions (`POST /api/admin/users/{id}/sessions/revoke-all`, a
+platform step-up). Run
+`iterion admin mfa replay-removal <server> sessions <account-id> --email <admin-address>`
+from a terminal as a different platform administrator. Enter the password
+and complete verification at the prompts. The command accepts a single
+account ID and reports a confirmed receipt by its act ID. If only the
+primary acknowledged the change, retain the removal for another replay.
+This ends every session, including those opened in the window. For a
+disable, disable the account. Revoke or disable
+the token; remove or demote the member; withdraw the invitation. Then
+review in the audit log what happened between the failover and the
+replay: what the account's sessions and tokens did, what a removed or
+demoted member did in its team or org, and whether an invitation the log
+names as withdrawn was accepted — a withdrawal replayed after its
+acceptance withdraws nothing, so remove the member it seated. Until the
+replay, a session, a token, a seat or an invitation the removal had
+ended acts again, and what it does there stands. Run production on three
+data-bearing members, none of them a delayed voting member, which
+acknowledge every such removal while one secondary keeps up: the server
+warns at boot when its replica set counts an arbiter, and cannot see a
+delayed member. On an arbiter set (primary, secondary, arbiter) whose
+secondary is down, every other such change answers 503 until the member
+is back, and so does, from slice 1, every state change a super-admin
+makes on a platform-admin route (an org's deletion, a deployment-level
+provider's flag, a marketplace moderation, the global memory space's
+import) and a signed-in account's acceptance of an invitation, and, from
+the slice that brings it under that record's standing helper (a policy
+from slice 3, the others from slice 4), every change a signed-in
+administrator makes to a secret, a webhook, a config share, an
+invitation, a member's role, an org setting or a policy
+([ADR-191](adr/191-a-session-carries-its-assurance-and-every-session-mint-passes-the-second-factor-gate.md)
+§8). A password reset by email proves no enrolment where an
+administrator's reset or the bootstrap marked the account, or a flagged
+SSO link protects it: such an account enrols only after an
+administrator's reset, or, for the bootstrap administrator with no
+password declared, after the offline reset above.
 
 After login, post to `/api/auth/password/change` to rotate, then unset
 `ITERION_BOOTSTRAP_ADMIN_EMAIL` on the next deploy (the guard is
@@ -62,6 +146,174 @@ After login, post to `/api/auth/password/change` to rotate, then unset
 cleaner). On the declarative path you **keep both** variables set —
 reconciliation on every boot is the point, and rotating means changing
 the secret rather than calling the password-change endpoint.
+
+#### Delivery and activation of second factors
+
+Roll out compatible servers, runners and clients before enabling enrollment.
+Studio, the CLI and the desktop client can answer a challenge. Check that
+every serving replica has the matching Studio build. The account profile
+reports the records state observed by the responding server. A later
+request can reach another server. Listing factors does not prove that the
+server can enroll one or generate codes.
+The account and platform write checks, bounded request reads, credential
+receipts and access removals take effect when the new server starts.
+
+The Mongo-only step `mfa-records-armed` requires explicit operator selection.
+Check the fleet registry for `mfa-records-v1` on all serving processes. A
+missing server, incompatible member or clock discrepancy during the watch
+blocks the claim. Check the operator's key ring and recovery access before
+scheduling activation. Keep password hash sealing as a separate operation.
+
+The first apply claim records the store clock and the platform role snapshot.
+An interrupted apply must resume with the same claim and snapshot. A server
+that reads that record can already enforce restrictions and migrate an
+account on demand. An old binary cannot understand the new evidence.
+Do not roll back to it or clear the ledger after the first claim. Restore
+the account data, ledger and corresponding key versions together. Keep
+the previous key available until the retirement check succeeds. A missing
+key can make a pending enrollment, factor or receipt unverifiable. Restore
+the key before retrying. If a factor cannot be recovered, use the
+[offline recovery procedure](cloud-cli.md#recover-an-account-as-an-operator)
+after verifying the account owner.
+
+The transaction budget defaults to 10 seconds
+(`ITERION_CREDENTIAL_ACT_TIMEOUT`). Keep a request id for retries within
+the receipt window, 24 hours by default (`ITERION_CREDENTIAL_ACT_ID_TTL`).
+`ITERION_REQUEST_BODY_TIMEOUT` defaults to 30 seconds. When a removal is
+reported as applied locally, check
+`iterion_access_removals_not_durable_total`, preserve the operation id and
+repeat that removal after restoring the majority. Verify memberships and
+accepted invitations created in the interval before the replay. A later
+removal cannot undo work already accepted by a different primary.
+
+#### Plan and verify MFA policy
+
+Use Studio's platform settings for the defaults, the organization's
+governance settings for its rules and each team's settings for local
+requirements. A standalone team inherits directly from the platform.
+Compare the stored fields, their sources and the effective result before
+saving. An omitted or null list inherits. An empty list permits no entries.
+An administrator can tighten a parent rule within its limits. A relaxation
+or declaring a class broken requires fresh proof. Review the change again
+after signing in or resolving a revision conflict. Keep the same request
+id only for a retry of the same operation.
+
+The platform requires `aal2` for super-admins by default. Other roles are
+optional until a policy requires them. Challenge enrolled accounts on
+every sign-in. An account with a method that works already owes its
+proofs. Otherwise the first evaluation after enforcement normally starts
+seven days of grace. A change of role or a departure and return preserves
+the deadline at the level that set the rule. During grace a stronger
+requirement still preserves the lower level already met. A short-lived
+recovery can bring the earlier deadline back. The account page shows
+upcoming dates and the available enrollment choices.
+
+Check that each administrator retains an independent primary and a usable
+second factor before changing allowed methods. A normal withdrawal blocks
+new enrollments immediately. An eligible existing credential can continue
+to count until the hold ends. A broken class stops counting immediately,
+even while role enforcement is dormant. A transport requirement applies
+separately to the seed and to delivery of the recovery batch. Verify the
+server sees the negotiated transport on the actual connection. If no
+acceptable proof remains, verify the owner and follow the
+[account recovery procedure](cloud-cli.md#recover-an-account-as-an-operator).
+If the platform policy itself prevents recovery, use
+[offline policy recovery](cloud-cli.md#recover-platform-mfa-policy).
+
+A platform administrator can grant another user a temporary exemption
+with a reason and a future expiry. Review it in the user drawer and
+revoke it when recovery is complete. It preserves the original dates,
+the super-admin requirement, enrollment protection and mandatory proof
+for sensitive acts.
+
+Personal access tokens keep their issuance proofs, including after
+re-enabling. Replace affected tokens from an eligible session. When a
+future deadline puts a usable token at risk, the server schedules a
+warning to its owner. Check mail delivery and the account page. The
+worker rechecks eligibility and retries failed sends. A relay that
+accepted a message but lost its acknowledgement can deliver a duplicate.
+Enforcement is independent of delivery.
+
+Ship compatible clients and follow the [activation procedure](#activate-mfa-policy-enforcement)
+for `mfa-enforcement-armed` after `mfa-records-armed`. This step governs
+role requirements. General category step-ups have a separate rollout.
+An authenticated request that reports `503 mfa_state_unknown` needs a
+fresh committed ledger observation. Check the registry and database
+majority, then retry with the same operation id when appropriate. Keep
+the previous ledger and its original claims intact.
+
+#### Activate MFA policy enforcement
+
+Only an operator arms MFA after a complete rollout. Run the
+[migration command](agents/ops/migration-runner.md#running-it) in the
+target server pod with `ITERION_MODE=cloud`. Name the step explicitly
+on each census, apply, resume and verification. An unnamed invocation
+omits both MFA steps. First verify `mfa-records-armed`, which establishes
+provenance and voluntary enrolment. Once every server and runner supports
+enforcement, run the census below. Check that the report names the
+intended database and the `mongo` backend before proceeding to apply.
+
+```
+iterion migrate epoch --census --step mfa-enforcement-armed
+iterion migrate epoch --apply --step mfa-enforcement-armed
+iterion migrate epoch --verify --step mfa-enforcement-armed
+```
+
+Require `verified` for the named step on `mongo`. A local filesystem
+store can return success with `not-applicable` and leave MFA dormant.
+The runner checks for a majority-visible records apply at enforcement
+census and again before the enforcement claim. Each step needs at least
+one live server and its own capability on every live server and runner
+(`mfa-records-v1` for records, `mfa-v1` for enforcement).
+
+A failed fleet watch before the claim leaves the ledger unchanged.
+The watch lasts twice the clock-skew bound. The first claim raises the
+boot floor and can remain on the primary even if acknowledgement fails.
+After an interruption, wait for the previous process to stop before using
+`--resume --step mfa-enforcement-armed`. An acknowledged claim requires
+one blocking fleet check before the write. Otherwise the watch repeats.
+Read any `fleet after claim` notes. They report the subsequent observation
+and cannot undo the claim. Neither step supports abort.
+
+The first claim on the store clock dates writer compatibility. A separate
+activation time governs withdrawal holds. The first acknowledgement or an
+earlier majority-confirmed observation fixes that time once, even on a
+resume. A bare claim on a primary alone cannot start enforcement.
+The shared ledger observer runs at boot and every arm-poll period.
+Authenticated cloud requests are unavailable until a committed read,
+while a required records marking is pending, after three missed polls or
+when the last committed read is older than three periods. This applies
+before the enforcement step and with the floor override. A primary-only
+fallback can latch an acknowledged arm and cannot renew freshness. A
+committed read restores availability once prerequisites are ready.
+
+#### When an operator command loses its response
+
+Keep the original request id. Look up the platform audit events by that id
+and inspect the destination before starting a new operation. A manual
+OAuth refresh claims one existing connection. An exchange may have
+invalidated its old credential even when the response is missing.
+On `refresh_claimed` or `refresh_claim_lost`, check the connection and
+reconnect if necessary. A replacement connection supersedes the claim.
+
+The following receipts cover only DLQ replay and discard, operator retry
+of a failed webhook delivery, and manual sync of an authorized platform
+exec price feed. They distinguish permission to send from an effect
+that may already have reached its destination.
+
+| Receipt | What to check |
+| --- | --- |
+| `authorized` | Admission committed. Check for an active request or a subsequent audit event. |
+| `cancelled` | The dispatch was refused. Recheck permissions and target state. |
+| `attempted`, `uncertain` | Treat the effect as possibly delivered. Inspect the run and original sequence, the delivery attempt and run id, or the feed source and state. Do not retry the effect automatically. |
+| `published_cleanup_pending` | Publication succeeded. Confirm the original pool, sequence and parking time. Discard only that parked copy. |
+| `complete` | The dispatch finished. Read the resulting state using a current authorized session. |
+
+A retry with the same id returns a receipt without repeating the effect.
+A pending target fence survives process restarts and the operator account's
+erasure. An attempted dispatch with no confirmed outcome needs manual
+reconciliation even after the personal receipt expires. Keep the fence in
+place while the outcome is unresolved.
 
 ### 1.2 Create an org and a first owner
 
@@ -224,8 +476,11 @@ call sites for the full list):
 > · `secret.created` · `secret.updated` · `secret.deleted`
 > · `binding.created` · `binding.updated` · `binding.deleted`
 > · `webhook.created` · `webhook.updated` · `webhook.rotated` · `webhook.deleted`
+> · `trigger.subscription.created` · `trigger.subscription.updated` · `trigger.subscription.deleted`
+> · `plugin_source.created` · `plugin_source.updated` · `plugin_source.deleted`
+> · `config_share.created` · `config_share.rotated` · `config_share.deleted`
 > · `pat.created` · `pat.revoked` · `pat.disabled` · `pat.enabled` · `pat.purged`
-> · `dlq.replayed` · `dlq.discarded`
+> · `dlq.replayed` · `dlq.discarded` · `ir_copies.adopted` · `ir_copies.adopt_failed`
 > · `auth.login.succeeded` · `auth.login.failed`
 > · `run.launched` · `run.forked` · `run.deleted` · `run.retry.*`
 > · `weeek.token.saved` · `weeek.token.deleted` · `weeek.binding.created`
@@ -276,6 +531,31 @@ launch: `POST /api/runs/{id}/fork` writes `run.forked` instead — the
 operator as actor, the child run as `target_id`, `meta.parent_run_id`
 naming the run it was forked from. A resume continues an existing run
 and writes no row.
+
+Every row that holds a **credential pin** — which stored key or secret a
+lane spends, and where that credential is sent — records the pins in its
+`meta`, so repointing one is never a banal edit in the trail. The pins
+are ids, URLs and host names, never a value, a fingerprint or a last4:
+
+| action | pin fields in `meta` |
+|---|---|
+| `webhook.created` · `webhook.updated` | `forge_base_url` (`""` when none), `key_overrides` (provider → api key id), `secret_overrides` (workflow name → secret id) |
+| `trigger.subscription.created` · `.updated` · `.deleted` | `bot_id`, `repo`, `connection_id`, `invocation`, `enabled`, `origin`, `key_overrides`, `secret_overrides` |
+| `binding.created` · `binding.updated` | `secret_id`, `allowed_hosts` (the list), `context_secret_id` |
+| `schedule.created` · `schedule.updated` | `key_overrides` |
+| `plugin_source.created` · `plugin_source.updated` | `git_url` (userinfo dropped), `secret_id` |
+| `forge.connection.created` | `forge_base_url` |
+| `forge.connection.webhook_base_url` | `webhook_base_url` |
+| `config_share.created` | `repo` (userinfo dropped), `repo_origin` (`scheme://host[:port]`, lower-cased, default port dropped) |
+
+An edit (`*.updated`, `forge.connection.webhook_base_url`) records each
+pin field's new value under its name and, when the edit changed it, the
+prior value under `<field>_before` (`forge_base_url_before`,
+`secret_overrides_before`, …): an edit that repoints a pin and a later
+one that restores it are two rows that each show the swap. An empty map
+or list is the recorded "no pin". Grep `credentialPinAudit`
+([pkg/server/audit_credential_pins.go](../pkg/server/audit_credential_pins.go))
+for the writers.
 
 Two scopes: tenant rows and platform rows (super-admin only at
 `/api/admin/audit`). A tenant row is keyed on a team or on an org, and each
@@ -379,6 +659,18 @@ restart's reconciliation (§1.1) sets it active and super-admin again — the
 sessions, tokens and identities the disable ended stay ended — so remove
 the `ITERION_BOOTSTRAP_ADMIN_*` declaration before disabling that account
 for good. Disabling keeps the person's data; erasing them is §1.11.
+Until ADR-191's slice 1 is deployed, the reset of a disabled account is
+refused (`422`, "re-enable the account before resetting its password"):
+reset an account a thief holds while it is enabled, which revokes its
+sessions and replaces its password. From slice 1 on, an account a thief
+holds — its password and a factor it planted — is taken back in that
+order: disable it, which nothing the thief does on the account delays —
+a token of a session the disable ended, presented again at the sign-out
+route, writes nothing —, reset it while it is disabled, then set it
+`pending_password_change`; re-enabling it before the reset lets the
+thief sign in again and keep the reset conflicting
+([ADR-191](adr/191-a-session-carries-its-assurance-and-every-session-mint-passes-the-second-factor-gate.md)
+§8).
 
 **Change an account's email** — the support case of an owner who lost the
 mailbox, or a deployment without SMTP (where the owner cannot confirm a new
@@ -399,6 +691,22 @@ can take it ([ADR-185](adr/185-an-account-email-changes-only-on-proof-of-the-new
 `409 email_declared_by_operator` for the `ITERION_BOOTSTRAP_ADMIN_EMAIL`
 account (change the declaration instead). The studio's Users drawer has the
 same action.
+
+#### Recovering an account in Studio
+
+Open **Admin → Users** and inspect the account drawer. **Recovery pending**
+means the account still needs independent proof. Confirm ownership using
+your support procedure before resetting a password. A reset invalidates
+sessions. Once the records step is active it can also remove authenticators
+and recovery codes and disable personal access tokens. A disabled account
+stays disabled. The owner must change the temporary password.
+
+Deliver the temporary password through your approved private channel.
+Studio shows it once. If a retry returns only a receipt, check the account
+before authorizing another reset. If Studio warns that a removal only
+reached the primary, follow the [recovery procedure](#11-bootstrap-the-super-admin)
+and confirm the result after failover. A pending manual provider rotation
+or dispatch needs a status check before anyone repeats it.
 
 ### 1.7 DLQ triage
 
@@ -436,6 +744,32 @@ operator-paused run (the pause released them) and on a run whose retry is armed
 by **resuming** it (`POST /api/runs/{id}/resume`, `iterion remote runs
 resume`), which re-queues it as a new attempt at the current schema version;
 discard the parked copy afterwards. The refusal names the way out.
+
+A message whose compiled IR was offloaded (its payload carries an `ir_ref`)
+names an IR copy in the bucket. The replay re-references that copy, so it
+outlives the message's new life; once the reaper has reclaimed it — past
+`ITERION_IR_COPY_RETENTION`, 9 days after the last message that named it by
+default — the replay is refused (409) with the same way out: resume the run,
+which publishes a fresh copy, then discard the message (ADR-186).
+
+**IR copies written before the ledger.** The reaper reclaims the copies the
+ledger records, and a server records each copy before writing it. The copies
+written by an earlier release are recorded once, after the deployment that
+ships the ledger:
+
+```bash
+iterion remote api POST /api/admin/ir-copies/adopt
+# {"seen": <copies in this page>, "adopted": <newly recorded>, "next": "<key>"}
+iterion remote api POST '/api/admin/ir-copies/adopt?after=<next>'   # until next is ""
+```
+
+Each call lists one page of `ir/` (5,000 objects), so it answers well inside
+the client's timeout; call again with `after=<next>` until `next` comes back
+empty. The calls are idempotent — a page adopted twice adopts nothing — and
+audited, a failed page included (`ir_copies.adopted`,
+`ir_copies.adopt_failed`, whose `next` names where to resume). A replay of a
+message whose copy was never adopted adopts it on the way, when its object
+still exists.
 
 Behind the scenes
 ([pkg/queue/nats/dlq.go](../pkg/queue/nats/dlq.go)): each DLQ message
@@ -559,8 +893,7 @@ under your identity, carrying the counts of what was removed — keep the
 request's reference in the ticket that tracked it. The account carries
 the `erased` status from the request's first write, so nothing signs it in
 while the erasure runs, nor after a failure that interrupts it; an access
-token already minted keeps its access until its own expiry (at most the
-access TTL, 15 minutes by default), as after a disable.
+token already minted is refused at its next request, as after a disable.
 
 Refusals: your own account (`422 self_erasure` — another super-admin
 erases it); the last owner of a shared organization (`409
@@ -817,14 +1150,29 @@ curl -X DELETE https://iterion.example.com/api/me/tokens/<token_id>
 
 UI path: `/account` → Personal access tokens.
 
-The platform operator can cap every PAT's lifetime via
-`ITERION_PAT_MAX_TTL` (Go duration, e.g. `2160h` = 90 days). A
-missing or longer expiry is clamped to the ceiling at mint time
-([pkg/server/pat_routes.go:handleCreatePAT](../pkg/server/pat_routes.go)).
+Every PAT's lifetime is capped by `ITERION_PAT_MAX_TTL` (a Go
+duration; **`2160h` = 90 days when unset**). `none` sets no ceiling, and
+says so in the startup log; any other value that does not parse as a
+duration, or is not positive, refuses to start the server. The ceiling
+binds twice:
+
+- **at mint** — a missing or longer expiry is clamped to now + the
+  ceiling ([pkg/server/pat_routes.go:clampPATExpiry](../pkg/server/pat_routes.go));
+- **at every use** — a token stops authenticating at its *effective*
+  expiry, the earlier of its own `expires_at` and `created_at` + the
+  ceiling ([pkg/pat/pat.go:Token.Usable](../pkg/pat/pat.go)). This binds
+  tokens minted before the ceiling was set or lowered: lowering it
+  retires every token older than the new value at once. A row with no
+  `created_at`, or one more than a minute in the future (the clock skew
+  tolerated between replicas, `pat.MaxClockSkew`), is refused while a
+  ceiling is in force. The bearer resolution, the derivation chokepoint, the WS
+  tickets a token mints and the `GET /api/me/tokens` view (whose
+  `expires_at` is the effective expiry) all read this one predicate.
 
 Mitigations against the unscoped-bearer risk: the optional team pin
 (scoped membership re-checked on every use), the optional expiry, the
-platform `ITERION_PAT_MAX_TTL`, instant revocation, and audit rows on
+platform `ITERION_PAT_MAX_TTL` ceiling (90 days by default, read at every
+use), instant revocation, and audit rows on
 create / revoke. Member removal kills the PAT immediately — the
 membership re-check at every use returns "token team unavailable".
 

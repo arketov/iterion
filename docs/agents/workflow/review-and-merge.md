@@ -1,7 +1,7 @@
 # Before merge — the required loop, and how a change reaches `main`
 
 Every change lands through a pull request whose `revi/review` gate is green.
-The documented exceptions: the admin bypass (a direct push to `main`), the
+The documented exceptions: the admin bypass (`--admin` on a PR only), the
 **operator direct-landing lane** and the **admin
 merge a [parked gate](#a-parked-gate-is-a-rerouting-signal-not-a-wait)
 opens** (§ below), and the release bot, whose `chore: release` commits land
@@ -35,13 +35,14 @@ The loop is:
    the squash, and rationale in
    [adversarial-review-loop.md](adversarial-review-loop.md#say-what-the-review-cost-in-the-commit).
 
-**Before pushing:** `task check`; CI needs the `ci:run` label
+**Before pushing:** test what you touched; CI is
+[the gate](../../merge-policy.md#the-ci-is-the-gate) and needs `ci:run`
 ([on demand](../../merge-policy.md#pull-request-ci-on-demand)).
 
 ## The operator direct-landing lane (decided 2026-10-22)
 
 For operator-led chantiers where CI's wall clock is the bottleneck, the
-operator (admin) may land a change **without a PR**, by push to `main`. This
+operator (admin) may land a change **without review**, by an admin merge. This
 amends the sentence above for that lane only — every existing PR keeps
 `revi/review` as its blocking gate, save where a parked gate opens the admin
 merge or a burst lands end to end (both § below). The lane's blocking proof
@@ -95,27 +96,26 @@ front — each PR auto-merged on its own checks, or the
 [extended train lane](../../merge-policy.md#the-extended-train-lane-decided-2026-11-25)
 (train the exact set on current `main`, land each reviewed PR without its
 CI; a later Revi finding is fixed forward). **Any admin landing** runs
-`task ci:gate`, not `task check` alone: a light PR never ran `race-shard` or
-`test-e2e`.
+`task ci:gate`, not `task check` alone: a light PR never ran `race-shard`.
 
 ## How a pull request lands
 
-`main` has **no merge queue** since 2026-12-01 (#3757). `gh pr merge <n>
---auto --squash` arms auto-merge; GitHub squashes the PR once its OWN
-required checks are green — not strict, so nothing re-tests it on top of
-`main`. Required: `test`, `vendor-check`, `golangci`, `brand`,
-`revi/review`; `race` and `mongo-conformance` are held out by ADR-173 (`test`,
-`race` aggregate — the work runs in the gated legs). `nats-conformance` stays
-advisory until an admin adds it to ruleset 18857412; `fmt-check` reports but
-is not required yet (staged — `internal/ciguard`'s `requiredChecks`). A
-`chore(brew): update tap to …` PR skips the heavy jobs; `brand` refuses it
-unless it moves only the tap's `version` and `sha256`
+`main` has **no merge queue** since 2026-12-01 (#3757), and a session's pull
+request is not auto-merged: it lands on the owner's direct go, through
+`scripts/ci/land.sh`, the guarded merge of
+[the CI is the gate](../../merge-policy.md#the-ci-is-the-gate) — the head
+pinned, the required check-runs read back, `main`'s move since the base
+checked for overlap — then `gh pr merge --squash --match-head-commit`.
+Required (ruleset 29414654, pinned to GitHub Actions): `test`,
+`vendor-check`, `golangci`, `brand`, `fmt-check`, `helm-lint`; `race` and
+`mongo-conformance` are held out by ADR-173 (`test` aggregates its legs).
+A `chore(brew): update tap to …` PR skips the heavy
+jobs; `brand` refuses it unless it moves only the tap's `version` and
+`sha256`
 ([the one verified skip](../../merge-policy.md#the-one-verified-skip-the-homebrew-tap-update)).
-After the merge `main`'s runs are the witness — light on each push, heavy
-debounced — and
-[main-watch](../../merge-policy.md#main-watch-a-red-main-is-rerun-quarantined-or-reverted)
-reruns, quarantines a flake, files a red and proposes a revert it never
-arms. Details: [../merge-policy.md](../../merge-policy.md).
+After the merge, `main`'s runs are the witness — light on each push, heavy
+debounced — and the merging session watches its squash commit's run.
+Details: [../merge-policy.md](../../merge-policy.md).
 
 ## The Revi merge gate
 
@@ -123,7 +123,8 @@ Revi (`bots/review-pr`) posts a
 deterministic `revi/review` commit status on a PR head — `success` when 0
 findings meet `gate_severity` (default `high`), else `failure`. Add that
 context to another repository's required checks to make its verdict block the
-merge; it is already required here by ruleset 18857412. The verdict is a COUNT
+merge; ruleset 29414654 does not require it here (ADR-189: the CI is the
+gate). The verdict is a COUNT
 computed in the bot, never an LLM judgment; the review comments stay
 non-blocking advice. Pairs with the webhook
 `review_on_sync` opt-in (each push re-reviewed, so the status tracks the fixed
@@ -136,7 +137,7 @@ sharing one context on the same PR, and the per-repo **opt-in** zero-touch lane
 (`auto_fix_on_gate_failure`) where a red gate launches the repo's fixer once per
 head sha, off by default so the developer keeps the choice.
 
-**GitHub workflow delivery preflight** — Billy checks the runtime token’s actual `workflows:write` proof before analyzing a workflow-changing diff; Vetty checks it before pushing an ALIGNMENT that touches that path, and holds `hold_delivery_permission` instead of pushing. The hold needs an ANSWERED refusal: `FORGE_PERMISSION_DENIED` is a credential configuration plus a new launch (approve the App's delivery permissions, or reissue a classic token with the `workflow` scope), while a preflight that did not answer ends the run `FORGE_PREFLIGHT_UNAVAILABLE` publishing no comment and no verdict — the cure is the one the run's reason names (a relaunch where the service went silent, the configuration gap where it names one), and what the PR carries is the server's reconciler closing the launch's own gate claim. Installation grants alone are not proof. See [../../revi-billy-loop.md](../../revi-billy-loop.md).
+**GitHub workflow delivery preflight** — Billy asks the server whether the run's own credential (the per-run token its git gateway pushes with) carries `workflows:write` before analyzing a workflow-changing diff; Vetty asks before pushing an ALIGNMENT that touches that path, and holds `hold_delivery_permission` instead of pushing. The run sends no credential: the server answers from the token's mint proof. The hold needs an ANSWERED refusal: `FORGE_PERMISSION_DENIED` says the run's token cannot push it (the per-run token carries `contents` only, so such a change is applied by hand), while a preflight that did not answer ends the run `FORGE_PREFLIGHT_UNAVAILABLE` publishing no comment and no verdict — the cure is the one the run's reason names (a relaunch where the service went silent, the configuration gap where it names one), and what the PR carries is the server's reconciler closing the launch's own gate claim. Installation grants alone are not proof. See [../../revi-billy-loop.md](../../revi-billy-loop.md).
 
 ## A parked gate is a rerouting signal, not a wait
 
@@ -169,9 +170,8 @@ request is fine — the credential is not. Waiting out the window is the last re
    arbitration, 2026-11-11). At the bar the merge does not wait for
    `revi/review`; below it the residual is assumed explicitly, and
    `Adversarial-Rounds:` is where a reader sees which of the two happened.
-   `revi/review` stays a required context either way, so the merge is still the
-   admin one, owing the four other required checks green under `ci:full`
-   and `task ci:gate`: its
+   `revi/review` is not a required context (ruleset 29414654), so the merge
+   owes the six required checks green, `ci:full` and `task ci:gate`: its
    conditions and what it gives up are in
    [the parked gate](../../merge-policy.md#a-parked-gate-decided-2026-11-10).
    Steps 1 and 2 stay the first moves; this is for when they are unavailable

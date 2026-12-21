@@ -62,7 +62,11 @@ type ExecutionState struct {
 type RunHeader struct {
 	SubbotChildren map[string]string  `json:"subbot_children,omitempty"`
 	Attempts       []store.RunAttempt `json:"attempts,omitempty"`
-	ID             string             `json:"id"`
+	// WarmHold is the run's live warm hold (ADR-183): it waits at a human
+	// gate with its sandbox kept, until Until. The pause form says what an
+	// answer does from it — continue in place, or resume in a new sandbox.
+	WarmHold *store.WarmHold `json:"warm_hold,omitempty"`
+	ID       string          `json:"id"`
 	// BirthID is the run's store-owned birth identity (store.Run.BirthID):
 	// a run deleted and recreated under the same ID has another one. A
 	// client sends it back as the expected birth of the requests it makes
@@ -1576,6 +1580,7 @@ func ParseExecutionID(id string) (branch, nodeID string, iteration int, err erro
 func headerFromRun(r *store.Run) RunHeader {
 	h := RunHeader{
 		Attempts:             r.Attempts,
+		WarmHold:             liveWarmHold(r),
 		SubbotChildren:       r.SubbotChildren,
 		ID:                   r.ID,
 		BirthID:              r.BirthID,
@@ -1666,14 +1671,21 @@ func worktreeAvailable(dir string) bool {
 // from the store, then fold them into a RunSnapshot. Events are
 // streamed via ScanEvents to keep memory bounded for long runs.
 //
+// The run is read through the read door (store.ObserveRunFrom): its header
+// is observed and the record loaded under that binding, so an Exact run is
+// folded and a successor born under the ID between the two is refused. The
+// fold writes nothing, so the observation takes no run write lock
+// (store.LockFreeObservation).
+//
 // The scan carries the loaded run's observation — its header and the
 // tenant its store recorded (runObservation) — so a native store refuses
 // the events of a successor recreated under the same ID with a different
 // header or in another tenant instead of folding them into this run's
-// metadata. Caller intent is compared, never replaced, and nothing is
-// reloaded. A store that ignores its context gets no such guarantee.
+// metadata. What the caller's context carries for this run is compared,
+// never replaced, and nothing is reloaded. A store that ignores its context
+// gets no such guarantee.
 func BuildSnapshot(ctx context.Context, s store.RunStore, runID string) (*RunSnapshot, error) {
-	ctx, run, err := store.LoadRunWithValueFormat(ctx, s, runID)
+	ctx, run, err := store.ObserveRunFrom(ctx, s, runID, store.LockFreeObservation())
 	if err != nil {
 		return nil, err
 	}
@@ -1693,4 +1705,13 @@ func BuildSnapshot(ctx context.Context, s store.RunStore, runID string) (*RunSna
 		return nil, err
 	}
 	return b.Snapshot(), nil
+}
+
+// liveWarmHold is r's warm hold while it holds (store.Run.WarmHoldLive):
+// a hold left on a run that moved is inert and never shown.
+func liveWarmHold(r *store.Run) *store.WarmHold {
+	if !r.WarmHoldLive(time.Now()) {
+		return nil
+	}
+	return r.WarmHold
 }

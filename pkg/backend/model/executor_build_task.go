@@ -15,6 +15,7 @@ import (
 	"github.com/arketov/iterion/pkg/backend/modelroute"
 	"github.com/arketov/iterion/pkg/claw/pkg/api"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/backend/automemory"
 	"github.com/arketov/iterion/pkg/backend/cost"
 	"github.com/arketov/iterion/pkg/backend/delegate"
@@ -27,7 +28,6 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/store"
-	"github.com/google/uuid"
 )
 
 // backendFields holds the common fields extracted from AgentNode or JudgeNode
@@ -1154,7 +1154,7 @@ func (e *ClawExecutor) validateAndRetry(
 		// attempt left, charged against the anchor its first attempt fixed.
 		var turnsAnchor toolTurnsAnchorCarry
 		retryResult, retryErr := e.retryDelegateLoopReask(callCtx, f.id, backendName, sharesSession(&retryTask), reask.mode, func() (delegate.Result, error) {
-			res, err := e.executeDelegate(callCtx, backend, turnsAnchor.attempt(retryTask))
+			res, err := e.executeDelegate(callCtx, backendName, backend, turnsAnchor.attempt(retryTask))
 			turnsAnchor.observe(res)
 			return res, err
 		})

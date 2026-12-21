@@ -38,21 +38,23 @@ func userPatchSeed() User {
 	locked := patchSeedTime.Add(time.Hour)
 	login := patchSeedTime.Add(2 * time.Hour)
 	return User{
-		ID:            "patch-keys",
-		Email:         "patch-keys@example.org",
-		Name:          "Seed Name",
-		PasswordHash:  "seed-hash",
-		Status:        UserStatusActive,
-		IsSuperAdmin:  true,
-		CreatedAt:     patchSeedTime,
-		UpdatedAt:     patchSeedTime,
-		LastLoginAt:   &login,
-		FailedLogins:  7,
-		LockedUntil:   &locked,
-		DefaultTeamID: "seed-team",
-		DefaultOrgID:  "seed-org",
-		GitHubOrgs:    []string{"seed-org-login"},
-		EmailHistory:  []string{"patch-keys-before@example.org", "patch-keys@example.org"},
+		ID:         "patch-keys",
+		Provenance: &AccountProvenance{Sticky: true}, CredentialVersion: 11, StandingStamp: 12, ProtectionVersion: 13, Touch: 14, TokenFloor: 15, TokenRevocationFloor: 16, GrantVersions: map[string]int64{"team-1": 17},
+		Email:                  "patch-keys@example.org",
+		Name:                   "Seed Name",
+		PasswordHash:           "seed-hash",
+		Status:                 UserStatusActive,
+		IsSuperAdmin:           true,
+		CreatedAt:              patchSeedTime,
+		UpdatedAt:              patchSeedTime,
+		LastLoginAt:            &login,
+		FailedLogins:           7,
+		LockedUntil:            &locked,
+		GrantRevocationPending: "seed-grant",
+		DefaultTeamID:          "seed-team",
+		DefaultOrgID:           "seed-org",
+		GitHubOrgs:             []string{"seed-org-login"},
+		EmailHistory:           []string{"patch-keys-before@example.org", "patch-keys@example.org"},
 	}
 }
 
@@ -76,6 +78,12 @@ func applyUserPatchSetThroughBSON(t *testing.T, seed User, p UserPatch) User {
 	update := userPatchUpdate(p, patchAfterTime)
 	for k, v := range update["$set"].(bson.M) {
 		doc[k] = v
+	}
+	if inc, ok := update["$inc"].(bson.M); ok {
+		for k, v := range inc {
+			old, _ := doc[k].(int64)
+			doc[k] = old + v.(int64)
+		}
 	}
 	if add, ok := update["$addToSet"].(bson.M); ok {
 		for k, v := range add {
@@ -127,6 +135,7 @@ func TestUserPatchSetWritesTheSameRowAsTheMemoryTwin(t *testing.T) {
 	name, hash, team, org := "After Name", "after-hash", "after-team", "after-org"
 	pending := UserStatusPendingPasswordChange
 	notSuper := false
+	noMark := ""
 	orgs := []string{"after-one", "after-two"}
 	noOrgs := []string{}
 	// A non-nil pointer to a NIL slice: the shape a caller producing an empty
@@ -142,6 +151,7 @@ func TestUserPatchSetWritesTheSameRowAsTheMemoryTwin(t *testing.T) {
 		patch UserPatch
 	}{
 		{"name", UserPatch{Name: &name}},
+		{"provenance", UserPatch{Provenance: &AccountProvenance{Marked: true}}},
 		{"password_hash", UserPatch{PasswordHash: &hash}},
 		{"status", UserPatch{Status: &pending}},
 		{"is_super_admin", UserPatch{IsSuperAdmin: &notSuper}},
@@ -153,14 +163,17 @@ func TestUserPatchSetWritesTheSameRowAsTheMemoryTwin(t *testing.T) {
 		{"last_login_at", UserPatch{LastLoginAt: &patchAfterTime}},
 		{"lockout set", UserPatch{Lockout: &UserLockout{FailedLogins: 2, LockedUntil: &lockedAt}}},
 		{"lockout cleared", UserPatch{Lockout: &UserLockout{}}},
+		{"grant_revocation_pending set", UserPatch{GrantRevocationPending: &team}},
+		{"grant_revocation_pending cleared", UserPatch{GrantRevocationPending: &noMark}},
 		{"email", UserPatch{Email: &newAddr, IfEmail: &seedAddr}},
 		{"email back to one the history holds", UserPatch{Email: &pastAddr, IfEmail: &seedAddr}},
 		{"every field at once", UserPatch{
 			Name: &name, PasswordHash: &hash, Status: &pending, IsSuperAdmin: &notSuper,
 			DefaultTeamID: &team, DefaultOrgID: &org, GitHubOrgs: &orgs,
-			LastLoginAt: &patchAfterTime,
-			Lockout:     &UserLockout{FailedLogins: 2, LockedUntil: &lockedAt},
-			Email:       &newAddr, IfEmail: &seedAddr,
+			LastLoginAt:            &patchAfterTime,
+			Lockout:                &UserLockout{FailedLogins: 2, LockedUntil: &lockedAt},
+			GrantRevocationPending: &noMark,
+			Email:                  &newAddr, IfEmail: &seedAddr,
 		}},
 	}
 	for _, tc := range cases {

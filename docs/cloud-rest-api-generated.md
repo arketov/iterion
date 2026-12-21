@@ -41,12 +41,13 @@ know, with the key of the reason it stays out. Those rows are registered
 by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_board_handler.go`, `notifications_routes.go`, `queue_sweeper.go`, `schedules_routes.go`, `server_routes.go`. The keys:
 
 - `run-token-mcp` — BY DESIGN. The host-MCP endpoints a sandboxed run calls (board, runs, connector facade): JSON-RPC over Streamable HTTP, authenticated by the run's `X-Iterion-Run` token the host mints per node — the operator-JWT gate lets them through (isPublicPath) and the handler refuses a missing or unknown token; a `GET` is the transport's 405 probe. The board and runs endpoints mount on the main mux and on the dedicated host-MCP gateway listener (hostMCPMux), the connector facade on the gateway listener only; an operator session cannot call them, so a generated client has no use for them.
-- `run-token-forge` — BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts, launch a reviewing bot on a pull request the run opened): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.
+- `run-token-forge` — BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts, launch a reviewing bot on a pull request the run opened, read the issues, the pull-request thread and the gate history the run decides on, comment on an issue or pull request, reply in the pull request's thread, upsert the bot's own issue, open a pull request from a branch the run pushed, merge the run's pull request now, enqueue or dequeue it, disarm its auto-merge): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.
 - `local-only-dispatcher` — BY DESIGN. The local studio's dispatcher control surface: mounted only when the server owns a dispatcher manager (Config.Dispatcher, wired by the local studio); a cloud server never mounts it — its board dispatch is boarddispatch.go's — and the published spec is the cloud surface.
 - `local-only-secrets` — BY DESIGN. The local single-operator secret store: mounted only off cloud mode, with the layered generic secret store (`Mode != "cloud"`, server_routes.go); a cloud server never mounts it — its secrets are the team-scoped families — and the published spec is the cloud surface.
 - `board-unwired` — PUBLICATION OWED. The kanban board REST family the studio calls (api/native.ts), mounted by the native registrar on a cloud server (CloudBoardFor, per-team boards, boardWriteAuth) and on a local one (NativeTrackerStore, requireAuth). The offline spec build wires neither board store; publishing it is a board stub in specConfig, then `task openapi:gen`.
 - `board-forge-unwired` — PUBLICATION OWED. The cloud forge↔board routes the studio calls (api/native.ts, api/forgeConnections.ts): card push, linked pull requests, CI and merge, and the per-repo sync toggle, manual sync and hooks (registerBoardForgeRoutes). They mount only with CloudBoardFor, which the offline spec build leaves nil; publishing them is the same board stub, then `task openapi:gen`.
 - `dlq-unwired` — PUBLICATION OWED. The super-admin DLQ inspection and replay the studio's DLQ page calls (api/dlq.ts). They mount only with the run queue (Config.Queue, the NATS backend), which the offline spec build leaves nil; publishing them is a queue stub in specConfig, then `task openapi:gen`.
+- `ir-copies-unwired` — PUBLICATION OWED. The super-admin one-shot adoption of the IR copies written before the ledger (ADR-186), called with `iterion remote api` after the deployment that ships the ledger. It mounts with the run queue, like the DLQ routes, which the offline spec build leaves nil; publishing it is a queue stub in specConfig, then `task openapi:gen`.
 - `web-push-unwired` — PUBLICATION OWED. The browser push subscriptions, notification preferences and test push the studio calls (api/notifications.ts). They mount only with a push subscription store and a VAPID keypair (webPushEnabled), which the offline spec build leaves unset; publishing them is a stub store and keypair in specConfig, then `task openapi:gen`.
 - `schedules-unwired` — PUBLICATION OWED. The team-scoped recurring bot schedules the studio calls (api/schedules.ts). They mount only with the cloud schedule store (Config.ScheduledBots), which the offline spec build leaves nil; publishing them is a memory schedule store in specConfig, then `task openapi:gen`.
 
@@ -71,6 +72,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `POST` | `/api/admin/forge/oauth-apps` | platform admin | yes |
 | `DELETE` | `/api/admin/forge/oauth-apps/{app_id}` | platform admin | yes |
+| `POST` | `/api/admin/ir-copies/adopt` | platform admin | no (`ir-copies-unwired`) |
 | `GET` | `/api/admin/llm/api-keys` | platform admin | yes |
 | `POST` | `/api/admin/llm/api-keys` | platform admin | yes |
 | `DELETE` | `/api/admin/llm/api-keys/{key_id}` | platform admin | yes |
@@ -89,6 +91,9 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/admin/llm/pools` | platform admin | yes |
 | `POST` | `/api/admin/llm/pools` | platform admin | yes |
 | `POST` | `/api/admin/llm/pools/sync` | platform admin | yes |
+| `GET` | `/api/admin/mfa/inventory` | platform admin | yes |
+| `GET` | `/api/admin/mfa/policy` | platform admin | yes |
+| `PUT` | `/api/admin/mfa/policy` | platform admin | yes |
 | `GET` | `/api/admin/orgs` | platform admin | yes |
 | `POST` | `/api/admin/orgs` | platform admin | yes |
 | `DELETE` | `/api/admin/orgs/{id}` | platform admin | yes |
@@ -129,7 +134,11 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/admin/users/{id}` | platform admin | yes |
 | `PATCH` | `/api/admin/users/{id}` | platform admin | yes |
 | `POST` | `/api/admin/users/{id}/erase` | platform admin | yes |
+| `DELETE` | `/api/admin/users/{id}/mfa/exemption` | platform admin | yes |
+| `GET` | `/api/admin/users/{id}/mfa/exemption` | platform admin | yes |
+| `PUT` | `/api/admin/users/{id}/mfa/exemption` | platform admin | yes |
 | `POST` | `/api/admin/users/{id}/reset-password` | platform admin | yes |
+| `POST` | `/api/admin/users/{id}/sessions/revoke-all` | platform admin | yes |
 
 ## `/api/api` family
 
@@ -162,13 +171,14 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 |---|---|---|---|
 | `POST` | `/api/auth/desktop/exchange` | open | yes |
 | `POST` | `/api/auth/email/confirm` | open | yes |
-| `POST` | `/api/auth/invitations/accept` | open | yes |
+| `POST` | `/api/auth/invitations/accept` | session | yes |
 | `GET` | `/api/auth/invitations/lookup` | open | yes |
 | `POST` | `/api/auth/login` | open | yes |
 | `POST` | `/api/auth/logout` | open | yes |
 | `GET` | `/api/auth/me` | session | yes |
 | `POST` | `/api/auth/me/org/{org_id}` | session | yes |
 | `POST` | `/api/auth/me/team/{team_id}` | session | yes |
+| `POST` | `/api/auth/mfa/verify` | open | yes |
 | `GET` | `/api/auth/oidc/github/callback/orgs` | open | yes |
 | `GET` | `/api/auth/oidc/{provider}/callback` | open | yes |
 | `GET` | `/api/auth/oidc/{provider}/start` | open | yes |
@@ -275,9 +285,20 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/v1/forge/delivery-preflight` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/dismiss-alerts` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/dispatch-workflow` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/gate-history` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/issue-comment` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/issue-upsert` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/launch-review` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/merge-dequeue` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/merge-disarm` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/merge-enqueue` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/merge-now` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/pr-thread` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/pr-thread-reply` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/publish-review` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/pull-open` | open | no (`run-token-forge`) |
 | `GET` | `/api/v1/forge/pull-request` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/read-issues` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/security-alerts` | open | no (`run-token-forge`) |
 
 ## `/api/intakes` family
@@ -358,6 +379,12 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/me/email` | session | yes |
 | `GET` | `/api/me/github-orgs` | session | yes |
 | `GET` | `/api/me/maintenance` | session | yes |
+| `GET` | `/api/me/mfa` | session | yes |
+| `DELETE` | `/api/me/mfa/factors/{id}` | session | yes |
+| `GET` | `/api/me/mfa/policy` | session | yes |
+| `POST` | `/api/me/mfa/recovery` | session | yes |
+| `POST` | `/api/me/mfa/totp/begin` | session | yes |
+| `POST` | `/api/me/mfa/totp/finish` | session | yes |
 | `GET` | `/api/me/oauth/connections` | session | yes |
 | `DELETE` | `/api/me/oauth/{kind}` | session | yes |
 | `PATCH` | `/api/me/oauth/{kind}` | session | yes |
@@ -482,6 +509,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `DELETE` | `/api/orgs/{id}/members/{user_id}` | session | yes |
 | `PATCH` | `/api/orgs/{id}/members/{user_id}` | session | yes |
 | `PUT` | `/api/orgs/{id}/members/{user_id}` | session | yes |
+| `GET` | `/api/orgs/{id}/mfa/policy` | session | yes |
+| `PUT` | `/api/orgs/{id}/mfa/policy` | session | yes |
 | `GET` | `/api/orgs/{id}/oauth/connections` | session | yes |
 | `DELETE` | `/api/orgs/{id}/oauth/{kind}` | session | yes |
 | `PATCH` | `/api/orgs/{id}/oauth/{kind}` | session | yes |
@@ -805,6 +834,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `DELETE` | `/api/teams/{id}/members/{user_id}` | session | yes |
 | `PATCH` | `/api/teams/{id}/members/{user_id}` | session | yes |
 | `PUT` | `/api/teams/{id}/members/{user_id}` | session | yes |
+| `GET` | `/api/teams/{id}/mfa/policy` | session | yes |
+| `PUT` | `/api/teams/{id}/mfa/policy` | session | yes |
 | `GET` | `/api/teams/{id}/oauth/connections` | session | yes |
 | `DELETE` | `/api/teams/{id}/oauth/{kind}` | session | yes |
 | `PATCH` | `/api/teams/{id}/oauth/{kind}` | session | yes |
@@ -921,6 +952,7 @@ The published [`openapi.json`](../openapi.json) declares these query parameters 
 | `DELETE` | `/api/admin/bots/{slug}` | `version`, `bot_id` |
 | `DELETE` | `/api/admin/bots/{slug}/files/{path...}` | `version`, `bot_id` |
 | `GET` | `/api/admin/runs` | `org_id`, `team_id`, `status`, `since`, `limit`, `cursor` |
+| `DELETE` | `/api/admin/users/{id}/mfa/exemption` | `revision` |
 | `GET` | `/api/me/tokens` | `include_revoked` |
 | `GET` | `/api/runs/{id}/workflow` | `attempt` |
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}` | `version`, `bot_id` |

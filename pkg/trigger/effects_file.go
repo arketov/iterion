@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arketov/iterion/pkg/store"
 	"github.com/gofrs/flock"
+	"github.com/arketov/iterion/pkg/store"
 )
 
 // FileEffectOutbox is the local durable twin. Every operation reloads under a

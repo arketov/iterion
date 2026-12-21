@@ -249,7 +249,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-191](adr/191-settled-claim-sweep.md).
+[ADR-201](adr/201-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -1407,7 +1407,7 @@ default; set `tracker.github.token: $GITHUB_TOKEN` for headless / CI.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # optional
     include_labels: [dispatcher-eligible]
     exclude_labels: [blocked, on-hold]
@@ -1452,12 +1452,12 @@ convention to maintain.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # REQUIRED in board mode
     claimed_label: iterion-claimed      # the claim is still a label
     project:
-      owner: SocialGouv
-      number: 203
+      owner: iterion-cloud
+      number: 1
       # owner_kind: org                 # or "user"; default org
       # candidate_statuses: [Planned]   # the columns eligible for dispatch
       # status_map:                     # override the shipped vocabulary

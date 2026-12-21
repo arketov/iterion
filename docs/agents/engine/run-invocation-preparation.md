@@ -6,8 +6,12 @@ The staged store API is in [run birth](run-birth.md).
 
 Before executor construction, `store.PrepareRunInvocation` selects one mode:
 `ExistingRunInvocation` loads an existing run; `NewLegacyRunInvocation` creates
-exclusively; `ReservedRunInvocation` consumes an explicit birth reservation.
-Missing pickups never become births, and duplicate births are never adopted.
+exclusively; `ReservedRunInvocation` consumes an explicit birth reservation;
+`LaunchBirthInvocation` births a launch preimage (`store.PersistLaunchBirth`)
+under the store's birth policy. The local launchers birth through it: `iterion
+run`, the dry run of `iterion validate --exec`, the dispatcher's engine runner,
+the runview in-process launch, botreplay's `Record` and `Engine.Run`'s direct
+birth. Missing pickups never become births, and duplicate births are never adopted.
 The reserved mode retains a validated receipt even with a publication error,
 for retirement only. Invalid receipts grant no cleanup ownership. `OwnedBirth`
 is an accounting fact, not execution permission. Normal exact births remain
@@ -34,8 +38,33 @@ has a separate prepared ID after the parent operations. Its launcher requires
 the parent's existing binding before choosing the child's ID and format
 intention; absent parent binding cannot silently downgrade an exact parent. A parent with exact format is typed-refused by
 the currently legacy-only child birth path. A dryrun pass instead owns a
-separate disposable legacy store; cancellation before birth is still reported
-as a timed-out simulation, not a fabricated persisted run.
+separate disposable store, and its run is born under that store's birth policy
+(ADR-181 D5c); cancellation before birth is still reported as a timed-out
+simulation, not a fabricated persisted run.
+
+A queue runner's delivery of a protocol-1 run installs the data binding its
+pickup observed once, before any write (`bindPickedDelivery` in
+`pkg/runner/pickup_binding.go`): the runner's build stamp,
+`PrepareRunInvocation`'s read of the existing run and the engine's pickup
+transition carry it, so they reach that birth or none. A store call the
+delivery detaches from its cancellation (a timeline event, a release, a park,
+the bank's record) builds its context on `detachedRunContext`, which carries
+the same binding. A protocol-0 delivery's writes stay unbound.
+
+A launch preimage reads the launch's inputs once, at phase 0
+(`store.FreezeRunLaunch`). When the exact codec refuses one of them (a string
+or a name that is no UTF-8, a `time.Time`, a `json.RawMessage`, a struct), that
+one is held as the legacy JSON record reads it back; its siblings keep their
+exact copy unless a refused name reads as theirs, written later. A legacy birth
+on the filesystem then records what `NewLegacyRunInvocation` recorded; on Mongo
+it records that reading (an integer text within int64 as a 64-bit integer, any
+other number as a double, a time as RFC 3339) until the legacy start's save.
+Its seal names the input it refuses: a number no double holds (1e400, typed
+`ErrRunLaunchPreimage`), or one BSON cannot encode (a `uint64` past int64, a
+`uintptr`), as with no refused input. An exact-format seal refuses the refused
+inputs (`store.SealLaunchBirth`, typed). The launcher hands the engine and
+executor its inputs as given, a `--var`'s argv bytes included, and a legacy
+start saves those, as before the port, `Engine.Run`'s direct birth included.
 
 A format refusal stops failure recording, automatic retry and completion
 projections about the successor. Service completion callbacks still return the

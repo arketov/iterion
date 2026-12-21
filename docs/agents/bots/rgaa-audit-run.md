@@ -64,7 +64,7 @@ edits to `studio/src` are part of what gets judged.
 - Post findings to the run's native board instead of stopping at the
   report: add `--var post_to_board=true` to the `iterion run` line (the
   board lives in the `--store-dir` store, `.rgaa-demo/store` — the
-  GitHub 203 bridge is a separate, operator-owned push).
+  GitHub project-board bridge is a separate, operator-owned push).
 - Audit a DIFFERENT repo: copy the task's `iterion run` line, point
   `scope_globs` at the target, set `rendered=off` if it has no page
   server, and write your own `scope_notes`. The committed ledger only
@@ -118,7 +118,7 @@ A bot opts in by declaring the class on its sandbox block:
 
 ```iter fragment:workflow
 sandbox:
-  image: rgaa    ## resolves at launch to ghcr.io/socialgouv/iterion-sandbox-rgaa:<version>
+  image: rgaa    ## resolves at launch to ghcr.io/iterion-cloud/iterion-sandbox-rgaa:<version>
 ```
 
 A bare class name (`slim`, `full`, `sec`, `browser`, `rgaa`) resolves to
@@ -137,7 +137,7 @@ fallback stays as the honest answer on every other image.
 
 A cloud run executes inside the run's sandbox pod, not in the runner
 image. Both decisions of
-[#2632](https://github.com/SocialGouv/iterion/issues/2632) are
+[#2632](https://github.com/iterion-cloud/iterion/issues/2632) are
 delivered: (a) the `rgaa` image class, above, and (b) the sandboxed
 board write path, below. What remains is the honest interim state of
 the image until the bot declares the class.
@@ -146,7 +146,7 @@ the image until the bot declares the class.
   The runner image pre-installs the pinned ultra11y
   (`Dockerfile.runner-devbox`: `ARG ULTRA11Y_VERSION`, installed under
   `/opt/iterion/ultra11y` and exported as `ULTRA11Y_HOME`), but the
-  sandbox pod defaults to `ghcr.io/socialgouv/iterion-sandbox-slim`
+  sandbox pod defaults to `ghcr.io/iterion-cloud/iterion-sandbox-slim`
   (`pkg/runtime/sandbox_default_image.go`) — node + devbox + Nix, no
   ultra11y (`sandbox/slim/Dockerfile`). `prepare`'s candidate walk
   (`ULTRA11Y_BIN` → global npm → `ULTRA11Y_HOME`,

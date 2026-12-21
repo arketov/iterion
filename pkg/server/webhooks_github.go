@@ -100,6 +100,15 @@ func (s *Server) handlePRForgeReview(ctx context.Context, w http.ResponseWriter,
 	}
 	meta := prforgePRMeta(p)
 
+	// A pinned webhook answers only for its forge: a payload whose pull
+	// request lives elsewhere is refused before it stops, heals or reviews
+	// anything — the command lanes' rule (prforgeBaseURLForRef).
+	if reason := webhookPinnedSubjectRefusal(cfg, p.PRURL, "pull_request"); reason != "" {
+		s.recordTerminalWebhookDelivery(ctx, cfg, meta, webhooks.StatusFiltered, payloadHash, srcIP, reason)
+		writeJSONStatus(w, http.StatusOK, map[string]string{"status": webhooks.StatusFiltered, "reason": reason})
+		return
+	}
+
 	// A CLOSED or MERGED pull request ends every review it still owes.
 	// Two costs otherwise, both paid in production: a run in flight keeps
 	// burning provider quota to judge a diff nobody will merge, and a run
@@ -396,7 +405,7 @@ func (s *Server) handlePRForgeReview(ctx context.Context, w http.ResponseWriter,
 		// Trusted: the fork guard above proved the head lives in this
 		// repository. The fork review lane fills this in with the commit its
 		// opt-in gesture proved.
-		launchProvenance{})
+		launchProvenance{DefaultBranch: p.DefaultBranch})
 
 	// Push debounce: a synchronize launch waits out a quiet window so a
 	// volley of pushes costs one review of the final head (a re-request

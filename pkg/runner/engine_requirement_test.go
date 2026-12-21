@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/arketov/iterion/pkg/dsl/parser/parsertest"
 	"os"
 	"path/filepath"
@@ -24,7 +26,8 @@ import (
 // and the auto-resume looped on a verdict that could never change.
 //
 // The runner now reads the bundle's declared engine floor before any node
-// executes, and refuses terminally.
+// executes, and refuses: terminally for a launch with nothing behind it,
+// resumable for a run with a checkpoint (floor_refusal_settlement_test.go).
 
 // bundleRequiring writes a minimal bundle dir whose manifest carries the
 // given `requires:` block (empty = none) and opens it.
@@ -71,8 +74,9 @@ func requirementRun(t *testing.T, id string) store.RunStore {
 }
 
 // A bundle whose manifest names an engine floor above this build is refused
-// before any node executes, with the typed TERMINAL verdict on the run — not
-// a generic execution failure a redelivery would replay.
+// before any node executes, with the typed verdict on the run — TERMINAL for
+// this launch, which has nothing to resume — not a generic execution failure
+// a redelivery would replay.
 func TestGuardEngineRequirement_RefusesABundleRequiringANewerEngine(t *testing.T) {
 	pinEngineBuild(t, "v3.112.7+abc123def456")
 	st := requirementRun(t, "run-req")
@@ -90,7 +94,7 @@ func TestGuardEngineRequirement_RefusesABundleRequiringANewerEngine(t *testing.T
 
 	run, _ := st.LoadRun(ctx, "run-req")
 	if run.Status != store.RunStatusFailed {
-		t.Fatalf("status = %q, want failed (NOT failed_resumable: an automatic resume re-queues onto the same fleet and re-reads the same manifest)", run.Status)
+		t.Fatalf("status = %q, want failed (NOT failed_resumable: a launch refused before its first node has no checkpoint to resume)", run.Status)
 	}
 	if run.FailureCode != store.FailureBotRequiresNewerEngine {
 		t.Fatalf("failure code = %q, want BOT_REQUIRES_NEWER_ENGINE", run.FailureCode)
@@ -305,7 +309,7 @@ func TestGuardEngineRequirement_UnorderableBuildReleasesARefusedResume(t *testin
 			if n := runFailedEvents(t, st, msg.RunID); n != 0 {
 				t.Fatalf("the guard announced %d failure(s) for a resume left to the release", n)
 			}
-			if got := r.releaseRefusedResume(msg, err, iterlog.Nop()); got != from {
+			if got := r.releaseRefusedResume(context.Background(), msg, err, iterlog.Nop()); got != from {
 				t.Fatalf("released to %q, want %q", got, from)
 			}
 			run, _ := st.LoadRun(ctx, msg.RunID)
@@ -315,7 +319,7 @@ func TestGuardEngineRequirement_UnorderableBuildReleasesARefusedResume(t *testin
 			if from == store.RunStatusFailedResumable && run.FailureCode != store.FailureBotRequiresNewerEngine {
 				t.Fatalf("released failure code = %q, want BOT_REQUIRES_NEWER_ENGINE", run.FailureCode)
 			}
-			r.recordDeliveryEnd(msg, err, classifyExecResult(err, msg.RunID).finalStatus, from)
+			r.recordDeliveryEnd(context.Background(), msg, err, classifyExecResult(err, msg.RunID).finalStatus, from)
 			evs, _ := st.LoadEvents(ctx, msg.RunID)
 			var skipped bool
 			for _, ev := range evs {
@@ -352,17 +356,13 @@ func TestExecuteRun_GuardsTheEngineRequirement(t *testing.T) {
 	if _, err := st.CreateRun(ctx, "run-wire", "main", nil); err != nil {
 		t.Fatal(err)
 	}
-	mem := botsource.NewMemoryStore()
-	created, err := mem.Create(store.WithTenant(ctx, botsource.PlatformTenantID), botsource.BotSource{
-		TenantID: botsource.PlatformTenantID,
-		Slug:     "needy",
-		Files: map[string]string{
-			botsource.MainBotFile: "workflow main:\n  entry: done\n",
-			"manifest.yaml":       "name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n",
-		},
-	})
+	snap := &bundle.Snapshot{Root: "needy", Files: map[string]bundle.SnapshotFile{
+		"needy/" + botsource.MainBotFile: {Content: []byte("workflow main:\n  entry: done\n")},
+		"needy/manifest.yaml":            {Content: []byte("name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n")},
+	}}
+	snapBody, snapDigest, err := snap.Encode()
 	if err != nil {
-		t.Fatalf("seed: %v", err)
+		t.Fatalf("encode snapshot: %v", err)
 	}
 	const src = "workflow main:\n  entry: a\n  a -> done\nagent a:\n  backend: \"claw\"\n  model: \"openai/gpt-5.4-mini\"\n  system: sys\nprompt sys:\n  hi\n"
 	pr := parsertest.Parse("main.bot", src)
@@ -370,10 +370,10 @@ func TestExecuteRun_GuardsTheEngineRequirement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal AST: %v", err)
 	}
-	r := &Runner{cfg: Config{Store: st, BotSources: mem, WorkDir: t.TempDir(), Logger: iterlog.New(iterlog.LevelDebug, nil)}}
+	r := &Runner{cfg: Config{Store: st, WorkDir: t.TempDir(), Logger: iterlog.New(iterlog.LevelDebug, nil)}}
 	msg := &queue.RunMessage{
 		RunID: "run-wire", WorkflowName: "main", BotID: "needy", IRCompiled: body,
-		BotBundle: &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: created.Version},
+		BotBundle: &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: 1, Snapshot: snapBody, SnapshotDigest: snapDigest},
 	}
 	execErr := r.executeRun(ctx, msg, nil, nil)
 	if !errors.Is(execErr, ErrBotRequiresNewerEngine) {
@@ -396,5 +396,354 @@ func TestClassifyExecResult_BotRequiresNewerEngineIsAcked(t *testing.T) {
 	got = classifyExecResult(errors.Join(ErrBotRequiresNewerEngine, wrapped), "r1")
 	if got.action != actionAck || got.finalStatus != "bot_requires_newer_engine" {
 		t.Fatalf("classified as %s/%v, want bot_requires_newer_engine/ack", got.finalStatus, got.action)
+	}
+}
+
+// The refusal's own text, without which every site's branch proves nothing:
+// printed anywhere — a run document, an event, a log line — it names the
+// build that cannot be ordered and the escape hatch, and never an image to
+// bump. It stays in the ErrBotRequiresNewerEngine family (Unwrap), so the
+// delivery is acked as the deterministic refusal it is; a build below the
+// floor, whose cure IS a newer image, is never read as unorderable.
+func TestErrEngineBuildUnorderable_CarriesTheHatchAndStaysInTheAckFamily(t *testing.T) {
+	text := ErrEngineBuildUnorderable.Error()
+	if !strings.Contains(text, "no orderable version") || !strings.Contains(text, AllowUnorderedBuildEnv) {
+		t.Fatalf("ErrEngineBuildUnorderable = %q, want the unorderable build and the escape hatch named", text)
+	}
+	if strings.Contains(text, "bump") {
+		t.Fatalf("ErrEngineBuildUnorderable = %q, sends the operator to bump an image: a newer prerelease or dev build is refused the same way", text)
+	}
+	if !errors.Is(ErrEngineBuildUnorderable, ErrBotRequiresNewerEngine) {
+		t.Fatal("ErrEngineBuildUnorderable does not wrap ErrBotRequiresNewerEngine: the delivery would not be acked as the deterministic refusal it is")
+	}
+	if errors.Is(ErrBotRequiresNewerEngine, ErrEngineBuildUnorderable) {
+		t.Fatal("a build below the floor reads as unorderable: the sites branching on the hatch would name a remedy that is not that refusal's cure")
+	}
+	// The sites branch on a WRAPPED refusal: the guard's error, the engine's
+	// node failure, each adds its own layer around the type.
+	wrapped := fmt.Errorf("runner: bot %q: %w", "needy", ErrEngineBuildUnorderable)
+	if !errors.Is(wrapped, ErrEngineBuildUnorderable) || !errors.Is(wrapped, ErrBotRequiresNewerEngine) {
+		t.Fatalf("a wrapped refusal no longer reads as both: unorderable=%v newer-engine=%v", errors.Is(wrapped, ErrEngineBuildUnorderable), errors.Is(wrapped, ErrBotRequiresNewerEngine))
+	}
+	if !strings.Contains(wrapped.Error(), AllowUnorderedBuildEnv) {
+		t.Fatalf("a wrapped refusal = %q lost the hatch: the text must travel with the error, not be composed per site", wrapped.Error())
+	}
+	if got := classifyExecResult(wrapped, "r1"); got.action != actionAck || got.finalStatus != "bot_requires_newer_engine" || got.op != "ack-bot-requires-newer-engine" {
+		t.Fatalf("classified as %s/%s/%v, want bot_requires_newer_engine/ack-bot-requires-newer-engine/ack", got.finalStatus, got.op, got.action)
+	}
+}
+
+// floorRefusedResumeDelivery is a cloud resume of a run whose stored bundle
+// declares an engine floor this build cannot run, published after the
+// publisher's queued flip and driven through executeRun: the guard refuses it
+// before the engine claims the run.
+func floorRefusedResumeDelivery(t *testing.T, build string, from store.RunStatus) (store.RunStore, *queue.RunMessage, *Runner, error) {
+	t.Helper()
+	pinEngineBuild(t, build)
+	t.Setenv(AllowUnorderedBuildEnv, "")
+	t.Setenv("ITERION_SANDBOX_DEFAULT", "none")
+	ctx := store.WithIdentity(context.Background(), "team-1", "u1")
+	st, msg := queuedResume(t, from, from)
+	snap := &bundle.Snapshot{Root: "needy", Files: map[string]bundle.SnapshotFile{
+		"needy/" + botsource.MainBotFile: {Content: []byte("workflow main:\n  entry: done\n")},
+		"needy/manifest.yaml":            {Content: []byte("name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n")},
+	}}
+	snapBody, snapDigest, err := snap.Encode()
+	if err != nil {
+		t.Fatalf("encode snapshot: %v", err)
+	}
+	body, err := ast.MarshalFile(parsertest.Parse("main.bot", "workflow main:\n  entry: done\n").File)
+	if err != nil {
+		t.Fatalf("marshal AST: %v", err)
+	}
+	r := &Runner{cfg: Config{Store: st, WorkDir: t.TempDir(), Logger: iterlog.Nop()}}
+	msg.WorkflowName, msg.BotID, msg.IRCompiled = "main", "needy", body
+	msg.BotBundle = &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: 1, Snapshot: snapBody, SnapshotDigest: snapDigest}
+	return st, msg, r, r.executeRun(ctx, msg, nil, nil)
+}
+
+// A resume refused on an unorderable build names the way out where the
+// operator reads it. A refusal before the claim writes no run_failed: the run
+// goes back where it came from, so its error and the run_retry_skipped event
+// are the whole record, and the delivery's log line is what the fleet's logs
+// hold. Each names the escape hatch, none sends the operator to bump an image
+// that changes nothing. A resume refused BELOW the floor is the control: its
+// cure is a newer image, and its hint and log line keep saying so.
+func TestGuardEngineRequirement_ARefusedResumeNamesTheRemedyItsBuildCallsFor(t *testing.T) {
+	for _, from := range []store.RunStatus{store.RunStatusFailedResumable, store.RunStatusPausedWaitingHuman} {
+		for _, tc := range []struct {
+			name, build string
+			unorderable bool
+		}{
+			{"an unorderable build", "v8.0.0-rc.1+abc123def456", true},
+			{"a build below the floor", "v3.112.7+abc123def456", false},
+		} {
+			t.Run(string(from)+" from "+tc.name, func(t *testing.T) {
+				st, msg, r, execErr := floorRefusedResumeDelivery(t, tc.build, from)
+				if !errors.Is(execErr, ErrBotRequiresNewerEngine) || errors.Is(execErr, ErrEngineBuildUnorderable) != tc.unorderable {
+					t.Fatalf("executeRun err = %v, want the engine-floor refusal (unorderable: %v)", execErr, tc.unorderable)
+				}
+				// processOne's tail, in its order: the classification and its
+				// log line, the release, the record of the delivery's end.
+				outcome := classifyExecResult(execErr, msg.RunID)
+				var logged strings.Builder
+				logAt(iterlog.New(iterlog.LevelError, &logged), outcome.level, outcome.logFmt, outcome.logArgs...)
+				released := r.releaseRefusedResume(context.Background(), msg, execErr, iterlog.Nop())
+				if released != from {
+					t.Fatalf("released to %q, want %q", released, from)
+				}
+				r.recordDeliveryEnd(context.Background(), msg, execErr, outcome.finalStatus, released)
+
+				ctx := store.WithIdentity(context.Background(), "team-1", "u1")
+				run, err := st.LoadRun(ctx, msg.RunID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				skipped := lastEventOf(t, st, msg.RunID, store.EventRunRetrySkipped)
+				if skipped == nil {
+					t.Fatal("no run_retry_skipped on the released resume")
+				}
+				hint, _ := skipped.Data["hint"].(string)
+				cause, _ := skipped.Data["error"].(string)
+				line := logged.String()
+				if line == "" {
+					t.Fatal("the delivery logged no line: the ack of a refused resume is said out loud, with its remedy")
+				}
+				printed := map[string]string{
+					"the run's error":         run.Error,
+					"run_retry_skipped error": cause,
+					"run_retry_skipped hint":  hint,
+					"the delivery's log line": line,
+				}
+				// Everywhere the refusal is printed, the escape hatch is
+				// named on an unorderable build, and on no other.
+				for where, text := range printed {
+					if namesHatch := strings.Contains(text, AllowUnorderedBuildEnv); namesHatch != tc.unorderable {
+						t.Fatalf("%s = %q: names the escape hatch %v, want %v", where, text, namesHatch, tc.unorderable)
+					}
+				}
+				if !strings.Contains(hint, string(from)) {
+					t.Fatalf("run_retry_skipped hint = %q, want it to say where the run waits (%s)", hint, from)
+				}
+				// The same ack whatever the build: only the remedy differs.
+				if outcome.action != actionAck || outcome.finalStatus != "bot_requires_newer_engine" || outcome.op != "ack-bot-requires-newer-engine" {
+					t.Fatalf("classified as %s/%s/%v, want bot_requires_newer_engine/ack-bot-requires-newer-engine/ack", outcome.finalStatus, outcome.op, outcome.action)
+				}
+				if tc.unorderable {
+					// A newer image is the cure of a build BELOW the floor.
+					// Here it changes nothing, and no record may send the
+					// operator there (saying so is not sending them there).
+					for where, text := range printed {
+						if strings.Contains(text, "bump the runner image") || strings.Contains(text, "upgrade the engine") {
+							t.Fatalf("%s = %q: names a newer image as the remedy of a build that cannot be ordered against the floor", where, text)
+						}
+					}
+					if strings.Contains(line, "is below") || strings.Contains(line, "— failed") {
+						t.Fatalf("the log line = %q describes a build below the floor and a failed run: this build cannot be ordered, and a refused resume is released, not failed", line)
+					}
+					return
+				}
+				// The control: below the floor, a newer image IS the cure,
+				// and the two remedies the runner composes say so.
+				if !strings.Contains(hint, "bump the runner image") || !strings.Contains(line, "bump the runner image") {
+					t.Fatalf("below the floor, hint = %q and log line = %q lost the newer-image cure", hint, line)
+				}
+				// A refused resume is released back, not failed: the line
+				// keeps no word of a refused launch and names the resume.
+				if strings.Contains(line, "— failed") || !strings.Contains(line, "resume") {
+					t.Fatalf("below the floor, log line = %q describes a failed run: a refused resume is released to %s, and the cure ends with the resume", line, from)
+				}
+			})
+		}
+	}
+}
+
+// newerEngineTransportIR is a transport AST whose agent declares a session
+// mode this build does not know: the program a server ahead of the runner
+// publishes for a bot written for its newer engine. It does not load here
+// (ErrIRUnloadable), which the helper asserts so the witness is never vacuous.
+func newerEngineTransportIR(t *testing.T) []byte {
+	t.Helper()
+	const src = "workflow main:\n  entry: a\n  a -> done\nagent a:\n  backend: \"claw\"\n  model: \"openai/gpt-5.4-mini\"\n  system: sys\nprompt sys:\n  hi\n"
+	body, err := ast.MarshalFile(parsertest.Parse("main.bot", src).File)
+	if err != nil {
+		t.Fatalf("marshal AST: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("decode AST: %v", err)
+	}
+	agents, _ := doc["agents"].([]any)
+	if len(agents) != 1 {
+		t.Fatalf("precondition: the AST holds agents %v, want one", doc["agents"])
+	}
+	agents[0].(map[string]any)["session"] = "relay"
+	newer, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("encode AST: %v", err)
+	}
+	if _, err := loadWorkflow(context.Background(), &queue.RunMessage{RunID: "probe", IRCompiled: newer}, nil, iterlog.Nop()); !errors.Is(err, ErrIRUnloadable) {
+		t.Fatalf("precondition: the newer program loads on this build (err = %v), so its load error cannot hide the floor", err)
+	}
+	return newer
+}
+
+// A floored bot written for a newer engine publishes a program this build
+// cannot load. Its floor is judged on its bundle's manifest BEFORE the
+// program loads, so executeRun refuses it BOT_REQUIRES_NEWER_ENGINE, naming
+// the floor and this build — and the escape hatch on a build that cannot be
+// ordered — never IR_UNLOADABLE, whose hint sends the operator to align a
+// fleet for a bot that is correct. Once the floor is out of the way (a build
+// that meets it, or the hatch set), the load error is the cause again.
+func TestExecuteRun_JudgesTheFloorBeforeLoadingTheProgram(t *testing.T) {
+	for _, tc := range []struct {
+		name, build, hatch        string
+		floorRefused, unorderable bool
+	}{
+		{"a build below the floor refuses the run on its floor", "v3.112.7+abc123def456", "", true, false},
+		{"a build that cannot be ordered refuses the run on its floor, the hatch named", "dev", "", true, true},
+		{"a build meeting the floor refuses the run on its unloadable program", "v3.112.14", "", false, false},
+		{"under the escape hatch the run is refused on its unloadable program", "dev", "1", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pinEngineBuild(t, tc.build)
+			t.Setenv(AllowUnorderedBuildEnv, tc.hatch)
+			st := requirementRun(t, "run-newer")
+			ctx := context.Background()
+			snap := &bundle.Snapshot{Root: "needy", Files: map[string]bundle.SnapshotFile{
+				"needy/" + botsource.MainBotFile: {Content: []byte("workflow main:\n  entry: done\n")},
+				"needy/manifest.yaml":            {Content: []byte("name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n")},
+			}}
+			snapBody, snapDigest, err := snap.Encode()
+			if err != nil {
+				t.Fatalf("encode snapshot: %v", err)
+			}
+			r := &Runner{cfg: Config{Store: st, WorkDir: t.TempDir(), Logger: iterlog.Nop()}}
+			msg := &queue.RunMessage{
+				RunID: "run-newer", WorkflowName: "main", BotID: "needy", IRCompiled: newerEngineTransportIR(t),
+				BotBundle: &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: 1, Snapshot: snapBody, SnapshotDigest: snapDigest},
+			}
+			execErr := r.executeRun(ctx, msg, nil, nil)
+			run, err := st.LoadRun(ctx, "run-newer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.floorRefused {
+				if !errors.Is(execErr, ErrIRUnloadable) || errors.Is(execErr, ErrBotRequiresNewerEngine) {
+					t.Fatalf("executeRun err = %v, want ErrIRUnloadable alone: the floor is out of the way", execErr)
+				}
+				if run.Status != store.RunStatusFailedResumable || run.FailureCode != store.FailureIRUnloadable {
+					t.Fatalf("run = %s/%s (%q), want failed_resumable/IR_UNLOADABLE", run.Status, run.FailureCode, run.Error)
+				}
+				return
+			}
+			if !errors.Is(execErr, ErrBotRequiresNewerEngine) || errors.Is(execErr, ErrIRUnloadable) {
+				t.Fatalf("executeRun err = %v, want ErrBotRequiresNewerEngine and no load error: the floor is judged before the program loads", execErr)
+			}
+			if errors.Is(execErr, ErrEngineBuildUnorderable) != tc.unorderable {
+				t.Fatalf("executeRun err = %v: unorderable %v, want %v", execErr, !tc.unorderable, tc.unorderable)
+			}
+			if run.Status != store.RunStatusFailed || run.FailureCode != store.FailureBotRequiresNewerEngine {
+				t.Fatalf("run = %s/%s (%q), want failed/BOT_REQUIRES_NEWER_ENGINE", run.Status, run.FailureCode, run.Error)
+			}
+			for _, want := range []string{">= 3.112.14", tc.build} {
+				if !strings.Contains(run.Error, want) {
+					t.Fatalf("run error = %q, want it to name %q", run.Error, want)
+				}
+			}
+			if namesHatch := strings.Contains(run.Error, AllowUnorderedBuildEnv); namesHatch != tc.unorderable {
+				t.Fatalf("run error = %q: names the escape hatch %v, want %v on build %q", run.Error, namesHatch, tc.unorderable, tc.build)
+			}
+		})
+	}
+}
+
+// loadableTransportIR is a transport AST this build loads: the program a
+// server in step with the runner publishes.
+func loadableTransportIR(t *testing.T) []byte {
+	t.Helper()
+	const src = "workflow main:\n  entry: a\n  a -> done\nagent a:\n  backend: \"claw\"\n  model: \"openai/gpt-5.4-mini\"\n  system: sys\nprompt sys:\n  hi\n"
+	body, err := ast.MarshalFile(parsertest.Parse("main.bot", src).File)
+	if err != nil {
+		t.Fatalf("marshal AST: %v", err)
+	}
+	if _, err := loadWorkflow(context.Background(), &queue.RunMessage{RunID: "probe", IRCompiled: body}, nil, iterlog.Nop()); err != nil {
+		t.Fatalf("precondition: the program does not load on this build: %v", err)
+	}
+	return body
+}
+
+// A stored bot whose manifest this build cannot decode — a key a newer
+// release adds, which the strict decoder refuses with the whole manifest —
+// has no floor to read. When its program does not load either, the run
+// settles where the program alone would have sent it: acked as
+// IR_UNLOADABLE, never naked as a bundle failure that redelivers the same
+// verdict to the DLQ. When its program loads, the manifest is the cause, and
+// the run is refused on its bundle.
+func TestExecuteRun_AnUndecodableManifestLeavesAnUnloadableProgramItsVerdict(t *testing.T) {
+	for _, manifest := range []struct{ name, extra string }{
+		{"an unknown top-level key", "future_key: x\n"},
+		{"a schema version this build does not read", "schema_version: 99\n"},
+		{"an unknown requires key", "requires:\n  iterion: \">= 3.112.14\"\n  sandbox: \">= 2\"\n"},
+	} {
+		for _, program := range []struct {
+			name       string
+			unloadable bool
+		}{
+			{"with a program this build cannot load", true},
+			{"with a program this build loads", false},
+		} {
+			t.Run(manifest.name+" "+program.name, func(t *testing.T) {
+				pinEngineBuild(t, "v3.112.7")
+				t.Setenv(AllowUnorderedBuildEnv, "")
+				st := requirementRun(t, "run-skew")
+				ctx := context.Background()
+				body := "name: needy\nversion: 1.6.0\n"
+				if !strings.Contains(manifest.extra, "requires:") {
+					body += "requires:\n  iterion: \">= 3.112.14\"\n"
+				}
+				snap := &bundle.Snapshot{Root: "needy", Files: map[string]bundle.SnapshotFile{
+					"needy/" + botsource.MainBotFile: {Content: []byte("workflow main:\n  entry: done\n")},
+					"needy/manifest.yaml":            {Content: []byte(body + manifest.extra)},
+				}}
+				snapBody, snapDigest, err := snap.Encode()
+				if err != nil {
+					t.Fatalf("encode snapshot: %v", err)
+				}
+				ir := loadableTransportIR(t)
+				if program.unloadable {
+					ir = newerEngineTransportIR(t)
+				}
+				r := &Runner{cfg: Config{Store: st, WorkDir: t.TempDir(), Logger: iterlog.Nop()}}
+				msg := &queue.RunMessage{
+					RunID: "run-skew", WorkflowName: "main", BotID: "needy", IRCompiled: ir,
+					BotBundle: &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: 1, Snapshot: snapBody, SnapshotDigest: snapDigest},
+				}
+				execErr := r.executeRun(ctx, msg, nil, nil)
+				if errors.Is(execErr, ErrBotRequiresNewerEngine) {
+					t.Fatalf("executeRun err = %v: the floor was read from a manifest this build cannot decode", execErr)
+				}
+				run, err := st.LoadRun(ctx, "run-skew")
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := classifyExecResult(execErr, msg.RunID)
+				if program.unloadable {
+					if !errors.Is(execErr, ErrIRUnloadable) || out.action != actionAck {
+						t.Fatalf("executeRun err = %v (action %v), want ErrIRUnloadable, acked: the bundle's failure hides the program's verdict", execErr, out.action)
+					}
+					if run.Status != store.RunStatusFailedResumable || run.FailureCode != store.FailureIRUnloadable {
+						t.Fatalf("run = %s/%s (%q), want failed_resumable/IR_UNLOADABLE", run.Status, run.FailureCode, run.Error)
+					}
+					return
+				}
+				if errors.Is(execErr, ErrIRUnloadable) || !strings.Contains(fmt.Sprint(execErr), "bot bundle") {
+					t.Fatalf("executeRun err = %v, want the run refused on its bundle", execErr)
+				}
+				if run.FailureCode == store.FailureIRUnloadable {
+					t.Fatalf("run = %s/%s (%q): a loadable program settled as IR_UNLOADABLE", run.Status, run.FailureCode, run.Error)
+				}
+			})
+		}
 	}
 }

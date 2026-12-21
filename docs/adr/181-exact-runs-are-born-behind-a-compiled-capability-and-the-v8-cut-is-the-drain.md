@@ -2,9 +2,11 @@
 
 - **Status**: Proposed — the operator arbitrated the Windows platform, the legacy lineage and the storage layout on 2026-12-01 (see *Operator arbitrations*); the record becomes Accepted when the operator accepts it.
 - **Date**: 2026-12-01
+- **Amended by**: [ADR-190](190-a-password-hash-is-sealed-under-the-secrets-key-ring-and-rehashed-at-login.md) — a step may refuse before the runner records its apply: the optional `PreApply` hook runs after the live census matched and before the ledger swap; the ledger writes every census, claim and apply with a majority write bounded to 30 seconds, and the runner records a claim acknowledgement once its claim swap returned; the hook runs again on every resume, writes nothing any reader names when it refuses, and may answer a snapshot id the claim records once on the entry (`Entry.ClaimSnapshot`); an `AsOfCensus` step's census records its cutoff, which the apply's live census, the apply and every resume reuse; such an apply refuses only a count above the one its census authorised, a count refusal on an `applying` entry names `--resume`, and the registry refuses a step that bounds its census both ways
+- **Amended by**: [ADR-191](191-a-session-carries-its-assurance-and-every-session-mint-passes-the-second-factor-gate.md) — the migration runner gains explicit-only steps: a `migrate epoch` run that names no step neither censuses, applies nor verifies one (`Registry.Select`), and the steps it registers are such steps: `mfa-records-armed` for slice 1, the two that arm second-factor enforcement, for slices 3 and 4, and one per later slice that adds a protection source, a factor kind or a primary kind, for slices 6, 7 and 8; and a server reads the ledger again after joining the registry, amending this record's boot floor; `--abort` refuses those steps, which never go back to absent; and the swap that records a step's first `apply-start` stamps its `At` with the store's clock (a Mongo pipeline update with `$$NOW`; the FS twin's host clock), and the runner keeps the stored entry
 - **Deciders**: jo (the arbitrations), Claude (the design, the measurements)
 - **Relates to**: [ADR-153](153-ports-are-a-semantics-the-engine-runs-not-a-declaration.md) (its decision (a) files #2939–#2944; #3013 is their durable-values dependency) · the v8 pruning plan (#3533, §8.4 and §9; this record amends its decision L6-D9)
-- **Serves**: [#3013](https://github.com/SocialGouv/iterion/issues/3013) · epic [#3527](https://github.com/SocialGouv/iterion/issues/3527) · couples with [#3573](https://github.com/SocialGouv/iterion/issues/3573) (migration runner, L6-01), [#3574](https://github.com/SocialGouv/iterion/issues/3574) (census, L6-02), [#3866](https://github.com/SocialGouv/iterion/pull/3866) (engine floor over the live fleet) and plan L8-03 (Windows CI)
+- **Serves**: [#3013](https://github.com/iterion-cloud/iterion/issues/3013) · epic [#3527](https://github.com/iterion-cloud/iterion/issues/3527) · couples with [#3573](https://github.com/iterion-cloud/iterion/issues/3573) (migration runner, L6-01), [#3574](https://github.com/iterion-cloud/iterion/issues/3574) (census, L6-02), [#3866](https://github.com/iterion-cloud/iterion/pull/3866) (engine floor over the live fleet) and plan L8-03 (Windows CI)
 
 ## Context
 
@@ -120,8 +122,9 @@ Birth runs in four phases. Each phase states the effects it is allowed to have.
 
 **Phase 0 — freeze.**
 - Copy the caller-supplied values: vars, overrides, contract, source, retry, routing and LLM policies.
-- Validate them with the exact codec.
-- This is the only refusal that may claim "before any effect".
+- Read the inputs once with the exact codec (`readLaunch`). An input it refuses (a string or a name that is no UTF-8, a `time.Time`, a `json.RawMessage`, a struct) is held as a legacy record reads it back, since a legacy birth stores it; its siblings keep their exact copy, unless a refused name reads as theirs and encoding/json writes it later.
+- Refuse what no birth holds: a field the store mints, a resume's state, an input encoding/json refuses too (a non-finite number, a cycle). This is the only refusal that may claim "before any effect".
+- An Exact birth of an input the exact codec refused is refused later, at the phase-2 seal (`SealLaunchBirth`), after phase 1's admission effects: that refusal runs phase 1's compensations.
 
 **Phase 1 — admission.**
 - This phase covers: credential resolution (which persists a sealed bundle, `pkg/server/cloudpublisher/publisher.go:1909`), pool and door grants, cred-slot admission, and `ExecutionContext` resolution.
@@ -136,16 +139,26 @@ Birth runs in four phases. Each phase states the effects it is allowed to have.
 - The store adds the fields it mints: `BirthID`, epoch, timestamps, `FormatVersion`, `DataProtocol`.
 - Only the admission park (`SaveParkedLaunchRun`) shares the insert.
 - A refusal runs Phase 1's compensations.
+- The cloud launch births through this port (`store.PersistLaunchBirth`, P8a) when its store's policy is exact; a legacy launch keeps its whole-document save.
+- Its preimage is the one projection of the queue message the runner builds its engine with (`runtime.QueuedLaunchPreimage`, P8d #4290): the launch facts the runner's engine stamps from the message (`runtime.QueuedLaunchOptions`), the workflow's budget under the message's ask, its public contract and the identity of the bundle the launch froze. The runner's post-birth stamp finds that birth equal.
 
 **Phase 3 — post-birth.**
 - This phase covers attachment promotion, retry arming, the pickup claim, the pod's effective budget snapshot and the reconciliation of `ExecutionContext.Workspace`.
 - Each is persisted by its existing granular writer, **never by saving the preimage again**.
 - The engine's post-birth stamp compares only the **immutable launch projection**, and finds it equal: zero saves.
+- The runner starts a run bound Exact × Incarnation (P8d, #4290). Its delivery installs the data binding its pickup observed once, before any write (`bindPickedDelivery`): the runner's build stamp, `PrepareRunInvocation` and the engine's pickup transition reach that birth or none. A store call the delivery detaches from its cancellation carries the same binding (`detachedRunContext`): the timeline events past the engine, the release of a refused resume, the DLQ park, the bank's record and its doc pair, the checkpoint's event, the git snapshot, the outcome's webhook and trigger event, the end of a capacity transit and a probe's answer. A delivery its admission parks has its status flip, its webhook and its trigger event made under its run's binding (`parkedRunContext`, #4400): a pool mismatch, past its pickup, is handed the binding that pickup observed; a schema or epoch fence on the final attempt, before any pickup, is observed by the park itself (`observeParkedRun`); an observation that fails is logged, and the flip is then attempted unbound, which a protocol-0 run takes and a protocol-1 run's store refuses. A protocol-0 run's writes stay unbound. Its pickup starts on the inputs read with the run, in their exact value class, never on the queue message's JSON-decoded vars (`pickupLaunchVars`).
+- A parked Exact cloud launch wakes under its binding (#4305, PR #4395): the retry sweeper's claim and the publisher's resume (`SubmitResume`) read a run a bare read refuses for want of its binding again through the door, and keep that binding for its writes; a protocol-0 run is read and written unbound, as before. The store-side slot reconcile, which still reads an Exact holder bare, and the other bare readers a parked Exact run meets are #4394.
 
 **Field classification.** A reflection test classifies every `store.Run` field,
 down to sub-fields where a field mixes phases:
 - `ExecutionContext.Workspace` is execution; the rest of `ExecutionContext` is launch.
-- `Budget` is split the same way.
+- `Budget` is split the same way: its caps are execution, its warning threshold (`WarnTokens`) is launch, and the caps the birth granted (`BirthBudget`) are launch.
+
+**Host facts** (P8d, #4290). The engine that starts a run states some facts from its host, not from the launch:
+- The caps a pod's platform ceiling or a donor's allowance tightens are execution sub-fields of `Budget`: the start writes them through `SetRunBudgetSnapshot`, never looser than `BirthBudget`.
+- The sandbox override of a runner's configuration (`SandboxOverride`) and the bundle a runner materializes, or resolves from its own image (`BundleHash`, `BundleName`, `BundleVersion`, `BundleWorkflow`, `BundleDisplayName`, and `BundlePath`, its pod-local directory), stay launch fields: a local launch states them (`--sandbox`, its bundle) and its resume reads them.
+- The post-birth stamp compares those only where the birth states them (`hostStatedLaunchFields`). A cloud birth states the identity of the bundle its launch froze, and no path and no sandbox override: a pod's value is then neither compared nor written.
+- A `max_duration` that reads the environment, the workflow's or the launch budget ask's, in any form `ir.ExpandEnvWithDefault` expands (`${NAME:-30m}`, `${NAME}`, a bare `$NAME`), is not a host fact. The birth records the expansion its launcher's environment gave when it parses as a duration, and the template as written otherwise (`runtime.SnapshotBudgetForPersist`). The runner sets the birth's value back on the templates the birth expanded, the workflow's own and a launch delivery's ask, before the ask is applied and the pod's ceiling tightens it as any declared cap (`pickupBudgetDuration`, #4400): an Exact run's launch executes on its launcher's expansion, never on its pod's, and an env-read ask the pod leaves unset is not refused as no duration. The delivery's message tells which ask it carries — a launch message carries no `RunMessage.Resume`, one the runner admits as a resume (a redelivery after its run executed, an adoption of its orphan) is marked so (`ResumeSpec.FromLaunch`), and a resume that asks no `max_duration` replays the record's, which its publisher marks (`ResumeSpec.DurationReplayed`, #4411) — never the run's record, whose ask a resume overwrites once it is published. A replayed `max_duration` is the launch's: it takes the birth's value as a launch's does, and so does an earlier resume's own ask the record keeps, the record telling neither apart. A replay over a birth that bound no `max_duration` (none, or a template it recorded) expands on the pod: a launch's env-read ask always births a value, its expansion or its own template, so that replay is an earlier resume's own ask or the launch's template itself. A `max_duration` the resume asks, the launch's string asked again included, is no template the birth bound: it expands on the pod, and the resume's stamp writes that expansion as any cap, a resume being compared with no birth budget. A message whose publisher marks no replay is read as asking its own. A template the birth recorded (`${NAME}` with no default, left unset by the launcher) is a cap the birth did not bound: the pod expands it, and the start writes that expansion as a tightening through `SetRunBudgetSnapshot`.
 
 **Replay invariant (Mongo `LaunchPersistenceGuard`).** The guard's callbacks are
 replayable (`pkg/store/launch_persistence.go:31`). Therefore:
@@ -156,21 +169,51 @@ replayable (`pkg/store/launch_persistence.go:31`). Therefore:
 The states that follow:
 - **After an abort:** no row, and the caller's state is unchanged.
 - **After an uncertain commit:** the launch is reported as not persisted, as today.
+- **After a commit:** the cloud launch adopts the receipt at once. A later failure, a request cancelled past the commit included, is its rollback's to end (`LAUNCH_FAILED`), under the birth's binding without the request's cancellation. A parked launch's phase 3 is made without the request's cancellation, so a request cancelled past its birth leaves the park standing with its retry armed, as a legacy park (#4305, PR #4395); the deadline that phase lacks is #4394.
 
 `PrepareRunInvocation` refuses a reserved sub-bot birth under a guard, because
 `Publish` consumes the reservation on entry (`pkg/store/mongo/run_birth.go:85`).
 
-**A completion never mints.** A cloud submission completion
-(`publisher.go:4188`, `:4679`) updates the existing incarnation:
-- `BirthID`, format, protocol, epoch and `CreatedAt` stay;
-- the expected CAS version is a caller precondition, the one exception to "never the caller".
+**A completion never mints** (P8c, #3959). The next submission of a key whose
+run its own launch persisted and never handed on (`runview.QueuedBySubmission`)
+completes that run as a new attempt (`SubmitLaunch`, judged by
+`priorSubmission`). A run born Exact × Incarnation is completed through
+`store.PersistLaunchCompletion`: phases 0 and 1 freeze and admit the new
+attempt's launch as a birth's do, and phase 2 writes it over the incarnation
+the publisher read, under that incarnation's binding (`RunLaunchCompleter`;
+an unbound write is refused by the protocol fence), never a birth:
+- `BirthID`, format, protocol, epoch and `CreatedAt` stay; the completion mints only its attempt: its queued and submission instants, its update instant, the next version;
+- the expected CAS version is a caller precondition, the one exception to "never the caller": a run written since the read (a claim, a park, another completion) refuses the completion with `store.ErrRunConflict`, and the completion writes neither the run nor a queue message (`TestOneOfTwoConcurrentExactCompletionsWins`);
+- a write-once launch field the run holds (`Trust`, `RepoSHAExpected`, `ForkAuthorSubject`, `GitPush`, `CloneForgeProvider`, `RoutingPolicy`), which no whole-document save changes, is restated, or the completion is refused at phase 0, before any admission effect (`store.CheckLaunchCompletion`): no credential sealed, no slot reserved, the slots the run's first attempt holds left to it;
+- a park the store hosts shares the write (Mongo), the epoch kept; the filesystem store completes the run queued, then parks it through the granular writers, as a birth there, the park's status write moving the epoch as every status transition does. Either way the parked run keeps its incarnation.
+
+A legacy run's completion keeps its whole-document save at the version read,
+byte for byte (`TestLegacyCloudCompletionPersistsTheGoldenDocument`). A
+submission whose run was handed on (claimed by a runner, parked by its
+admission) is acknowledged and writes nothing: no store write, no sealed
+bundle, no recorded credential use, no queue message (P8b, #3958,
+`TestAnExactAcknowledgedReplayWritesNothing` and its legacy and Mongo twins).
+The run service answers a keyed submission first (`answerSubmission`), with a
+bare read that refuses a run born Exact × Incarnation before the publisher is
+asked.
 
 ### D4 — Children inherit the full binding, derived inside the port
 
 A sub-bot, a pipeline child or a heartbeat child inherits the parent's format,
-protocol and `BirthID` link. Today the sub-bot path copies the format only
-(`pkg/runview/subbot_invocation.go:24`). The port derives the binding from the
-context; no caller sets `Format` or `DataProtocol`.
+protocol and `BirthID` link. The port derives the binding from the context; no
+caller sets `Format` or `DataProtocol`.
+
+From P7a, a sub-bot child of each of the four launchers (the runview service,
+`iterion run`, the cloud runner and the dispatcher, through its heartbeat
+decorator) is born from the launch preimage of the engine that runs it, under
+its lease's reservation (`store.LaunchBirthInvocation.Reservation`,
+`RunLaunchReservation.PublishLaunch`). Its preimage captures the parent's
+binding from the launcher's context. The store reads that parent inside the
+birth and gives the child its binding, or refuses it. The child's prepared
+context carries the child's binding and drops the parent's, so the child's
+writes reach its own birth. A child whose parent is bound otherwise than its
+store births now is refused before any effect (`runview.ErrSubbotLineageRefused`,
+D5b).
 
 ### D5 — Creation is fenced at the store boundary, and the AST guard backs it
 
@@ -192,6 +235,26 @@ From P17, the create branch of `SaveRun` refuses every birth.
 Each is denied outside a committed **birth inventory** (site → arm → policy). The
 guard checks the inventory both ways.
 
+From P6, the local launchers birth through the port and hold no inventory entry:
+`iterion run`, the dispatcher's engine runner, the runview in-process launch, the
+dry run, botreplay's record and the engine's own direct birth. Each builds the
+preimage of the engine that runs the run and births it with
+`store.LaunchBirthInvocation` (`store.PersistLaunchBirth`).
+
+From P7b, the fork births through the port too, under the policy it reads
+before any effect. On a store that births legacy its child is a root born
+through `store.NewRunInvocation`, then saved whole, as before. On a store that
+births Exact it reads the parent through the read door and births the child
+Exact × Incarnation from a launch preimage (`store.FreezeRunLaunch`) of every
+fact it carries, its binding the parent's (D4); its status and checkpoint then
+go through the granular writers, never a save of the born document.
+
+From P7a, these births leave the inventory too:
+- The sub-bot children (D4).
+- A pipeline root parked over the concurrency cap. On a store that births exact, it is born queued from the preimage of the engine its scheduled start builds; that start reads it through the read door. On a store that births legacy, it keeps its queued record, in one insert.
+- The operator MCP's local run, on a store that births legacy. Its run is executed by a detached `iterion run --background` whose engine options that server does not build, so on a store that births exact it is refused, typed (`operatormcp.ErrLocalRunNotBornExact`).
+- The heartbeat decorator, which no longer forwards a creation of its own. A reservation's preimage publication (`PublishLaunch`) joins the creation paths the store's guard holds.
+
 **(c) Disposable stores.** `dryrun`, `botreplay` and `storetest` follow the real
 store's policy.
 
@@ -202,7 +265,7 @@ store's policy.
 
 On a store where `exact-births` is applied:
 - **Fresh launches and their children** are born Exact × Incarnation.
-- **Resume and fork of a legacy run** are typed refusals: relaunch instead.
+- **Resume and fork of a legacy run** are typed refusals: relaunch instead (the fork's is `runview.ErrForkOfLegacyRun`, P7b).
 - **`migrate to-cloud`** imports only finished runs, as read-only historical records. It refuses resumable or non-terminal runs with a typed error. A re-import replaces the record under `CheckRunFormatReplacement`.
 - **The invariant:** no legacy run is **born or executed** on a migrated store. Historical legacy records may exist.
 
@@ -350,14 +413,16 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 | P5d | Listings capture per-record observations | P5b |
 | P5e | API and background readers, by census, one package group per PR | P5b |
 | P6 | Local launchers through the port | P5 |
-| P7a | Sub-bots, pipeline, operatormcp, heartbeat through the port | P6, L5-16 |
+| P7a | Sub-bots, pipeline, operatormcp, heartbeat through the port. The operator MCP's detached local run is refused, typed, on an exact store | P6, L5-16 |
 | P7b | Fork: Exact parent → Exact child; legacy parent → typed refusal (D5b) | P6 |
 | P7c | `migrate to-cloud` import port (D5b) | P15a |
 | P8a | Publisher exclusive birth (`PersistLaunchBirth`) | P4 |
 | P8b | Acknowledged replay: no write, pinned | P8a |
 | P8c | Conditional completion that preserves the incarnation (D3) | P8a |
+| P8d | Runner starts a cloud-born Exact run: the delivery binds the protocol-1 execution; the publisher births through the runner's stamp projection; host facts (D3) | P8a, P5c |
 | P9 | Runtime numeric contract from the bound format | P5b, P6, P7a |
-| P9b | Backend and sandbox value transport + class guard + four-path parity (D8) | P3 |
+| P9b | Backend and sandbox value transport + class guard (D8): claw in process and sandboxed carry the fixture, the sandbox marker is the exact task frame; claude_code, frozen by [ADR-178](178-claw-is-the-only-harness.md), refuses an Exact run's task, typed, so the parity is claw's two paths and claude_code's refusal | P3 |
+| P9c | Launch-time walks and the remaining legacy readers under the run's contract (#4449): the usage-cap pre-flight walks an Exact run's born inputs under it; a model route's `when:` gate decides under it at dispatch, at the admission seams and in the route walks, the engine pushing the contract with the vars; a spend and its unreported-call count decoded as a `json.Number` count | P9, P9b |
 | P10 | Remaining protocol-1 gates, one PR each: rewind, Mongo query and index paths, cleanup, signed URLs, stream selection | P1, D7 |
 | P11a | Queue: tagged consumer window [27,36] + exact message codec (truly dormant: release builds stay at 35) | P5c |
 | P12 | Exact HTTP/WS ingress and egress | P5e, P11a |
@@ -397,7 +462,7 @@ The orchestrator made these calls and stated them:
 
 - Same-format ABA, revocation of external handles, and Mongo+S3 atomicity. They stay out of scope, as `run-value-formats.md` already says.
 - The absence of bytes written by a binary that held old credentials and was never stopped. The window's scale-to-0 and the credential rotation are the guarantee, not a witness.
-- Arbitrary decimal arithmetic. The numeric contract preserves lexemes and integer range.
+- Arbitrary decimal arithmetic. The numeric contract preserves lexemes and integer range, and an Exact run refuses arithmetic that cannot stay exact (`expr.ErrInexactArithmetic`, P9) rather than rounding it; only an operation with a native float (a declared `float`, `run.cost_usd`) rounds, in binary64.
 
 ## Adversarial review disposition (codex gpt-6-astra, xhigh — 15 findings, each re-verified against the code)
 

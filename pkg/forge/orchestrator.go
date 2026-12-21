@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +20,7 @@ import (
 	"github.com/arketov/iterion/pkg/cloudsched"
 	"github.com/arketov/iterion/pkg/connection"
 	"github.com/arketov/iterion/pkg/credpool"
+	"github.com/arketov/iterion/pkg/dsl/secrethost"
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/llmroute"
 	"github.com/arketov/iterion/pkg/secrets"
@@ -118,6 +121,11 @@ type Orchestrator struct {
 	// pins unjudged, as the routes do with no key store wired.
 	ApiKeys secrets.ApiKeyStore
 	Sealer  secrets.Sealer
+	// Uses records each stored credential the orchestrator opens for use
+	// (a connection's token, a project bot's secret). nil records through
+	// one ledger over Connections and Secrets (CredentialUses).
+	Uses        secrets.UseRecorder
+	usesDefault secrets.UseRecorder // built by CredentialUses under defaultUsesMu
 	// Bindings, when set, gets a bot-secret binding per enabled bot pinning
 	// the managed forge token under the bot's workflow-secret name (forge_token).
 	// The webhook secret override (Tier-0) only reaches the DIRECT webhook launch
@@ -166,6 +174,10 @@ type Orchestrator struct {
 	// the iterion-bot face on every identity iterion operates. nil = no
 	// rebrand. Best-effort: a refusal lands on ProjectBot.AvatarError.
 	BotAvatar []byte
+	// ProjectBotLifetime bounds a minted project bot token's lifetime; zero
+	// is ProjectBotLifetime. Clamped to what GitLab accepts
+	// (projectBotLifetimeBound).
+	ProjectBotLifetime time.Duration
 	// ApproveTeamTokenMint, when set, is asked at the ONE line of this
 	// package that fabricates a team token — the reservation of a NEW hook
 	// identity (reserveHookIdentity → webhooks.MintToken) — and the context
@@ -633,6 +645,23 @@ func (o *Orchestrator) Provision(ctx context.Context, req ProvisionRequest) (Pro
 	if hasExisting {
 		desiredHookURL = o.inboundURL(conn, existing.WebhookID)
 	}
+	// Moving a hook to another origin re-issues its durable secret: the
+	// forge sends that secret to the hook URL on every delivery (a GitLab
+	// hook in clear), so re-registering it at a new scheme or host hands
+	// the team token to whoever answers there. A hook base can be pinned
+	// on the connection, or the deployment's public URL can change, and a
+	// reconcile — which reuses the sealed secret and mints nothing — would
+	// carry the secret there on its own. So a move asks the question the
+	// mint asks (ApproveTeamTokenMint), before anything is written: a
+	// stored personal access token reconciles a hook that stays where it
+	// is, and only a credential that may mint the token may re-aim it. An
+	// integration with no recorded hook URL has no known origin to keep,
+	// and asks too.
+	if hasExisting && !sameHookOrigin(existing.HookURL, desiredHookURL) {
+		if _, err := o.approveTeamTokenMint(ctx); err != nil {
+			return ProvisionResult{}, fmt.Errorf("forge: integration %s: move its hook from %q to %q: %w", existing.ID, hookOrigin(existing.HookURL), hookOrigin(desiredHookURL), err)
+		}
+	}
 
 	// Idempotent no-op: same bots, same events AND the hook already points
 	// where it should. Still reconcile the per-bot token bindings before
@@ -796,10 +825,17 @@ func (o *Orchestrator) Provision(ctx context.Context, req ProvisionRequest) (Pro
 	var managedSecretID string
 	committed := false
 	if conn.MintsProjectBots() {
+		wantLevel := projectBotAccessLevel(desiredBots, frByBot)
 		if hasExisting && existing.ProjectBot != nil && existing.ManagedSecretID != "" {
 			projectBot, managedSecretID = existing.ProjectBot, existing.ManagedSecretID
+			// A rotation keeps the bot's role, so a bot whose role no longer
+			// matches its repository's bots keeps it until it is minted again
+			// (disable and re-enable the repository).
+			if held := projectBotRecordedAccessLevel(existing.ProjectBot); held != wantLevel && o.LogWarn != nil {
+				o.LogWarn("forge: %s: the project bot holds access level %d, its bots call for %d — disable and re-enable the repository to mint it at the right role", req.RepoFullName, held, wantLevel)
+			}
 		} else {
-			pb, secID, err := o.mintProjectBot(ctx, conn, req.RepoFullName, req.ActorID)
+			pb, secID, err := o.mintProjectBot(ctx, conn, req.RepoFullName, req.ActorID, wantLevel)
 			if err != nil {
 				return ProvisionResult{}, err
 			}
@@ -1269,22 +1305,37 @@ func (o *Orchestrator) restoreConfig(ctx context.Context, w configWrite) error {
 	return nil
 }
 
-// forgeTokenEgressHosts returns the egress host allowlist a connection's
-// managed forge token is pinned to — the connection's forge host. The
-// secret guard's parent-domain match (host.go: "github.com" also permits
-// "api.github.com"/"codeload.github.com") means this single host covers the
-// API + git + upload subdomains a forge token legitimately needs, while
-// blocking exfiltration to any off-forge host. Without it a prompt-injected
-// bot holding the token could ship it to an arbitrary host. Empty (→ nil,
-// unrestricted) only if the connection resolves no host, which should not
-// happen.
-func forgeTokenEgressHosts(conn *Connection) []string {
-	h := conn.Host()
+// ForgeTokenEgressHosts returns the egress host allowlist a connection's
+// managed forge token is pinned to. Hosts match exactly (secrethost), so the
+// list names every host the token legitimately serves: the forge host, and
+// for github.com the API and upload hosts it publishes beside it
+// (githubDotComTokenHosts). A self-hosted forge serves its API under its own
+// host (GitHub Enterprise /api/v3, GitLab /api/v4), so its token is pinned
+// to that host alone — a subdomain of a self-hosted forge may serve user
+// content (GitHub Enterprise pages, GitLab review apps). Without the pin a
+// prompt-injected bot holding the token could ship it to an arbitrary host.
+// Empty (→ nil, unrestricted) only if the connection resolves no host,
+// which should not happen.
+func ForgeTokenEgressHosts(conn *Connection) []string {
+	// The lock names hosts: a forge on a custom port (gitlab.corp:8443) is
+	// pinned to its host, the form every writer of a host list stores.
+	h := secrethost.Canonical(conn.Host())
 	if h == "" {
 		return nil
 	}
+	if h == githubDotComHost {
+		return append([]string(nil), githubDotComTokenHosts...)
+	}
 	return []string{h}
 }
+
+const githubDotComHost = "github.com"
+
+// githubDotComTokenHosts are the github.com hosts a forge token is presented
+// to: git over HTTPS, the REST and GraphQL API (forge/github: api.github.com),
+// release asset uploads and repository archives. GitHub serves user content
+// on other domains (github.io, githubusercontent.com), never here.
+var githubDotComTokenHosts = []string{githubDotComHost, "api.github.com", "codeload.github.com", "uploads.github.com"}
 
 // narrowGitHubAppSecret best-effort re-mints a github_app connection's managed
 // forge token scoped to its now-current provisioned repo set + minimal
@@ -1316,6 +1367,7 @@ func (o *Orchestrator) narrowGitHubAppSecret(ctx context.Context, conn *Connecti
 	gs.Last4 = secrets.Last4(token)
 	gs.Fingerprint = secrets.FingerprintSHA256(token)
 	gs.ForgeTokenProof = out.TokenProof
+	gs.AllowedHosts = unionHosts(gs.AllowedHosts, ForgeTokenEgressHosts(conn))
 	_ = o.Secrets.Update(ctx, gs)
 }
 
@@ -1360,11 +1412,10 @@ func (o *Orchestrator) ensureManagedSecret(ctx context.Context, conn *Connection
 	if conn.ManagedSecretID != "" {
 		return conn.ManagedSecretID, nil
 	}
-	sec, err := connection.OpenForgeCredential(o.Sealer, conn.ID, conn.SealedPayload)
+	token, err := connection.ForgeAdminToken(ctx, o.CredentialUses(), o.Sealer, *conn)
 	if err != nil {
 		return "", err
 	}
-	token := sec.AdminToken()
 	if token == "" {
 		return "", fmt.Errorf("forge: connection %s holds no usable token", conn.ID)
 	}
@@ -1382,7 +1433,7 @@ func (o *Orchestrator) ensureManagedSecret(ctx context.Context, conn *Connection
 		Last4:        secrets.Last4(token),
 		Fingerprint:  secrets.FingerprintSHA256(token),
 		SealedSecret: sealed,
-		AllowedHosts: forgeTokenEgressHosts(conn), // egress lock, see forgeTokenEgressHosts
+		AllowedHosts: ForgeTokenEgressHosts(conn), // egress lock, see ForgeTokenEgressHosts
 		CreatedBy:    actor,
 		CreatedAt:    now,
 	}
@@ -1942,6 +1993,33 @@ func (o *Orchestrator) inboundURL(conn Connection, webhookID string) string {
 
 // ---- small helpers ----
 
+// hookOrigin is the scheme and host a hook URL delivers to, lowercased —
+// the part of the URL that decides who receives the hook's secret, as an
+// error message names it. A URL that does not parse, or names no host,
+// answers "".
+func hookOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+// sameHookOrigin reports whether two hook URLs deliver to the same origin.
+// An empty or unparseable side has no origin to keep, so it is never the
+// same as anything.
+func sameHookOrigin(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 func signModeFor(p Provider) webhooks.SignatureMode {
 	switch p {
 	case ProviderGitHub, ProviderForgejo:
@@ -2340,7 +2418,7 @@ func operatorGateDisabled(vars map[string]string) bool {
 // A required check lives on ONE head SHA: if the bot does not re-run when the
 // author pushes a fix, the status is simply absent from the new head —
 // indistinguishable from "never reviewed" — and the PR is blocked with no way
-// forward but an admin bypass (observed live on SocialGouv/iterion#300). So
+// forward but an admin bypass (observed live on iterion-cloud/iterion#300). So
 // re-review on sync is not an operator preference on such a repo, it is what
 // makes the gate survivable. Derived from the DECLARED capability, never from
 // a bot id.
@@ -2657,4 +2735,37 @@ func nilIfEmptyRouting(p *llmroute.Policy) *llmroute.Policy {
 // verifyOperatorSettings).
 func policiesEqualRouting(a, b *llmroute.Policy) bool {
 	return reflect.DeepEqual(nilIfEmptyRouting(a), nilIfEmptyRouting(b))
+}
+
+// defaultUsesMu guards the lazily built default recorders of the forge
+// components. Package-level rather than a field: the components are struct
+// literals that callers copy, and a lock must not be copied.
+var defaultUsesMu sync.Mutex
+
+// CredentialUses is the recorder the orchestrator's openers record through:
+// Uses when wired, otherwise one ledger over the orchestrator's own stores,
+// built once.
+func (o *Orchestrator) CredentialUses() secrets.UseRecorder {
+	if o.Uses != nil {
+		return o.Uses
+	}
+	defaultUsesMu.Lock()
+	defer defaultUsesMu.Unlock()
+	if o.usesDefault == nil {
+		o.usesDefault = forgeStoresUseLedger(o.Connections, o.Secrets)
+	}
+	return o.usesDefault
+}
+
+// forgeStoresUseLedger is a ledger over a forge component's own stores: the
+// connections it opens tokens from and the generic secrets it opens.
+func forgeStoresUseLedger(conns connection.ForgeStore, gens secrets.GenericSecretStore) *secrets.UseLedger {
+	markers := map[secrets.CredentialKind]secrets.UseMarker{}
+	if conns != nil {
+		markers[secrets.CredentialForgeConn] = connection.ForgeConnUseMarker(conns)
+	}
+	if gens != nil {
+		markers[secrets.CredentialGenericSecret] = secrets.GenericSecretUseMarker(gens)
+	}
+	return secrets.NewUseLedger(nil, markers)
 }

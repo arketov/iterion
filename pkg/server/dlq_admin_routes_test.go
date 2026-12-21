@@ -251,11 +251,11 @@ func newDLQAdminServerWith(t *testing.T, wrap func(store.RunStore) store.RunStor
 	}, iterlog.New(iterlog.LevelError, logs))
 
 	seedPlatformAdmin(t, s.authStore(), "root")
-	adminTok, _, err := signer.IssueAccess(auth.Identity{UserID: "root", IsSuperAdmin: true})
+	adminTok, _, err := issueLive(t, s, auth.Identity{UserID: "root", IsSuperAdmin: true})
 	if err != nil {
 		t.Fatalf("issue admin token: %v", err)
 	}
-	userTok, _, err := signer.IssueAccess(auth.Identity{UserID: "u1", TeamID: "team-1", Role: identity.RoleAdmin})
+	userTok, _, err := issueLive(t, s, auth.Identity{UserID: "u1", TeamID: "team-1", Role: identity.RoleAdmin})
 	if err != nil {
 		t.Fatalf("issue user token: %v", err)
 	}
@@ -896,4 +896,19 @@ func TestDLQAdmin_ReplayOfAGuardedMessageIsRefusedLikeItsDelivery(t *testing.T) 
 			}
 		})
 	}
+}
+
+func (q *fakeDLQQueue) DiscardParked(ctx context.Context, pool string, want natsq.DLQMessage) error {
+	view, _, err := q.PeekPoolDLQ(ctx, pool, want.Seq)
+	if err != nil || view != want {
+		return natsq.ErrParkedChanged
+	}
+	return q.DiscardPoolDLQ(ctx, pool, want.Seq)
+}
+func (q *fakeDLQQueue) RepublishParked(ctx context.Context, pool string, want natsq.DLQMessage) (string, error) {
+	view, _, err := q.PeekPoolDLQ(ctx, pool, want.Seq)
+	if err != nil || view != want {
+		return "", natsq.ErrParkedChanged
+	}
+	return q.RepublishPoolDLQ(ctx, pool, want.Seq)
 }

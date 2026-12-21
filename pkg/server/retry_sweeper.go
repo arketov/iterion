@@ -134,8 +134,10 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 
 	// Claim first, act second. The CAS is what makes this safe to run on
 	// every replica: the loser simply moves on, and an operator who resumed
-	// the run in the meantime has already invalidated the claim.
-	won, err := retryStore.ClaimRunRetry(runCtx, ref.ID, ref.RetryAfter())
+	// the run in the meantime has already invalidated the claim. A run born
+	// Exact × Incarnation is claimed under its binding, which the rest of the
+	// pass keeps (claimRunRetry).
+	runCtx, won, err := s.claimRunRetry(runCtx, retryStore, ref)
 	if err != nil {
 		s.warnf("retry sweeper: claim %s: %v", ref.ID, err)
 		return
@@ -383,6 +385,15 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 			s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: %v", err))
 			return
 		}
+		// A forge credential no run receives — a launch var of the run's
+		// stored inputs carrying a forge token, which every resume judges
+		// again, or a resolved secret the run vetter refuses — is refused
+		// identically on every cycle, before any publish: only a person
+		// removing the token, or relaunching without it, lifts it.
+		if errors.Is(err, cloudpublisher.ErrRunForgeCredentialRefused) {
+			s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: resuming needs an operator (%v)", err))
+			return
+		}
 		// A slot wait is not an attempt: the key the run sealed is full of
 		// OTHER runs, the resume refused before any publish, and the only
 		// thing that ends the wait is one of those runs ending. Asked again
@@ -448,6 +459,27 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 	})
 	s.infof("retry sweeper: run %s (tenant %s) resumed after its provider quota window reopened (attempt %d)",
 		ref.ID, ref.TenantID, retryAttempts(ref))
+}
+
+// claimRunRetry claims ref's due retry (store.RunRetryStore.ClaimRunRetry)
+// and returns the context the pass goes on under. A run born Exact ×
+// Incarnation refuses a claim made without its binding
+// (store.ErrRunDataBindingRequired), and the refused claim wrote nothing: the
+// run is read through the door (store.ObserveRun) and claimed again under the
+// binding the door returns, which the rest of the pass keeps for its reads of
+// the run, its writes to it and the resume it hands it to. A protocol-0 run is
+// claimed and handled under ctx, unbound, as it always was.
+func (s *Server) claimRunRetry(ctx context.Context, retryStore store.RunRetryStore, ref mongostore.RetryDueRef) (context.Context, bool, error) {
+	won, err := retryStore.ClaimRunRetry(ctx, ref.ID, ref.RetryAfter())
+	if !errors.Is(err, store.ErrRunDataBindingRequired) {
+		return ctx, won, err
+	}
+	bound, _, observeErr := store.ObserveRun(ctx, s.cfg.Store, ref.ID)
+	if observeErr != nil {
+		return ctx, false, fmt.Errorf("%w, and the run could not be read through its binding: %w", err, observeErr)
+	}
+	won, err = retryStore.ClaimRunRetry(bound, ref.ID, ref.RetryAfter())
+	return bound, won, err
 }
 
 // The frozen-program annotations of iterion_runs_retry_resumed_total, counted

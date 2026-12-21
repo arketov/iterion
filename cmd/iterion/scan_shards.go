@@ -31,6 +31,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/textclip"
 	"github.com/spf13/cobra"
 )
 
@@ -211,7 +212,9 @@ func resolveMode(requested string) string {
 // already terminal when dispatchLocal returns (cmd.Output blocks), so
 // the loop converges on the first tick. Cloud-mode children are still
 // queued/running at this point; the loop is the only thing that turns
-// "POSTed" into "really done" in the report.
+// "POSTed" into "really done" in the report. Each poll reads the run
+// through the read door (store.ObserveRunFrom), without the run's write lock
+// (store.LockFreeObservation): the poll writes nothing to the run.
 func awaitTerminal(ctx context.Context, rs store.RunStore, results []shardResult, interval time.Duration) {
 	if interval <= 0 {
 		interval = 2 * time.Second
@@ -222,7 +225,7 @@ func awaitTerminal(ctx context.Context, rs store.RunStore, results []shardResult
 	}
 	for len(pending) > 0 {
 		for i := range pending {
-			r, loadErr := rs.LoadRun(ctx, results[i].Plan.RunID)
+			_, r, loadErr := store.ObserveRunFrom(ctx, rs, results[i].Plan.RunID, store.LockFreeObservation())
 			if loadErr != nil {
 				// No run document yet. Two cases:
 				//   - The shard already failed AT or BEFORE dispatch (cloud-mode
@@ -392,13 +395,6 @@ func dispatchShards(plans []shardPlan, do func(p shardPlan, r *shardResult)) []s
 	return results
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "...(truncated)"
-}
-
 // dispatchLocal spawns child `iterion run` subprocesses sharing the
 // parent's --store-dir. cmd.Output blocks per shard, so children are
 // guaranteed terminal when this returns — the downstream awaitTerminal
@@ -433,7 +429,7 @@ func dispatchLocal(ctx context.Context, plans []shardPlan, baseVars map[string]s
 		cmd.Stderr = os.Stderr
 		out, runErr := cmd.Output()
 		if runErr != nil {
-			r.Error = fmt.Sprintf("%v: %s", runErr, truncate(string(out), 512))
+			r.Error = fmt.Sprintf("%v: %s", runErr, textclip.Clip(string(out), 512, "...(truncated)"))
 		}
 	})
 }
@@ -506,7 +502,7 @@ func dispatchCloud(ctx context.Context, plans []shardPlan, baseVars map[string]s
 		defer resp.Body.Close()
 		respBody, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode >= 300 {
-			r.Error = fmt.Sprintf("server returned %d: %s", resp.StatusCode, truncate(string(respBody), 512))
+			r.Error = fmt.Sprintf("server returned %d: %s", resp.StatusCode, textclip.Clip(string(respBody), 512, "...(truncated)"))
 		}
 	})
 }

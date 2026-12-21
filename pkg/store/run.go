@@ -207,9 +207,8 @@ const (
 	// outside the tenant — today, the head of a fork pull request served by
 	// the opt-in fork review lane. It WITHDRAWS, wherever it is read:
 	// the forge publish grant (no status, no review, no comment), the
-	// tenant's workflow/generic secrets (no forge_token in the run's
-	// credential bundle, hence none written into the workspace's git
-	// credential store), the tenant's bound connector connections for any
+	// tenant's workflow/generic secrets and the run's clone credential
+	// (none in the run's credential bundle), the tenant's bound connector connections for any
 	// MUTATING `action:` operation (refused where the credential is produced,
 	// pkg/connection's resolution; reads still resolve, which is what a review
 	// lane needs), and any mutating bot. It does NOT withdraw the LLM
@@ -290,12 +289,23 @@ var ErrChildParentUnreadable = errors.New("store: the parent run cannot be read,
 // untrusted parent would run the parent's checkout with every floor off. The
 // stores stamp it at creation (CreateChildRun) because the store is the one
 // place every launcher of a child crosses.
+//
+// The child also inherits the parent's push allowance and the lane's forge
+// provider, as stored: it executes in the parent's workspace and sandbox,
+// whose git gateway enforces the parent's allowance, so a resume or a fork of
+// the child re-seals what the parent was granted — never nothing, never a
+// re-derivation.
 func ChildTrustFromParent(child, parent *Run) {
 	if child == nil || parent == nil {
 		return
 	}
 	InheritTrustAndAuthor(child, parent)
 	child.RepoSHAExpected = parent.RepoSHAExpected
+	if parent.GitPush != nil {
+		gp := *parent.GitPush
+		child.GitPush = &gp
+	}
+	child.CloneForgeProvider = parent.CloneForgeProvider
 }
 
 // InheritTrustAndAuthor gives a run built from another the two facts it
@@ -305,9 +315,12 @@ func ChildTrustFromParent(child, parent *Run) {
 // without the other: a child reading untrusted with no subject is refused on
 // every gated resume (no author to meter) and skips the runner's second
 // charge on every ungated one. Every constructor of a run from a parent run
-// calls it — CreateChildRun through ChildTrustFromParent, and runview's Fork,
-// which places the commit pin itself (only the arm that re-clones has a fetch
-// for the pin to certify).
+// calls it — CreateChildRun through ChildTrustFromParent, and runview's Fork.
+// The commit pin is not its: on a store that births legacy the Fork places
+// it on the arm that re-clones (the only one with a fetch for the pin to
+// certify); on a store that births Exact the store gives the child its
+// parent's pin at the birth (ChildTrustFromParent), and the Fork refuses a
+// pinned parent whose fork re-executes without a clone.
 func InheritTrustAndAuthor(child, parent *Run) {
 	if child == nil || parent == nil {
 		return
@@ -1570,6 +1583,14 @@ type Run struct {
 	// budget meters with a denominator. Nil when the workflow declares
 	// no budget: block and no overrides applied. See RunBudget.
 	Budget *RunBudget `json:"budget,omitempty" bson:"budget,omitempty"`
+	// BirthBudget is the budget an Exact run was born with (ADR-181 D3):
+	// the effective caps of its launch preimage, frozen at phase 0, empty
+	// when the birth grants no cap. Every start and resume rewrites Budget
+	// to the caps it enforces; the start of an Exact run judges a looser
+	// cap against BirthBudget instead. Nil on every other run: the seal of
+	// a binding other than Exact × Incarnation drops it
+	// (LaunchResolution.Mint).
+	BirthBudget *RunBudget `json:"birth_budget,omitempty" bson:"birth_budget,omitempty"`
 	// BudgetOverrides is the launch-time budget ask persisted verbatim —
 	// the resume path's replay source (see RunBudgetOverrides). Nil for
 	// launches that declared none and for legacy runs.
@@ -1846,7 +1867,7 @@ type Run struct {
 	// the deferred merge hit content conflicts. Preserved so the
 	// conflict-resolver UI can finalize with the same message the
 	// original attempt was going to use, without recomputing (the
-	// upstream `git log` walk that BuildSquashMessage runs is
+	// upstream `git log` walk that BuildSquashMessageForMerge runs is
 	// non-trivial). Cleared on merge success or abort.
 	PendingMergeMessage string `json:"pending_merge_message,omitempty" bson:"pending_merge_message,omitempty"`
 	// PendingMergeInto is the target branch the original merge attempt
@@ -1917,6 +1938,18 @@ type Run struct {
 	// and mirrored onto the queue message so the runner's recordOrgSpend
 	// charges the author's dollars beside the org's.
 	ForkAuthorSubject string `json:"fork_author_subject,omitempty" bson:"fork_author_subject,omitempty"`
+	// GitPush is what the run may push to RepoURL through the runner's git
+	// gateway, as the server decided it at launch from the bot's manifest,
+	// the lane's own facts and the run's trust. Write-once like Trust: every
+	// resume and retry re-seals THIS value, never a re-derivation from a
+	// source that may have moved. Nil pushes nothing.
+	GitPush *RunGitPush `json:"git_push,omitempty" bson:"git_push,omitempty"`
+	// CloneForgeProvider is the forge provider (github, gitlab, forgejo) of
+	// the lane that named RepoURL, when that lane knew it: the publisher binds
+	// a hand-entered forge credential to that provider's origins alone, on the
+	// launch and on every resume. Empty binds it to every provider's. Write-
+	// once like Trust.
+	CloneForgeProvider string `json:"clone_forge_provider,omitempty" bson:"clone_forge_provider,omitempty"`
 	// ProjectPath is the stable forge slug ("group/project" on GitLab,
 	// "owner/repo" on GitHub/Forgejo) the run targets. Distinct from the
 	// raw RepoURL clone URL: it is the normalized, human-meaningful
@@ -2103,6 +2136,27 @@ type Run struct {
 	// node for a "final_answer" field. Set by callers that know their
 	// bot's terminal node id, to disambiguate.
 	CallbackAnswerNode string `json:"callback_answer_node,omitempty" bson:"callback_answer_node,omitempty"`
+}
+
+// RunGitPush is the push allowance a run stores (Run.GitPush): the data of
+// secrets.GitPushAllowance, which owns its vocabulary and validation.
+type RunGitPush struct {
+	// Mode is none, branches, pr_head or state_ref.
+	Mode string `json:"mode" bson:"mode"`
+	// Ref is the exact refs/heads/<branch> a pr_head or state_ref allowance
+	// names; empty otherwise.
+	Ref string `json:"ref,omitempty" bson:"ref,omitempty"`
+	// DefaultBranch is the repository's default branch as the lane knew it;
+	// empty when it did not.
+	DefaultBranch string `json:"default_branch,omitempty" bson:"default_branch,omitempty"`
+	// RepositoryWrite reports that the run is trusted and its bot writes
+	// the repository: the served manifest declares
+	// forge.token_scopes.repository at write (or admin), or the served
+	// workflow declares `worktree: auto` (it commits in stride). The run's
+	// host-side clone credential may then write the repository's contents,
+	// which the runner's bank (refs/heads/iterion/run-<id>) needs. The
+	// agent's own pushes stay bounded by Mode at the git gateway.
+	RepositoryWrite bool `json:"repository_write,omitempty" bson:"repository_write,omitempty"`
 }
 
 // BotOrigin is the durable provenance of the bot/workflow code executed by a
@@ -2615,6 +2669,9 @@ type Checkpoint struct {
 	// InteractionQuestions embeds the questions from the interaction record
 	// so that resume is self-sufficient even if the interaction file is deleted.
 	InteractionQuestions map[string]any `json:"interaction_questions,omitempty" bson:"interaction_questions,omitempty"`
+	// PausedAt is when the run paused at this checkpoint's gate — written by
+	// the pause, read by the resume that closes the gap (ADR-184).
+	PausedAt *time.Time `json:"paused_at,omitempty" bson:"paused_at,omitempty"`
 	// BackendSessionID is the session ID of a blocked backend, enabling
 	// re-invocation with session: inherit on resume.
 	BackendSessionID string `json:"backend_session_id,omitempty" bson:"backend_session_id,omitempty"`
@@ -2761,6 +2818,11 @@ type ParallelCheckpoint struct {
 	PendingNodeID               string         `json:"pending_node_id,omitempty" bson:"pending_node_id,omitempty"`
 	PendingInteractionID        string         `json:"pending_interaction_id,omitempty" bson:"pending_interaction_id,omitempty"`
 	PendingInteractionQuestions map[string]any `json:"pending_interaction_questions,omitempty" bson:"pending_interaction_questions,omitempty"`
+	// PendingPausedAt is when the pending interaction paused the run (whole
+	// milliseconds): every checkpoint a sibling branch writes carries it to
+	// Checkpoint.PausedAt with the pointer, so the resume's cause reads the
+	// pause it closes (ADR-184).
+	PendingPausedAt *time.Time `json:"pending_paused_at,omitempty" bson:"pending_paused_at,omitempty"`
 	// Artifact allocations make a branch execution key idempotent across a
 	// restart. NextArtifactVersion is the allocator cursor per publishing node.
 	ArtifactAllocations map[string]int `json:"artifact_allocations,omitempty" bson:"artifact_allocations,omitempty"`

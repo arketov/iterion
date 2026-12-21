@@ -26,6 +26,35 @@ type Ledger interface {
 	Swap(ctx context.Context, prev, next Entry) (Entry, error)
 }
 
+// CommittedReader reads an entry as a failover cannot roll it back: what a
+// majority of a replicated ledger acknowledged. What arms on a step's
+// claim (the password hash sealing of every server pod) reads it here; the
+// boot floor reads Entry, which sees a claim as soon as it is written.
+type CommittedReader interface {
+	CommittedEntry(ctx context.Context, stepID string) (e Entry, ok bool, err error)
+}
+
+// Activation separates the first confirmation of a claim from its first
+// write. The claim can stay on a primary for days before reaching a
+// majority. An opted-in step keeps this record through all later swaps.
+type Activation struct {
+	At time.Time `json:"at,omitzero" bson:"at,omitempty"`
+}
+
+// ActivationObserver fixes a committed claim's activation time on the
+// store clock if a reader got there before the runner's acknowledgement.
+// It never advances the claim revision or changes an existing timestamp.
+type ActivationObserver interface {
+	ObserveActivation(context.Context, Entry) (time.Time, error)
+}
+
+// ErrLedgerUnacknowledged is Swap's answer when the write was sent and a
+// majority of a replicated ledger did not acknowledge it in time: the
+// primary may hold it already, and it replicates once the set is whole. A
+// census and an apply need that majority; a verify records nothing without
+// it (Runner.Verify).
+var ErrLedgerUnacknowledged = errors.New("migrate: the ledger write was not acknowledged by a majority of the replica set")
+
 // ErrLedgerConflict is Swap's refusal: the stored entry moved since it was
 // read (another runner, or a hand edit).
 var ErrLedgerConflict = errors.New("migrate: ledger entry changed since it was read")
@@ -53,11 +82,43 @@ type Entry struct {
 	// Apply is the last apply, finished or not. A census keeps it: the
 	// boot floor reads a censused entry that has one as a migrated store.
 	Apply *ApplyRecord `json:"apply,omitempty" bson:"apply,omitempty"`
+	// Activation is allocated at the first claim for TrackActivation steps.
+	Activation *Activation `json:"activation,omitempty" bson:"activation,omitempty"`
 	// Verify is the last verification.
 	Verify *VerifyRecord `json:"verify,omitempty" bson:"verify,omitempty"`
-	// History lists every action taken on the step, oldest first.
-	History   []Event   `json:"history,omitempty" bson:"history,omitempty"`
-	UpdatedAt time.Time `json:"updated_at" bson:"updated_at"`
+	// History lists the actions taken on the step, oldest first: every
+	// one but the failed applies older than the last HistoryFailuresKept,
+	// which FailuresDropped counts.
+	History []Event `json:"history,omitempty" bson:"history,omitempty"`
+	// FailuresDropped counts the failed applies History no longer lists.
+	FailuresDropped int64 `json:"failures_dropped,omitempty" bson:"failures_dropped,omitempty"`
+	// ClaimSnapshot is the opaque id the step's PreApply answered for what
+	// it wrote before the step's FIRST claim (PreApplier): set by that
+	// claim's compare-and-set, in the same write — a claim that loses the
+	// swap records nothing, and a failover that rolls the claim back rolls
+	// it back too — and never replaced afterwards: not by a later claim
+	// after a re-census, a --resume or a --verify. Empty: none.
+	ClaimSnapshot string    `json:"claim_snapshot,omitempty" bson:"claim_snapshot,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at" bson:"updated_at"`
+}
+
+// FirstApplyAt is the original claim on the store clock, even after a
+// re-census and re-apply. No claim has been made when the result is zero.
+func (e Entry) FirstApplyAt() time.Time {
+	for _, ev := range e.History {
+		if ev.Kind == EventApplyStart {
+			return ev.At
+		}
+	}
+	return time.Time{}
+}
+
+// ClaimsFirstApply reports whether this swap appends the first claim.
+// A replay, a resume and a re-claim keep the original timestamp.
+func (e Entry) ClaimsFirstApply() bool {
+	h := e.History
+	return len(h) != 0 && h[len(h)-1].Kind == EventApplyStart &&
+		!slices.ContainsFunc(h[:len(h)-1], func(ev Event) bool { return ev.Kind == EventApplyStart })
 }
 
 // Recorded names what the ledger records of the step, as the boot floor's
@@ -78,6 +139,9 @@ type CensusRecord struct {
 	Notes       []string  `json:"notes,omitempty" bson:"notes,omitempty"`
 	At          time.Time `json:"at" bson:"at"`
 	Actor       string    `json:"actor" bson:"actor"`
+	// Cutoff is the census's cutoff on the store clock (Census.Cutoff,
+	// AsOfCensus): zero for a step that counts every record.
+	Cutoff time.Time `json:"cutoff,omitzero" bson:"cutoff,omitempty"`
 }
 
 // ApplyRecord is a recorded apply.
@@ -92,6 +156,11 @@ type ApplyRecord struct {
 	// Capabilities the step required; the boot floor checks them.
 	Capabilities []string  `json:"capabilities,omitempty" bson:"capabilities,omitempty"`
 	StartedAt    time.Time `json:"started_at" bson:"started_at"`
+	// ClaimAcknowledgedAt is set by the swap that follows the claim (or a
+	// resume's token) once the claim's swap returned: on a replicated ledger
+	// that swap waits for a majority, so an entry carrying it holds a claim
+	// no failover rolls back. Zero on a claim whose swap did not return.
+	ClaimAcknowledgedAt time.Time `json:"claim_acknowledged_at" bson:"claim_acknowledged_at"`
 	// FinishedAt is zero while the apply is running or interrupted.
 	FinishedAt time.Time `json:"finished_at" bson:"finished_at"`
 	// Changed sums what the recorded attempts changed; an attempt killed
@@ -128,6 +197,37 @@ type Event struct {
 	Count       int64     `json:"count" bson:"count"`
 	Fingerprint string    `json:"fingerprint,omitempty" bson:"fingerprint,omitempty"`
 	Error       string    `json:"error,omitempty" bson:"error,omitempty"`
+	// Snapshot is, on an apply-start, the id the claim's PreApply answered
+	// (its audit trail; Entry.ClaimSnapshot keeps the first one).
+	Snapshot string `json:"snapshot,omitempty" bson:"snapshot,omitempty"`
+}
+
+// HistoryFailuresKept is how many failed applies an entry's History lists:
+// the most recent ones. Each records an error of up to RecordedErrorBytes,
+// and an apply that fails again and again would otherwise grow the entry
+// past what one Mongo document holds (16 MiB) after about a thousand
+// failures; the command's error carries each failure whole.
+const HistoryFailuresKept = 64
+
+// record appends ev to the entry's History; past HistoryFailuresKept
+// failed applies, the oldest is taken out and counted in FailuresDropped.
+func (e *Entry) record(ev Event) {
+	e.History = append(e.History, ev)
+	failures := 0
+	for _, h := range e.History {
+		if h.Kind == EventApplyFailed {
+			failures++
+		}
+	}
+	for i := 0; failures > HistoryFailuresKept && i < len(e.History); {
+		if e.History[i].Kind != EventApplyFailed {
+			i++
+			continue
+		}
+		e.History = slices.Delete(e.History, i, i+1)
+		e.FailuresDropped++
+		failures--
+	}
 }
 
 // CensusFingerprint is the fingerprint of the entry's census, empty when
@@ -153,6 +253,10 @@ func (e Entry) Clone() Entry {
 		a.Capabilities = slices.Clone(e.Apply.Capabilities)
 		out.Apply = &a
 	}
+	if e.Activation != nil {
+		a := *e.Activation
+		out.Activation = &a
+	}
 	if e.Verify != nil {
 		v := *e.Verify
 		out.Verify = &v
@@ -172,6 +276,13 @@ func CheckSwap(prev, next Entry) error {
 	}
 	if prev.Revision > 0 && prev.StepID != next.StepID {
 		return fmt.Errorf("migrate: ledger swap: previous entry is %s, next is %s", prev.StepID, next.StepID)
+	}
+	if prev.Activation != nil && (next.Activation == nil || !next.Activation.At.Equal(prev.Activation.At)) {
+		return fmt.Errorf("migrate: ledger swap %s: activation belongs to the store", next.StepID)
+	}
+	if prev.Activation == nil && next.Activation != nil &&
+		(!next.Activation.At.IsZero() || !next.ClaimsFirstApply() || next.Apply == nil) {
+		return fmt.Errorf("migrate: ledger swap %s: only the first claim can request activation", next.StepID)
 	}
 	switch next.State {
 	case StateCensused, StateApplying, StateApplied:

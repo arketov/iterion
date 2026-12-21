@@ -5,7 +5,7 @@
 # sec-audit-source and sec-audit-deps bots shell out to, which neither
 # the slim nor full base ships. Select it via:
 #
-#   --sandbox-default-image ghcr.io/socialgouv/iterion-sandbox-sec:<tag>
+#   --sandbox-default-image ghcr.io/iterion-cloud/iterion-sandbox-sec:<tag>
 #
 # (or a workflow `sandbox.image:`). Without it the sec-audit bots run
 # their scanner tool-nodes against a host/base that has none of these
@@ -21,7 +21,7 @@
 #   - trivy     — fs vuln/config/secret scanning (SCA + IaC + secrets).
 #   - gitleaks  — secret detection.
 
-ARG BASE=ghcr.io/socialgouv/iterion-sandbox-full-base:edge@sha256:fa2695100233ca191ed902e1ea29f4db80939e4ef1863c820ab100b2d11c390a
+ARG BASE=ghcr.io/iterion-cloud/iterion-sandbox-full-base:edge@sha256:fa2695100233ca191ed902e1ea29f4db80939e4ef1863c820ab100b2d11c390a
 FROM ${BASE} AS sandbox
 
 USER root
@@ -287,7 +287,7 @@ RUN semgrep --version \
 # once the probe passed, with the probe's report. internal/ciguard's
 # exact_release_* tests pin this block in every Dockerfile an image workflow
 # builds and run its command over fixture trees.
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS exact-tag-probe
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS exact-tag-probe
 WORKDIR /exact-tag-probe
 RUN --mount=type=bind,from=sandbox,target=/image \
     GOTOOLCHAIN=local go version -m /image > go-binaries && \

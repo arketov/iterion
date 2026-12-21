@@ -88,18 +88,18 @@ docker run --rm -d --name iterion-nats-exact -p 127.0.0.1:4222:4222 nats:2.14-al
 export ITERION_TEST_NATS_URI=nats://127.0.0.1:4222
 ```
 
-A confined shell, such as a bubblewrap sandbox, has its own loopback and
-cannot reach a port docker publishes. Run the lane from a plain shell, or
+A confined shell (a bubblewrap sandbox) has its own loopback and cannot
+reach a port docker publishes. Run the lane from a plain shell, or
 start `mongod` and `nats-server` inside the same confined process tree.
 
 **Placement and status.** `.github/workflows/tests.yml` is frozen until
 2026-12-08, so the lane lives in the Taskfile. Every Exact PR owes its three
 tasks, `test:exact`, `test:exact:race` and `test:exact:mongo`. CI's
-`nats-conformance` job runs `./pkg/runner/...` and `./pkg/queue/...`: the lane
-runs `./pkg/runner` with `ITERION_TEST_NATS_URI` required, and no other package
-of those two trees holds an admission-gated test, so none needs a tagged leg.
-A CI job runs the lane afterwards. The lane is
-**advisory** until it is green on main. The suites it un-skips were qualified
+`nats-conformance` job runs `./pkg/runner/...` and `./pkg/queue/...` untagged;
+the lane runs `./pkg/runner`, `./pkg/queue` and `./pkg/queue/nats` tagged,
+`ITERION_TEST_NATS_URI` required.
+A CI job runs the lane afterwards; it is
+**advisory** until green on main. The suites it un-skips were qualified
 on v7.17, and its reds are the stabilization backlog of #3944. A red is fixed,
 never skipped. The lane runs the tests `scripts/ci/test-quarantine.tsv`
 quarantines (the rows naming its packages), which CI's gating legs skip: a red
@@ -116,7 +116,7 @@ only by the window's rotation of the Mongo and S3 credentials. A cell in
 | Binary | Read protocol 0 | Read protocol 1 | Mutate protocol 1 | Birth Exact | Mongo `v` accepted | Boot floor |
 |---|---|---|---|---|---|---|
 | Pre-7.26 (no data headers) | yes | unfenced: blind to the header, reads the run as legacy and none of its protocol-1 data | unfenced (a named residual) | no | ≤ 1 | none: credential rotation only |
-| v7.26+ default build (every v7 release) | yes | header only; payload refused (`ErrRunDataCapability`) | refused before any durable effect (writer fence) | refused | ≤ 1 | none before P15; *refuses (no token) from P15* |
+| v7.26+ default build (every v7 release) | yes | header only; payload refused (`ErrRunDataCapability`) | refused before any durable effect (writer fence), save [account erasure](account-erasure.md) | refused | ≤ 1 | none before P15; *refuses (no token) from P15* |
 | v7 `iterion_exact` (the lane, never released) | yes | yes | yes | minted only in a test holding the grant, on an applied ledger; an explicit binding while the store births legacy | ≤ 1; *2 on Exact documents from P16* | *refuses (no token) from P15* |
 | v8 before the flip (the store has no `exact-births` step yet) | yes | yes | yes | *refused (typed), or genesis on an empty store* | *≤ 2* | *passes: nothing applied* |
 | v8 after the flip (`exact-births` applied) | yes; legacy resume and fork refused (typed) | yes | yes | *Exact × Incarnation only* | *≤ 2* | *passes: `exact-births/1` advertised* |
@@ -139,11 +139,20 @@ own load (`ErrRunDataIdentityChanged`), and the returned run is compared with
 the observed header again. On protocol 0 it returns what `LoadRun` returns,
 refusals included, except under a `ctx` carrying another run's binding or
 format (refused: start from `WithoutRunDataBinding`) and, on FS, for a run
-whose `.deleted` marker sits beside its record (`ErrRunDeleted`). Protocol 1
+whose `.deleted` marker sits beside its record (`ErrRunDeleted`), the one
+store exception. On Mongo it holds for every shape of `v` and `deleted_at`
+(another case, a repeated key, null, a whole double), and every later read,
+write or listing of the run in that store that judges them, under any tenant
+scope, reads them as `LoadRun` does:
+its decode (`runRecordMetadata.decode`), or its server half (`notDeleted`,
+which leaves a repeated key to that decode). Protocol 1
 is read only through it (a bare `LoadRun` answers `ErrRunDataBindingRequired`).
 A store that cannot observe a header is refused, never read unbound. On FS the
 observation takes the run's write lock: it leaves a lock file even for an
 absent ID, and waits up to 10 s on a held or unwritable lock whatever `ctx`.
+A reader that writes nothing to the run passes `store.LockFreeObservation`:
+no write lock, no lock file; a later stream, interaction or artifact read
+takes the lock.
 
 **Listings (P5d).** Each record is read under its own observation, without
 the caller's binding: id by id through `store.ObserveListedRun` (FS: no write
@@ -171,3 +180,14 @@ disposition (`bornAgainAfterEngine`): a run born again by then is acked, never
 parked, promoted, announced or re-offered. A run this build cannot serve
 (`ErrRunDataCapability`) is re-offered with a delay, archived on the DLQ on
 its last delivery, never terminated.
+
+**Small readers (P5e)** read through the door: `iterion inspect`, runops,
+benchmark parsers, notifiers, supervisors, worktree pool, org purge,
+`migrate`, `scan-shards`; runview's `LoadRunCtx`, snapshot, control, merge,
+async answers, launch sources, ids, export. The outcome builder and the
+completion webhook stay unbound
+(`TestExpectedMutationExecutionStaysUnbound`). A reader handed its context
+calls `store.ObserveRunFrom` (drops another run's binding, compares this
+run's); one that builds its own calls `store.ObserveRun`. Its next accesses
+use the returned context. Protocol-1 proofs:
+`readers_door_exact_test.go` (`pkg/cli`), `run_readers_observe_exact_test.go`.

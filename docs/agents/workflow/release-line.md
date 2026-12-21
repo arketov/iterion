@@ -16,13 +16,16 @@ instead (#3551). The line is dormant until an operator creates it: no
   refuses anything else (a feature branch, a tag, `refs/heads/…`, a second
   line). The workflow itself is dispatched from `main` (`--ref main`); the
   input picks the line. The automatic release (after a green heavy run)
-  releases `main` only, whatever the input says. The tip step checks the line
-  out under its own name, tracking `origin`, and release-it commits
-  `chore: release vN.x.y` and its tag there — `git describe` and the changelog
-  read the line's own history.
-- **The guards are `main`'s.** The step that validates the `ref` input copies
-  the major hold and the latest predicate out of `main`'s tree before the run
-  moves to the line; the hold and latest steps run those copies. The tag
+  releases `main` only, whatever the input says. `scripts/ci/releaseflow`
+  (built from `main`'s tree) plans the cut on the line's tip — its last
+  release, its own history — derives `chore: release vN.x.y`, commits it on
+  the line through the API, tags it and publishes its Release
+  ([how a release is written](../../merge-policy.md#how-a-release-is-written)).
+  A line release dispatches the tag's workflows only, unless a workflow's
+  push filter starts on a `release/*` branch.
+- **The guards are `main`'s.** Every trusted job of `version.yml` checks out
+  `main` and runs `main`'s copies of the major hold and the latest predicate
+  over the line's facts. The tag
   workflows that read the predicate again — `release.yml`'s release edit and
   `_build-image.yml`'s `:latest` — check out `main` for it, so a line's own
   edit to either script judges nothing, and a predicate fix on `main` reaches
@@ -46,11 +49,11 @@ instead (#3551). The line is dormant until an operator creates it: no
   [`scripts/ci/release-line-latest.sh`](../../../scripts/ci/release-line-latest.sh)
   answers one question for three readers: is this version below a stable tag
   (a higher major, or a higher minor or patch of its own major), or a
-  prerelease? Then release-it creates the GitHub release with
-  `--github.makeLatest=false`, `release.yml`'s softprops edit
-  says `make_latest: false` and appends no generated notes (GitHub would diff
-  against the newest major), and `_build-image.yml` publishes the images
-  without moving `:latest`. Before the major exists, a line release is the
+  prerelease? Then `releaseflow` creates and edits the GitHub release with
+  `make_latest: false`, the softprops edits of `release.yml` and
+  `desktop-release.yml` say `make_latest: false` too (neither generates notes:
+  the body is the committed CHANGELOG section, `version.yml`'s), and
+  `_build-image.yml` publishes the images without moving `:latest`. Before the major exists, a line release is the
   newest release and is the latest as usual.
 - **Renovate** reads `main` only until the line exists: its config is added
   when the line is created (below), because declaring a line pattern switches
@@ -63,16 +66,56 @@ instead (#3551). The line is dormant until an operator creates it: no
 First, once, the repository settings — **before** any `release/*` branch
 exists, so no line is ever open to direct pushes: a `release/*` ruleset
 mirroring `main`'s (pull request, required checks, no force push, no
-deletion) plus **restrict creations**, with the token-bureau App and the
-admins on the bypass list, so release-it can push its release commit and tag
-to the line as it does on `main`, and only an admin creates a line.
+deletion) plus **restrict creations**, so only an admin creates a line. The
+release commit is written through the API by the release app
+`iterion-cloud-release`, and the tag's ref by the same app (ADR-187, #4427):
+the app is the one bypass the ruleset grants `main`'s release commit, and the
+line's ruleset grants it the same. The release verifiers
+(`scripts/ci/verify-release-cli.sh`, `verify-release-image.sh`) take a
+line's tags only once their `release_lines` lists it: the pull request that
+opens the line adds `release/vN` to both, and to the list
+`internal/ciguard` expects them to ship (`releaseLinesShipped`), after the
+ruleset exists (any writer can create a branch of that name before it). A line's tags verify
+while its branch exists: retiring it by deleting the branch makes them
+unverifiable, so freeze it instead while any of its releases runs.
 
 Then, when the first breaking change lands, create the line from the **last
 `main` commit before it** — every non-breaking commit merged until then
-belongs to the old major. That commit must carry this machinery (the scripts
-above): any `main` commit after #3551. The line's last tag must be that
-major's newest release: a line cut from an older tag releases below it, and
-its releases are then not the latest.
+belongs to the old major. The line's last tag must be that major's newest
+release: a line cut from an older tag releases below it, and its releases are
+then not the latest.
+
+**Check the base is ADR-187-compatible before cutting the line.** The tag's
+workflows run from the line's tree, by dispatch: a base older than the move to
+the job token carries a `release.yml` with no `workflow_dispatch` trigger, or
+one still calling token-bureau, and its release would be tagged with nothing
+to publish it. The base must carry `scripts/ci/releaseflow` and the
+`release.yml` whose `ref` job guards every publication — any `main` commit
+after the ADR-187 release-flow change. Check it before the push below:
+
+```bash
+# FIRST_BANG = the sha of the first breaking commit on main
+git show "${FIRST_BANG}^:.github/workflows/release.yml" | grep -q '^  workflow_dispatch:' &&
+  ! git grep -q 'uses: SocialGouv/token-bureau@' "${FIRST_BANG}^" -- .github/workflows/release.yml .github/workflows/release-images.yml .github/workflows/image.yml &&
+  echo compatible
+```
+
+`version.yml` refuses the same thing on every line release, before anything
+is written: its publish step checks the line's tree with `main`'s helper.
+The line's release commit is also derived by `main`'s floors aligner and
+corpus reader, over `main`'s syntax-floor registry: a line that lacks one
+of `main`'s pins (a floor added on `main` after the line was cut), or whose
+corpus golden is in an older format, is refused before any write, the
+error naming the backport (the pins under `pkg/bundle` and `pkg/parser`,
+the golden format of `internal/corpusreading`). The line's
+`scripts/changelog-writer.mjs` must carry `main`'s `HEADER` too: the
+section is checked against `main`'s.
+A base before the move needs the release workflows backported to the line, in
+a reviewed pull request, before its first release. **Tags cut before the
+move are never finished, replayed or published by the API flow**: it acts on
+its own markers only (`refs/tags/releaseflow-pending|done-vX.Y.Z`), which no
+old release has; `release.yml` publishes no tag without one, and an old
+tag's own `release.yml` has no dispatch trigger.
 
 ```bash
 git fetch origin main --tags
@@ -117,7 +160,7 @@ A fix that must ship before the major lands **twice**:
 Then release it:
 
 ```bash
-gh workflow run version.yml --repo SocialGouv/iterion --ref main \
+gh workflow run version.yml --repo iterion-cloud/iterion --ref main \
   -f ref=release/v7 -f version=patch
 ```
 
@@ -129,4 +172,6 @@ pull request merges on its own checks.
 
 The line lives as long as the old major is supported. Delete the branch (and
 keep its tags) once no deployment runs vN; the ruleset stays for the next
-line.
+line. `verify-tag` looks a tag up on the release lines that exist when it
+runs, so a retired line's tags never publish again: re-run release.yml or
+dispatch desktop-release.yml on them before deleting the branch.

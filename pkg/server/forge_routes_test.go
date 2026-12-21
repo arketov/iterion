@@ -41,6 +41,7 @@ func newMockGitLab() *mockGitLab { return &mockGitLab{hooks: map[int]map[string]
 
 func (m *mockGitLab) server() *httptest.Server {
 	mux := http.NewServeMux()
+	serveGitLabTokenSelf(mux)
 	mux.HandleFunc("/api/v4/user", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "username": "botuser"})
 	})
@@ -380,7 +381,7 @@ func TestListTeamForgeRepos_Aggregator(t *testing.T) {
 		t.Helper()
 		if err := s.forgeConnections.Create(bg, forge.Connection{
 			ID: id, TenantID: tenant, Provider: forge.ProviderGitHub,
-			Kind: forge.KindPAT, Status: forge.StatusActive,
+			Kind: forge.KindGitHubApp, Status: forge.StatusActive,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -514,7 +515,7 @@ func TestScheduleRepoCandidates(t *testing.T) {
 	sched := []cloudsched.ScheduledBot{
 		{RepoURL: "https://github.com/SocialGouv/iterion-veille"}, // on host, new → candidate
 		{RepoURL: "https://github.com/SocialGouv/iterion-veille"}, // dup → collapsed
-		{RepoURL: "https://github.com/SocialGouv/iterion.git"},    // on host but in base → skip
+		{RepoURL: "https://github.com/iterion-cloud/iterion.git"}, // on host but in base → skip
 		{RepoURL: "https://gitlab.com/acme/other"},                // different host → skip
 		{RepoURL: ""}, // empty → skip
 	}
@@ -532,7 +533,7 @@ func TestShortRepoName(t *testing.T) {
 	cases := map[string]string{
 		"SocialGouv/iterion-veille":                    "iterion-veille",
 		"https://github.com/SocialGouv/iterion-veille": "iterion-veille",
-		"https://github.com/SocialGouv/iterion.git":    "iterion",
+		"https://github.com/iterion-cloud/iterion.git": "iterion",
 		"iterion": "iterion",
 		"":        "",
 	}

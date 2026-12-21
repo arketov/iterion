@@ -565,7 +565,7 @@ func TestRecordRedeliveryDeferred_PutsThePhaseTimeoutOnTheTimeline(t *testing.T)
 	execErr := fmt.Errorf("runtime: sandbox: %w", errors.Join(sandbox.ErrPhaseTimeout, errors.New("workspace copy stalled")))
 	out := classifyExecResult(execErr, id)
 
-	r.recordRedeliveryDeferred(msg, out, execErr, 3, 8)
+	r.recordRedeliveryDeferred(context.Background(), msg, out, execErr, 3, 8)
 
 	events, err := st.LoadEvents(ctx, id)
 	if err != nil {
@@ -996,8 +996,8 @@ func TestInjectCredentials_HappyPathAndCleanup(t *testing.T) {
 	rs := secrets.NewMemoryRunSecretsStore()
 	bundle := secrets.RunBundle{
 		APIKeys:           map[secrets.Provider]string{"anthropic": "sk-live-1"},
-		GenericSecrets:    map[string]string{"forge_token": "tok-1"},
-		GenericSecretRefs: map[string]string{"forge_token": "gsid-1"},
+		GenericSecrets:    map[string]string{"api_token": "tok-1"},
+		GenericSecretRefs: map[string]string{"api_token": "gsid-1"},
 		// codex kind: materialised as auth.json, and skipped by the
 		// anthropic-only refresher so the test spawns no goroutine.
 		OAuthCredentials: map[string][]byte{string(secrets.OAuthKindCodex): []byte(`{"tokens":{}}`)},
@@ -1024,10 +1024,10 @@ func TestInjectCredentials_HappyPathAndCleanup(t *testing.T) {
 	if got := creds.APIKey("anthropic"); got != "sk-live-1" {
 		t.Errorf("APIKey = %q, want sk-live-1", got)
 	}
-	if got := creds.GenericSecret("forge_token"); got != "tok-1" {
+	if got := creds.GenericSecret("api_token"); got != "tok-1" {
 		t.Errorf("GenericSecret = %q, want tok-1", got)
 	}
-	if got := creds.GenericRefs["forge_token"]; got != "gsid-1" {
+	if got := creds.GenericRefs["api_token"]; got != "gsid-1" {
 		t.Errorf("GenericRefs = %q, want gsid-1", got)
 	}
 	if creds.ForgeAppBotLogin != "app[bot]" {
@@ -1049,7 +1049,7 @@ func TestInjectCredentials_HappyPathAndCleanup(t *testing.T) {
 	if got := creds.APIKey("anthropic"); got != "" {
 		t.Errorf("API key survived cleanup: %q", got)
 	}
-	if got := creds.GenericSecret("forge_token"); got != "" {
+	if got := creds.GenericSecret("api_token"); got != "" {
 		t.Errorf("generic secret survived cleanup: %q", got)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

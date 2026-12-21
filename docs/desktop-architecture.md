@@ -120,6 +120,14 @@ The bare keys written by earlier builds are not migrated into panes; unsaved
 buffers are not kept. See
 [workspacePaneRestore.ts](../studio/src/lib/workspacePaneRestore.ts).
 
+A password sign-in, a desktop SSO exchange or a re-login can return a
+second-factor challenge. The native app keeps the ticket and target in
+memory until verification, cancellation or expiry. The shell receives
+a local handle and public choices. Only a verified response can create
+a project or seed the keychain. A challenge during refresh ends renewal
+and asks for a fresh sign-in. The tunnel sets an operation id before
+forwarding a mutation and retains it through the 401 retry.
+
 Auth in a cloud pane is desktop-owned: the demux strips the request Cookie
 and injects a Bearer refreshed off the OS-held jar, so a pane never runs its
 own `/auth/refresh` (it can't — no cookie); a 401 that reaches the pane means
@@ -322,11 +330,12 @@ out-of-the-box. Closing the window leaves the app in the dock/taskbar
 (macOS standard) or terminates the process (Win/Linux). Tray is on the v2
 backlog.
 
-### Auto-update — Ed25519, not OS code-signing
+### Auto-update — ECDSA P-384, not OS code-signing
 
 V1 ships unsigned binaries (Gatekeeper / SmartScreen will warn the first
-time). The auto-updater ALWAYS verifies an embedded Ed25519 public key
-against signed manifests + artefacts, regardless of OS code-signing. This
+time). The auto-updater ALWAYS verifies the signed manifest against an
+embedded ECDSA P-384 public key, then each artefact against the sha256 that
+manifest carries, regardless of OS code-signing. This
 is the trust anchor for v1 and remains valid when OS signing is added later.
 
 ### Build-tag isolation
@@ -358,7 +367,7 @@ flips the right CGO/cross flags).
 | `cmd/iterion-desktop/external_cli.go` | claude/codex/git detection |
 | `cmd/iterion-desktop/path_fix_darwin.go` | macOS PATH fix |
 | `cmd/iterion-desktop/path_fix_other.go` | No-op on non-darwin |
-| `cmd/iterion-desktop/updater*.go` | Ed25519-signed auto-update |
+| `cmd/iterion-desktop/updater*.go`, `updatesig/` | ECDSA P-384-signed auto-update; `updatesig` verifies, untagged so `go test ./...` runs it |
 | `cmd/iterion-desktop/asset_proxy.go` | Wails AssetServer handler: GUI-embedded SPA/static plus `/api/*` reverse-proxy to the selected loopback server (see ADR-002) |
 | `studio/src/lib/desktopBridge.ts` | Typed `window.go.main.App.*` wrappers |
 | `studio/src/hooks/useDesktop.ts` | React hook for desktop state |

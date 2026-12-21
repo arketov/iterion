@@ -20,6 +20,11 @@ func TestCuratorLiveStandingAndBotBoundary(t *testing.T) {
 	if s.canEditConfigShares(ctx, id, "other-team") {
 		t.Fatal("cross-team grant")
 	}
+	for _, path := range []string{"/api/me/mfa", "/api/me/mfa/totp/begin", "/api/me/mfa/recovery"} {
+		if !s.allowCuratorRequest(httptest.NewRecorder(), httptest.NewRequest("POST", path, nil), id) {
+			t.Fatal("account MFA denied by the configuration role")
+		}
+	}
 	// An old operator JWT cannot bypass a current curator membership.
 	id.Role = identity.RoleAdmin
 	w := httptest.NewRecorder()
@@ -144,7 +149,7 @@ func TestCuratorOrgAdminHTTP(t *testing.T) {
 	ts := fullStack(t, s)
 	id := caller("u-orgadmin", "tenant-A")
 	id.Role = identity.RoleAdmin
-	tok, _, err := s.signer.IssueAccess(id)
+	tok, _, err := issueLive(t, s, id)
 	if err != nil {
 		t.Fatal(err)
 	}

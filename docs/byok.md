@@ -105,7 +105,7 @@ One document per key, sealed at rest. [pkg/secrets/byok.go](../pkg/secrets/byok.
 | `last4` / `fingerprint` | shown in UI; the key itself is never returned. `fingerprint` is `APIKeyFingerprint(provider, plaintext, base_url)` — `sha256(plaintext)[:8]` for every vendor key, the base URL folded in for a gateway key (one token on two gateways is two identities) — the audit identity the run document, the GRANTED log line and the metering bump all key on; indexed (sparse) by `EnsureSchema` |
 | `sealed_secret` | the ciphertext (`SealAPIKeyFor(sealer, key, plaintext)` — AAD = the id, plus the base URL for a gateway key); JSON-hidden (`json:"-"`) |
 | `is_default` | the default for its `(team, user, provider)` tuple — `ClearDefault` keeps it unique |
-| `last_used_at` | best-effort observability: bumped by id at resolution (`MarkUsed`, detached off the launch path) and by **fingerprint** at the START and END of every runner attempt (`MarkFingerprintUsed`). The start stamp lands once the run is ADMITTED, after the usage-cap pre-flight: a run parked on a ceiling never held the key and never dates it. Nothing moves it during a turn, so a long attempt shows its start until it ends. **Scope follows the key's tier**: a tenant's own key is bumped under the run's tenant only, so a different tenant that stored the byte-identical secret never reads its own key as "in use" (the studio shows this field as exactly that, before a rotate or delete); a platform-tier or pool-lent key (`RunBundle.PlatformSourced` / `PoolSourced`) is bumped across tenants, because its row lives under the platform sentinel or in the donor's tenant and it serves every tenant |
+| `last_used_at` | best-effort observability: bumped by id at every opening of the key's plaintext — a launch's resolution, a pool grant — through the process's credential-use ledger, at most once a minute per key and replica ([data model](diagrams/data-model-credentials.md)), and by **fingerprint** at the START and END of every runner attempt (`MarkFingerprintUsed`). The start stamp lands once the run is ADMITTED, after the usage-cap pre-flight: a run parked on a ceiling never held the key and never dates it. Nothing moves it during a turn, so a long attempt shows its start until it ends. **Scope follows the key's tier**: a tenant's own key is bumped under the run's tenant only, so a different tenant that stored the byte-identical secret never reads its own key as "in use" (the studio shows this field as exactly that, before a rotate or delete); a platform-tier or pool-lent key (`RunBundle.PlatformSourced` / `PoolSourced`) is bumped across tenants, because its row lives under the platform sentinel or in the donor's tenant and it serves every tenant |
 | `alive_runs` (view only) | how many runs count against this key's ceiling right now — the same query the launch walk asks ([what counts](#concurrency-ceiling--what-counts)). Present whatever `max_concurrent_runs` is, so "is this key in use?" has an answer; absent (not zero) when there is nothing to count with (no fingerprint on a legacy row, no run store, a logged store error). The run side of the same audit is `cred_fingerprints` / `llm_idle_since` on `GET /api/runs/{id}` |
 | `refused_until` / `refused_reason` (view only) | set when the PROVIDER is currently turning this credential away — a dead token, a fair-usage refusal, a spent org ceiling, an exhausted window — folded from the shared usage ledger by `usagecap.RefusedUntil`, the same reading the launch walk acts on ([usage-caps.md](usage-caps.md)). Absent when nothing is refusing the key, and on a fingerprint-less row (which names a slot, not a credential). This is the only place a **pinned** refused key is visible: a webhook `key_overrides` pin bypasses the skip by design, so the walk leaves no skip log |
 | `max_concurrent_runs` | optional **hard** cap on how many alive runs may hold this key at once (`0` = uncapped) — the operator-side answer to providers whose fair-usage limits publish no numeric bound. Enforced by an atomic per-key reservation at launch and at every resume; a full key **parks** a launch (`CRED_SLOT_WAIT`, asked again until a slot frees or its `max_wait` passes) instead of refusing it. What counts, and how the cap is enforced, is defined in [Concurrency ceiling — what counts](#concurrency-ceiling--what-counts) |
@@ -145,7 +145,7 @@ the cap:
   [ADR-167](adr/167-a-shared-gateway-bounds-its-alive-runs-through-the-run-admission-ledger.md)
   — and every run that seals a gateway key is stamped with its subject
   (below), but nothing reserves one yet
-  ([#3254](https://github.com/SocialGouv/iterion/issues/3254)), so today
+  ([#3254](https://github.com/iterion-cloud/iterion/issues/3254)), so today
   every row is a key's fingerprint. The reservation is one conditional
   write — add the run while the row has room — so of N concurrent
   admissions on a key with K free slots exactly K succeed, whatever replica
@@ -305,16 +305,49 @@ delivery after 30 s, and parks the run on its last delivery: a redelivery
 never resumes on places it could not prove. A delivery that resumes nothing
 and is not handed back ends the transit it wrote and gives its places back.
 
-**What the hold does not cover.** A run's stamp names every key it sealed and
-every gateway it may ride, capped or not; its message holds only the places
-its admission reserved. A key or a gateway capped after that admission is
-covered by the transit's adoption alone: a redelivery that resumes the run
-once its hold has lapsed, after a post-engine promote that failed (no
-`continuation_until` written), from a DLQ replay, or while an operator pause
-holds nothing (a message whose admission reserved no place) re-asserts
-nothing on it, and can run beside a run admitted in between. Such a delivery proceeds and is
-counted, once per such subject,
-`iterion_capacity_reassert_total{stage="delivery",outcome="unheld_out_of_transit"}`.
+**What the hold does not cover, and what is closed since T4b.** A run's stamp
+names every key it sealed and every gateway it may ride, capped or not; its
+message holds only the places its admission reserved. A subject in the stamp
+and not in the holds — a key or a gateway capped after the admission, or
+never capped — is covered by the transit's adoption alone while the ledger
+counts nobody on it. A delivery that would resume the run in place while it
+holds nothing (`Run.HoldsCapacity`: neither alive nor in its transit — the
+hold lapsed, a post-engine promote that failed left none, a DLQ replay, an
+operator pause) asks the ledger whether anyone holds a place on that subject
+(ADR-167 T4b):
+
+- someone does: the run is **not resumed**, and a delivery whose park lands
+  gives back the places it re-asserted for its message. A failed_resumable run parks on
+  `CRED_SLOT_WAIT` for the retry sweeper, whose resume is an admission's,
+  and the delivery counts `missing`; an operator's pause is left where it
+  is, and an explicit resume admits the run again; a ledger that cannot
+  answer re-offers the delivery, and on its last one parks the run for the
+  retry sweeper when its message holds places, or leaves it for an operator
+  when it holds none;
+- nobody does: the delivery proceeds as before and is counted, once per
+  such subject,
+  `iterion_capacity_reassert_total{stage="delivery",outcome="unheld_out_of_transit"}`
+  — the next admission adopts a run alive on the key.
+
+A delivery whose message holds nothing proves no place: when the store
+refuses its park, it is re-offered only once the transit it began has lapsed,
+and that transit ends with the run handed back to the queue
+(`redelivery_pending`), so the next delivery asks the ledger again instead of
+reading the run as holding its places. A warm continuation (ADR-183) asks the
+same question at its claim: the pause held no place, so any holder on such a
+subject — another run, or the run's own entry, which no token of its message
+re-asserts — refuses the continuation, which the server then resumes cold
+through an admission.
+
+The ledger keeps no cap: whether a key is capped is the server's to know,
+which is why the runner hands the run back to an admission instead of
+reserving a place itself. A row left by a cap removed while earlier runs
+spent the key keeps counting them, even once they end: an entry is evicted
+only by the reconcile of an admission refused on a full row, or by the run's
+deletion, and a key whose
+cap is removed is not reserved on again. Such a row parks every redelivery
+that holds no place on the key, and the retry sweeper's admission resumes
+it.
 And the hold can lapse on the way: two re-offers come before the guard and
 refresh nothing — the nak of a delivery whose lease another pod still holds
 (by its rank, past the default hold from the fifth delivery on) and a schema
@@ -915,10 +948,12 @@ webhook." No work needed beyond the override field above.
 
 ## Per-webhook secret override (e.g. a distinct forge token)
 
-The same per-webhook idea applies to the bot's **stored secrets** (the
-`secrets:` block), not just LLM keys. A bot like `review-pr` declares
-`forge_token` and the org binds it to one stored secret (bot-secret
+The same per-webhook idea applies to the bot's **stored secrets**, not just
+LLM keys. A repo-targeted run's clone credential is resolved by the server
+under `forge_token` (then `gitlab_token`, `github_token`) — no workflow
+declares it — and the org binds that name to one stored secret (bot-secret
 bindings; `ResolveGenericWithBindings` precedence user → binding → team).
+The server seals the token as the run's clone credential, never mounted.
 A webhook can **override** that binding per workflow-secret name via
 `webhooks.Config.SecretOverrides` (name → `secret_id`), threaded exactly
 like `KeyOverrides` (handler → `LaunchSpec` → `store.Run` →
@@ -927,8 +962,43 @@ it on the webhook create/PATCH API as `secret_overrides`;
 `validateSecretOverrides` rejects a `secret_id` that isn't an org-scoped
 secret of the webhook's tenant. Use it to post under a **different GitLab
 token / bot identity per webhook** (webhook A → bot-1's token, webhook B →
-bot-2's). The override carries no binding-level `allowed_hosts`, so egress
-falls back to the workflow's own `secrets.<name>.hosts` declaration.
+bot-2's).
+
+The override must also cover the webhook's forge, by the rule the server
+applies when it presents the token; a pin that rule would refuse is a `400`
+at write time, naming the remedy, never a silent refusal at delivery:
+
+- A **managed** secret — the token a forge connection or a repository
+  integration holds — is accepted only under a forge-secret name of the
+  webhook's bots (`forge_token`, or a bot manifest's `forge.secret`), only
+  on a webhook of its connection's provider, and, when `forge_base_url` is
+  set, only if that pin is its connection's own origin.
+- A **hand-entered** secret pinned under a forge-secret name on a webhook
+  with `forge_base_url` must reach that pin: the provider's SaaS origin
+  (`github.com`, `gitlab.com`, `codeberg.org`) or a host the operator lists
+  in `ITERION_WEBHOOK_FORGE_HOSTS` for the webhook's provider
+  (`gitlab:<host>`; a host listed for another provider does not qualify).
+  Under any other name it keeps its alias.
+- A `PATCH` is judged on the document it stores: changing only
+  `forge_base_url` re-judges the overrides the webhook keeps.
+- A trigger subscription (`secret_overrides` on `POST /api/v1/triggers`,
+  `PUT /api/v1/triggers/{id}`) has no pin: a managed secret is accepted
+  there under a forge-secret name of its bot, and only when the
+  subscription's `repo` is one its connection integrates.
+- A managed secret is neither renamed nor rewritten through
+  `PATCH /api/teams/{id}/secrets/{secret_id}` (`409`): its token is replaced
+  through its connection (`PATCH /api/teams/{id}/forge/connections/{conn_id}`
+  with `pat`), and a repository's minted bot token is rotated by iterion.
+
+The override carries no binding-level `allowed_hosts`, so a declared
+secret's egress falls back to the workflow's own `secrets.<name>.hosts`
+declaration. The overridden `forge_token` is sealed as the run's clone
+credential, bound to its origin: a
+secret a forge connection manages reaches that connection's forge only, and
+any other secret the provider's SaaS host or a host the operator lists in
+`ITERION_WEBHOOK_FORGE_HOSTS` for that provider (`gitlab:<host[:port]>`) —
+whatever the webhook's `forge_base_url`
+names (see [forge-integrations.md](forge-integrations.md#security-envelopes)).
 
 ## Plugging many repos into auto-review with one token
 

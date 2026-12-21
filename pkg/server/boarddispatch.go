@@ -1382,7 +1382,18 @@ func (d *boardDispatcher) reapOne(ctx context.Context, cand boardmongo.ExpiredCa
 	case dispatcher.StuckComplete:
 		filed = d.fileReapedCard(ctx, cand, card, d.doneState, tok, tracker.ReasonRunFinished)
 	case dispatcher.StuckFail:
-		filed = d.fileReapedCard(ctx, cand, card, d.blockedState, tok, tracker.ReasonRunFailed)
+		// A terminal failure carries the run's descriptive verdict: the
+		// living owner would have filed it blocked, so its chain fires. A
+		// failed_resumable run (settled on a fleet verdict) is filed by the
+		// machine alone — the living owner files nothing for it (the
+		// continuable arm) and the fork-adoption sweep files it under the
+		// watchdog reason — so "" (the reaper marker derives watchdog): no
+		// downstream chain fires on this filing.
+		reason := tracker.ReasonRunFailed
+		if run.Status == store.RunStatusFailedResumable {
+			reason = ""
+		}
+		filed = d.fileReapedCard(ctx, cand, card, d.blockedState, tok, reason)
 	case dispatcher.StuckGiveUp:
 		filed = d.giveUpReapedCard(ctx, cand, card, tok, dec.Reason)
 	case dispatcher.StuckRepark, dispatcher.StuckReleaseOnly:
@@ -1761,6 +1772,16 @@ func retryLayerPolicy(cfg webhooks.Config) *retrypolicy.Policy {
 	return &p
 }
 
+// boardCloneForgeProvider is the forge provider a carded run's clone
+// credential is bound under: the card's integration's, "" when the card
+// names none.
+func boardCloneForgeProvider(integration *webhooks.Config) string {
+	if integration == nil {
+		return ""
+	}
+	return webhookCloneForgeProvider(integration.Provider)
+}
+
 // boardCardRepoIdentity derives the repository identity a carded run is
 // metered and bounded by (#2371, D33): the slug the launch's spend counts
 // against and the per-repo quota reads. integration is the card's own
@@ -2050,8 +2071,13 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 	if err == nil {
 		lc.Vars, minted, err = s.applyPRLaunchContext(ctx, tenant, "", iss.Bot, lc.Vars, nil)
 	}
+	// A card naming no pull request gets the repo read grant of its
+	// repository on the integration it names, for a bot declaring a run read.
+	if err == nil && minted == "" && integration != nil {
+		lc.Vars, minted, err = s.injectRepoGrant(ctx, tenant, "", iss.Bot, hostOfURL(integration.ForgeBaseURL), boardCardRepoIdentity(integration, lc), lc.Vars, nil, store.RunTrustDefault)
+	}
 	if err != nil {
-		if errors.Is(err, errPRLaunchForkGuard) || errors.Is(err, errForgePublishGrantTenant) {
+		if errors.Is(err, errPRLaunchForkGuard) || errors.Is(err, errForgePublishGrantTenant) || errors.Is(err, errGateContextNotPinned) {
 			return fmt.Errorf("card %s: %w", iss.ID, err)
 		}
 		return &launchRefusal{cardID: iss.ID, cause: err}
@@ -2075,6 +2101,8 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 		RefuseUndecidedRoutingFields: true,
 		RepoURL:                      lc.RepoURL,
 		RepoRef:                      lc.RepoRef,
+		// The forge of the integration the card names, when it names one.
+		CloneForgeProvider: boardCloneForgeProvider(integration),
 		// ProjectPath is what the runner's spend meter reads back off the
 		// run document (repoForSpend): stamping it here is what CHARGES the
 		// board run to its repository, and the gate subject below is what
@@ -2121,7 +2149,7 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 		s.revokeUnlaunchedGrant(minted)
 		return &launchRefusal{cardID: iss.ID, cause: deny.err()}
 	}
-	res, err := s.launchRun(ctx, systemLaunch(boardDispatcherActor), spec)
+	res, err := s.launchRun(ctx, systemLaunch(boardDispatcherActor).pushing(gitPushLaneBoard, lb.Manifest), spec)
 	if err != nil {
 		// The fact travels on the error (RunPersistedError, or a queue
 		// publish that landed and then reported failure — the publisher

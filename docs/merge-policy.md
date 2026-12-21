@@ -1,10 +1,11 @@
 # Merge policy — how a change reaches main
 
-`main` is guarded by ruleset 18857412, enforcement `active`: no deletion, no
-force push, changes through a pull request merged by **squash** only, and five
-required checks. Its name, "main protected — merge queue", predates
-2026-12-01, when its merge queue was removed (#3757): a pull request now
-merges as soon as **its own** required checks are green on its head. The
+`main` is guarded by ruleset 29414654 ("main"), enforcement `active`: no
+deletion, no force push, changes through a pull request merged by **squash**
+only, and six required checks ([the CI is the gate](#the-ci-is-the-gate)).
+The former ruleset 18857412, "main protected — merge queue", is disabled; its
+merge queue was removed on 2026-12-01 (#3757), and a pull request merges as
+soon as **its own** required checks are green on its head. The
 checks are not strict (`strict_required_status_checks_policy: false`): a pull
 request need not be up to date with `main`, and nothing re-tests it on top of
 `main` before it lands.
@@ -20,13 +21,114 @@ the operator's admin landings — the
 [train](#the-extended-train-lane-decided-2026-11-25) above all — run the gate
 on the integrated tree.
 
+## The CI is the gate
+
+Decided 2026-12-15 ([ADR-189](adr/189-hosted-runners-are-the-ci-and-the-ci-is-the-gate.md)).
+The runners are GitHub-hosted for good. The gate is the required checks of a
+pull request's head: `test` (which aggregates its legs), `vendor-check`,
+`golangci`, `brand`, `fmt-check` and `helm-lint` (the last two required since
+2026-12-15). Advisory jobs report and block nothing.
+
+- **What CI runs of `task check`.** Every task of its closure that runs a
+  command of its own runs in a step of a required job, or of a leg `test`
+  reads. `internal/ciguard`'s `TestEveryTaskCheckCommandRunsUnderARequiredCheck`
+  ties each one to its step. One gap is named: `brand:check`, which needs the
+  image tools devbox pins. Until its CI step lands, a change to
+  `assets/brand/`, `scripts/brand/`, a generated brand copy or `devbox.lock`
+  runs `task brand:check` before its push.
+- **What a session runs before a push.** The tests of the packages it
+  touched. The full local gate is no longer owed; `task check` stays the
+  local command for the whole picture.
+- **When `main` moves before the merge.** The pull request merges as it
+  stands when both of these hold:
+  - `git merge-tree --write-tree <main> <head>` is clean;
+  - no path the pull request changes (base to head) also changed on `main`
+    (base to `main`).
+
+  Otherwise the session rebases, pushes, and waits for CI again. The session
+  that merged watches its squash commit's push run on `main` until it ends,
+  and fixes a red one before anything else. A squash with no push run (a
+  later push cancelled it, or GitHub skipped it) is witnessed by the next
+  push run of `main` whose head contains it.
+- **The merge.** It happens on the owner's direct go, through
+  `scripts/ci/land.sh <pr> [body-file]`. The door is `main`'s copy,
+  materialized outside the pull request's worktree, run in an environment
+  the door sets (`env -i`), by a privileged shell found by its absolute
+  path (`/bin/bash -p`), with that worktree's top as working directory:
+
+  ```sh
+  git -C <worktree> fetch -q origin main && f=$(mktemp --suffix=-land.sh) &&
+    git -C <worktree> show origin/main:scripts/ci/land.sh >"$f" &&
+    systemd-run --user --unit=land-<pr> --collect --working-directory=<worktree> \
+      -p StandardOutput=append:<log> -p StandardError=append:<log> \
+      /usr/bin/env -i HOME="$HOME" PATH=<absolute directories outside the worktree> \
+        XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" ${SSH_AUTH_SOCK:+SSH_AUTH_SOCK="$SSH_AUTH_SOCK"} \
+        /bin/bash -p "$f" <pr> [<body-file>]
+  ```
+
+  A copy the pull request carries, or a command its Taskfile defines, would
+  be the pull request's own gate; an environment that ran code before the
+  script's first line (a `BASH_ENV` file, an imported function, a
+  `SHELLOPTS`) has won already, which `env -i` and `/bin/bash -p` prevent;
+  a `bash` looked up on the PATH the door sets would run before the script
+  could judge that PATH. The script refuses to run unprivileged, and, with
+  builtins only before any command is looked up, requires a working
+  directory holding the worktree's `.git` (git's top-level is checked
+  against it once git can run) and refuses a PATH entry, `HOME`, `TMPDIR`,
+  `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, `GNUPGHOME` or
+  `SSH_AUTH_SOCK` directory that is not absolute, not a directory, or, by
+  file identity, the worktree or under it, whatever its spelling (a leading
+  `//`, an alias of the worktree, a link in or out, a directory the rebase
+  could create). It passes each on as the real path of its longest existing
+  prefix (for `SSH_AUTH_SOCK`, of its directory), so no link is looked
+  through again once the rebase rewrites the worktree; then it runs itself
+  again on the variables it needs and nothing else, and checks its bytes
+  are `origin/main`'s (a stale copy's check). git reads its attributes from
+  `main`'s tree (`GIT_ATTR_SOURCE`: git 2.43 or newer by its version, and a
+  probe that the source matters), never the worktree's `.gitattributes`,
+  which could name a merge driver or a filter the operator's configuration
+  defines; no `.gitattributes` of `main`'s tree names one
+  (`TestMainsAttributesNameNoDriver` reads them all).
+  Read when it runs, it checks, in order:
+  - the head, pinned by sha, and `main`;
+  - the required check-runs of GitHub Actions (integration 15368), for
+    every context of `main`'s ruleset, every page of it; a skipped required
+    check is no success;
+  - the overlap check above: on a shared path it rebases as a pure replay
+    (every commit `=` in `git range-diff`, and the rebased tree the
+    merge-tree of `main` and the head it judged, which a merge commit's own
+    content fails), pushes with a lease, and waits for CI again; a conflict
+    is no merge;
+  - no Release or Desktop Release run queued or running.
+
+  Only then does it run `gh pr merge --squash --match-head-commit`, under a
+  lock per user and repository that it must take. A merge gh reports as
+  failed is judged on the pull request's state: merged at the head it
+  judged, it is followed; open or closed, it is no merge, said with gh's
+  reason; merged at another head, or unreadable, it exits 3. It refuses a
+  pull request whose title or commit messages hold one of GitHub's skip
+  instructions (the bracketed `[skip ci]`, `[ci skip]`, `[no ci]`,
+  `[skip actions]` and `[actions skip]`, matched regardless of case, which
+  GitHub does not document, or a `skip-checks: true` trailer), judged each
+  round before anything is rebased or pushed: the squash message would
+  carry it onto `main`, where GitHub would run no push workflow. It merges
+  with its own subject and body, made of the title and commit messages it
+  judged, so GitHub composes nothing (no `Co-authored-by` trailer, whose
+  name a commit's author picks). It names the red advisory checks at the
+  head (the Windows lane included), which the session repeats when it asks
+  for the go. After the merge it checks the squash's
+  tree against the merge-tree it predicted and follows `main`'s push run to
+  its end — cancelled by a later push, or skipped, the newest push run of
+  `main` that holds the squash; either one wrong exits 3. Its verdict lines are `LAND …`, then `MAINRUN …`.
+  `internal/ciguard`'s `TestLand*` tests drive it against a stand-in forge.
+
 ## How it works
 
-- **Arm auto-merge**: `gh pr merge <n> --auto --squash` (or "Enable
-  auto-merge"). GitHub squash-merges the pull request once every required
-  check is green on its head; `--squash` without `--auto` merges at once if
-  they already are. A session's pull request runs CI only when it carries
-  `ci:run` (or `ci:full`): without it, the required `test` is red by policy
+- **The guarded merge**: a session's pull request lands on the owner's
+  direct go, through the guarded command of
+  [the CI is the gate](#the-ci-is-the-gate), not by auto-merge. A pull
+  request runs CI only when it carries `ci:run` (or `ci:full`): without it,
+  the required `test` is red by policy
   ([on demand](#pull-request-ci-on-demand)).
 - **Three doors to a reviewed merge**
   ([review-and-merge](agents/workflow/review-and-merge.md)): a green
@@ -34,15 +136,23 @@ on the integrated tree.
   with the [parked-gate](#a-parked-gate-decided-2026-11-10) admin merge; or the
   operator's [direct-landing lane](#the-operator-direct-landing-lane-decided-2026-10-22)
   — local gate and train, CI as witness.
-- **The dormant queue machinery.** `.github/workflows/merge-queue-gate.yml`,
+- **`main`'s ruleset** (29414654, from the first release written by the
+  release app; ADR-187's amendment of 2026-12-14): squash-only pull
+  requests, and `test`, `vendor-check`, `golangci`, `brand`, `fmt-check` and
+  `helm-lint` required (the last two since 2026-12-15, ADR-189 D1), each
+  pinned to GitHub Actions (integration 15368), so a status posted by
+  hand through the statuses API does not count. Two bypass actors: the
+  release app `iterion-cloud-release`, for the release commit, and the admin
+  role in `pull_request` mode — an admin still merges a pull request
+  `--admin` (a parked gate, the train), but nothing pushes `main` directly.
+- **The queue machinery is removed** (#3757 step 9): `merge-queue-gate.yml`,
   `merge-queue-churn.yml`, the `merge_group` branches of `tests.yml` and the
-  queue tests of `internal/ciguard` are dormant since 2026-12-01, removed
-  after a clean week (#3757 step 9); `task ci:queue-stats` reads
-  `merge_group` runs, so it measures the queue's history only. The queue
-  waited `check_response_timeout_minutes` (60) for a required check before
-  ejecting its entry; the dormant files still carry that number.
+  queue tests of `internal/ciguard`. `tests.yml` no longer triggers on
+  `merge_group`, and `internal/ciguard` refuses a trigger no event of its
+  table designs. `task ci:queue-stats` reads `merge_group` runs, so it
+  measures the queue's history only.
 - **A stalled runner pool stalls merges.** Measured 2026-10-15
-  (SocialGouv/iterion#2377): a required job sat **70 minutes** `queued` on
+  (iterion-cloud/iterion#2377): a required job sat **70 minutes** `queued` on
   `arc-runners` with no runner while its siblings ran. The pool had capacity —
   the Actions service was holding the job on a phantom runner, the ghost class
   `.github/workflows/arc-canary.yml` exists to detect. Without a queue nothing
@@ -62,15 +172,19 @@ on the integrated tree.
   > routed through that pool's `CI_*_RUNNER` variable, and judges each pool on
   > its own job: a pool still waiting no longer reddens the others, and the
   > heavy pool, saturated by design while the post-merge witness runs, pages
-  > after 90 minutes instead of 25 (`CANARY_STALL_SECONDS`; it carries no
-  > required check). `scripts/ci/arc-canary-aggregate.sh` folds the verdicts:
+  > after 90 minutes instead of 25 (`CANARY_STALL_SECONDS`). Since #4102 it
+  > also carries a required check: `test-e2e`, which `test` waits on for every
+  > pull request that asked for CI, so a deaf heavy pool can hold every merge
+  > for up to 30 + 90 + 5 = 125 minutes before anyone is paged — latent while
+  > `CI_SELF_HOSTED` is `off`; #4297 settles the pool or the threshold
+  > before the self-hosted runners return. `scripts/ci/arc-canary-aggregate.sh` folds the verdicts:
   > any red pool pages. Once a pool's variable is set, its probe also checks
   > that the pool runs the image `ci/arc-runner/` defines
   > (`scripts/ci/arc-runner-freshness.sh`), since that pin lives outside this
   > repository.
 - **Required checks** (the fast, reliable ones): `test`, `vendor-check`,
-  `golangci`, `brand`, `revi/review` — and `nats-conformance` once an admin
-  adds it to ruleset 18857412. `race` and `mongo-conformance` are **held** out
+  `golangci`, `brand`, `fmt-check`, `helm-lint` (ruleset 29414654) — and
+  `nats-conformance` once an admin adds it. `race` and `mongo-conformance` are **held** out
   of the ruleset while the
   [experimental delivery mode](adr/173-experimental-delivery-mode.md) lasts
   ([below](#light-runs-heavy-main)), and return to it when the mode ends.
@@ -111,10 +225,10 @@ on the integrated tree.
   `gatedJobs` enforces: a leg any other condition skips reports Success
   while its work never ran, and a leg without the skip spends the heavy
   minutes the skip exists to save. The one exception is the heavy legs, which
-  also skip a light run ([below](#light-runs-heavy-main)). `fmt-check` is
-  STAGED: it reports on the pull request and on `main`, so the context is
-  already there the day the ruleset names it, and `internal/ciguard`'s
-  `requiredChecks` carries it. Editing that ruleset from the API needs
+  also skip a light run ([below](#light-runs-heavy-main)). `fmt-check` and
+  `helm-lint` became required on 2026-12-15 (ADR-189 D1); both reported on
+  every pull request before, so their contexts existed the day the ruleset
+  named them, and `internal/ciguard`'s `requiredChecks` carries them. Editing that ruleset from the API needs
   `PUT /repos/{owner}/{repo}/rulesets/{id}` with the **complete** representation
   (`name`, `target`, `enforcement`, `bypass_actors`, `conditions`, `rules`); a
   `PATCH`, or a `PUT` missing any of those, answers `404` — which reads exactly
@@ -127,19 +241,19 @@ on the integrated tree.
   Homebrew tap update ([below](#the-one-verified-skip-the-homebrew-tap-update))
   — which the two aggregators carry combined with their `!cancelled()` clause.
 
-  > **Promoting a check to required is a two-file change.** The seven advisory
-  > jobs — `nats-conformance`, `helm-lint`, `govulncheck`,
+  > **Promoting a check to required is a two-file change.** The six advisory
+  > jobs — `nats-conformance`, `govulncheck`,
   > `desktop-vet-linux`, `desktop-vet-cross`, `docs-links`, `docs-build` — carry
-  > `if: github.event_name != 'merge_group'` in `.github/workflows/tests.yml`
-  > (dormant: no `merge_group` event fires since 2026-12-01), and the heavy
-  > `cloud-e2e` and `mongo-conformance` the heavy literal, which skips a light
-  > pull request. (`fmt-check` carries neither: it is STAGED to become
-  > required — named in `internal/ciguard`'s `requiredChecks`, not yet in the
-  > ruleset.) Adding a job to this ruleset
-  > **without deleting its skip** is worse
-  > than a stalled merge: a job skipped by a job-level `if:` reports
-  > **Success**, so the required check is satisfied by a job that never ran —
-  > every pull request merges green on a check that did not execute. (A
+  > the light literal alone as their `if:` in `.github/workflows/tests.yml`,
+  > and the heavy `cloud-e2e` and `mongo-conformance` the heavy literal too,
+  > which skips a light pull request. (`fmt-check` and `helm-lint` took the
+  > required side's condition, `needs: [brand]` included, when they became
+  > required on 2026-12-15.) Adding a
+  > job to this ruleset **without giving it that condition** is worse than a
+  > stalled merge: a job skipped by a job-level `if:` reports **Success**, so
+  > the required check is satisfied by a job that never ran — a heavy job's
+  > skip would pass every light pull request on a check that did not
+  > execute. (A
   > *workflow*-level filter is the opposite: the check never reports and the
   > pull request never merges. Same word, opposite
   > failure, and the silent one is the one this file's skips produce.)
@@ -160,25 +274,26 @@ on the integrated tree.
   > alert is a state, not a stream. Any other advisory job whose failure
   > nobody would notice wants the same treatment rather than promotion to
   > required.
-- **Every required check from `tests.yml` runs on self-hosted runners** —
-  `test`, `vendor-check`, `golangci` and `brand` route to the organisation's
-  `arc-runners` scale set on a session pull request and on `main`, and the heavy `race` shards and
-  `mongo-conformance` route there on a heavy push, the nightly, a dispatch and
-  `ci:full`, because
+- **Every check from `tests.yml` runs on GitHub-hosted runners** since
+  2026-12-13 (`vars.CI_SELF_HOSTED` is `off`; ADR-189 D3 retires the
+  self-hosted path, #4333). Before that, the six required checks routed to the
+  organisation's `arc-runners` scale set on a session pull request and on
+  `main`, and the heavy `race` shards and `mongo-conformance` routed there on a
+  heavy push, the nightly, a dispatch and `ci:full`, because
   the organisation's cap of 20 concurrent GitHub-hosted jobs, shared across
   every repository, is what makes a cycle slow. That scale set is **outside this repository**, and it was dead
   and unnoticed for over a year before 2026-09-08.
 
   Three runner classes route it (#3694), and every self-hosted job of
-  `tests.yml` and `merge-queue-gate.yml` is classified into one by its
+  `tests.yml` is classified into one by its
   measured peak. Each class ends its `runs-on` expression on its own
   repository variable, `vars.CI_<CLASS>_RUNNER || 'arc-runners'`:
 
   | class | variable | jobs |
   | --- | --- | --- |
-  | small | `CI_SMALL_RUNNER` | the `test` and `race` aggregators, `fmt-check`, `vendor-check`, `govulncheck`, `docs-build`, `desktop-vet-cross`, `brand`, `helm-lint`, the dormant merge-queue-gate mirror |
+  | small | `CI_SMALL_RUNNER` | the `test` and `race` aggregators, `fmt-check`, `vendor-check`, `govulncheck`, `docs-build`, `desktop-vet-cross`, `brand`, `helm-lint` |
   | large | `CI_LARGE_RUNNER` | the heavy jobs the required checks wait on: `test-unit`, `golangci`, `studio`; and `nats-conformance`, whose JetStream suite does not fit 500m under its 5-minute package bound |
-  | heavy | `CI_HEAVY_RUNNER` | the heavy layer no required check of a light pull request waits on, run after the merge (a `ci:full` pull request's `test` and `race` still wait on it): `race-shard`, `test-e2e`, `mongo-conformance`, `cloud-e2e` |
+  | heavy | `CI_HEAVY_RUNNER` | `test-e2e`, which every pull request that asked for CI waits on through `test` (#4102), and the heavy layer no required check of a light pull request waits on, run after the merge (a `ci:full` pull request's `race` still waits on it): `race-shard`, `mongo-conformance`, `cloud-e2e` |
 
   The variable names the class's scale set (the small one is
   `arc-runners-small`, 500m / 1 Gi). **Unset means `arc-runners`**: with a
@@ -197,13 +312,12 @@ on the integrated tree.
   outside this guard and stay on `arc-runners`. `arc-canary` probes
   `arc-runners` only: once a class variable is set, a dead scale set behind
   it stalls that class unpaged — for `CI_SMALL_RUNNER`, the required `test`,
-  `vendor-check` and `brand` (and
-  the unrequired `fmt-check`), and with `brand` the `golangci` and
-  `fmt-check` that wait behind it (#3738); for `CI_LARGE_RUNNER`, the
+  `vendor-check`, `brand`, `fmt-check` and `helm-lint`, and with `brand` the
+  `golangci` that waits behind it too (#3738); for `CI_LARGE_RUNNER`, the
   required `golangci` and, through its legs, `test` — and every merge waits
-  on them; for `CI_HEAVY_RUNNER` no check of a light pull request, but
-  a `ci:full` pull request's required `test` (through `test-e2e`) and its
-  `race` (through `race-shard`) wait too, and with them the admin-merge lane
+  on them; for `CI_HEAVY_RUNNER` the required `test` of every pull request
+  that asked for CI (through `test-e2e`, #4102), and a `ci:full` pull
+  request's `race` (through `race-shard`), and with them the admin-merge lane
   that requires them; so do the heavy jobs of a heavy push run and the
   nightly, and with them the next push run. Set a
   variable only once the canary (or a probe) covers its scale set (#3694).
@@ -215,7 +329,7 @@ on the integrated tree.
   > goes back to GitHub-hosted runners on the next run. A variable rather than
   > an edit to `tests.yml`, deliberately: repairing by merging does not work
   > when merging is what is broken. Unset means on. Alerting on the scale set
-  > itself is still missing — SocialGouv/iterion#983. Since the mega-job split,
+  > itself is still missing — iterion-cloud/iterion#983. Since the mega-job split,
   > one heavy run holds ~12 concurrent GitHub-hosted jobs on this lane (the
   > gated legs plus the race-shard matrix): the escape hatch still works, but
   > it now spends 12 of the org's 20 shared slots per run — one fork PR from
@@ -239,9 +353,10 @@ layer gates where it pays:
 
 | layer | pull request | light push to `main` | heavy push, nightly, dispatch |
 | --- | --- | --- | --- |
-| `test-unit`, `studio`, `test-native-exec`, `vendor-check`, `golangci`, `fmt-check` | [on demand](#pull-request-ci-on-demand): runs when labelled `ci:run` or `ci:full`, or opened by a bot or from a fork | runs | runs |
+| `test-unit`, `studio`, `test-native-exec`, `vendor-check`, `golangci`, `fmt-check`, `helm-lint` | [on demand](#pull-request-ci-on-demand): runs when labelled `ci:run` or `ci:full`, or opened by a bot or from a fork | runs | runs |
 | `brand` | runs | runs | runs |
-| `race-shard`, `test-e2e` (heavy legs) | skipped, unless labelled `ci:full` | skipped | runs |
+| `test-e2e` (leg of `test`) | on demand, like the light layer | skipped | runs |
+| `race-shard` (heavy leg) | skipped, unless labelled `ci:full` | skipped | runs |
 | `mongo-conformance`, `cloud-e2e` (heavy, no aggregator) | skipped, unless labelled `ci:full` | skipped | runs |
 | other advisory jobs | on demand, like the light layer | runs | runs |
 | `revi/review` | runs | — | — |
@@ -289,24 +404,29 @@ freshness gate, gofmt and vet — the checks behind the queue's most frequent
 ejection, two pull requests regenerating the same artefact — a break now
 caught on `main`, where main-watch files it.
 `test-native-exec` stays too: one small job on a GitHub-hosted VM.
+`test-e2e` came back to the pull request on 2026-12-14 (#4102): the
+repository is public, so hosted minutes cost nothing, and its four `-race`
+shards end before `test-unit`'s, so they add no time to a run. Heavy, it let
+an e2e test a pull request added, or a product change broke, run first on
+`main` (#4054, #4099). A light push still skips it.
 
 The aggregators stay honest. `test` and `race` read `LIGHT_RUN`, the negation
-of the heavy legs' own condition, evaluated by GitHub, and accept `skipped`
-from a heavy leg only when it is `true` — on a pull request
-without `ci:full` and on a light push; on a heavy push, the nightly, a
-dispatch and a `ci:full` pull request it is `false`, and a skipped heavy leg
-is as red as a failed one.
-`internal/ciguard` pins the condition byte for byte on the heavy legs,
-`mongo-conformance`, `cloud-e2e` and both aggregators, evaluates it per event,
-and runs each aggregator's step under the result.
+of their heavy leg's own condition, evaluated by GitHub, and accept `skipped`
+from it only when it is `true`: for `race`, on a pull request without
+`ci:full` and on a light push; for `test`, whose `test-e2e` runs on every
+pull request that asked for CI, on a light push alone. Wherever the leg's
+layer runs it is `false`, and a skipped heavy leg is as red as a failed one.
+`internal/ciguard` pins each condition byte for byte on the heavy legs,
+`mongo-conformance`, `cloud-e2e` and both aggregators, evaluates them per
+event, and runs each aggregator's step under the result.
 
-To run the heavy jobs on a pull request — `race-shard` and `test-e2e` for a
-change to concurrency, the race-sensitive engine, or e2e itself;
+To run the heavy jobs on a pull request — `race-shard` for a change to
+concurrency or the race-sensitive engine;
 `mongo-conformance` for a change to anything Mongo-backed;
 `cloud-e2e` for a change to `charts/` or the cloud stack — add the `ci:full`
 label: labelling it starts the run ([on demand](#pull-request-ci-on-demand)).
-A light pull request's green `test` and `race` never ran the heavy legs, so it
-is not admin-mergeable: an admin merge bypasses a required check, so it owes
+A light pull request's green `race` never ran `race-shard`, so it is not
+admin-mergeable: an admin merge bypasses a required check, so it owes
 the heavy legs on the pull request
 (the [parked gate](#a-parked-gate-decided-2026-11-10) and the
 [fast lane](#the-fast-lane-for-an-incident-fix-and-its-exact-procedure) say
@@ -395,13 +515,13 @@ minutes, push, or remove and re-add the label. To judge a run by hand,
 dispatch `pr-ci-heal` with its `run_id`; a dispatch is a dry run unless
 `dry_run` is off.
 
-`vendor-check`, `golangci` and `fmt-check` wait for `brand`. On a refused
+`vendor-check`, `golangci`, `fmt-check` and `helm-lint` wait for `brand`. On a refused
 pull request they skip, and a skipped job reports success the moment it is
 created; created at the run's start, before `test` — which is created only
 once its legs concluded — they would for that instant be the newest, green,
 checks of their names over the run before. Behind `brand`, whose check is
 pending from the run's start, they are created after `test`. "Re-run failed
-jobs" on a red `brand` therefore reruns the three jobs behind it too.
+jobs" on a red `brand` therefore reruns the four jobs behind it too.
 
 A push to `main`, the nightly and a dispatch keep their layers. What a requested run runs is the whole light layer. `task
 ci:affected` (#3739) selects the tests a diff can reach, but as an
@@ -409,17 +529,17 @@ ci:affected` (#3739) selects the tests a diff can reach, but as an
 first, before the full gate (`task check`). Its static scan cannot see every
 way a test finds the repository root, so a selection is no proof that the
 tests it leaves out are unaffected, and CI does not use it. One blind spot
-is kept on purpose ([#3891](https://github.com/SocialGouv/iterion/issues/3891)):
+is kept on purpose ([#3891](https://github.com/iterion-cloud/iterion/issues/3891)):
 a read whose path is a lone `../` outside a `filepath.Join`, such as
 `os.ReadDir("../")` or `"../" + name`, is unseen. Counting those literals
 failed the scan's guard on pull requests that read nothing there. Wiring it
 into CI needs a dynamic read audit first — every test binary traced against
-the declarations ([#3739](https://github.com/SocialGouv/iterion/issues/3739)).
+the declarations ([#3739](https://github.com/iterion-cloud/iterion/issues/3739)).
 
-**Before pushing**, a session runs `task check` (the
-[review-and-merge](agents/workflow/review-and-merge.md) discipline), adds
-`ci:run` when it wants CI's witness — before the push, so the push's run
-carries it — or hands the pull request to the train.
+**Before pushing**, a session tests what it touched (the CI is
+[the gate](#the-ci-is-the-gate), [review-and-merge](agents/workflow/review-and-merge.md)),
+adds `ci:run` before the push, so the push's run carries it, or hands the
+pull request to the train.
 
 ## main-watch: a red main is rerun, quarantined or reverted
 
@@ -519,24 +639,31 @@ ticket records once a person armed it, that lost its arming afterwards — a
 person or GitHub disables it — is told once per loss on the
 open tickets of the rows it adds — or, when it adds no row under an open ticket, on the pull request itself — or on the `main red` ticket, and never armed again. A marker counts only in an issue or comment
 written by `github-actions[bot]`, and a person's `flaky:` ticket only when its
-author is an owner, member or collaborator: anyone can open an issue here. The job's
-`GITHUB_TOKEN` reruns, writes the tickets and comments on the pull requests; the token-bureau App token
-pushes the branches and opens the pull requests, whose checks a
-`GITHUB_TOKEN` pull request would never start. The job runs only for push and
-schedule runs of `main` from this repository, checks out `main`, interpolates
-nothing into a shell, and `scripts/ci/mainwatch` refuses any other run again;
+author is an owner, member or collaborator: anyone can open an issue here.
+While [ADR-187](adr/187-workflows-run-on-the-job-token-and-github-signs-the-release-commit.md)'s
+decision 1 holds, main-watch holds no App token, and every run is a dry run
+on the job's `GITHUB_TOKEN` under read scopes: everything is read, every write
+printed, none made. Its branches and pull requests need an App token, since a
+`GITHUB_TOKEN` pull request starts no checks, and the setting that would let
+Actions open pull requests stays off; the writes come back with decision 2's
+App, with their write scopes. The job runs only for push and schedule runs of
+`main` from this repository, checks out `main`, interpolates nothing into a
+shell, and `scripts/ci/mainwatch` refuses any other run again;
 `internal/ciguard/main_watch_test.go` pins each line.
 
-To see a decision without acting, dispatch main-watch with `dry_run` (the
-default) and a `run_id` — everything is read, every write printed. To stop it,
-disable the workflow (`gh workflow disable main-watch.yml`); to keep a
-reverted change, close its revert pull request and fix `main`.
+To see a decision, dispatch main-watch with a `run_id`, or with none to sweep.
+To stop it, disable the workflow (`gh workflow disable main-watch.yml`); to
+keep a reverted change, close its revert pull request and fix `main`.
 
 ## The one verified skip: the Homebrew tap update
 
-`brew-update.yml` opens one pull request a night, `chore(brew): update tap to
-vX`, that moves the `version` and `sha256` values of `Formula/iterion.rb` and
-`Cask/iterion-desktop.rb` and nothing else. No heavy check's verdict depends
+`brew-update.yml` prepares a tap update after each release on its own branch,
+`chore/brew-tap-vX`: a commit written through the API, which GitHub signs,
+and a compare link in the run's summary, from which a maintainer opens the
+pull request `chore(brew): update tap to vX` — no workflow opens one
+([ADR-187](adr/187-workflows-run-on-the-job-token-and-github-signs-the-release-commit.md),
+decision D1). It moves the `version` and `sha256` values of
+`Formula/iterion.rb` and `Cask/iterion-desktop.rb` and nothing else. No heavy check's verdict depends
 on those values (`internal/ciguard`'s tap tests rewrite them), and running the
 checks anyway cost ~57 minutes of compute per pass — on the pull request, then again in the
 queue, where the entry held one of the three build slots for ~25 minutes
@@ -546,12 +673,11 @@ queue, where the entry held one of the three build slots for ~25 minutes
 So the gated legs (`test-unit`, `test-e2e`, `studio`, `test-native-exec`,
 `race-shard`; the heavy two combine it with the light-run clause), the
 aggregators `test` and `race` that speak for them (combined with their
-`!cancelled()` clause), `golangci`, `vendor-check` and `fmt-check` carry one
-condition, the only `if:` a required check may carry
+`!cancelled()` clause), `golangci`, `vendor-check`, `fmt-check` and
+`helm-lint` carry one condition, the only `if:` a required check may carry
 here: they skip a pull request whose title starts with `chore(brew): update
-tap to ` (`brew-tap-pr.sh` puts the prefix in its commit subject too; the
-predicate's other half, a queue entry's commit message, is dormant with
-`merge_group`). A title is
+tap to ` (the compare link titles the pull request with it, and the tap
+commit's subject carries it too). A title is
 only a claim and a skipped job reports **Success**, so the claim is verified
 where nothing can skip the verification:
 
@@ -563,13 +689,21 @@ where nothing can skip the verification:
   from one value `update-brew-tap.sh` writes to another (a dotted numeric
   version, a 64-hex digest) — a line added, a comment, a `desc`, a Ruby
   interpolation or an empty digest is refused: the pull request's test merge
-  against its base. Its `merge_group` branch, which also required an
-  `ALLGREEN` queue, is dormant since 2026-12-01.
+  against its base. Any event but a pull request is refused. A second step,
+  `scripts/ci/tap-formula-check.sh`, fed the same predicate, proves the values:
+  a formula the test merge moves must carry, for each platform, the sha256
+  `verify-release-cli.sh` prints for the release's binary signed by
+  `release.yml` at the tag its version names — downloaded with its `.sig` and
+  `.pem`, under cosign as `release.yml` installs it, the one step between the
+  two, on the predicate alone. Whoever can push to a tap branch can write any
+  digest; brew checks every download against the one that lands.
 - `internal/ciguard` holds the pieces together: the expression byte for byte
   on each job, `brand` without it and without `needs:` (a job whose dependency
   is skipped is skipped too, and passes), the verifier step unconditional (no
   `if:`, `continue-on-error`, `shell:` or `defaults:`) and fed the same
-  predicate, the tap pull request's title and commit subject starting with it.
+  predicate, the formula check the same way with the job's token, behind
+  `release.yml`'s cosign installer alone, the compare link's title and the tap
+  commit's subject, read from a run of `brew-tap-pr.sh`, starting with it.
 
 The verdict that counts is the pull request's: the verifier judges the test
 merge against the base it was built on, and retargeting a pull request (an
@@ -582,25 +716,39 @@ A code pull request titled like a tap update does not merge: its heavy checks
 skip and `brand` refuses it. A push to `main`
 evaluates the predicate false, so `main` still runs everything.
 
-The tap pull request opens at most once a day, like the release it follows.
+A tap update is prepared at most once a day, like the release it follows.
 `brew-update.yml` runs when `release.yml` (📦 Release) completes green for a
 tag — the moment that tag's CLI binaries are attached — so a release is tapped
 as soon as it can be. It taps the newest tag whose CLI artefacts are complete,
 so a tag whose build failed is passed over;
+the tap's writer takes the formula's hashes only from binaries authenticated
+by their cosign signature, `release.yml` at the tag
+(`scripts/ci/verify-release-cli.sh`), never from a `.sha256` sidecar, and a
+release whose binaries lack their `.sig` or `.pem` is passed over like one
+still building (the tap PR's `brand` check verifies the formula's hashes
+the same way, above);
 a cask left behind is caught up once its release holds the desktop ZIP; and
 nothing walks the tap back — `update-brew-tap.sh` never writes a version
-below the one a file carries, and `brew-tap-pr.sh` opens a pull request only
-for what `main` does not carry yet, never from a branch whose files sit below
-`main`'s (tap branches outlive their merged pull request here). A
+below the one a file carries, and `brew-tap-pr.sh` prepares a branch only
+for what `main` does not carry yet, never one whose files sit below `main`'s
+nor one behind a newer tag's branch still waiting for its pull request, and
+deletes an older tag's waiting branch (tap branches outlive their merged pull
+request here). The later of a tag's two passes (after 📦 Release, after 🖥️
+Desktop Release) rebuilds the branch from `main` with every artefact the
+release holds, so it carries both files; once a maintainer has opened the
+pull request, a pass commits to its branch instead, and the runs that
+commit starts wait for a maintainer's approval (a push by the job token). A
 desktop-only release (its CLI build red) reaches the cask only through a
 dispatch of `brew-update.yml` with its tag, as long as the formula has not
 moved past that tag.
 
 ## Direct pushes (admin bypass)
 
-Repository **admins bypass the ruleset** (`bypass_mode: always`) — a hotfix
-can be pushed straight to `main` (e.g. un-break a red main fast), or a pull
-request merged with `--admin` before its required checks are green. Use it
+Repository **admins bypass the ruleset in pull-request mode**
+(`bypass_mode: pull_request`, ruleset 29414654): a pull request can be merged
+with `--admin` before its required checks are green, and nothing is pushed
+straight to `main`, an admin's push included (a hotfix goes through a pull
+request). Use it
 sparingly; a pull request with its checks green is the default path.
 Non-admins go through a pull request.
 For reviewed chantier work, the [operator direct-landing lane](#the-operator-direct-landing-lane-decided-2026-10-22) generalises this bypass — and owes it what a hotfix does not: the train, the locally reproduced gate and the greppable trailers.
@@ -630,7 +778,8 @@ gate.** What it owes:
 
 1. **The other required checks green, read as a SET** — `gh pr checks`, not
    the one you are waiting on. The required set is exactly `test`,
-   `vendor-check`, `golangci`, `brand` and `revi/review` (ruleset 18857412),
+   `vendor-check`, `golangci`, `brand`, `fmt-check` and `helm-lint` (ruleset
+   29414654),
    and the bypass owes the held `race` and `mongo-conformance` green too, as
    it did before the [experimental delivery mode](adr/173-experimental-delivery-mode.md)
    held them out; the legs behind the two aggregators (`test-unit (n)`,
@@ -639,10 +788,9 @@ gate.** What it owes:
    success: a job skipped by a job-level `if:` reports SUCCESS, so a required
    check that never ran satisfies the gate
    ([tests.yml](../.github/workflows/tests.yml) says so of the Homebrew-tap
-   skip, which `test`, `race`, `vendor-check`, `golangci` and `fmt-check`
-   carry). On a [light pull request](#light-runs-heavy-main) `test` and
-   `race` turn green with the heavy legs skipped and `mongo-conformance`
-   skipped: before the admin merge the pull request carries the `ci:full`
+   skip, which `test`, `race`, `vendor-check`, `golangci`, `fmt-check` and
+   `helm-lint` carry). On a [light pull request](#light-runs-heavy-main) `race` turns
+   green with `race-shard` skipped and `mongo-conformance` skipped: before the admin merge the pull request carries the `ci:full`
    label — labelling it starts the heavy run, no push needed
    ([on demand](#pull-request-ci-on-demand)) — and every `race-shard (n)`,
    `test-e2e (n)` and `mongo-conformance` reads `success` on its head, not
@@ -723,12 +871,12 @@ its procedure, a dequeue then `--admin`, is gone with the queue.
 
 What an incident fix owes has not changed. It is **opened with the `ci:full`
 label**: labelling starts the heavy run on its head, no push needed
-([on demand](#pull-request-ci-on-demand)). A light pull request's `test` and
-`race` are green with the heavy legs skipped, and an incident fix does not
+([on demand](#pull-request-ci-on-demand)). A light pull request's `race` is
+green with `race-shard` skipped, and an incident fix does not
 wait for the heavy run on `main` to prove it: every `race-shard (n)`,
 `test-e2e (n)` and `mongo-conformance` reads `success` on the head, not
 `skipped`, beside every required check (`test`, `vendor-check`, `golangci`,
-`brand`, `revi/review`) and the held `race`. And the operator runs
+`brand`, `fmt-check`, `helm-lint`) and the held `race`. And the operator runs
 `task ci:gate` on the fix rebased onto current `main`, the integrated tree no
 pull request run tested: without it, a small fix is still reasonable, a wide
 refactor reckless, since nothing rebuilds it on `main` before it lands.
@@ -754,7 +902,7 @@ checks like everything else, or a human takes it through the hatch above.
 
 A release is cut only after a **green heavy run** of `🧪 Tests` on `main`, at
 most **once a day**, and only for the **commit that run proved**
-([#3741](https://github.com/SocialGouv/iterion/issues/3741), decided
+([#3741](https://github.com/iterion-cloud/iterion/issues/3741), decided
 2026-11-26). Every tag is therefore proven by the heavy layer — race, e2e,
 mongo and cloud-e2e — and none is cut after each merge.
 
@@ -780,7 +928,8 @@ came from a push, the schedule or a dispatch — never a pull request's run. The
    judged by the heavy layer: the run skips with a notice naming both commits,
    and the next green heavy run releases.
 4. **Something to release** since the last tag, then the
-   [major hold](#the-major-hold), then release-it.
+   [major hold](#the-major-hold), then the release itself
+   ([written through the API](#how-a-release-is-written)).
 
 "A green heavy run" has one definition, one jq function in
 `scripts/ci/heavy-gate.sh` read by both the heavy layer's debounce (#3737)
@@ -795,32 +944,174 @@ again, which can be hours later. Nothing retries on its own.
 A **`workflow_dispatch`** is the operator's explicit request, for a fix that
 cannot wait: it releases `main`'s tip as it finds it, without the heavy-run
 proof or the daily cap. The major hold still answers it. To release now:
-`gh workflow run version.yml --repo SocialGouv/iterion --ref main` (the
-`version` input defaults to `minor`; pass `-f version=patch` or an explicit
-`X.Y.Z`). A dispatch tags a commit no heavy run may have judged — dispatch
+`gh workflow run version.yml --repo iterion-cloud/iterion --ref main` (the
+`version` input — not `release_version` — defaults to `minor`; pass
+`-f version=patch` or an explicit `X.Y.Z`, and while a major is pending only
+its exact `N+1.0.0`). A dispatch tags a commit no heavy run may have judged — dispatch
 only when waiting costs more than that.
 `internal/ciguard/release_test.go` pins the rule and runs each step's own text
 over crafted job listings, tag ages and moved tips.
 
-The release is a direct push to `main` — release-it commits
-`chore: release vX.Y.Z` and its tag, the token-bureau App bypassing the
-ruleset. Under the queue each one discarded every merge group in flight
-(over 2026-09-01..28, 242 of 1096 queue builds); now it only moves `main`,
-and a release that lands during a train is the advance the
+### How a release is written
+
+The release commit lands on `main` without a pull request, written through
+the GitHub API under the job's own `GITHUB_TOKEN`
+([ADR-187](adr/187-workflows-run-on-the-job-token-and-github-signs-the-release-commit.md)):
+no App token, no OIDC exchange. Under the queue each release discarded every
+merge group in flight (over 2026-09-01..28, 242 of 1096 queue builds); now it
+only moves `main`, and a release that lands during a train is the advance the
 [extended train lane](#the-extended-train-lane-decided-2026-11-25) rules on.
+`scripts/ci/releaseflow`, built from `main`'s tree, judges and writes the
+release; the job that runs release-it is untrusted by design. Four jobs:
+
+- `reconcile` (`contents` and `actions: write`, main's helper only)
+  finishes every release a previous run left pending;
+- `gate` (read-only, main's scripts and helper) runs the heavy-run proof,
+  the daily cap and the **plan**: the base is the branch's tip — for an
+  automatic run, the commit the heavy run proved — whose release is its
+  `package.json` version, carried by its tag; nothing since that release
+  skips; main's major hold judges the input's shape;
+- `prepare` (read-only, no token in any step's environment, nothing of the
+  event but what the gate proved) runs release-it on the base: the version it
+  recommends, then the files at the dispatch's increment, and hands over
+  the recommendation, the version it wrote and the CHANGELOG.md;
+- `publish` (`contents` and `actions: write`, main's helper only) cuts
+  exactly the gate's base: a branch that moved since ends the run green
+  with a notice, and a move after that check is refused by the
+  compare-and-swap below. It **accepts** release-it's version only within
+  bounds — the patch or minor successor of the base's release, exactly the
+  dispatch's input, a major only as the exact `N+1.0.0` dispatch the major
+  hold releases (the hold reads release-it's recommendation) — takes the
+  new section's text alone from the handover, refused unless the file is
+  byte for byte what the changelog plugin writes over the base with
+  main's header and the section stays within its bounds, and **derives**
+  the release commit in a worktree of the base: the version in
+  `package.json` and `Chart.yaml`, the section, main's floors aligner,
+  main's corpus re-pin. The aligner reads each pin's release from the
+  base's source; the build's registry only names the pins (#4402). It records that decision — run, event, input,
+  branch, base, version, recommendation, the derived change's digest — as
+  the run's `release-intent` artifact, and refuses to write unless the run
+  carries exactly that intent. Then it writes, each stage reading the
+  remote state first: the pending marker `refs/tags/releaseflow-pending-vX.Y.Z` on
+  the base (refused first when the tag, a done, pending or retracted
+  marker of the version exists, or a ref sits below one of those names); the commit through `createCommitOnBranch` (GitHub signs it, a
+  `Release-Run` trailer names the run) with `expectedHeadOid` the base, so a
+  `main` that moved refuses it and nothing is written; the annotated tag
+  (its tagger date is what the daily cap reads); the GitHub Release (the
+  section as its body, cut to the body's bound with a pointer to the raw
+  CHANGELOG.md — `releaseflow notes` prints it — `make_latest` from the
+  [latest predicate](agents/workflow/release-line.md) on every create and
+  edit — `release.yml` and `desktop-release.yml` attach assets, replace
+  none, and leave the body as is); the dispatches; and the done marker
+  `refs/tags/releaseflow-done-vX.Y.Z` on the tag object.
+
+**The dispatches.** A push of `GITHUB_TOKEN` starts no workflow, so the
+helper dispatches every workflow the tag's push and the commit's push
+would have started, computed from the release commit's own workflow
+definitions and diff. At the tag: `release.yml`, `release-images.yml` and
+`image.yml`. On the branch: `image.yml` with `source_sha`, and 🧪 Tests and
+`windows.yml`, which take no input, when the release writes into their push
+filters — a heavy run, as every dispatch is — and any other workflow whose
+push filter matches the diff, none of them once the branch moved past the
+release commit (a run on another tip is no signal about it); and
+`docs.yml` with `release_sha` however far the branch moved, since it
+builds the tip when the tip contains the release commit and fails
+otherwise.
+`trivy.yml` is not dispatched: its image scan follows
+`image.yml`'s completion.
+
+**What `release.yml` ships.** A CLI binary ships only once a rebuild from
+its tag equals it
+([ADR-188](adr/188-a-release-binary-ships-only-once-a-rebuild-from-its-tag-equals-it.md)).
+Behind the `ref` job: `toolchain` resolves the one Go of the release (the
+newest patch of the tag's `go.mod` minor) and every build installs exactly
+it; `frontend` builds the studio once (Node from `.node-version`, source
+maps without `sourcesContent`) and hands it on with its tree hash;
+`build-binaries` builds the six binaries unsigned, with no OIDC token,
+through `scripts/ci/build-cli.sh`, every leg on `ubuntu-latest`; `reproduce`
+rebuilds all six from a depth-1 clone of the tag on its own runner, with a
+Go it installs from go.dev and a Node from nodejs.org itself, through `scripts/ci/reproduce-cli.sh` (which re-executes itself under
+`env -i`, each `go build` under its own) and hands on only their sha256 and the frontend's, as job outputs;
+`verify-and-sign`, the only job that signs a CLI binary, runs
+`scripts/ci/verify-cli.sh compare` against those outputs first — a missing,
+extra or differing file fails the release before anything is signed —
+then, from the compared copies, writes the `.sha256` sidecars, takes the
+`sbom` job's SBOMs once they describe the compared binary, probes, checks the binaries again as it signs with cosign keyless,
+and uploads the one signed set, its digests as its output; `release`
+downloads that set alone, probes it, checks its file list and every digest
+against that output (`verify-cli.sh check-digests`, the last step before the
+attach) and attaches it. `reproduce`, `verify-and-sign` and `release` take
+their Go from go.dev (`scripts/ci/fetch-go.sh`), never `actions/setup-go`;
+`reproduce` its Node from nodejs.org (`scripts/ci/fetch-node.sh`), never
+`actions/setup-node` ([the flow, step by step](agents/workflow/release-binaries.md)). Every artifact name
+carries the run attempt and each job reads only its own attempt's: a
+re-run is *Re-run all jobs*, and a partial one fails for want of its
+artifacts. A mismatch on a tag is a failed release: the run keeps both
+sha256 sets and both buildinfos, the release is superseded through this
+flow once the cause is fixed on `main`, and a new tag is cut.
+`reproducibility.yml` runs the same jobs, the comparison and an altered
+candidate the comparison must refuse — nothing signed or attached — on a
+pull request that touches a recipe, the frontend build, `.node-version`,
+`go.mod`, `vendor/` or `release.yml`, on a push to main that touches those
+or the frontend's sources, and on dispatch.
+
+**What is trusted.** No commit message, committer, author, handover or
+marker is: the run's recorded intent (with the digest of the change the
+cut derived), the run proof, and the shape of a release's change are. The
+intent's origin is proven by time windows against a run whose untrusted
+prepare job holds an artifact token of its own, so the change must also be
+what a release writes, the way it writes it: the versions recomputed from
+the parent, the engine floor of every shipped manifest that was `next`,
+every syntax-floor pin a cut claims, and the CHANGELOG and corpus golden as
+data. The first job finishes a pending release — wherever on `main` or its
+line it landed, even below the tip — and `release.yml`'s `ref` job
+publishes a tag, on the pending and the done path alike, only when the
+commit is GitHub-signed, carried by no pull request, named by a run the
+Actions API proves (main's `version.yml`, its `publish` job running —
+neither skipped nor cancelled — when the commit was written, no other
+`chore: release` commit on `main` or any `release/vN` naming it), and is
+exactly the intent that run recorded while its publish job ran: same base,
+version, branch and event, its change (each file modified in place, mode
+100644) the one whose digest the intent recorded, at a version
+admissible for that event and input (an automatic run: a patch or minor,
+held on a major; a dispatch: exactly its input). The commit is not
+derived again: the `ref` job and `reconcile` run main's helper of their
+own moment, and a change on main since the cut to what derives a release
+(a floor pin, the aligner, the corpus reader, the changelog header) would
+refuse the release the cut derived
+([ADR-187, amended](adr/187-workflows-run-on-the-job-token-and-github-signs-the-release-commit.md#amendment--a-release-is-proved-on-its-recorded-change-not-re-derived-2026-12-16)).
+Only the recovery of a run that lost its intent still re-derives, and it holds
+what it re-derives to the same shape. A marker only says a
+release finished. A marker whose attempt landed nowhere is
+deleted; a marker it cannot finish is reported as an error, the others are
+still finished, and the run fails, so no release is cut over an unfinished
+one. A done release is never touched again. The trusted jobs are pinned
+key for key (`internal/ciguard/testdata/release_pins`). softprops,
+third-party code, still holds `contents: write` in the two asset-uploading
+jobs: it can replace or delete assets, rewrite a body, move or delete tags
+and markers, but no commit it writes is adopted and no tag it moves is
+published ([ADR-187](adr/187-workflows-run-on-the-job-token-and-github-signs-the-release-commit.md)).
+
+**Retracting a release**: run `releaseflow retract -version X.Y.Z` (it
+writes `refs/tags/releaseflow-retracted-vX.Y.Z` on the done marker's tag
+object), then delete its GitHub Release and its `vX.Y.Z` tag. No later run
+finishes, publishes or cuts that version again — the very tag object
+pushed back included — and the next cut, whose base's `package.json` still
+names the retracted version, is refused until its tag is restored or a
+commit sets the version back.
 
 Two release runs never overlap, whatever triggered them: `version.yml` has one
 concurrency group for every trigger, with `queue: max` and
 `cancel-in-progress: false`, and each run that releases moves to `main`'s tip
 before release-it — a run queued behind a release finds the daily cap reached,
 or nothing new since the tag (every run checks for new commits first, since a
-dispatch's explicit increment would otherwise cut an empty release). Overlap is
-what must never happen — when a push is rejected, release-it rolls back by
-deleting the remote tag of the version it computed, and if the other run had
-just pushed that same version, that is the other run's tag. `queue: max` is
-there because a group otherwise keeps a single pending run and silently
-replaces it with the next one: the run following an ordinary Tests completion
-could replace a pending heavy-run release or dispatch.
+dispatch's explicit increment would otherwise cut an empty release). The
+compare-and-swap covers the commit and the marker a second cut of a
+version; the tag, the Release and the dispatches are separate calls that
+two runs at once could race to write.
+`queue: max` is there because a group otherwise keeps a single pending run
+and silently replaces it with the next one: the run following an ordinary
+Tests completion could replace a pending heavy-run release or dispatch.
 
 ## The major hold
 
@@ -864,34 +1155,6 @@ every pull request. During a long hold, one pull request running `task
 corpus:reading -- --write` re-pins the corpus; a reading that moved on
 unchanged content still needs `--accept-moved`, and its review.
 
-## A rebuilt group's older runs are cancelled
-
-Dormant since 2026-12-01 with the queue, removed after a clean week (#3757
-step 9). GitHub rebuilds a queue group whenever its base moves — a push to `main`, an
-entry ahead failing or leaving — and leaves the discarded group's runs to
-finish. They hold `arc-runners` pods for a verdict nobody reads, which is the
-churn half of the queue's cost: over 2026-10-21/22, 14 of 38 completed
-`merge_group` runs were red and the five pull requests involved were rebuilt
-repeatedly, each rebuild leaving a full Tests run behind it.
-
-[`.github/workflows/merge-queue-churn.yml`](../.github/workflows/merge-queue-churn.yml)
-cancels them, and only them. The branch of a queue entry is
-`gh-readonly-queue/<base>/pr-<n>-<base sha>`: the `pr-<n>` prefix survives a
-rebuild, the base sha is the generation. A run is cancelled when it carries
-the same prefix as the run doing the cancelling, on a different branch, is not
-completed, and was created strictly before it. So the newest generation kills
-the ones it replaced; every job of one generation shares its branch and cannot
-touch its siblings (the three `race` shards included); an equal timestamp
-cancels nothing, since a tie is not an order and the cost of guessing is a
-required check reported `cancelled` — a red entry.
-
-Required check NAMES are untouched: the janitor is its own workflow, nothing
-requires it, and the ruleset never waits for it. It runs on `ubuntu-latest` on
-purpose — queued behind the pod shortage it exists to relieve, it would arrive
-after the runs it was meant to kill — with `actions: write` as its only scope
-and no checkout. `internal/ciguard/queue_churn_test.go` runs the shipped jq
-filter against crafted run listings, in both list orders.
-
 ## Measuring the queue
 
 It measures the queue's history: no `merge_group` run exists since
@@ -915,9 +1178,9 @@ window in UTC so two periods compare:
   speculative queue branch is the queue itself (an entry ahead failed or left,
   a dequeue and a re-enqueue) — and the state of the build it replaced: for a
   push, whether it was already green or still running when the push hit
-  (GitHub does not cancel the run of a group it discards — the janitor below
-  does, so a discarded build now reads as `cancelled` rather than as a full
-  run nobody waited for; a build that had already finished red had ejected its
+  (GitHub does not cancel the run of a group it discards — the queue's
+  janitor did while the queue ran, so a discarded build reads as `cancelled`
+  rather than as a full run nobody waited for; a build that had already finished red had ejected its
   pull request, so its rebuild is a re-enqueue, counted as the queue's).
   **Queue builds discarded by a direct push** is the line the once-a-day
   release above exists to shrink. The attribution is
@@ -963,8 +1226,9 @@ before enabling the queue in 2026-07.
 
 Restoring the merge queue is a `PUT` of ruleset 18857412 with its
 `merge_queue` rule back, in the complete representation
-([above](#how-it-works)); the dormant machinery answers it until #3757 step 9
-removes it. `gh api -X DELETE repos/SocialGouv/iterion/rulesets/18857412`
+([above](#how-it-works)), and the machinery that answered it back with it:
+#3757 step 9 removed `merge-queue-gate.yml`, `merge-queue-churn.yml` and
+the `merge_group` branches of `tests.yml`, which git history keeps. `gh api -X DELETE repos/iterion-cloud/iterion/rulesets/18857412`
 drops the whole ruleset.
 
 
@@ -1022,15 +1286,17 @@ representative concurrent CI runs demonstrate the result.
 
 ## The operator direct-landing lane (decided 2026-10-22)
 
-Operator-led chantiers may land without a pull request: a **train**
+Operator-led chantiers may land without a pull request's review gate: a **train**
 (the branch rebased onto `origin/main`, the full required-check set reproduced
-locally ON THE INTEGRATED TREE), then a direct push to `main`. The lane's
+locally ON THE INTEGRATED TREE), then an admin merge of its pull request:
+since 2026-12-14 `main`'s ruleset admits no direct push, not even an admin's
+(below). The lane's
 contract — the exhaustive local gate (`task ci:gate`), the converged adversarial loop, the
 `Adversarial-Rounds:` / `Adversarial-Model:` / `Landing-Train:` trailers, the
 post-hoc CI witness, the red-`main` priority and the duty to warn sessions
 with unpushed branches — lives in
 [the review-and-merge page](agents/workflow/review-and-merge.md#the-operator-direct-landing-lane-decided-2026-10-22).
-Every existing PR keeps its `revi/review` blocking gate — save
+Every existing PR keeps its required checks as its blocking gate — save
 where [a parked gate](#a-parked-gate-decided-2026-11-10) opens the narrower
 admin merge, or a burst
 [lands end to end](#one-lane-per-burst-decided-2026-11-24); the lane is the
@@ -1066,8 +1332,9 @@ shape, and lands the pull requests **without waiting for their CI**:
 2. **One train of the exact burst on current `main`.** A fresh worktree on
    `origin/main`, each pull request merged in, and `task ci:gate` on that
    tree — not `task check` alone: a pull request's own run is light since
-   #3683, so its green never ran `race-shard` or `test-e2e`, and the gate's
-   `test:race` and `test:e2e` members are where that work runs. A red train
+   #3683, so its green never ran `race-shard`, and the gate's `test:race`
+   member is where that work runs; `test:e2e` reruns the e2e shards on the
+   trained tree. A red train
    is fixed on the train.
 3. **Admin landing** of the set exactly as trained; an advance of `main`
    meanwhile means a new train. A `chore: release` commit the release bot

@@ -33,7 +33,7 @@ resume driven by an existing run's own machinery (`/answer-human`,
 watch coordinators) re-enters the engine on a run that already exists,
 and is not metered. Both families are authorized by the run-by-id ladder
 (ADR-103) — a member of the run's team; the unmetered resumes are a
-known follow-up ([#2401](https://github.com/SocialGouv/iterion/issues/2401),
+known follow-up ([#2401](https://github.com/iterion-cloud/iterion/issues/2401),
 item 31), not a property of the gate. That holds for a TRUSTED
 run only: an untrusted (fork review lane) run is never resumed by a
 surface that crossed no gate — see the fork lane paragraph under
@@ -216,7 +216,7 @@ prevent (#1725, `runview.RunMayHaveStarted`):
 | Trigger spine direct launches (`serviceLauncher`: `mode: direct` board triggers, run-completion chains, the emit fan-out, the local schedule source) | `trigger-spine` on the subscription's team | yes | yes — refunded when the refusal proves nothing started; kept on a landed-but-failed publish |
 | `cloudsched` scheduled launches (`launchScheduledBot`) | `cloud-scheduler` on the schedule's team | yes | yes, rolled back on a refused launch |
 | `POST /api/runs/{id}/fork` and `/rewind` (a run prepared from an existing one, parked until a `/resume`) | the caller's | **no** at preparation — authorized by the run-by-id ladder (ADR-103); the fork crosses the maintenance fence, the rewind nothing; the `/resume` that executes either is gated (the `POST /api/runs/{id}/resume` row) | **no** at preparation; the executing `/resume` is |
-| The resumes an existing run's own machinery drives (`/answer-human`, `/interactions/{iid}/answer`, `/host-event`, the assistant mission and watch coordinators) | the caller's, or the run's own | **no** — authorized by the run-by-id ladder (ADR-103), which takes a member of the run's team; on an untrusted run they are refused instead (`resume_not_admitted`) | **no** — known follow-up ([#2401](https://github.com/SocialGouv/iterion/issues/2401), item 31) |
+| The resumes an existing run's own machinery drives (`/answer-human`, `/interactions/{iid}/answer`, `/host-event`, the assistant mission and watch coordinators) | the caller's, or the run's own | **no** — authorized by the run-by-id ladder (ADR-103), which takes a member of the run's team; on an untrusted run they are refused instead (`resume_not_admitted`) | **no** — known follow-up ([#2401](https://github.com/iterion-cloud/iterion/issues/2401), item 31) |
 | Local mode (`iterion studio` / `iterion dispatch` with no identity store, the pipelines admission) | — | no gate exists | — |
 
 On the board dispatcher a denial is a **launch refusal** of the
@@ -263,7 +263,7 @@ override fields read one convention: **0 inherits** the platform default,
 **-1 is explicitly unbounded** at that field's layer (it lifts the platform
 default; the org routes and the team ceilings store any negative as -1,
 while no route writes -1 on a team's executor caps today —
-[#3753](https://github.com/SocialGouv/iterion/issues/3753)), a **positive**
+[#3753](https://github.com/iterion-cloud/iterion/issues/3753)), a **positive**
 value is the limit. The env var keeps its own: a positive value is the limit,
 anything else is none. With no override and no env value, there is no limit
 — the safe default for existing deployments — except on the fork review
@@ -409,7 +409,7 @@ the team past the platform default — a value above it is refused, and so is
 limit; -1 for a ceiling is always allowed. The resolver holds the team's own
 executor caps under the platform default whenever that default was set: a
 value an org admin wrote while no default existed is held at the default
-once one is set ([#4008](https://github.com/SocialGouv/iterion/issues/4008)).
+once one is set ([#4008](https://github.com/iterion-cloud/iterion/issues/4008)).
 
 Lifting a team past the platform default is the platform's override, set by
 a super-admin alone through `PUT /api/admin/teams/{id}/caps-override`
@@ -417,7 +417,7 @@ a super-admin alone through `PUT /api/admin/teams/{id}/caps-override`
 it, `-1` is explicitly unbounded, a positive value is the cap). An override
 wins over the team's own value and over the default, and every write is
 audited as `team.caps_override_set` on the team and its org
-([#3753](https://github.com/SocialGouv/iterion/issues/3753)). The team views
+([#3753](https://github.com/iterion-cloud/iterion/issues/3753)). The team views
 carry both values, so the org admin sees the override that applies.
 
 A limit this table does NOT carry: **whose credential funds the run**. That
@@ -668,10 +668,10 @@ repository is eating the shared subscription" a question with an answer.
 
 ```sh
 # What this team spent on one repository this month
-iterion remote usage --by-credential --repo SocialGouv/iterion
+iterion remote usage --by-credential --repo iterion-cloud/iterion
 
 # The same repository across every tenant and credential (super-admin)
-iterion remote api GET "/api/admin/credentials/usage?repo=SocialGouv/iterion"
+iterion remote api GET "/api/admin/credentials/usage?repo=iterion-cloud/iterion"
 # ?fingerprint= and ?repo= are REFUSED together (400): one credential across
 # repositories and one repository across credentials are different questions,
 # and answering whichever the code checked first returns a figure nobody
@@ -731,16 +731,16 @@ gates already enforce.
 > **not built**. Its design is
 > [ADR-155](adr/155-reserved-capacity-is-a-durable-allocation.md), amended by
 > the operator's decision of 2026-11-24
-> ([on #2968](https://github.com/SocialGouv/iterion/issues/2968)): no separate
+> ([on #2968](https://github.com/iterion-cloud/iterion/issues/2968)): no separate
 > capacity ledger — the slot axes become subjects of the existing
 > `store.CredSlotStore`. Its tracking epic
-> [#950](https://github.com/SocialGouv/iterion/issues/950) is closed; the
+> [#950](https://github.com/iterion-cloud/iterion/issues/950) is closed; the
 > units still open are
-> [#2971](https://github.com/SocialGouv/iterion/issues/2971),
-> [#2973](https://github.com/SocialGouv/iterion/issues/2973),
-> [#2974](https://github.com/SocialGouv/iterion/issues/2974),
-> [#2975](https://github.com/SocialGouv/iterion/issues/2975) and
-> [#2980](https://github.com/SocialGouv/iterion/issues/2980). What this
+> [#2971](https://github.com/iterion-cloud/iterion/issues/2971),
+> [#2973](https://github.com/iterion-cloud/iterion/issues/2973),
+> [#2974](https://github.com/iterion-cloud/iterion/issues/2974),
+> [#2975](https://github.com/iterion-cloud/iterion/issues/2975) and
+> [#2980](https://github.com/iterion-cloud/iterion/issues/2980). What this
 > deployment enforces is what is documented above, not what that record
 > decides.
 
@@ -1061,7 +1061,7 @@ The counter the write path enforces is keyed per **team**, so each team
 of the org carries the whole ceiling rather than a share of one — the
 teams that exist when the override is written; a team added later meets
 the 1 GiB default until it is written again
-([#3754](https://github.com/SocialGouv/iterion/issues/3754)).
+([#3754](https://github.com/iterion-cloud/iterion/issues/3754)).
 The launch gate does **not** evaluate it — memory writes go through a
 separate CAS check inside the memory store. See
 [memory-and-knowledge.md](memory-and-knowledge.md) for the full
@@ -1097,8 +1097,8 @@ accounting lives in the Mongo counters above.
 | `iterion_runs_usage_window_blocked_total` | — | Runs stopped by an exhausted provider quota window |
 | `iterion_runs_retry_scheduled_total` | — | Durable automatic retries armed for a provider reset |
 | `iterion_runs_retry_resumed_total` | `result` (`enqueued` / `abandoned` / `failed` / `slot_wait` / `window_wait` / `release_deferred`, and the annotations `frozen_readmitted` / `frozen_stale` / `frozen_unavailable`) | Retry-sweeper outcomes for due runs; `enqueued` includes the resumes a pull-forward probe caused, countable against `iterion_runs_retry_probes_total`; `window_wait` is a due row held until the usage window its record names, spending no attempt; `release_deferred` is a run released on its credential window's answer whose resume was refused for a transient reason, re-armed on the ordinary backoff without spending an attempt ([scheduling.md](scheduling.md#retry--a-provider-quota-window-is-waited-out-not-re-attempted)). The `frozen_*` results annotate a park's frozen program and are counted beside the pass's own result, never instead of it: `frozen_readmitted` a parked program republished — a capacity park's at once, a usage-window park's once its bot's current program was refused for a changed source or because it no longer compiles — `frozen_stale` a record that no longer binds its run (or one whose stored bot was deleted and re-created after the parked attempt), `frozen_unavailable` a record whose envelope is gone or corrupt — both ignored, the run resuming its bot's current program ([resume.md](resume.md#a-capacity-parked-run-resumes-the-program-it-was-parked-with), [usage parks](resume.md#a-usage-parked-run-resumes-its-bots-current-program-unless-that-changed)) |
-| `iterion_capacity_reassert_total` | `stage` (`delivery` / `pre_engine` / `claim`), `outcome` (`held` / `missing` / `error` / `expired` / `legacy` / `unheld_out_of_transit`), `kind` (`key` / `gateway`) | A runner's re-assertions of the capacity places a redelivery's admission reserved (ADR-167 C2), per subject: `held` proven, `missing` gone (the run parks on `CRED_SLOT_WAIT`), `error` the ledger did not answer (re-offered after 30 s, parked on the last delivery), `expired` the hold lapsed before the claim, `legacy` a message from a publisher older than the guard, resumed unguarded (`kind="none"`) — it must read 0 before a per-gateway bound moves to `enforce` — and `unheld_out_of_transit` a delivery that resumes a run holding nothing — neither alive nor in its transit: its hold lapsed or was never stamped, or an operator paused it — while the run's stamp names a subject its message holds no place for: nothing re-asserts it, and the delivery proceeds ([byok.md](byok.md#concurrency-ceiling--what-counts)) |
-| `iterion_capacity_transit_end_total` | `outcome` (`restored` / `claimed_or_moved`) | Capacity transits a delivery ended itself because it resumed nothing: `restored` the continuation it replaced put back and its places given back, `claimed_or_moved` the run had moved on and nothing was written |
+| `iterion_capacity_reassert_total` | `stage` (`delivery` / `pre_engine` / `claim`), `outcome` (`held` / `missing` / `error` / `expired` / `legacy` / `unheld_out_of_transit`), `kind` (`key` / `gateway`) | A runner's re-assertions of the capacity places a redelivery's admission reserved (ADR-167 C2), per subject: `held` proven, `missing` gone, or held nowhere on a subject the ledger counts a holder on while the run is resumed in place (ADR-167 T4b) — the run parks on `CRED_SLOT_WAIT`, a warm continuation is refused and resumed cold, `error` the ledger did not answer (re-offered after 30 s — once its transit lapsed, for a delivery whose message holds nothing —, parked on the last delivery or, for a delivery whose message holds nothing, left for an operator; a warm continuation is refused and resumed cold), `expired` the hold lapsed before the claim, `legacy` a message from a publisher older than the guard, resumed unguarded (`kind="none"`) — it must read 0 before a per-gateway bound moves to `enforce` — and `unheld_out_of_transit` a delivery that proceeds for a run holding nothing — neither alive nor in its transit: its hold lapsed or was never stamped, or an operator paused it — while the run's stamp names a subject its message holds no place for and the ledger counts nobody on. A run resumed in place while the ledger counts a holder on such a subject is not resumed: it parks, counted `missing` ([byok.md](byok.md#concurrency-ceiling--what-counts)) |
+| `iterion_capacity_transit_end_total` | `outcome` (`restored` / `claimed_or_moved`) | Capacity transits a delivery ended itself because it resumed nothing: `restored` the continuation it replaced put back (or `redelivery_pending`, for a re-offered delivery whose message holds nothing) and its places given back, `claimed_or_moved` the run had moved on and nothing was written |
 | `iterion_capacity_launch_reassert_total` | `outcome` (`held` / `reserved_again` / `parked` / `error`) | A launch's re-assertion of its capacity places right before it publishes (ADR-167 C3): `reserved_again` the entry was gone and a new reservation took a place, `parked` none was free, `error` the ledger did not answer and the launch failed |
 | `iterion_capacity_frozen_program_total` | `source` (`capacity` / `usage_window`), `outcome` (`written` / `not_started` / `freeze_failed` / `hash_mismatch`) | What a runner's park — a lost capacity place, a provider usage window — did with the program of the delivery it parked: `written` a started run parked with its program frozen for its re-admission, `not_started` a run that never started (its re-admission takes the current bot), `freeze_failed` and `hash_mismatch` a started run parked without its program — its re-admission takes the current bot, refused if it changed. `written` and `not_started` count a park once it lands; a failed freeze is counted when it fails, a park the store then refused included. A non-zero `hash_mismatch` names a run whose out-of-band IR a later publication replaced |
 | `iterion_runs_retry_pending` | — | Due-retry rows observed in the latest bounded sweep (sampled gauge); probe-pulled rows are due rows, so a parked fleet keeps a floor under it |

@@ -12,7 +12,6 @@ import (
 
 	"github.com/arketov/iterion/internal/isolationenv"
 	"github.com/arketov/iterion/pkg/backend/model"
-	"github.com/arketov/iterion/pkg/botsource"
 	"github.com/arketov/iterion/pkg/cloud/metrics"
 	"github.com/arketov/iterion/pkg/cloud/tracing"
 	iterconfig "github.com/arketov/iterion/pkg/config"
@@ -23,14 +22,18 @@ import (
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/errtrack"
 	"github.com/arketov/iterion/pkg/eventbus"
+	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/memlimit"
 	"github.com/arketov/iterion/pkg/orgusage"
 	"github.com/arketov/iterion/pkg/platformcfg"
 	"github.com/arketov/iterion/pkg/queue"
 	natsq "github.com/arketov/iterion/pkg/queue/nats"
 	"github.com/arketov/iterion/pkg/runner"
+	"github.com/arketov/iterion/pkg/runtime"
+	"github.com/arketov/iterion/pkg/sandbox"
 	k8ssandbox "github.com/arketov/iterion/pkg/sandbox/kubernetes"
 	"github.com/arketov/iterion/pkg/secrets"
+	"github.com/arketov/iterion/pkg/secrets/keyagreement"
 	"github.com/arketov/iterion/pkg/store"
 	mongostore "github.com/arketov/iterion/pkg/store/mongo"
 	"github.com/arketov/iterion/pkg/usagecap"
@@ -47,6 +50,30 @@ func resolveRunnerSandboxDefault(configured string) string {
 		return v
 	}
 	return "auto"
+}
+
+// armCloudRunner is the runner's cloud sandbox requirement at boot
+// (pkg/runtime/cloud_sandbox.go): a runner whose configuration would refuse
+// every run — or whose cloud mount allowlist is malformed — refuses to
+// start instead, before it connects or binds a consumer; past that, every engine this process builds — claimed runs,
+// resumes, sub-bot children — runs in cloud mode. drivers is the sandbox
+// driver set (nil = the shipped registry).
+func armCloudRunner(cfg iterconfig.Config, drivers map[string]sandbox.DriverConstructor, logger *iterlog.Logger) error {
+	if err := runtime.CheckCloudSandboxCapable(cfg.Sandbox.Override, resolveRunnerSandboxDefault(cfg.Sandbox.Default), drivers, func(format string, args ...any) {
+		logger.Warn("runner: "+format, args...)
+	}); err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
+	// The cloud mount allowlist (pkg/sandbox/kubernetes/mounts_policy.go):
+	// a malformed value would refuse every run naming a mount, so the
+	// runner refuses to start instead.
+	if err := k8ssandbox.CheckCloudMountSources(func(format string, args ...any) {
+		logger.Warn("runner: "+format, args...)
+	}); err != nil {
+		return fmt.Errorf("runner: refuses to start: %w", err)
+	}
+	runtime.SetCloudExecution(true)
+	return nil
 }
 
 var runnerConfigPath string
@@ -78,6 +105,9 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("runner: load config: %w", err)
 	}
+	if err := applyMajorityTimeouts(cfg); err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
 	if cfg.Mode != iterconfig.ModeCloud {
 		return fmt.Errorf("runner: ITERION_MODE must be 'cloud' (got %q)", cfg.Mode)
 	}
@@ -89,6 +119,12 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	logger.Info("runner: starting")
 	for _, name := range cfg.Sandbox.PlantedIgnored {
 		logger.Warn("runner: %s", isolationenv.PlantedWarning(name))
+	}
+	if err := bootSandboxImagePolicy(logger, "runner", true); err != nil {
+		return err
+	}
+	if err := armCloudRunner(cfg, nil, logger); err != nil {
+		return err
 	}
 	// Same derivation as the server (#2693): the runner compiles every
 	// workflow it executes, and its pod's ceiling is the chart's 4Gi —
@@ -198,6 +234,10 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return fmt.Errorf("runner: build sealer: %w", err)
 		}
+		keyagreement.SetFallbackWarn(logger.Warn)
+		if err := checkRunnerRingAgainstPins(rootCtx, keyagreement.NewMongoStore(st.DB()), ring); err != nil {
+			return err
+		}
 		sealer = ring
 	}
 	runSecretsStore := secrets.NewMongoRunSecretsStore(st.DB())
@@ -230,6 +270,14 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("runner: ensure credential_usage schema: %w", err)
 	}
 
+	// The process's credential-use ledger: every stored credential the
+	// runner opens from a store records its last_used_at through it.
+	credUses := secrets.NewUseLedger(logger, map[secrets.CredentialKind]secrets.UseMarker{
+		secrets.CredentialGenericSecret: secrets.GenericSecretUseMarker(secrets.NewMongoGenericSecretStore(st.DB())),
+		secrets.CredentialAPIKey:        secrets.ApiKeyUseMarker(secrets.NewMongoApiKeyStore(st.DB())),
+		secrets.CredentialOAuth:         secrets.OAuthUseMarker(secrets.NewMongoOAuthStore(st.DB())),
+	})
+
 	// Credential pool: a run served by a contributor's lent subscription
 	// must report what it spent, or the donor's ledger never moves and
 	// their concurrency slot only frees on lease expiry.
@@ -241,6 +289,7 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		OAuth:   secrets.NewMongoOAuthStore(st.DB()),
 		APIKeys: secrets.NewMongoApiKeyStore(st.DB()),
 		Sealer:  sealer,
+		Uses:    credUses,
 		Logger:  logger,
 	})
 
@@ -277,6 +326,10 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	// Workflow text never reads a credential-shaped name from this process's
 	// environment: it holds the platform's credentials, not the tenant's.
 	ir.SetProcessEnvPolicy(platformcfg.CloudProcessEnvPolicy())
+	// …nor an inline secret value: a run secret is a stored, vetted secret or a
+	// literal, never the process environment, and never a forge token
+	// iterion did not provide (runtime.SetCloudInlineSecretPolicy).
+	runtime.SetCloudInlineSecretPolicy(true)
 	// The schema is ensured unconditionally: a cap disabled in env can be
 	// armed at runtime through the settings record, and the readings
 	// ledger must exist by then.
@@ -339,7 +392,7 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	// 4c. The fleet registry record the engine floor reads. Built here so
 	//     the loop gets it at construction; written just before the epoch
 	//     claim below.
-	presence, err := natsConn.NewPresence(queue.FleetRoleRunner, runnerID, cfg.Runner.Pool)
+	presence, err := natsConn.NewPresence(queue.FleetRoleRunner, runnerID, cfg.Runner.Pool, compiledEpoch().Capabilities...)
 	if err != nil {
 		return fmt.Errorf("runner: %w", err)
 	}
@@ -378,6 +431,7 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		Metrics:              mreg,
 		RunSecrets:           runSecretsStore,
 		Sealer:               sealer,
+		CredentialUses:       credUses,
 		GenericSecrets:       secrets.NewMongoGenericSecretStore(st.DB()),
 		// The forfait records a run follows mid-run instead of refreshing
 		// its own copy (see runner.Config.OAuthForfaits).
@@ -394,7 +448,6 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		UsageCaps:      usageCapStore,
 		UsageCapTrust:  usageCapTrust,
 		BotsPaths:      botsPaths,
-		BotSources:     botsource.NewMongoStore(st.DB()),
 		// The sandboxed host-MCP transport (#2632): a sandboxed node's
 		// board.* / runs.* capabilities resolve against the tenant's Mongo
 		// board and the tenant-scoped run store, served by the pod's
@@ -486,5 +539,23 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("runner: loop: %w", err)
 	}
 	logger.Info("runner: exited cleanly")
+	return nil
+}
+
+// checkRunnerRingAgainstPins compares, read-only, the runner's key ring with
+// the key id pins the servers wrote (keyagreement.CheckPins without
+// pinning): a runner that holds a ring seals records (the credential pool's
+// OAuth refreshes) and must not seal them under another key than the one
+// an id names on every server. A ring holding another key under a pinned id
+// refuses the boot; an id no pin holds yet is compared with nothing — the
+// servers pin, the runner never does.
+func checkRunnerRingAgainstPins(ctx context.Context, store keyagreement.Store, sealer secrets.KeyedSealer) error {
+	ring, ok := sealer.(keyagreement.Ring)
+	if !ok {
+		return fmt.Errorf("runner: the secrets key ring (%T) gives no check values to compare with the servers' key id pins", sealer)
+	}
+	if err := keyagreement.CheckPins(ctx, store, ring, false); err != nil {
+		return fmt.Errorf("runner: the secrets key ring against the servers' key id pins: %w", err)
+	}
 	return nil
 }

@@ -67,7 +67,7 @@ flowchart TD
   offload["the snapshot moves to an IR blob keyed by run id and content digest"]
   runnerq{"materializeBotBundle: does the ref carry a snapshot"}
   opened["decode against SnapshotDigest, materialize a private collection, open it as the run bundle"]
-  legacy["legacy ref: re-fetch the row and demand the stored version equals the ref version, else the attempt fails with version drift"]
+  legacy["legacy ref, no snapshot - only a publisher older than snapshots wrote one: refused, the run left failed_resumable with IR_UNLOADABLE; a resume re-resolves and freezes"]
 
   entry --> idq
   idq -->|"neither"| none
@@ -158,14 +158,15 @@ flowchart TD
   **runner** materializes those bytes after the digest check and attaches
   them as the run's bundle *instead of* the stale baked one — full
   fidelity: manifest, skills/, prompts/, devbox.json. A ref carrying no
-  snapshot is the legacy path: there the runner fetches the row from Mongo
-  and holds its version to the ref's.
-- **Version drift**: a push racing an in-flight launch cannot repoint it —
-  the snapshot the ref carries is what runs. Only a legacy ref with no
-  snapshot re-reads the row, and that attempt fails loudly
-  (`version drift: store has vN+1, launch resolved vN`) rather than pairing
-  the launch's IR with newer resources. A resume re-resolves the
-  current row, so a skills-or-manifest-only push self-heals — but a push
+  snapshot — only a publisher older than snapshots wrote one, back through
+  a DLQ replay — is refused: the runner never rebuilds a bot from its row,
+  since a slug deleted and created again restarts its versions and a
+  version then names another bot's program (#3871). The delivery is acked,
+  the run left `failed_resumable` with `IR_UNLOADABLE`, and a resume
+  re-resolves and freezes the current row.
+- **A push cannot repoint a launch**: a push racing an in-flight launch
+  cannot repoint it — the snapshot the ref carries is what runs. A resume
+  re-resolves the current row, so a skills-or-manifest-only push self-heals — but a push
   that changed `main.bot` or `prompts/` moves the workflow hash, so the
   resume is REFUSED until you force it (and the auto-retry sweeper, which
   never forces, re-arms then abandons). Same for a deleted row.
@@ -272,11 +273,14 @@ the floor they produce.
 is never silent: the response carries the overridden requirement as a warning.
 
 If the push lands anyway (forced, or the guard could not decide), the **runner
-refuses at launch**: the run ends `failed` — not `failed_resumable` — with
-`BOT_REQUIRES_NEWER_ENGINE`, and the delivery is acked so no redelivery
-repeats the same arithmetic. `iterion validate` reports the same thing locally
-as **C250** (unmet) / **C251** (this build has no orderable version, so the
-check could not run). Full contract: [docs/bundles.md](bundles.md#requires--the-engine-contract).
+refuses at launch**: a launch with nothing behind it ends `failed` with
+`BOT_REQUIRES_NEWER_ENGINE`; a delivery whose run already executed — a
+resume, or a launch whose run already parked or carries a checkpoint —
+leaves it `failed_resumable` with that code (a resume still `queued` is
+released back to the status it came from), to resume after the cure. The
+delivery is acked so no redelivery repeats the same arithmetic.
+`iterion validate` reports the same thing locally as **C250** (unmet) /
+**C251** (this build has no orderable version, so the check could not run). Full contract: [docs/bundles.md](bundles.md#requires--the-engine-contract).
 
 ## Trust model
 
@@ -434,7 +438,9 @@ iterion remote admin roles                        # stored + effective + origin
 iterion remote admin roles set --reviewer my-reviewer
 iterion remote admin roles set --clear-reviewer   # back to the built-in default
 
-# `sandbox: auto` fallback image — resolved at publish, pinned on the RunMessage
+# `sandbox: auto` fallback image — resolved at publish, pinned on the RunMessage.
+# A digest reference from a repository in ITERION_SANDBOX_IMAGE_ALLOW, or 400
+# (docs/sandbox.md § Image policy)
 iterion remote admin sandbox
 iterion remote admin sandbox set --default-image ghcr.io/…/iterion-sandbox-slim@sha256:…
 iterion remote admin sandbox set --clear-default-image

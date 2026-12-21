@@ -121,7 +121,9 @@ JWT layer.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `POST` | `/api/auth/login` | public | Email + password login |
+| `POST` | `/api/auth/login` | public | Email + password login, possibly followed by a challenge |
+| `POST` | `/api/auth/desktop/exchange` | public | Redeem a desktop sign-in ticket |
+| `POST` | `/api/auth/mfa/verify` | public | Answer one offered challenge before it expires |
 | `POST` | `/api/auth/refresh` | refresh cookie or `X-Iterion-Refresh` | Rotate access JWT |
 | `POST` | `/api/auth/logout` | public | Sign the presented refresh token's session out + clear the cookies; `?lineage=<id>` names the session meant (another one is left signed in, `204` with `X-Iterion-Logout: other-session`) |
 | `POST` | `/api/auth/register` | public (when `signup_mode=open` or with invite) | Create account. The address must be one bare mailbox — no display name, no list — or **400** `identity: invalid email address`, checked before anything is written |
@@ -137,6 +139,11 @@ JWT layer.
 | `GET` | `/api/auth/me` | authenticated (no role) | Current user, org→teams tree and active context, and `session_lineage` — the session the access token belongs to (absent for a PAT) — with `expires_at`, that session's own bound (a pending sign-out's record expires at it; absent when the session is gone). `/api/auth/*` is tenant-free, so an account with no team at all reads it |
 | `POST` | `/api/auth/me/team/{team_id}` | member, session access token (a PAT answers `403`) | Switch active team |
 | `POST` | `/api/auth/me/org/{org_id}` | member, session access token (a PAT answers `403`) | Switch active org (re-issues the JWT; validates org then team) |
+| `GET` | `/api/me/mfa` | authenticated | List factor identifiers, methods, algorithms and unusable records |
+| `POST` | `/api/me/mfa/totp/begin` | fresh enrollment proof | Display the provisioning URI once and retain `id` and `ticket` until `expires_at` |
+| `POST` | `/api/me/mfa/totp/finish` | same enrollment session | Confirm with `id`, `ticket` and `code`. First enrollment replaces the session and returns `codes` once |
+| `POST` | `/api/me/mfa/recovery` | fresh account security proof | Replace all previous recovery codes and return the new `codes` once |
+| `DELETE` | `/api/me/mfa/factors/{id}` | fresh account security proof | Remove the named factor. Removing the last one replaces the session |
 | `POST` | `/api/me/password` | member, a live session (below); a personal access token answers `403` | Self-service password change (`409` below); personal access tokens and connected SSO identities are kept. The current-password proof is throttled like the sign-in (`429`) and feeds the account's lockout |
 | `POST` | `/api/me/email` | member, a live session (below); a personal access token answers `403` | Ask to move the account to `new_email`, proven by `current_password` (throttled like the sign-in, `429`, and feeding the lockout): `202 {"pending_email","expires_at"}` and a single-use link valid 60 minutes is mailed to the **new** address; nothing changes until `POST /api/auth/email/confirm`, and a new request replaces the pending one; every account revocation (password change or reset, sign out everywhere, disable, erasure) ends it. Sessions are kept. `400 invalid_email`/`email_unchanged`, `409 email_taken` (another account holds the address, now or in its history), `password_required` (an SSO-only account sets a password first), `email_delivery_unavailable` (no mailer), `email_declared_by_operator` (the `ITERION_BOOTSTRAP_ADMIN_EMAIL` account). An address an account held stays its own until its erasure ([ADR-185](adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md)) |
 | `POST` | `/api/me/sessions/revoke-all` | member, a live session (below) | Sign out every device, revoke every personal access token of the account and remove every SSO identity a signed-in session connected (the one the account was created or first signed in with stays; a password-less account whose every remaining identity was session-written keeps its oldest). The invitations those tokens emailed stay listed but are refused at lookup and accept (**410**, ADR-174) — an admin disable leaves them the same way. A cleanup step failing after the record answers `503 signout_cleanup_failed` — sign in again and repeat |
@@ -144,6 +151,107 @@ JWT layer.
 Source: [pkg/server/auth_routes.go](../pkg/server/auth_routes.go) +
 [pkg/server/password_routes.go](../pkg/server/password_routes.go) +
 [pkg/server/email_change_routes.go](../pkg/server/email_change_routes.go).
+
+A `403 mfa_required` response contains an expiring `challenge` and opens no
+session. Select an entry from `challenge.factors` and post its `id` as
+`factor_id`, its `kind` as `method`, the `ticket` and the requested `code`
+to `/api/auth/mfa/verify`. Use the account password in `code` only for an
+offered `password` method. For an offered `link` omit `code` and open the
+returned `authorize_url` in the same browser. The callback proves the exact
+linked identity and completes the original challenge. No account is created
+or linked. A new challenge replaces the previous ticket.
+
+For native SSO confirmation, add `desktop=1` and a URL-encoded loopback
+`next` URL to the verification request. Open `authorize_url` in the system
+browser and exchange the returned single-use ticket with
+`POST /api/auth/desktop/exchange`. This callback creates no browser session.
+The profile and administrator detail responses include `user.recovery_pending`
+when the service can evaluate account evidence. It is true while the account
+is protected and a primary sign-in method still relies on the mailbox.
+
+Keep tickets, provisioning URIs and answers out of logs. A session with
+`restricted: true` has limited access, including enrollment. Its identity
+response omits the organization tree and returns `orgs: []`.
+
+The server records the transport separately for the TOTP seed, the first
+recovery batch and each replacement batch. A direct TLS handshake supplies
+the negotiated group. With no verified group or a known proxy in front,
+the transport is `unknown`. Forwarded headers cannot assert a hybrid group.
+A one-time display delivered over classical TLS includes `transport_warning`.
+Replace that material over a post-quantum hybrid connection.
+
+### MFA policy and temporary exemptions
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/me/mfa/policy` | session, including restricted | Current user and lineage, enforcement state, deadlines, enrollment guidance and permitted TOTP algorithms |
+| `GET` | `/api/admin/mfa/policy` | super-admin | Read the platform policy |
+| `PUT` | `/api/admin/mfa/policy` | super-admin | Replace the platform policy |
+| `GET` | `/api/orgs/{id}/mfa/policy` | org administrator | Read the organization policy |
+| `PUT` | `/api/orgs/{id}/mfa/policy` | org administrator | Replace the organization policy |
+| `GET` | `/api/teams/{id}/mfa/policy` | team or parent org administrator | Read the team policy |
+| `PUT` | `/api/teams/{id}/mfa/policy` | team or parent org administrator | Replace the team policy |
+| `GET` | `/api/admin/users/{id}/mfa/exemption` | super-admin | Read the account’s exemption, revision and expiry |
+| `PUT` | `/api/admin/users/{id}/mfa/exemption` | fresh platform proof | Grant or renew an exemption for another user with `revision`, a future RFC 3339 `expires_at` and a nonempty `reason` |
+| `DELETE` | `/api/admin/users/{id}/mfa/exemption` | fresh platform proof | Revoke another user’s exemption with `?revision=N` and an empty body. Success returns 204 |
+
+Read the policy before editing it. The response distinguishes the editable
+`policy` at this `scope` from the combined `effective` policy and its `sources`.
+It also reports `revision` and `ancestor_revisions`, whether enforcement is `armed`, and
+applicable warnings and temporary holds. A standalone team inherits from
+the platform directly. The response is marked `Cache-Control: no-store`.
+
+PUT replaces the entire editable level. For example, to require a second
+factor from team members on a new level, send the following body.
+
+```json
+{"revision":0,"policy":{"roles":{"team:member":{"required":true,"minimum":"aal2"}}}}
+```
+
+Omitted fields inherit. An empty object resets the level. An empty list
+accepts no values. An explicit `max_age_seconds` of zero at platform level
+removes that age limit. A child can tighten inherited settings. A relaxation
+requires fresh `sign_in_config` proof, or `platform` proof when using platform
+authority. Only the platform can declare a broken class. An exemption
+preserves the platform super-admin requirement, the obligation to prove
+a held factor and separate proof requirements on protected actions.
+
+A policy edit that immediately restricts its author returns just `scope` and
+`revision`. Read the current policy after restoring access. Each audit entry
+identifies the committed revision even if a subsequent edit supersedes it.
+On the personal policy route, `totp_requires_pq` lists the algorithms that
+require a post-quantum connection. It may be a subset of `allowed_totp`.
+
+Keep the `Idempotency-Key` for retries of the same edit. A successful replay
+returns the current authorized view. To bind reads and edits to the account
+and session that opened the editor, send `X-Iterion-Expected-Actor` and
+`X-Iterion-Expected-Lineage` from the personal policy response. Reload after
+`409 session_changed` or `409 mfa_policy_conflict`. Correct malformed settings
+on `400 mfa_policy_invalid` and infeasible settings on `403 mfa_policy_not_met`.
+After `403 step_up_required`, authenticate again and review the edit before
+submitting. A personal access token whose frozen proof fails the destination’s
+policy receives `403 mfa_pat_refused`. A server that cannot establish the
+enforcement state refuses authenticated service with `503 mfa_state_unknown`.
+
+### Credential changes and request scope
+
+For each credential change and challenge answer, draw 128 random bits before
+sending the first request. Send the 32 hexadecimal digits as `Idempotency-Key`.
+The server assigns an id when none is supplied. Every admitted response
+names it in the `Idempotency-Key` and `act_id` headers, including redirects
+and responses without a body. Use the former if a proxy drops underscores.
+A JSON receipt also includes `act_id`.
+After `503 credential_not_durable` retry with the same id and body. A different
+act using that id receives `422 idempotency_key_mismatch`. A confirmed replay
+can return only `done` and `act_id`. Sign in again if a session was expected.
+Regenerate recovery codes if their one-time display was lost.
+
+Manual platform dispatches have a separate [receipt and reconciliation
+procedure](cloud-admin-guide.md#when-an-operator-command-loses-its-response).
+The first response retains the route's usual success status. A replay
+returns a `dispatch` field, with 200 for `complete` and 409 for other
+recorded states. A different request on a held target receives 409.
+A lost OAuth rotation may require reconnecting the existing connection.
 
 The active team rides the access credential, and the credential lives in a
 browser-wide cookie — every tab of a browser shares it. A caller that needs
@@ -161,7 +269,7 @@ is served from the run's team), and a credential without an active team is
 not rescued by one. Absent, it changes nothing.
 
 Every route that mints a credential — login, register, refresh, the
-password change and reset confirm, the desktop exchange, the team and org
+password change and reset confirm, the desktop exchange, challenge verification, the team and org
 switches — answers the session alone (`AuthSessionResponse`: `user`, the
 `active_*` context, `expires_at` — the access credential's own expiry, not
 `GET /api/auth/me`'s session bound — and `access_token` for a non-browser
@@ -269,7 +377,11 @@ the `409` above and opens no session. "Sign out everywhere" also revokes
 every personal access token of the account and removes every SSO identity
 a signed-in session connected (`GET /api/me/sso/{provider}/link/start`) —
 the one the account was created or first signed in with through SSO stays;
-a password change and the resets keep both. An administrator's disable
+a password change and the resets keep both. Such an identity is void for
+sign-in from the moment sign out everywhere starts, even one a session
+connects while it runs: a session-connected identity signs in only when the
+session that connected it was born after the account's last sign out
+everywhere (or disable). An administrator's disable
 (`PATCH /api/admin/users/{id}`) ends the sessions, revokes the personal
 access tokens and removes those SSO identities once the status landed, and
 answers `500` with the account disabled when that revocation fails. An
@@ -287,13 +399,11 @@ pending a password change, and `403 {"error":"a personal access token
 cannot mint another credential: sign in to mint one"}` to a personal
 access token: a token is pinned to its team and its own expiry, and the
 pin bounds every team- and org-addressed route it reaches (PATs, below).
-An access
-token minted before access tokens named their session switches too,
-bounded by its own expiry alone. `POST /api/me/tokens` and `GET
+An access token that names no session is refused (`401`) on every route,
+the switches included. `POST /api/me/tokens` and `GET
 /api/me/sso/{provider}/link/start` refuse the same credentials the same
 way — a personal access token mints no other token and links no SSO
-identity — the link start also answers `403` to an access token that names
-no session, and the link's callback asks again once the link is written,
+identity — and the link's callback asks again once the link is written,
 removing it (`?sso_link_error=failed`) when the session ended meanwhile;
 `POST /api/ws/ticket` answers `401` to the access token of a revoked
 session, `403` to a ticket presented to mint another, and an `expires_in`
@@ -413,26 +523,26 @@ asymmetry: not listable there, still mutable there.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/teams/{id}/api-keys` | team member | List team's BYOK keys (a user-scoped personal key is not listed — see `/api/me/api-keys`) |
-| `POST` | `/api/teams/{id}/api-keys` | team admin | Create — `base_url` required for `openai_compatible` (https, canonical; literal non-public addresses and reserved names refused) and refused elsewhere; `repos` restricts the key to repositories (full forge paths, no URL or glob); unknown fields and a second JSON value are refused (strict) |
-| `PATCH` | `/api/teams/{id}/api-keys/{key_id}` | team admin | Rename, toggle default, ROTATE the sealed secret (same shape gate as create, new `last4` + fingerprint), set `max_concurrent_runs` (0 = uncapped), replace the `bots` or `repos` audience, move a gateway key's `base_url` — a rotation: `secret` is required in the same request and is sealed under the new URL, a move without it is `400` (the stored secret is never re-sealed for a host its holder did not prove it for), re-sending the stored URL is a no-op — and every rotation of a gateway key answers `409` when another writer rotated or moved the key between the read and the write; `base_url` on a vendor key is `400`, blank included (a create ignores an empty one as absent); unknown fields and a second JSON value are refused (strict) — an absent field is left alone, `"bots": []` clears it. The write is a `$set` of the named fields only, never a replace of the row. A row whose `provider` this server build does not know (written by a newer server during a rolling update, or left by a rollback) is refused with `409`, audited as `refused`: update it from a current server, or delete it |
-| `DELETE` | `/api/teams/{id}/api-keys/{key_id}` | team admin | Delete — `404` on a row that is absent or tenant-hidden, never a success receipt for a no-op revoke |
+| `GET` | `/api/teams/{id}/api-keys` | team member | List team's BYOK keys (a user-scoped personal key is not listed — see `/api/me/api-keys`); `last4` / `fingerprint` only for a team admin, absent below |
+| `POST` | `/api/teams/{id}/api-keys` | team admin | Create — `base_url` required for `openai_compatible` (https, canonical; literal non-public addresses and reserved names refused) and refused elsewhere; `repos` restricts the key to repositories (full forge paths, no URL or glob); unknown fields and a second JSON value are refused (strict). A key created as the default (`is_default`) outranks the team's other keys, and one carrying its own gateway (`base_url`) sends the team's prompts to that host, so either takes a live session: a personal access token is refused (`403`) |
+| `PATCH` | `/api/teams/{id}/api-keys/{key_id}` | team admin | Rename, toggle default, ROTATE the sealed secret (same shape gate as create, new `last4` + fingerprint), set `max_concurrent_runs` (0 = uncapped), replace the `bots` or `repos` audience, move a gateway key's `base_url` — a rotation: `secret` is required in the same request and is sealed under the new URL, a move without it is `400` (the stored secret is never re-sealed for a host its holder did not prove it for), re-sending the stored URL is a no-op — and every rotation of a gateway key answers `409` when another writer rotated or moved the key between the read and the write; `base_url` on a vendor key is `400`, blank included (a create ignores an empty one as absent); unknown fields and a second JSON value are refused (strict) — an absent field is left alone, `"bots": []` clears it. The write is a `$set` of the named fields only, never a replace of the row. A row whose `provider` this server build does not know (written by a newer server during a rolling update, or left by a rollback) is refused with `409`, audited as `refused`: update it from a current server, or delete it. A change of `is_default`, `bots` or `repos` decides which key the team's lanes spend, and a move of `base_url` where it sends their prompts, so each takes a live session: a personal access token is refused (`403`); a rename, a cap and a rotation that keeps the gateway stay open |
+| `DELETE` | `/api/teams/{id}/api-keys/{key_id}` | team admin, live session | Delete — the lanes that spent the key move onto the next one, so a personal access token is refused (`403`); `404` on a row that is absent or tenant-hidden, never a success receipt for a no-op revoke |
 | `GET` | `/api/me/api-keys` | member | List own user-scoped keys |
 | `POST` | `/api/me/api-keys` | member | Create personal key (same fields and rules as the team route) |
-| `PATCH` | `/api/me/api-keys/{key_id}` | per record scope | Update — same write semantics and `409` on a row from a newer build as the team route |
-| `DELETE` | `/api/me/api-keys/{key_id}` | per record scope | Delete — `404` on a row that is absent or tenant-hidden (see the note above) |
-| `GET` | `/api/teams/{id}/secrets` | team member | List team's generic secrets |
-| `POST` | `/api/teams/{id}/secrets` | team admin | Create |
-| `PATCH` | `/api/teams/{id}/secrets/{secret_id}` | team admin | Update |
-| `DELETE` | `/api/teams/{id}/secrets/{secret_id}` | team admin | Delete — `404` on a row that is absent or tenant-hidden |
+| `PATCH` | `/api/me/api-keys/{key_id}` | per record scope | Update — same write semantics and `409` on a row from a newer build as the team route; on a **team** key the same changes take a live session; a personal key stays open |
+| `DELETE` | `/api/me/api-keys/{key_id}` | per record scope | Delete — deleting a **team** key through this path takes a live session, as above; a personal key's delete stays open; `404` on a row that is absent or tenant-hidden (see the note above) |
+| `GET` | `/api/teams/{id}/secrets` | team member | List team's generic secrets; `last4` / `fingerprint` only for a team admin (and the owner of a personal record), absent below |
+| `POST` | `/api/teams/{id}/secrets` | team admin | Create — a secret named `forge_token`, `gitlab_token`, `github_token` or the `forge.secret` a bot of the team declares is what every lane with no pin or binding for that name presents to the forge: it takes a live session, a personal access token is refused (`403`); any other name stays open |
+| `PATCH` | `/api/teams/{id}/secrets/{secret_id}` | team admin | Update — a **rename** takes a live session (a team secret's name is the workflow secret name every lane resolves it under, `forge_token` included): a personal access token is refused (`403`); so does **rotating the value** of a secret a lane presents to a forge — named `forge_token`, `gitlab_token`, `github_token` or a bot's `forge.secret`, or bound or pinned under one of those names; every other rotation stays open |
+| `DELETE` | `/api/teams/{id}/secrets/{secret_id}` | team admin, live session | Delete — every lane that pinned, bound or named the secret falls through to the next candidate, so a personal access token is refused (`403`), a revoked session's access token too (`401`); `404` on a row that is absent or tenant-hidden |
 | `GET` | `/api/me/secrets` | member | Personal secrets |
 | `POST` | `/api/me/secrets` | member | Create |
-| `PATCH` | `/api/me/secrets/{secret_id}` | per record scope | Update |
-| `DELETE` | `/api/me/secrets/{secret_id}` | per record scope | Delete — `404` on a row that is absent or tenant-hidden (see the note above) |
+| `PATCH` | `/api/me/secrets/{secret_id}` | per record scope | Update — renaming a **team** secret, or rotating one a lane presents to a forge, through this path takes a live session, as above; a personal secret's rename and rotation stay open |
+| `DELETE` | `/api/me/secrets/{secret_id}` | per record scope | Delete — deleting a **team** secret through this path takes a live session, as above; a personal secret's delete stays open; `404` on a row that is absent or tenant-hidden (see the note above) |
 | `GET` | `/api/teams/{id}/bots/{bot_id}/bindings` | team member | List bot bindings |
-| `POST` | `/api/teams/{id}/bots/{bot_id}/bindings` | team admin | Create binding |
-| `PATCH` | `/api/teams/{id}/bots/{bot_id}/bindings/{binding_id}` | team admin | Update |
-| `DELETE` | `/api/teams/{id}/bots/{bot_id}/bindings/{binding_id}` | team admin | Delete |
+| `POST` | `/api/teams/{id}/bots/{bot_id}/bindings` | team admin, live session | Create binding — it chooses which stored secret every unattended lane of the bot presents, so a personal access token is refused (`403`), a revoked session's access token too (`401`) |
+| `PATCH` | `/api/teams/{id}/bots/{bot_id}/bindings/{binding_id}` | team admin, live session | Update — refused to a personal access token (`403`), like the create |
+| `DELETE` | `/api/teams/{id}/bots/{bot_id}/bindings/{binding_id}` | team admin, live session | Delete — the bot's lanes then present the team's own secret of that name, so a personal access token is refused (`403`), like the create |
 
 Sources:
 [pkg/server/byok_routes.go](../pkg/server/byok_routes.go),
@@ -470,6 +580,22 @@ not enabled on this server`.
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}` | bot editor | Delete the bot |
 | `POST` | `/api/teams/{id}/bot-sources/{slug}/fork` | bot editor | Fork a baked catalog bot (`{from}`) into an editable copy |
 | `POST` | `/api/teams/{id}/bot-sources/{slug}/import` | bot editor | Import a `.botz` archive (multipart `file`) or a folder (multipart `files`, one part per file), plus `replace`, through the same write as the whole-bundle `PUT` |
+
+Every write of a bot source above — the bundle `PUT`, a file put or delete,
+a fork, an import, the bot's delete — and their platform twins
+(`/api/admin/bots/{slug}…`), the cloud create (`POST /api/v1/bots`) and the
+assistant's commit (`POST /api/v1/assistant/authoring/commit`) compare the
+bot's **credential facts** before and after: the manifest's `routing`,
+`forge.secret`, `forge.token_scopes`, `forge.review_bots` and
+`dependencies`, and each workflow's `secrets`, MCP servers, `mcp`,
+`sandbox`, `backend`, `default_backend`, `model`, `interaction_model`,
+`provider`, `fallbacks`, `capabilities` and `connection`. A write that
+changes one takes a live session: a personal access token is refused
+(`403`, the facts named in the message). A creation is judged against no
+bot at all, so a new bot naming any of them counts as a change; a bot's
+delete is judged against the bundle the lanes fall through to (the platform
+override, else the baked bot of the slug), and is open when nothing answers
+below. A write that leaves every fact as stored stays open.
 
 Every write validates the whole file map. A key ending in `.bot.yaml` — an
 author document, a draft of a `.bot`, never what launches — is refused with
@@ -667,6 +793,7 @@ card's own team beyond that. Sources:
 |---|---|---|---|
 | `GET` | `/api/teams/{id}/forge/connections` | team member | List forge connections |
 | `POST` | `/api/teams/{id}/forge/connections` | team admin | Connect a forge (PAT / OAuth / GitHub-App install) |
+| `PATCH` | `/api/teams/{id}/forge/connections/{conn_id}` | team admin | One of `webhook_base_url`, `security_read_enabled`, `pat` per request. Pinning a non-empty `webhook_base_url` takes a live session — the next reconcile re-registers the connection's hook secrets at that base — so a personal access token is refused (`403`); clearing it (`""`) stays open |
 | `DELETE` | `/api/teams/{id}/forge/connections/{conn_id}` | team admin | Remove a connection |
 | `GET` | `/api/teams/{id}/forge/connections/{conn_id}/health` | team member | Connection health / token probe |
 | `POST` | `/api/teams/{id}/forge/connections/{conn_id}/refresh` | team member | GitHub App only: re-probe live installation grants, persist them, and force a fresh token mint |
@@ -675,13 +802,13 @@ card's own team beyond that. Sources:
 | `GET` | `/api/teams/{id}/forge/repos` | team member | Team's forge-linked repos |
 | `POST` | `/api/teams/{id}/forge/repos` | team admin | Create a repo (opt-in `RepoCreator` capability) |
 | `GET` | `/api/teams/{id}/forge/oauth-apps` | team member | List per-tenant OAuth apps |
-| `POST` | `/api/teams/{id}/forge/oauth-apps` | team admin | Register an OAuth app (`manual` / `auto` / `auto_from_connection`) |
+| `POST` | `/api/teams/{id}/forge/oauth-apps` | team admin | Register an OAuth app (`manual` / `auto` / `auto_from_connection`). A non-empty `webhook_base_url` — the hook base every connection made through the app inherits — takes a live session: a personal access token is refused (`403`) |
 | `DELETE` | `/api/teams/{id}/forge/oauth-apps/{app_id}` | team admin | Remove an OAuth app |
 | `POST` | `/api/teams/{id}/forge/oauth-apps/github-manifest` | team admin | Start the GitHub App-manifest auto-create flow |
 | `GET` | `/api/teams/{id}/forge/repo-bots` | team member | List repo→bot provisionings (integrations) |
 | `GET` | `/api/teams/{id}/forge/repo-bots/preview` | team admin | Preview what enabling a bot set subscribes to (no forge writes) |
 | `POST` | `/api/teams/{id}/forge/repo-bots` | team admin; a repo's FIRST enable mints its hook token, so a personal access token is refused 403 (a reconcile of a provisioned repo mints nothing and passes) | Enable bots on a repo (provision webhook + hook + secret + bindings) |
-| `PATCH` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | team admin | Set the bot set and the repo's operator settings. A PRESENT `bot_ids` replaces the stored set; an ABSENT one keeps it, so a settings-only patch need not echo it; an explicitly empty one is a `400` — `DELETE` removes the integration. In an org that requires provision approval, a patch that widens the repo's automation — adding a bot, turning auto-fix on or sending `schedule_crons`, for example — answers `202 pending_approval` (`409` while another request for the repo is pending) and changes nothing until approved; a caller who manages the org is not parked, nor, under the `shared_credentials` scope, a team that funds its own runs |
+| `PATCH` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | team admin | Set the bot set and the repo's operator settings. A PRESENT `bot_ids` replaces the stored set; an ABSENT one keeps it, so a settings-only patch need not echo it; an explicitly empty one is a `400` — `DELETE` removes the integration. In an org that requires provision approval, a patch that widens the repo's automation — adding a bot, turning auto-fix on or sending `schedule_crons`, for example — answers `202 pending_approval` (`409` while another request for the repo is pending) and changes nothing until approved; a caller who manages the org is not parked, nor, under the `shared_credentials` scope, a team that funds its own runs. A `routing` or `pool` block that changes what the integration holds — here or on the enable — chooses which stored credential its launches spend: a personal access token is refused (`403`); an echoed block stays open |
 | `DELETE` | `/api/teams/{id}/forge/repo-bots/{integration_id}` | team admin | Disable / deprovision (tears down webhook + hook) |
 | `PUT` | `/api/teams/{id}/forge/repo-bots/{integration_id}/routing` | team admin | Flip one lane of the integration between `legacy`, `shadow` and `spine` (`{"lane": "issues", "mode": "spine"}`, ADR-172). It projects the subscriptions first and refuses spine (`409`, with the code and reason) when the lane has no enabled row, a bot's rows overlap, or the webhook config holds hand-pinned `launch_vars`. In an org that requires provision approval, a flip TO spine by a caller who does not manage the org answers `409 approval_required` — except, under the org's `shared_credentials` scope, for a team that funds its own runs; a flip back to `legacy` (`{"lane": "issues", "mode": "legacy"}`) never asks the gate |
 | `POST` | `/api/teams/{id}/forge/repo-bots/{integration_id}/subscriptions/sync` | team admin | Project the integration's forge subscriptions now and answer the report: enabled and disabled rows per bot with their labels and reasons, the warnings, the digest, any hand-pinned `launch_vars` keys. Run it after any manifest change of a bot on a spine-routed integration (until then its deliveries answer `503 subscriptions_stale`) |
@@ -703,7 +830,7 @@ onto cards as `area:`/`mode:`/`prio:` labels. Runbook:
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/teams/{id}/board-binding` | team member | The binding, incl. the effective status map and the last sync |
-| `PUT` | `/api/teams/{id}/board-binding` | team admin | Bind / re-bind (resolves the board and caches its ids) |
+| `PUT` | `/api/teams/{id}/board-binding` | team admin, live session | Bind / re-bind (resolves the board and caches its ids). It chooses which stored connection the sync worker writes through, and to which board, so a personal access token is refused (`403`), a revoked session's access token too (`401`) |
 | `DELETE` | `/api/teams/{id}/board-binding` | team admin | Unbind |
 
 `PUT` takes the board's **address**, never its ids — every id in the stored
@@ -712,8 +839,8 @@ caller cannot point a team at a board it has no rights on:
 
 ```jsonc
 {
-  "owner": "SocialGouv",
-  "number": 203,
+  "owner": "iterion-cloud",
+  "number": 1,
   "owner_kind": "org",              // or "user"; default "org"
   "connection_id": "conn_123",
   "status_map": {                   // optional; default = the shipped five
@@ -892,10 +1019,10 @@ CRUD (operator-side) plus per-provider delivery URLs.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/teams/{id}/webhooks` | team member | List |
+| `GET` | `/api/teams/{id}/webhooks` | team member | List; `token_last4` / `fingerprint` only for a team admin, absent below |
 | `POST` | `/api/teams/{id}/webhooks` | team admin | Create + mint `iwh_` token (shown once) |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}` | team member | Get one |
-| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Update |
+| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin, live session | Update — re-aims the channel the token opened (forge host, key and secret pins), so it asks what the create asks: a personal access token is refused (`403`), a revoked session's access token too (`401`) |
 | `DELETE` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Delete |
 | `POST` | `/api/teams/{id}/webhooks/{webhook_id}/rotate` | team admin | Rotate token + re-seal HMAC |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}/deliveries` | team member | Last ~100 deliveries |
@@ -951,14 +1078,29 @@ pool — full model in [credential-pool.md](credential-pool.md).
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/me/pool` | member | Your pledges and what they have served. Each entry carries its `id` (and `key_id` for an api_key pledge) |
-| `PUT` | `/api/me/pool/{source}/{ref}` | member | Create or update a pledge (ceilings, sharing window, bot allow-list). The body's `key_id` completes an api_key pledge's identity |
+| `PUT` | `/api/me/pool/{source}/{ref}` | member | Create or update a pledge (ceilings, sharing window, bot allow-list). The body's `key_id` completes an api_key pledge's identity. A pledge that lends (any body but `"enabled": false`) takes a live session: a personal access token is refused (`403`); a pause stays open |
 | `DELETE` | `/api/me/pool/entries/{pledge}` | member | Withdraw one pledge by its own id — the only address that names one of two keys of one provider. A pledge of somebody else answers 404 |
 | `DELETE` | `/api/me/pool/{source}/{ref}` | member | Withdraw, kept one release as a shim for the id route. Exact for an `oauth` pair; an api_key pair takes `?key_id=`, and without it a single match is withdrawn while several answer 400 |
 | `GET` | `/api/me/pool/history` | member | The runs your quota served |
 | `GET` | `/api/teams/{id}/pool` | team member | The pool's policy. The donor roster rides along only for an org admin/owner (`canManageOrg`) — who lends, and how much they have given, is the contributors' own business |
-| `PUT` | `/api/teams/{id}/pool` | org admin | Set the audience policy deciding who may draw. The pool document is keyed by ORG, so a team admin/owner who is not also an org admin/owner is refused `403` |
+| `PUT` | `/api/teams/{id}/pool` | org admin | Set the audience policy deciding who may draw. The pool document is keyed by ORG, so a team admin/owner who is not also an org admin/owner is refused `403`. A write that sets the audience or switches the pool on takes a live session: a personal access token is refused (`403`); `{"enabled": false}` alone stays open |
 
 Source: [pkg/server/credpool_routes.go](../pkg/server/credpool_routes.go).
+
+The named pools and the routing levels choose which stored credential a lane
+spends, so their writes take a live session too — a personal access token is
+refused (`403`), a revoked session's access token (`401`), a super-admin's
+token included: `PUT`/`DELETE` of a pool attachment at every level
+(`/api/teams/{id}/pool-attachment`, `/api/teams/{id}/bots/{bot}/pool-attachment`,
+`/api/orgs/{id}/pool-attachment`, `/api/admin/llm/pool-attachment`),
+`PUT /api/pools/{id}` (switching a pool off alone stays open),
+`PUT /api/pools/{id}/entries`, `PUT /api/teams/{id}/routing-policy`,
+`PUT /api/orgs/{id}/routing-policy` and
+`PUT /api/admin/settings/platform-credentials`,
+`PATCH /api/orgs/{id}/credential-audience` (which of the org's teams spend its
+shared credentials) and `PUT /api/admin/teams/{id}/llm-fallback`
+([pkg/server/pool_routes.go](../pkg/server/pool_routes.go),
+[pkg/server/routing_policy_routes.go](../pkg/server/routing_policy_routes.go)).
 
 ## Cloud schedules
 
@@ -968,8 +1110,8 @@ Recurring bots, the cloud counterpart of `iterion schedule` —
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/teams/{id}/schedules` | team member | List the team's cron-scheduled bots |
-| `POST` | `/api/teams/{id}/schedules` | team admin | Create a schedule |
-| `PATCH` | `/api/teams/{id}/schedules/{sid}` | team admin | Update one |
+| `POST` | `/api/teams/{id}/schedules` | team admin | Create a schedule — one that sets `repo_url`, `key_overrides`, `routing` or `pool` takes a live session: a personal access token is refused (`403`) |
+| `PATCH` | `/api/teams/{id}/schedules/{sid}` | team admin | Update one — a patch that changes `repo_url`, `key_overrides`, `routing` or `pool` (set, replace or clear) takes a live session: a personal access token is refused (`403`); echoing the stored values back stays open |
 | `DELETE` | `/api/teams/{id}/schedules/{sid}` | team admin | Remove one |
 
 `key_overrides` (provider → api key id) on the create and the `PATCH` pins
@@ -999,9 +1141,9 @@ on `server_info.triggers_enabled` —
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/v1/triggers` | authenticated (no role) | List subscriptions (team-scoped in cloud) |
-| `POST` | `/api/v1/triggers` | member | Create one |
+| `POST` | `/api/v1/triggers` | member | Create one — a team admin's live session when it pins a key or a secret (`key_overrides`, `secret_overrides`): a personal access token is refused (`403`) |
 | `GET` | `/api/v1/triggers/{id}` | authenticated (no role) | Read one |
-| `PUT` | `/api/v1/triggers/{id}` | member | Replace one |
+| `PUT` | `/api/v1/triggers/{id}` | member | Replace one — a team admin's live session when the write decides the pins (changes them, or anything but `enabled` on a pinned row): a personal access token is refused (`403`) |
 | `DELETE` | `/api/v1/triggers/{id}` | member | Remove one |
 | `POST` | `/api/v1/triggers/emit` | member | Publish a custom event onto the bus |
 | `GET` | `/api/v1/triggers/health` | authenticated (no role) | The in-process schedule scheduler's liveness — a local-mode surface: cloud fires schedules through cloudsched, so there it answers `scheduler_running: false` |
@@ -1178,7 +1320,7 @@ so a new id-addressed route cannot land unclassified:
 | `/api/v1/native/labels/{label}`, `/api/v1/native/board/…` | board vocabulary and config of the active team's store |
 | `/api/v1/bots/{name}…` (the list read and its `include` parameter: [Bot, plugin and board-card list reads](#bot-plugin-and-board-card-list-reads)) | the dispatch catalog: a tiered namespace by design (team > platform > baked), not an authored-resource id |
 | `/api/assistant-watches/{watchID}` | fixed compatibility sibling of the run-addressed `DELETE /api/runs/{id}/assistant-watches/{watchID}`: the stop resolves the watch's target run under the caller's active team |
-| `/api/v1/marketplace/…` | public marketplace family (anonymous reads, repo-coordinate installs); the browse routes serve a public view — the submitter and reviewer account ids, the review timestamp and the reject reason are only returned to the submitter and to super-admins (`marketplace.ForViewer`); the moderation queue stays whole |
+| `/api/v1/marketplace/…` | public marketplace family (anonymous reads, repo-coordinate installs); the browse routes serve a public view — the submitter and reviewer account ids, the review timestamp and the reject reason are only returned to the submitter and to super-admins (`marketplace.ForViewer`); the moderation queue stays whole; in cloud a submitted or downloaded `repo_url` is cloned over `https://` only, from a public host, through the connect-time git guard (`pkg/secure/gitproxy`, hatch `ITERION_MARKETPLACE_ALLOW_PRIVATE`) |
 | `/api/v1/mcp/…` | per-run token over single-tenant store surfaces |
 | `/api/webhooks/…` | signature-authenticated deliveries |
 | `/api/examples/{name…}`, `/api/local/…`, `/api/projects/{id}`, `/api/v1/pipeline-board/workspace-images/{path…}`, `/api/v1/plugins/{name}…`, `/brand/{file}` | deployment-local or static surfaces with no tenant dimension (local registries, workdir files, the plugin tree, brand assets) |
@@ -1192,8 +1334,8 @@ so a new id-addressed route cannot land unclassified:
 | `POST` | `/api/v1/pipeline-board/tasks/{id}/launch` | member | Launch the bot a pipeline-board task names, bypassing the ready-state ranking — the same `gateLaunch` admission as `POST /api/runs` |
 | `POST` | `/api/runs/preview-cost` | authenticated (no role) | Estimate cost before launch — of the whole program a launch of the same `file_path`/`source` compiles, so a bot in several files is priced across its unit, fragments included, with the bundle's `prompts/*.md` merged the way the launch merges them. A main handed over inline with no directory behind it carries `import` lines whose fragments did not travel: no price is answered and `notes` says `unit_not_loaded`. A program the launch would refuse — a load error (a fragment the import cannot read) or a compile error (C003 and friends) — is not priced either: `notes` says `workflow_errors`. |
 | `POST` | `/api/runs/uploads` | authenticated (no role) | Upload an attachment — staged through the run store's `StagingStore` seam (the `staged_uploads` collection + `uploads/<upload-id>/` in the bucket, under the caller's tenant; swept after an hour), then promoted by the launch that names the id |
-| `GET` | `/api/runs/{id}` | viewer (run tenant) | Run state |
-| `GET` | `/api/runs/{id}/events` | viewer | Event log |
+| `GET` | `/api/runs/{id}` | viewer (run tenant) | Run state; `run.cred_fingerprints` only for an admin of the run's team, absent below |
+| `GET` | `/api/runs/{id}/events` | viewer | Event log; the `credential_fingerprint` payload keys only for an admin of the run's team, absent below |
 | `GET` | `/api/runs/{id}/workflow` | viewer | Workflow source attached to the run |
 | `GET` | `/api/runs/{id}/artifacts/{node}` | viewer | Artifact versions for a node |
 | `GET` | `/api/runs/{id}/artifacts/{node}/{version}` | viewer | One artifact |
@@ -1207,10 +1349,10 @@ so a new id-addressed route cannot land unclassified:
 | `POST` | `/api/runs/{id}/pause` | member | Pause |
 | `POST` | `/api/runs/{id}/resume` | member | Resume (re-publishes through the queue) |
 | `POST` | `/api/runs/{id}/fork` | member | Fork at a prior turn |
-| `POST` | `/api/runs/{id}/merge` | member | Land the run's storage branch on a target branch. For a **repo-targeted** run — whose workspace is gone by the time it returns — the server materialises its own clone of the launch ref, runs the same merge pipeline, and pushes the advanced target back to the forge (never force). The merge is persisted as merged only once the forge has it; a refused push records `merge_status=failed`. |
-| `GET` | `/api/runs/{id}/merge/conflicts` | viewer | Conflicting paths left by a merge attempt |
-| `POST` | `/api/runs/{id}/merge/conflicts/resolve` | member | Resolve one conflicting path with supplied content |
-| `POST` | `/api/runs/{id}/merge/conflicts/resolve-with-agent` | member | Delegate one conflict to the resolver agent (`ITERION_CONFLICT_RESOLVER_MODEL`) |
+| `POST` | `/api/runs/{id}/merge` | member | Land the run's storage branch on a target branch. For a **repo-targeted** run — whose workspace is gone by the time it returns — the server materialises its own clone of the launch ref, runs the same merge pipeline, and pushes the advanced target back to the forge (never force). The merge is persisted as merged only once the forge has it; a refused push records `merge_status=failed`. A `commit_message` over 65536 bytes or a `merge_into` over 4096 is refused 400 (`merge_request_over_bound`) before any claim. |
+| `GET` | `/api/runs/{id}/merge/conflicts` | viewer | Conflicting paths left by a merge attempt; a path that is a symbolic link, not a regular file inside the repository, under a linked directory, a file with other names (hard links), or over the listing's [bounds](environment-variables.md#merge-conflict-listing-server) is listed with a `read_err` refusal and no content (resolve it with git); 503 + `Retry-After` (`merge_conflict_admission`) past the listings' own [memory ceiling](environment-variables.md#merge-conflict-listing-server), 429 + `Retry-After` (`merge_conflict_org_share`) past the run's organization's share of it, 409 (`merge_pending_over_bound`) when the run's recorded pending merge is over its bound, 500 (`merge_conflict_bounds`) on a malformed bound; the response is written a MiB at a time, each under a deadline, and a client that stops reading has its connection reset |
+| `POST` | `/api/runs/{id}/merge/conflicts/resolve` | member | Resolve one conflicting path with supplied content; answers the fresh listing, under the same ceiling, refusals and deadline |
+| `POST` | `/api/runs/{id}/merge/conflicts/resolve-with-agent` | member | Delegate the conflicts to the resolver agent (`ITERION_CONFLICT_RESOLVER_MODEL`), which shows its model the files whose prompt fits `ITERION_MERGE_CONFLICT_AGENT_PROMPT_MB` and bounds its model call by `ITERION_MERGE_CONFLICT_AGENT_TIMEOUT`; answers the fresh listing with `agent_skipped`, each file it left conflicted and why, under the same ceiling, refusals and deadline |
 | `POST` | `/api/runs/{id}/merge/conflicts/finalize` | member | Commit the resolved merge and continue the pipeline |
 | `POST` | `/api/runs/{id}/merge/conflicts/abort` | member | Abandon the merge; the storage branch is preserved |
 | `POST` | `/api/runs/{id}/commit-and-finalize` | member | Commit pending work and finalise |
@@ -1246,9 +1388,11 @@ Source: [pkg/server/runs.go](../pkg/server/runs.go).
 | `POST` | `/api/admin/orgs/{id}/status` | super-admin | Suspend / read-only / activate |
 | `GET` | `/api/admin/orgs/{id}/usage` | super-admin | Usage snapshot |
 | `GET` | `/api/admin/orgs/{id}/teams` | super-admin | List the org's teams |
+| `GET` | `/api/admin/mfa/inventory` | super-admin | Count enrolled factors and active recovery batches by `method`, `algorithm` and `class`. Each entry in `factors` has a `count`. Pending enrollments and exhausted batches are excluded |
 | `GET` | `/api/admin/users` | super-admin | List users (`?offset=&limit=` pagination, limit default 50 / max 200; `?q=` matches an email PREFIX or an exact user id — not a substring, so the match rides the unique index on `email`) |
 | `GET` | `/api/admin/users/{id}` | super-admin | One account's file: status, last sign-in, whether a password sign-in is possible at all, its SSO links, and the orgs/teams it was **granted** — not what it could reach. See [administering accounts](ticket-context.md#an-account-signs-in-and-sees-nothing) |
 | `PATCH` | `/api/admin/users/{id}` | super-admin | Status / super-admin flag / name / `email` — the address moves at once (no link: the administrator vouches), in the same write as the rest of the edit; both addresses are notified, a `user.email_changed` audit line names both, and the account's pending address change and reset links end; the personal organization and team follow as on `POST /api/auth/email/confirm`. On the caller's own account a personal access token answers `403` (the address is the recovery channel: a reset would mint a password the token may not mint). `409 email_taken`, `email_declared_by_operator`, `email_changed_meanwhile`; `400 invalid_email`, `email_unchanged` |
+| `POST` | `/api/admin/users/{id}/sessions/revoke-all` | super-admin, fresh platform proof | End another account's sessions |
 | `POST` | `/api/admin/users/{id}/reset-password` | super-admin | Force a user's password reset; disabled accounts return 422 and must be explicitly re-enabled first; a personal access token answers `403` for its own account |
 | `POST` | `/api/admin/users/{id}/erase` | super-admin | Erase the account by anonymization (GDPR art. 17, [ADR-159](adr/159-identity-data-lifecycle-erasure-by-anonymization.md)): the row keeps its id as a pseudonym under `erased-<id>@erased.invalid` with status `erased`; name, password, SSO links, memberships, pending invitations, sessions (deleted), personal access tokens (revoked), push subscriptions, the person's own subscription credentials and pool pledges, personal API keys and secrets go; run notes it wrote name its id; its config-share edits lose IP and user agent; the audit rows it acted in lose IP, user agent and address, the rows naming it otherwise the address — under every address the account held, not only its current one; its pending address change goes and the addresses it held are free again; the personal org is scheduled for purge. Idempotent (`already_erased`); the `user.erased` audit line is written for an interrupted erasure too, with `incomplete: true`. `422 self_erasure` on the caller's own account, `409 last_org_owner` for the last owner of a shared org; an erased account then answers `409 user_erased` to `PATCH` and `422` to `reset-password` |
 | `GET` | `/api/admin/audit` | super-admin | Platform audit log — super-admin actions and every refused sign-in (`auth.login.failed`, attempted address as a peppered digest) (filters: `action`, `actor`, `from`, `to`, `offset`, `limit`) |
@@ -1447,8 +1591,12 @@ Response (plaintext shown once):
 }
 ```
 
-`expires_in_days` is clamped down to `ITERION_PAT_MAX_TTL` when the
-platform sets one. `org_id` is the pinned team's parent org, omitted for example when the
+`expires_in_days` is clamped down to the platform ceiling
+`ITERION_PAT_MAX_TTL` (90 days unless the operator sets another, or `none`);
+`0` asks for no expiry of its own, which the ceiling then bounds. The ceiling
+is read again at every use against the token's `created_at`, so a token
+minted before it was set or lowered stops authenticating once older than it;
+`expires_at` in every token view is that effective expiry. `org_id` is the pinned team's parent org, omitted for example when the
 token carries no team or the org could not be resolved. `team_id` is optional
 in form only: without it the mint pins the caller's ACTIVE team, and answers
 `400` when the caller has none — an unpinned token could never authenticate.
@@ -1494,8 +1642,8 @@ instant stands); a revoked token is neither disabled nor enabled again
 (**409** `pat_revoked`): a revocation is final. The owner or a super-admin
 disables, as they revoke; only the owner enables, from a session — it re-arms
 a credential, which a PAT may not do. **Regenerate** mints a replacement with
-the same name, team pin and expiry INSTANT (clamped to `ITERION_PAT_MAX_TTL`
-from now): re-applying the original duration from now would let a regenerate
+the same name, team pin and effective expiry INSTANT (clamped to
+`ITERION_PAT_MAX_TTL` from now): re-applying the original duration from now would let a regenerate
 renew a token indefinitely, a life its owner never chose — so an expired token
 answers **409** `pat_expired`, as do a revoked one (`pat_revoked`), an
 unpinned one for an account that is not a super-admin (`pat_unpinned`) and

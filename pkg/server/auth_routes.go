@@ -2,9 +2,9 @@ package server
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/arketov/iterion/pkg/auth"
+	"github.com/arketov/iterion/pkg/identity"
 )
 
 // loginRouteBucket, refreshRouteBucket and registerRouteBucket are the
@@ -29,22 +29,13 @@ func (s *Server) registerAuthRoutes() {
 	// isn't surprised, but distributed brute-force is throttled.
 	loginLimit := s.limitRoute(
 		"login", loginRouteBucket,
-		func(r *http.Request) string {
-			// Second tier: rate-limit by email so distributed IPs
-			// hammering one account also throttle. Extracted as a
-			// pre-flight peek; if the body can't be parsed we fall
-			// back to IP-only — the handler will return 400 anyway.
-			email := peekJSONField(r, "email")
-			if email == "" {
-				return ""
-			}
-			return "email:" + strings.ToLower(email)
-		},
+		loginEmailLimitKey,
 	)
 	registerLimit := s.limitRoute("register", registerRouteBucket, nil)
 	refreshLimit := s.limitRoute("refresh", refreshRouteBucket, nil)
 	// Anonymous routes (public via isPublicPath).
 	s.mux.HandleFunc("POST /api/auth/login", loginLimit(s.handleLogin))
+	s.mux.HandleFunc("POST /api/auth/mfa/verify", s.limitRoute("mfa", loginRouteBucket, nil)(s.handleVerifyFactor))
 	// Complete a forced password rotation for a pending_password_change
 	// account (e.g. the bootstrapped super-admin). Public + login-rate-limited
 	// because the user holds no session until they have rotated.
@@ -72,7 +63,7 @@ func (s *Server) registerAuthRoutes() {
 	// requireAuth so the identity is already resolved.
 	s.mux.HandleFunc("POST /api/ws/ticket", s.handleWSTicket)
 	s.mux.HandleFunc("GET /api/auth/invitations/lookup", s.handleInvitationLookup)
-	s.mux.HandleFunc("POST /api/auth/invitations/accept", s.handleInvitationAcceptForLoggedIn)
+	s.mux.Handle("POST /api/auth/invitations/accept", s.requireAuth(http.HandlerFunc(s.handleInvitationAcceptForLoggedIn)))
 
 	// Authenticated routes.
 	s.mux.Handle("GET /api/auth/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
@@ -93,6 +84,11 @@ func (s *Server) registerAuthRoutes() {
 			return ""
 		},
 	)
+	s.mux.Handle("GET /api/me/mfa", s.requireAuth(http.HandlerFunc(s.handleListFactors)))
+	s.mux.Handle("POST /api/me/mfa/totp/begin", s.requireAuth(passwordProofLimit(s.handleBeginTOTP)))
+	s.mux.Handle("POST /api/me/mfa/totp/finish", s.requireAuth(passwordProofLimit(s.handleFinishTOTP)))
+	s.mux.Handle("POST /api/me/mfa/recovery", s.requireAuth(passwordProofLimit(s.handleRegenerateRecovery)))
+	s.mux.Handle("DELETE /api/me/mfa/factors/{id}", s.requireAuth(passwordProofLimit(s.handleRemoveFactor)))
 	s.mux.Handle("POST /api/me/password", s.requireAuth(s.gateDerivation(auth.ChangeCredential, refusePATProof("password", passwordProofLimit(s.handleChangeMyPassword)))))
 	s.mux.Handle("POST /api/me/sessions/revoke-all", s.requireAuth(s.gateDerivation(auth.ChangeCredential, s.handleRevokeAllSessions)))
 	// An address change moves the account's sign-in identifier and recovery
@@ -126,15 +122,37 @@ func (s *Server) registerAuthRoutes() {
 	// audit org routes are registered by their own files.
 	s.registerOrgRoutes()
 
+	s.registerMFAPolicyRoutes()
+
 	// Super-admin only.
+	s.mux.Handle("GET /api/admin/mfa/inventory", s.requireSuperAdmin(http.HandlerFunc(s.handleFactorInventory)))
 	s.mux.Handle("GET /api/admin/users", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminListUsers)))
 	// One account's file: provenance, granted memberships, SSO links.
 	s.mux.Handle("GET /api/admin/users/{id}", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminGetUser)))
 	s.mux.Handle("PATCH /api/admin/users/{id}", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminUpdateUser)))
+	s.mux.Handle("POST /api/admin/users/{id}/sessions/revoke-all", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminEndSessions)))
 	s.mux.Handle("POST /api/admin/users/{id}/reset-password", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminResetUserPassword)))
 	// Erasure by anonymization (GDPR art. 17): the one writer of the
 	// `erased` status.
 	s.mux.Handle("POST /api/admin/users/{id}/erase", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminEraseUser)))
 	s.registerAdminOrgRoutes()
 	s.registerAdminTeamRoutes()
+}
+
+// loginEmailLimitKey is the login limiter's second tier: rate-limit by
+// email so distributed IPs hammering one account also throttle. The
+// address is normalized the way the account store keys it
+// (identity.NormalizeEmail), and read from the body the way the handler
+// decodes it (peekJSONEmail), so every spelling the handler resolves to the
+// same account — the address's case and white space, the field name's
+// case, a duplicate — shares its bucket. It keys the login, the forced
+// rotation and the reset request alike. Extracted as a pre-flight peek; if
+// the body can't be parsed it answers "" and the limit falls back to
+// IP-only — the handler will return 400 anyway.
+func loginEmailLimitKey(r *http.Request) string {
+	email := identity.NormalizeEmail(peekJSONEmail(r))
+	if email == "" {
+		return ""
+	}
+	return "email:" + email
 }

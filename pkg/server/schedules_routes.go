@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,7 @@ func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, struct {
 		Schedules []cloudsched.ScheduledBot `json:"schedules"`
-	}{Schedules: rows})
+	}{Schedules: cloudsched.SchedulesForRead(rows)})
 }
 
 func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +272,11 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "%s", err.Error())
 		return
 	}
+	if len(req.KeyOverrides) > 0 || strings.TrimSpace(req.RepoURL) != "" || routing != nil || createPool != nil {
+		if !s.scheduleCredentialAimAdmitted(w, r, id) {
+			return
+		}
+	}
 	var keyPins map[string]string
 	if len(req.KeyOverrides) > 0 {
 		keyPins = req.KeyOverrides
@@ -317,12 +323,60 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return
 	}
-	s.auditTenant(r, teamID, "schedule.created", "schedule", sb.ID, map[string]any{
-		"bot_id": botID, "cron": cronExpr, "repo_url": sb.RepoURL != "", "disabled": sb.Disabled,
+	createMeta := map[string]any{
+		"bot_id": botID, "cron": cronExpr, "disabled": sb.Disabled,
 		"routing_set": sb.Routing != nil, "key_overrides_set": len(sb.KeyOverrides) > 0,
-	})
+	}
+	schedulePinAudit(sb).put(createMeta, nil)
+	s.auditTenant(r, teamID, "schedule.created", "schedule", sb.ID, createMeta)
 	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, sb)
+	writeJSON(w, cloudsched.ScheduleForRead(sb))
+}
+
+// scheduleCredentialAimAdmitted asks the derivation chokepoint whether the
+// request's credential may choose what a schedule's runs spend and where:
+// its key_overrides pick the stored api keys every tick spends, its routing
+// block the (harness, credential) pairs and providers the launch fold picks
+// a key among (llmroute.Policy), its pool block the shared credential pool
+// every tick draws or opts out of (credpool.Binding), and its repo_url the
+// repository every tick works on with the stored credentials its launch
+// resolves for it. Each choice outlives the credential that writes it, as a
+// webhook's pins do, so a write that sets or changes one asks the question
+// the webhook update asks (auth.MintTeamToken): a personal access token aims
+// no schedule (403), the access token of a revoked session neither (401).
+// Every other field of a schedule — its cadence, vars, policy, pause state —
+// stays open to a personal access token. Reports whether the write may
+// proceed, having answered the refusal when it may not.
+func (s *Server) scheduleCredentialAimAdmitted(w http.ResponseWriter, r *http.Request, id auth.Identity) bool {
+	if _, err := s.checkDerivation(r.Context(), id, auth.MintTeamToken); err != nil {
+		s.derivationError(w, r, err)
+		return false
+	}
+	return true
+}
+
+// scheduleRoutingChanged reports whether a PATCH's routing block changes the
+// stored one: absent changes nothing, null clears a stored block, an object
+// changes the row unless it says what the row says. An edit dialog sends the
+// whole record back, so an echoed block is no routing write; the comparison
+// is on the JSON the route reads and writes, where a nil list and an empty
+// one are the same answer.
+func scheduleRoutingChanged(spoke bool, patch, stored *llmroute.Policy) (bool, error) {
+	if !spoke {
+		return false, nil
+	}
+	if patch == nil || stored == nil {
+		return patch != stored, nil
+	}
+	a, err := json.Marshal(patch)
+	if err != nil {
+		return false, err
+	}
+	b, err := json.Marshal(stored)
+	if err != nil {
+		return false, err
+	}
+	return !bytes.Equal(a, b), nil
 }
 
 // resolveRepoIntegrationID maps a schedule's repo_url onto the team's
@@ -544,6 +598,17 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "%s", err.Error())
 		return
 	}
+	repoURLChanged := req.RepoURL != nil && strings.TrimSpace(*req.RepoURL) != cur.RepoURL
+	routingChanged, err := scheduleRoutingChanged(routingSpoke, patchRouting, cur.Routing)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "compare the routing block with the stored one: %v", err)
+		return
+	}
+	if keyPinsSpoke || repoURLChanged || routingChanged || poolSpoke {
+		if !s.scheduleCredentialAimAdmitted(w, r, id) {
+			return
+		}
+	}
 	now := s.scheduleNow()
 	patch := cloudsched.SchedulePatch{UpdatedAt: now}
 	patch.Overlap = req.Overlap
@@ -622,12 +687,14 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return
 	}
-	s.auditTenant(r, teamID, "schedule.updated", "schedule", updated.ID, map[string]any{
+	updateMeta := map[string]any{
 		"bot_id": updated.BotID, "cron_changed": req.Cron != nil, "disabled_changed": req.Disabled != nil,
 		"routing_set": updated.Routing != nil, "routing_changed": len(req.Routing) > 0,
 		"key_overrides_set": len(updated.KeyOverrides) > 0, "key_overrides_changed": keyPinsSpoke,
-	})
-	writeJSON(w, updated)
+	}
+	schedulePinAudit(updated).put(updateMeta, schedulePinAudit(cur))
+	s.auditTenant(r, teamID, "schedule.updated", "schedule", updated.ID, updateMeta)
+	writeJSON(w, cloudsched.ScheduleForRead(updated))
 }
 
 func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
@@ -650,7 +717,9 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return
 	}
-	s.auditTenant(r, teamID, "schedule.deleted", "schedule", sb.ID, map[string]any{"bot_id": sb.BotID})
+	deleteMeta := map[string]any{"bot_id": sb.BotID}
+	schedulePinAudit(sb).put(deleteMeta, nil)
+	s.auditTenant(r, teamID, "schedule.deleted", "schedule", sb.ID, deleteMeta)
 	w.WriteHeader(http.StatusNoContent)
 }
 

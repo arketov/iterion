@@ -192,7 +192,7 @@ func TestTheRunRefSmudgesLFSObjectsBehindForgeAuth(t *testing.T) {
 	r, _ := forgeRunner(t)
 	f := newLFSForge(t, false, false)
 	msg := &queue.RunMessage{RunID: "run-lfs-ref", RepoURL: f.url, RepoSHA: "feat"}
-	dir, _, err := r.prepareRepoWorkspace(cloneCredCtx("forge_token"), cloneCredWorkflow(), msg)
+	dir, _, err := r.prepareRepoWorkspace(cloneCredCtx(t, "forge_token", msg.RepoURL), msg)
 	if err != nil {
 		forge, _ := f.logs()
 		t.Fatalf("prepareRepoWorkspace on a private ref carrying an LFS object: %v\nthe forge saw:\n%s", err, strings.Join(forge, "\n"))
@@ -207,12 +207,12 @@ func TestTheRestoredChainSmudgesLFSObjectsBehindForgeAuth(t *testing.T) {
 	r, _ := forgeRunner(t)
 	f := newLFSForge(t, false, false)
 	msg := &queue.RunMessage{RunID: "run-lfs-restore", TenantID: "team-a", RepoURL: f.url, RepoSHA: "main", Resume: &queue.ResumeSpec{}}
-	ctx := store.WithIdentity(cloneCredCtx("forge_token"), "team-a", "")
+	ctx := store.WithIdentity(cloneCredCtx(t, "forge_token", msg.RepoURL), "team-a", "")
 	if err := r.cfg.Store.SaveRun(ctx, &store.Run{ID: msg.RunID, TenantID: msg.TenantID, FinalBranch: "feat",
 		FinalCommit: gitOut(t, f.seed, "rev-parse", "HEAD")}); err != nil {
 		t.Fatalf("seed the banked run: %v", err)
 	}
-	dir, _, err := r.prepareRepoWorkspace(ctx, cloneCredWorkflow(), msg)
+	dir, _, err := r.prepareRepoWorkspace(ctx, msg)
 	if err != nil {
 		t.Fatalf("prepareRepoWorkspace on a re-execution: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestTheLFSStorageHostNeverSeesTheForgeCredential(t *testing.T) {
 	r, _ := forgeRunner(t)
 	f := newLFSForge(t, true, true)
 	msg := &queue.RunMessage{RunID: "run-lfs-storage", RepoURL: f.url}
-	dir, _, err := r.prepareRepoWorkspace(cloneCredCtx("forge_token"), cloneCredWorkflow(), msg)
+	dir, _, err := r.prepareRepoWorkspace(cloneCredCtx(t, "forge_token", msg.RepoURL), msg)
 	if err != nil {
 		t.Fatalf("prepareRepoWorkspace: %v", err)
 	}
@@ -258,20 +258,22 @@ func TestTheLFSStorageHostNeverSeesTheForgeCredential(t *testing.T) {
 // storage hosts, so the forge header must not ride the environment at all.
 func TestAnSSHRemoteCarriesNoForgeHeader(t *testing.T) {
 	for _, remote := range []string{"ssh://git@forge.example/o/r.git", "git@forge.example:o/r.git"} {
-		cmd, _, err := newGitCmd(context.Background(), "", cloneCredTestToken, remote, nil, "clone", remote, t.TempDir())
+		cmd, _, cleanup, err := newGitCmd(context.Background(), "", cloneCredTestToken, remote, nil, "clone", remote, t.TempDir())
 		if err != nil {
 			t.Fatalf("newGitCmd(%q): %v", remote, err)
 		}
+		cleanup()
 		for _, kv := range cmd.Env {
 			if strings.Contains(kv, "AUTHORIZATION") || strings.Contains(strings.ToLower(kv), "extraheader") {
 				t.Errorf("remote %q: env entry %q carries the forge header", remote, kv)
 			}
 		}
 	}
-	cmd, _, err := newGitCmd(context.Background(), "", cloneCredTestToken, "https://forge.example/o/r.git", nil, "clone")
+	cmd, _, cleanup, err := newGitCmd(context.Background(), "", cloneCredTestToken, "https://forge.example/o/r.git", nil, "clone")
 	if err != nil {
 		t.Fatalf("newGitCmd(https): %v", err)
 	}
+	cleanup()
 	scoped := false
 	for _, kv := range cmd.Env {
 		if strings.HasPrefix(kv, "GIT_CONFIG_KEY_") && strings.HasSuffix(kv, "=http.https://forge.example/.extraHeader") {

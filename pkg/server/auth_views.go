@@ -9,6 +9,7 @@ import (
 
 	"github.com/arketov/iterion/internal/httpx"
 	"github.com/arketov/iterion/pkg/auth"
+	"github.com/arketov/iterion/pkg/auth/mfa"
 	"github.com/arketov/iterion/pkg/identity"
 )
 
@@ -19,12 +20,14 @@ import (
 // carries. /api/auth/me marks individually corrupt orgs unavailable; a read
 // it cannot complete is answered as an error, never as an empty tree.
 type AuthMeResponse struct {
-	User          UserView      `json:"user"`
-	Orgs          []OrgTreeView `json:"orgs"`
-	ActiveOrg     string        `json:"active_org_id,omitempty"`
-	ActiveOrgRole string        `json:"active_org_role,omitempty"`
-	ActiveTeam    string        `json:"active_team_id,omitempty"`
-	ActiveRole    string        `json:"active_role,omitempty"`
+	MFARecordsArmed bool          `json:"mfa_records_armed"`
+	Restricted      bool          `json:"restricted,omitempty"`
+	User            UserView      `json:"user"`
+	Orgs            []OrgTreeView `json:"orgs"`
+	ActiveOrg       string        `json:"active_org_id,omitempty"`
+	ActiveOrgRole   string        `json:"active_org_role,omitempty"`
+	ActiveTeam      string        `json:"active_team_id,omitempty"`
+	ActiveRole      string        `json:"active_role,omitempty"`
 	// SessionLineage is the lineage of the refresh session the presented
 	// access token belongs to — what POST /api/auth/logout?lineage= names, so
 	// a client's pending sign-out ends that session and no other. Empty for a
@@ -48,6 +51,8 @@ type AuthMeResponse struct {
 // answer an error for a credential already minted. A client reads the tree
 // from GET /api/auth/me.
 type AuthSessionResponse struct {
+	ActID         string   `json:"act_id,omitempty"`
+	Restricted    bool     `json:"restricted,omitempty"`
 	User          UserView `json:"user"`
 	ActiveOrg     string   `json:"active_org_id,omitempty"`
 	ActiveOrgRole string   `json:"active_org_role,omitempty"`
@@ -77,12 +82,13 @@ type OrgTreeView struct {
 }
 
 type UserView struct {
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Name         string `json:"name,omitempty"`
-	Status       string `json:"status"`
-	IsSuperAdmin bool   `json:"is_super_admin"`
-	CreatedAt    string `json:"created_at,omitempty"`
+	RecoveryPending *bool  `json:"recovery_pending,omitempty"`
+	ID              string `json:"id"`
+	Email           string `json:"email"`
+	Name            string `json:"name,omitempty"`
+	Status          string `json:"status"`
+	IsSuperAdmin    bool   `json:"is_super_admin"`
+	CreatedAt       string `json:"created_at,omitempty"`
 	// UpdatedAt and LastLoginAt answer "is this account dormant, or was it
 	// never able to sign in at all?" — the first question an operator asks
 	// about an account that reports seeing nothing, and the one the admin
@@ -154,6 +160,18 @@ type adminUpdateUserReq struct {
 
 // ---- Helpers ----
 
+func (s *Server) profileView(ctx context.Context, u identity.User) (UserView, error) {
+	v := s.toUserView(u)
+	if s.authSvc.RecordsEnabled() {
+		pending, err := s.authSvc.RecoveryPending(ctx, u)
+		if err != nil {
+			return UserView{}, err
+		}
+		v.RecoveryPending = &pending
+	}
+	return v, nil
+}
+
 func (s *Server) toUserView(u identity.User) UserView {
 	v := UserView{
 		ID:           u.ID,
@@ -200,6 +218,7 @@ func isBrowserClient(r *http.Request) bool {
 // context and access token, and — for a route that minted one — the
 // refresh session.
 type mintedSession struct {
+	restricted     bool
 	user           identity.User
 	orgID          string
 	orgRole        identity.OrgRole
@@ -214,6 +233,7 @@ type mintedSession struct {
 func loginSession(res auth.LoginResult) mintedSession {
 	return mintedSession{
 		user:           res.User,
+		restricted:     res.Restricted,
 		orgID:          res.ActiveOrgID,
 		orgRole:        res.ActiveOrgRole,
 		teamID:         res.ActiveTeamID,
@@ -247,6 +267,8 @@ func switchSession(sw auth.SwitchResult) mintedSession {
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, m mintedSession) {
 	s.setAuthCookies(w, m.access, m.accessExpires, m.refresh, m.refreshExpires)
 	resp := AuthSessionResponse{
+		ActID:         auth.ActID(r.Context()),
+		Restricted:    m.restricted,
 		User:          s.toUserView(m.user),
 		ActiveOrg:     m.orgID,
 		ActiveOrgRole: string(m.orgRole),
@@ -264,10 +286,104 @@ func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, m mintedSe
 // connect the response to the cause logged by the shared HTTP writer.
 const identityUnavailable = httpx.InternalServerError
 
+// passwordHashingRetryAfter is the Retry-After of a password route refused
+// because the hashing memory budget was full: the budget frees as soon as
+// one hash in flight finishes, well under a second at the default cost.
+const passwordHashingRetryAfter = "1"
+
+// passwordHashingBusy answers a password route whose hash or verification
+// did not get the hashing memory budget in time (auth.ErrPasswordHashingBusy):
+// 503 `password_hashing_busy` with a Retry-After, the transient answer a
+// client retries rather than a refusal of its credential.
+func (s *Server) passwordHashingBusy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", passwordHashingRetryAfter)
+	s.httpErrorCode(w, r, http.StatusServiceUnavailable, "password_hashing_busy", "%s", auth.ErrPasswordHashingBusy.Error())
+}
+
 // authError answers err with the status mapAuthErrorStatus gives it: a
-// refusal (4xx) carries its own message, a failure (5xx) is answered by
-// identityFailure.
+// refusal (4xx) carries its own message, a busy password hashing budget
+// answers 503 with a Retry-After (passwordHashingBusy), any other failure
+// (5xx) is answered by identityFailure.
 func (s *Server) authError(w http.ResponseWriter, r *http.Request, err error) {
+	if auth.RemovalApplied(err) {
+		writeLocalRemoval(w, r, http.StatusOK)
+		return
+	}
+	switch {
+	case errors.Is(err, auth.ErrMFAUnknown):
+		s.credentialError(w, r, http.StatusServiceUnavailable, "mfa_state_unknown", auth.ErrMFAUnknown.Error())
+		return
+	case errors.Is(err, auth.ErrPolicyInvalid):
+		s.credentialError(w, r, http.StatusBadRequest, "mfa_policy_invalid", auth.ErrPolicyInvalid.Error())
+		return
+	case errors.Is(err, auth.ErrPolicyConflict):
+		s.credentialError(w, r, http.StatusConflict, "mfa_policy_conflict", auth.ErrPolicyConflict.Error())
+		return
+	case errors.Is(err, auth.ErrPolicyNotMet):
+		s.credentialError(w, r, http.StatusForbidden, "mfa_policy_not_met", auth.ErrPolicyNotMet.Error())
+		return
+	case errors.Is(err, auth.ErrPATPolicy):
+		if id, ok := auth.FromContext(r.Context()); ok && id.Credential == auth.CredentialPAT {
+			s.auditPlatform(r, "", "mfa.pat_refused", "pat", id.CredentialID, map[string]any{"owner_id": id.UserID})
+		}
+		s.credentialError(w, r, http.StatusForbidden, "mfa_pat_refused", auth.ErrPATPolicy.Error())
+		return
+	}
+	var prompt *auth.ChallengeError
+	if errors.As(err, &prompt) {
+		s.auditPlatform(r, "", "mfa.challenge_issued", "user", prompt.AccountID, nil)
+		s.reflectAllowedOrigin(w, r)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, http.StatusForbidden, map[string]any{"error_code": "mfa_required", "error": auth.ErrSecondFactor.Error(), "challenge": prompt.Prompt})
+		return
+	}
+	if errors.Is(err, auth.ErrRestricted) {
+		s.credentialError(w, r, http.StatusForbidden, "restricted_session", auth.ErrRestricted.Error())
+		return
+	}
+	if errors.Is(err, auth.ErrStepUp) {
+		category := auth.StepUpCategory(err)
+		if category == "" {
+			category = s.requestPolicy(r).category
+		}
+		guidance := "Sign in again with an interactive session."
+		switch category {
+		case mfa.Platform:
+			guidance = "Sign in again with an untainted authenticator if enrolled, otherwise an untainted primary credential. Recovery codes cannot authorize platform changes."
+		case mfa.AccountSecurity:
+			guidance = "Sign in again with an authenticator or a recovery code that counts for the account. For first enrollment, prove a primary credential that counts for the account."
+		}
+		age, _ := category.MaximumAge()
+		s.reflectAllowedOrigin(w, r)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, http.StatusForbidden, map[string]any{
+			"error_code": "step_up_required", "error": auth.ErrStepUp.Error(),
+			"category": category, "required_proof": guidance,
+			"maximum_age_seconds": int(age.Seconds()), "act_id": auth.ActID(r.Context()),
+		})
+		return
+	}
+
+	if errors.Is(err, auth.ErrPasswordHashingBusy) {
+		s.passwordHashingBusy(w, r)
+		return
+	}
+	// Every route that changes an account's credentials under its claim
+	// (a password change or reset, an SSO unlink, an admin reset) answers
+	// a claim held past the wait the same way: the client presents the
+	// request again.
+	if errors.Is(err, auth.ErrCredentialNotDurable) {
+		s.credentialError(w, r, http.StatusServiceUnavailable, "credential_not_durable", auth.ErrCredentialNotDurable.Error())
+		return
+	}
+	if errors.Is(err, auth.ErrIdempotencyKeyMismatch) {
+		s.credentialError(w, r, http.StatusUnprocessableEntity, "idempotency_key_mismatch", auth.ErrIdempotencyKeyMismatch.Error())
+		return
+	}
+	if errors.Is(err, auth.ErrCredentialChangeBusy) || errors.Is(err, auth.ErrCredentialConflict) {
+		s.credentialError(w, r, http.StatusConflict, "credential_change_busy", auth.ErrCredentialChangeBusy.Error())
+		return
+	}
 	status := mapAuthErrorStatus(err)
 	if status >= http.StatusInternalServerError {
 		s.identityFailure(w, r, err)
@@ -412,6 +528,21 @@ func (s *Server) authStore() identity.Store {
 
 func mapAuthErrorStatus(err error) int {
 	switch {
+	case errors.Is(err, auth.ErrMFAUnknown):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, auth.ErrPATPolicy), errors.Is(err, auth.ErrPolicyNotMet),
+		errors.Is(err, auth.ErrRestricted), errors.Is(err, auth.ErrStepUp), errors.Is(err, auth.ErrSecondFactor):
+		return http.StatusForbidden
+	case errors.Is(err, auth.ErrPolicyInvalid):
+		return http.StatusBadRequest
+	case errors.Is(err, auth.ErrPolicyConflict), errors.Is(err, auth.ErrCredentialConflict), errors.Is(err, auth.ErrDispatchHeld):
+		return http.StatusConflict
+	case errors.Is(err, auth.ErrCredentialNotDurable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, auth.ErrIdempotencyKeyMismatch):
+		return http.StatusUnprocessableEntity
+	}
+	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials),
 		errors.Is(err, auth.ErrAccountDisabled),
 		errors.Is(err, auth.ErrSessionRevoked),
@@ -420,7 +551,8 @@ func mapAuthErrorStatus(err error) int {
 		errors.Is(err, auth.ErrResetNotFound),
 		errors.Is(err, auth.ErrTokenExpired),
 		errors.Is(err, auth.ErrTokenInvalid),
-		errors.Is(err, auth.ErrTokenRevoked):
+		errors.Is(err, auth.ErrTokenRevoked),
+		errors.Is(err, auth.ErrSSOLinkRemoved):
 		return http.StatusUnauthorized
 	case errors.Is(err, auth.ErrSignupClosed),
 		errors.Is(err, auth.ErrInvitationMismatch),
@@ -475,6 +607,8 @@ func mapAuthErrorStatus(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, auth.ErrGrantRefused):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, auth.ErrPasswordHashingBusy):
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }
@@ -493,8 +627,8 @@ func (s *Server) derivationError(w http.ResponseWriter, r *http.Request, err err
 // `password_changed_sign_in` with its own message and clears the cookies of
 // the session the change ended, so the client sends its user to sign in
 // with the new password instead of retrying into "invalid credentials"; the
-// cause is logged. ErrCredentialChangeBusy answers 409
-// `credential_change_busy`. Everything else goes through authError.
+// cause is logged. Everything else goes through authError, which answers
+// ErrCredentialChangeBusy 409 `credential_change_busy`.
 func (s *Server) credentialChangeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, auth.ErrPasswordChangedSignIn):
@@ -503,9 +637,17 @@ func (s *Server) credentialChangeError(w http.ResponseWriter, r *http.Request, e
 		}
 		s.clearAuthCookies(w)
 		s.httpErrorCode(w, r, http.StatusConflict, "password_changed_sign_in", "%s", auth.ErrPasswordChangedSignIn.Error())
-	case errors.Is(err, auth.ErrCredentialChangeBusy):
-		s.httpErrorCode(w, r, http.StatusConflict, "credential_change_busy", "%s", auth.ErrCredentialChangeBusy.Error())
 	default:
 		s.authError(w, r, err)
 	}
+}
+
+func (s *Server) credentialError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	if id := auth.ActID(r.Context()); id != "" {
+		s.reflectAllowedOrigin(w, r)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, status, map[string]any{"error": message, "error_code": code, "act_id": id})
+		return
+	}
+	s.httpErrorCode(w, r, status, code, "%s", message)
 }

@@ -7,7 +7,7 @@ quotas chantier (#3748) left 14 follow-ups open — 9 of which it had made itsel
 (residuals, promise reductions, side effects, a feature with no way to read
 it). A ticket costs two minutes to open; closing it costs a later session the
 whole context the finder already held. So the finder fixes, and a ticket is
-the exception ([#4050](https://github.com/SocialGouv/iterion/issues/4050)).
+the exception ([#4050](https://github.com/iterion-cloud/iterion/issues/4050)).
 
 ## Triage at discovery
 
@@ -82,9 +82,9 @@ code is in the session's context, then by what a lot unblocks.
 gh issue list --label debt:caused --state open
 gh issue list --label debt:revealed --state all --search 'Refs #<anchor>'
 gh api -X GET search/issues --jq .total_count \
-  -f q='repo:SocialGouv/iterion is:issue created:<from>..<to>'
+  -f q='repo:iterion-cloud/iterion is:issue created:<from>..<to>'
 gh api -X GET search/issues --jq .total_count \
-  -f q='repo:SocialGouv/iterion is:issue closed:<from>..<to> reason:completed'
+  -f q='repo:iterion-cloud/iterion is:issue closed:<from>..<to> reason:completed'
 ```
 
 The trend to watch is opened against closed per week; a chantier's balance is

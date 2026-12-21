@@ -173,6 +173,10 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 		err: forge.ErrRepoExists, wantStatus: 0,
 		why: "a create-time name collision the connections route answers 409 itself",
 	},
+	"forge.ErrTokenNotInspectable": {
+		err: forge.ErrTokenNotInspectable, wantStatus: 0,
+		why: "the forge cannot describe a pasted token; the pat routes answer 400 with the remedy themselves",
+	},
 	"forge.ErrFileConflict": {
 		err: forge.ErrFileConflict, wantStatus: 0,
 		why: "a stale-sha write the config-share route answers 409 itself",
@@ -188,6 +192,10 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 	"forge.ErrSecurityReadMalformed": {
 		err: forge.ErrSecurityReadMalformed, wantStatus: 0,
 		why: "an operator's hand-set secret in the wrong shape",
+	},
+	"forge.ErrSecurityReadForeign": {
+		err: forge.ErrSecurityReadForeign, wantStatus: 0,
+		why: "a team secret holding the security-read name that iterion did not create; the enable route answers 409 itself",
 	},
 	"forge.ErrSecurityReadNoOrgKey": {
 		err: forge.ErrSecurityReadNoOrgKey, wantStatus: 0,
@@ -209,6 +217,10 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 		err: forge.ErrNotMergeable, wantStatus: 0,
 		why: "the merge request cannot take a merge/arming right now — the caller reports it, the forge stays authoritative",
 	},
+	"forge.ErrUnsupportedMergeMethod": {
+		err: forge.ErrUnsupportedMergeMethod, wantStatus: 0,
+		why: "a merge or an arming named a method the implementation cannot honour — refused before the forge: the verdict's merge_error in band, the board merge a 422",
+	},
 
 	// The workflow dispatch. A marker riding BESIDE the forge's own answer
 	// (a typed 404, a 422, a permission error), never a class: it says
@@ -228,6 +240,14 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 	"forge.ErrIncompleteRead": {
 		err: forge.ErrIncompleteRead, wantStatus: 0,
 		why: "a list the forge did not serve whole — the read endpoint answers 502 security_alerts_incomplete_read itself, never a partial list",
+	},
+	"forge.ErrUnsupportedRead": {
+		err: forge.ErrUnsupportedRead, wantStatus: 0,
+		why: "a run read the provider does not serve in the shape asked — the run-read endpoints answer 501 forge_read_unsupported themselves",
+	},
+	"forge.ErrUnsupportedWrite": {
+		err: forge.ErrUnsupportedWrite, wantStatus: 0,
+		why: "a run write the provider does not serve in the shape asked — the run-write endpoints answer 501 forge_write_unsupported themselves",
 	},
 	"forge.ErrAlertNotDismissed": {
 		err: forge.ErrAlertNotDismissed, wantStatus: 0,

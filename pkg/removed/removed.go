@@ -9,7 +9,7 @@
 // migration page that names the entry. Check holds that section to the
 // entry's kind and name; the page's prose of the remedy is kept in step with
 // the entry by review. Each area owns one table in this package (backends.go
-// for the backends); All is their union.
+// for the backends, dsl.go for the DSL constructs); All is their union.
 //
 // The package is a leaf: it imports only the standard library, so every
 // layer may import it, the DSL compiler included.
@@ -93,7 +93,7 @@ const PagePath = "docs/migrations/v8.md"
 
 // PageURL is where a refusal sends its reader: the migration page as GitHub
 // serves it, whose heading anchors are the ones Anchor names.
-const PageURL = "https://github.com/SocialGouv/iterion/blob/main/" + PagePath
+const PageURL = "https://github.com/iterion-cloud/iterion/blob/main/" + PagePath
 
 // SummaryAnchor is the section of the migration page the 8.0.0 release body
 // carries.
@@ -129,6 +129,7 @@ func Link(anchor string) string { return PageURL + "#" + anchor }
 func All() []Removed {
 	var out []Removed
 	out = append(out, backends...)
+	out = append(out, dslConstructs...)
 	return out
 }
 
