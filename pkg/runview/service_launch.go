@@ -2287,6 +2287,11 @@ func (s *Service) spawnRun(
 		s.manager.MarkLeaving(runID)
 		paused = errors.Is(bodyErr, runtime.ErrRunPaused) || errors.Is(bodyErr, runtime.ErrRunPausedOperator)
 		s.logRunOutcome(runID, bodyErr)
+		// Point 1: the engine has written its status, so the episode that
+		// just ended is on the run record. Recorded here, by a direct call —
+		// not off the event bus, whose subscribers lose events at a full
+		// buffer — and without waiting for the event stream to close.
+		s.recordEpisode(runID)
 		// Hand the terminal error to a blocking caller (ADR-046: the
 		// dispatcher's EngineRunner routing through Launch) BEFORE Done
 		// closes, so it returns the same typed error the direct engine.Run

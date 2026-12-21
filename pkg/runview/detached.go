@@ -433,6 +433,10 @@ func waitDetachedExit(s *Service, runID string, logBuf *RunLogBuffer, wait func(
 	if pidS := store.AsPIDStore(s.store); pidS != nil {
 		_ = pidS.RemovePIDFile(runID)
 	}
+	// Point 2: the runner process is gone; the run record says how its
+	// episode ended (a runner that resumed itself by --auto-resume shows
+	// only its last status here — ОВ-1).
+	s.recordEpisode(runID)
 	// Mirror spawnRun's pause handling: a paused runner exits like a
 	// terminal one, but the run is only dormant — keep WS subscribers so
 	// the pause/resume events reach them (the resume's tailers publish to

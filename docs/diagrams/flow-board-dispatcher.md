@@ -47,7 +47,8 @@ flowchart TD
     hooks --> run["runner.Dispatch - the compiled bot runs"]
     run --> afterrun["after_run - on every return of the dispatch, best-effort, it never overrides the verdict"]
     afterrun --> teardown["clean return only - before_remove, remove the directory, deregister the worktree"]
-    teardown --> fin["finishRun on the actor - free the slot, stamp last_run, choose the disposition"]
+    teardown --> rec["record the run's episode on the card - one iterion comment and, on an ending, the last run result; off the actor, best-effort"]
+    rec --> fin["finishRun on the actor - free the slot, stamp last_run, choose the disposition"]
     fin -- "err is nil" --> okd["COMPLETED - maybeTransitionToCompleted to completed_state, default review, retried with backoff while the claim is held, card stamped run_finished and held if that column is eligible and served by the same bot, then Release"]
     fin -- "ErrRunPaused, ErrRunPausedOperator" --> park["PARKED in awaiting_input - claim RETAINED, heartbeat stopped, never retried"]
     fin -- "resume source changed" --> srchold["REVERT to the source state, then Release - last_run kept, source hold (skip kind source_changed; journalled once adopted), never retried"]
@@ -70,7 +71,7 @@ The three **filing** dispositions — COMPLETED, GAVE UP, REVERT — are execute
 | server | takes the exclusive lock on the workspace root, persists the config, starts | `store.AcquireFileLock`, `Manager.SaveConfig`, `Manager.Start` |
 | server | starts the actor, the boot claim sweeps and the gated watchdog | `Dispatcher.Start`, `sweepJournalledClaims`, `startClaimReaper` |
 | server | the four reconcilers, then the tick's own early returns | `tick`, `reconcileStalled`, `refreshRunningStates`, `refreshCostCap` |
-| server | closes the lifecycle of cards answered out of band, releases the claim a settled run left on a card that moved out of `awaiting_input`, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileSettledClaims`, `reconcileStrandedPaused` |
+| server | closes the lifecycle of cards answered out of band, records their runs' episodes on the card, releases the claim a settled run left on a card that moved out of `awaiting_input`, and re-parks a paused last_run after a reboot | `reconcileParked`, `reconcileSettledClaims`, `reconcileStrandedPaused` |
 | forge | discovery, off the actor: unclaimed cards in eligible columns whose hard blockers are done, or open issues by label | `Adapter.ListCandidates`, `BlockersSatisfiedForIssue`, the github, forgejo and gitlab adapters |
 | server | sorts, prunes stale skips, walks against the global and per-state caps | `sortCandidates`, `cmdCandidates.apply`, `hasSlot` |
 | server | routes a fully unassigned card **first**, and steps aside when a pull request already links it | `routeUnassignedIssue`, `linkedPRProbe` |
@@ -113,6 +114,7 @@ The watchdog never clears a claim before deciding: it CAS-**transfers** it, then
 | the run | `runner.Dispatch` in a per-issue workspace | `runs.Launch` onto the queue, then a 3 s poll to terminal |
 | `last_run` on the card | stamped by `finishRun`, when the run ends | stamped right after the launch, so the studio links the LIVE run |
 | a pause | parked in `awaiting_input`, claim **retained** | moved to `awaiting_input` and **released** — `sweepParked` closes it later |
+| the run's episode on the card (one `iterion` comment; on an ending also the `last_run_*` result) | the write points call the shared step (`pkg/dispatcher/episode`) directly, plus one reconcile at start | the run-outcome receiver (`pkg/server/outcome_spine.go`) calls the same step: the event fast path on `run.finished`, `run.failed`, `run.cancelled` and — for the card only — `run.paused`, and the 60 s sweep as the authority (endings of the last 15 minutes, `paused_waiting_human` without a time bound, nothing touched in the last 2 minutes; `paused_operator` only by event). The task store is the run's team's; the replica remembers confirmed pauses in memory only |
 | a refused launch | the ordinary retry ladder | the launch-refusal ledger: 1m, 2m, 4m … capped at 30m, filed `blocked` with a give-up stamp at the attempt cap (default 8) |
 | a drain mid-run | the force-reap arm reverts | the card is left in place and only the claim is released — the run keeps executing on its pod |
 
@@ -140,15 +142,15 @@ The watchdog never clears a claim before deciding: it CAS-**transfers** it, then
 
 | collection | written by | what |
 | --- | --- | --- |
-| `board_issues` | both twins | the card: its column, `claim` / `claim_epoch` / `claimed_at` / `claim_lease_until`, `last_run_id`, `last_workdir`, the awaiting-input badge, the launch-refusal ledger and the give-up stamp; at server start the cloud twin also drops `runs` entries and the `last_run_*` pointer that name a run the run store proves absent (guarded write, unclaimed cards only) |
-| `board_config` | cloud twin | the board schema the eligible and terminal columns come from (read), and the per-tenant event-seq counter `seq:<tenant>` that every emitted board event `$inc`-upserts: claim, in-progress move, `last_run` stamp, final move, release, launch refusal, give-up |
+| `board_issues` | both twins | the card: its column, `claim` / `claim_epoch` / `claimed_at` / `claim_lease_until`, `last_run_id`, `last_workdir`, the awaiting-input badge, the launch-refusal ledger and the give-up stamp, the `iterion` run-episode comments and the `last_run_*` outcome (the local write points; in the cloud the run-outcome receiver); at server start the cloud twin also drops `runs` entries and the `last_run_*` pointer that name a run the run store proves absent (guarded write, unclaimed cards only) |
+| `board_config` | cloud twin | the board schema the eligible and terminal columns come from (read), and the per-tenant event-seq counter `seq:<tenant>` that every emitted board event `$inc`-upserts: claim, in-progress move, `last_run` stamp, final move, release, launch refusal, give-up, auto-unblock of dependents (`issue_unblocked` + the state move) |
 | `board_events` | both twins | one event per content change — a lease renewal is liveness, so it appends nothing |
 | `trigger_effects` | server | the durable `projection` row a native card move materializes for the bound forge board |
 | `forge_board_bindings` | sync worker | the due list, the per-tenant sync lease and the degraded reason |
 | `weeek_board_bindings` | WEEEK sync worker (`pkg/weeek/worker`) | the due list (enabled, not suspended, interval and retry pause over), the per-binding claim and 5-minute lease, the result of the last pass, the series of errors and the retry pause |
 | `runs`, `events` | engine, runner | read by every hold, sweep and watchdog decision; written by the run itself |
 
-Without Mongo the same documents are files under `<store>/dispatcher/`: `board.json`, `issues/<id>.json`, `events.jsonl`, the claim journal `claims.json`, the adopted source-hold journal `source-holds.json` and the operator's intent in `runtime.json`; the workspaces and the single-instance lock live under `<workspace.root>`. That twin has no counter document — it recovers the next event seq from the highest one in `events.jsonl` when it opens the store.
+Without Mongo the same documents are files under `<store>/dispatcher/`: `board.json`, `issues/<id>.json`, `events.jsonl`, the claim journal `claims.json`, the adopted source-hold journal `source-holds.json` and the operator's intent in `runtime.json`; the workspaces and the single-instance lock live under `<workspace.root>`. That twin has no counter document — every writer, holding the store's cross-process lock (`issues.lock`), continues the seq from the last record of `events.jsonl`.
 
 ## Related
 

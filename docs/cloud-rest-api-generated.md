@@ -463,6 +463,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `PATCH` | `/api/v1/native/issues/{id}` | session + write rung | no (`board-unwired`) |
 | `POST` | `/api/v1/native/issues/{id}/comments` | session + write rung | no (`board-unwired`) |
 | `GET` | `/api/v1/native/issues/{id}/dependency-graph` | session + write rung | yes |
+| `GET` | `/api/v1/native/issues/{id}/events` | session + write rung | yes |
 | `GET` | `/api/v1/native/issues/{id}/pulls` | session + write rung | no (`board-forge-unwired`) |
 | `POST` | `/api/v1/native/issues/{id}/pulls` | session + write rung | no (`board-forge-unwired`) |
 | `GET` | `/api/v1/native/issues/{id}/pulls/{number}/ci` | session + write rung | no (`board-forge-unwired`) |

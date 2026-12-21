@@ -2,6 +2,7 @@ import { isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
+import { Link } from "wouter";
 
 interface Props {
   value: string;
@@ -14,6 +15,18 @@ interface Props {
   // buries the sentence that explains it — the code is evidence the operator
   // can open, not the message.
   collapsibleCode?: boolean;
+  // "comment" is the task panel's comment text (an issue comment is written by
+  // people, bots and processes — treat it as untrusted):
+  //  - headings render as a bold paragraph (they would break the panel's own
+  //    heading structure),
+  //  - a link is live only for http, https and mailto (a new tab, no opener
+  //    and no referrer) and for a studio path starting with exactly one "/"
+  //    (same tab); any other target — javascript:, data:, file:, "//host" —
+  //    is plain text,
+  //  - an image is never loaded: it shows as a link with its alt text (the
+  //    address when alt is empty) under the same rules.
+  // Raw HTML is shown as text in every variant (no rehype-raw).
+  variant?: "default" | "comment";
 }
 
 // Module-scoped so the reference is stable across renders.
@@ -155,6 +168,66 @@ const COMPONENTS_COLLAPSIBLE: Components = {
   pre: ({ node: _node, children }) => <CollapsibleCode>{children}</CollapsibleCode>,
 };
 
+type LinkKind = "external" | "internal" | "none";
+
+// linkKind decides what a markdown link or image target may do. Judged here
+// again after react-markdown's own URL sanitising, so the table does not
+// depend on its default list (it also lets irc: and xmpp: through).
+export function linkKind(href: string | undefined): LinkKind {
+  if (!href) return "none";
+  if (/^(https?:|mailto:)/i.test(href)) return "external";
+  if (href.startsWith("/") && href[1] !== "/" && href[1] !== "\\") return "internal";
+  return "none";
+}
+
+const LINK_CLASS = "text-accent-text underline underline-offset-2 hover:decoration-2 break-words";
+
+function CommentTarget({
+  href,
+  children,
+}: {
+  href: string | undefined;
+  children: ReactNode;
+}) {
+  switch (linkKind(href)) {
+    case "external":
+      return (
+        <a className={LINK_CLASS} href={href} target="_blank" rel="noopener noreferrer">
+          {children}
+        </a>
+      );
+    case "internal":
+      return (
+        <Link className={LINK_CLASS} href={href as string}>
+          {children}
+        </Link>
+      );
+    default:
+      return <span className="break-words">{children}</span>;
+  }
+}
+
+const boldParagraph = ({ children }: { children?: ReactNode }) => (
+  <p className="my-1 font-semibold break-words">{children}</p>
+);
+
+// Module-scoped like the others (react-markdown keys its cache on identity).
+const COMMENT_COMPONENTS: Components = {
+  ...COMPONENTS,
+  h1: boldParagraph,
+  h2: boldParagraph,
+  h3: boldParagraph,
+  h4: boldParagraph,
+  h5: boldParagraph,
+  h6: boldParagraph,
+  a: ({ node: _node, href, children }) => <CommentTarget href={href}>{children}</CommentTarget>,
+  img: ({ node: _node, src, alt }) => (
+    <CommentTarget href={typeof src === "string" ? src : undefined}>
+      {alt || (typeof src === "string" ? src : "")}
+    </CommentTarget>
+  ),
+};
+
 const REMARK_PLUGINS = [remarkGfm];
 // rehype-highlight (highlight.js, synchronous) tags fenced code blocks
 // with `hljs language-xxx` + `hljs-*` token spans. The colours are
@@ -175,7 +248,12 @@ const REHYPE_PLUGINS: Options["rehypePlugins"] = [
 // the props are a plain (value, size) pair, so the shallow compare is
 // exact. Without it react-markdown re-parses every visible prompt/output
 // card on each event tick of a streaming run.
-function MarkdownText({ value, size = "md", collapsibleCode = false }: Props) {
+function MarkdownText({
+  value,
+  size = "md",
+  collapsibleCode = false,
+  variant = "default",
+}: Props) {
   const base =
     size === "sm"
       ? "text-micro"
@@ -186,12 +264,18 @@ function MarkdownText({ value, size = "md", collapsibleCode = false }: Props) {
     <div
       className={`prose-iterion ${base} text-fg-default ${
         size === "lg" ? "" : "leading-snug"
-      }`}
+      }${variant === "comment" ? " min-w-0 max-w-full [&_p]:whitespace-pre-line" : ""}`}
     >
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={REHYPE_PLUGINS}
-        components={collapsibleCode ? COMPONENTS_COLLAPSIBLE : COMPONENTS}
+        components={
+          variant === "comment"
+            ? COMMENT_COMPONENTS
+            : collapsibleCode
+              ? COMPONENTS_COLLAPSIBLE
+              : COMPONENTS
+        }
       >
         {value}
       </ReactMarkdown>
