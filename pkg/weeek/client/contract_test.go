@@ -145,7 +145,7 @@ func TestCounters_TheFiveKindsAgreeWithTheJournalAndAGateRefusalIsNotCounted(t *
 		t.Fatal("Total does not sum the five kinds")
 	}
 	// A call a closed gate refuses is not sent and not counted.
-	f.w.SetContract(client.CapCommentsRead, weeektest.CommentsReadNoEndpoint)
+	f.w.SetContract(client.CapCommentsRead, weeektest.CommentsReadBadBody)
 	_, _ = cl.Comments(ctx, 1)
 	_, _ = cl.Comments(ctx, 1)
 	before := cl.Counters()
