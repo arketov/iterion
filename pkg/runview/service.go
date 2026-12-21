@@ -834,6 +834,11 @@ type RunSummary struct {
 	// belongs to another process or to a previous boot — Cancel won't
 	// reach it from here.
 	Active bool `json:"active"`
+	// Pausable is Active and also able to take an operator pause from this
+	// process: an in-process handle with a pause channel. A detached
+	// runner, a cloud run and a run owned by another process are false —
+	// POST /api/runs/{id}/pause answers 409 for them.
+	Pausable bool `json:"pausable"`
 	// RetryAfter is when a failed_resumable run will be resumed
 	// automatically, once its provider quota window reopens. Nil means no
 	// retry is armed — which is the whole point of surfacing it: a row

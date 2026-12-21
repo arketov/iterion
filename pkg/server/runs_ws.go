@@ -1163,10 +1163,11 @@ func (c *runConn) handlePause(env runWSEnvelope) {
 			return
 		}
 		if errors.Is(err, runview.ErrRunNotActive) {
-			// The run isn't held in this process — either terminal or
-			// running cross-process (cloud). Studio hides the Pause
-			// button in those cases; this protects against races.
-			c.sendError("not_active", "run is not active in this process", env.AckID)
+			// The run can't be paused from this process: terminal,
+			// detached, or running cross-process (cloud). Studio hides
+			// the Pause button from `pausable`; this protects against
+			// races.
+			c.sendError("not_active", pauseNotPausableMsg, env.AckID)
 			return
 		}
 		c.sendError("pause_failed", err.Error(), env.AckID)

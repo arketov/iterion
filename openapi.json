@@ -4197,6 +4197,9 @@
           "parent_title": {
             "type": "string"
           },
+          "pausable": {
+            "type": "boolean"
+          },
           "pending_reviews": {
             "items": {
               "$ref": "#/components/schemas/PipelineBoardPendingReview"
@@ -5414,6 +5417,9 @@
           "parent_run_id": {
             "type": "string"
           },
+          "pausable": {
+            "type": "boolean"
+          },
           "permission_mode": {
             "type": "string"
           },
@@ -5849,6 +5855,9 @@
           "parent_run_id": {
             "type": "string"
           },
+          "pausable": {
+            "type": "boolean"
+          },
           "pre_engine_refusal": {
             "$ref": "#/components/schemas/PreEngineRefusal"
           },
@@ -5910,7 +5919,8 @@
           "status",
           "created_at",
           "updated_at",
-          "active"
+          "active",
+          "pausable"
         ],
         "type": "object"
       },

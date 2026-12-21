@@ -80,10 +80,10 @@ func (s *Service) CancelInactive(runID string) (bool, error) {
 // checkpoint, flips status to paused_operator, and returns
 // ErrRunPausedOperator. Idempotent.
 //
-// Returns ErrRunNotActive when no goroutine owns runID. Cloud-mode
-// cross-process pause is out of scope for Phase 1 — the publisher
-// path falls back to ErrRunNotActive (a NATS pause subject is the
-// follow-up).
+// Returns ErrRunNotActive when no goroutine in THIS process can pause
+// runID: the run is terminal, a detached runner, owned by another
+// process, or a cloud-mode run (no cross-process pause exists). Pausable
+// reports that capability ahead of the call.
 func (s *Service) Pause(runID string) error {
 	if s.publisher != nil {
 		// Cross-process pause via NATS is not implemented yet — for
@@ -94,6 +94,13 @@ func (s *Service) Pause(runID string) error {
 		return ErrRunNotActive
 	}
 	return s.manager.RequestPause(runID)
+}
+
+// Pausable reports whether Pause(runID) can succeed from this process: an
+// in-process handle with a pause channel. Always false in cloud mode and
+// for detached runners, which are Active but have no pause channel.
+func (s *Service) Pausable(runID string) bool {
+	return s.publisher == nil && s.manager != nil && s.manager.Pausable(runID)
 }
 
 // CancelInactiveCtx is the tenant-aware variant of CancelInactive.

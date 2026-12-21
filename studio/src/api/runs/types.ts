@@ -158,6 +158,9 @@ export interface RunSummary {
   // Machine-readable classification of `error` (ADR-095); absent = unknown.
   failure_code?: string;
   active: boolean;
+  // Active AND able to take an operator pause from this server process
+  // (in-process handle). False for detached/cloud/foreign-process runs.
+  pausable?: boolean;
   // When a failed_resumable run will be resumed automatically, once the
   // provider quota window that killed it reopens. Absent when no retry is
   // armed — which is the distinction worth rendering: a run that resumes
@@ -453,6 +456,9 @@ export interface RunHeader {
   error?: string;
   // Machine-readable classification of `error` (ADR-095); absent = unknown.
   failure_code?: string;
+  // This server process holds the run with a pause channel, so Pause can
+  // succeed. Absent/false for detached, cloud or foreign-process runs.
+  pausable?: boolean;
   // Typed for the budget-consumption + paused-node fields the UI reads;
   // the rest of the checkpoint stays opaque. See RunCheckpoint.
   checkpoint?: RunCheckpoint;
