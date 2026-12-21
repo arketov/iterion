@@ -507,6 +507,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/features/weeek-board-sync/spec/token-secrets.md`](../features/weeek-board-sync/spec/token-secrets.md) | Хранение и защита токена WEEEK | Статус: решения о месте хранения, жизненном цикле и защите токена приняты по… | — |
 | [`docs/features/weeek-board-sync/spec/weeek-api-client.md`](../features/weeek-board-sync/spec/weeek-api-client.md) | Клиент API WEEEK — контракт и сверка фактического API | Статус: контракт чтения (проекты, доски, столбцы, список задач) подтверждён… | — |
 | [`docs/features/weeek-sync-v2/Index.md`](../features/weeek-sync-v2/Index.md) | WEEEK sync v2 | Вторая версия синхронизации WEEEK с нативной доской iterion: подключение к… | — |
+| [`docs/features/weeek-sync-v2/design/Index.md`](../features/weeek-sync-v2/design/Index.md) | Макеты — WEEEK sync v2 | Статические HTML-макеты переделанного экрана «WEEEK sync» студии (подстраница… | — |
 | [`docs/features/weeek-sync-v2/project.md`](../features/weeek-sync-v2/project.md) | Проектирование: WEEEK sync v2 | Ключевые инженерные решения второй версии синхронизации WEEEK с нативной… | — |
 | [`docs/features/weeek-sync-v2/requirements/Index.md`](../features/weeek-sync-v2/requirements/Index.md) | Требования — WEEEK sync v2 | Статус: зафиксировано 03-12-2026 | — |
 | [`docs/features/weeek-sync-v2/requirements/functional.md`](../features/weeek-sync-v2/requirements/functional.md) | Функциональные требования — WEEEK sync v2 | Здесь записано то, что владелец решил в исходной формулировке (родительская… | — |

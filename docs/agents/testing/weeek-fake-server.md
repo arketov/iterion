@@ -9,15 +9,22 @@ views over it:
 - **`Server`** — an HTTP server on the loopback, served under `/public/v1` like
   the real API. The real `pkg/weeek/client` runs against it, so request counts,
   headers, timeouts, cut connections and redirects are proved on the wire.
-- **`Memory`** — an in-memory twin of the `client.API` operations over the same
-  World, journal and rules, without a network. The tests of the pass use it when
+- **`Memory`** — an in-memory twin of the `client.API` and `client.ProjectAPI`
+  operations over the same World, journal and rules, without a network. The
+  reads of a project snapshot run through `client.ReadProject` and the contract
+  gates are `client.Gates`, the very code of the client, so the order of the
+  reads, the isolation of a board and the gate rules cannot drift. The tests of the pass use it when
   the rules of the pass are on trial and not the transport. It refuses (with a
   panic naming the reason) what only a wire can reproduce: a raw 2xx body
   dictated by a rule, an `Override` of a field, foreign tasks in a list.
 
-`weeektest/parity_test.go` runs one list of scenarios over both and requires
-the same results, the same counters by kind and the same journal. A new
-behaviour of the client that the twin must follow gets a scenario there.
+`weeektest/parity_test.go` (the v1 operations) and `weeektest/parity_v2_test.go`
+(the project snapshot, the calls 9–14, every contract variant) run one list of
+scenarios over both and require the same results, the same errors with their
+level and gate marks, the same counters by the five kinds and the same journal.
+A new behaviour of the client that the twin must follow gets a scenario there;
+a failure of a scenario is data of the world (a rule, a switch, a hook), never
+code of the twin.
 
 The specification of the v2 fake — state, routes, journal, injection, delay, the
 data sets and the scenarios of the failures — is
@@ -59,7 +66,8 @@ parallel (`t.Setenv`).
   created comment is the owner of the token of the request). Their defaults follow
   the API reference and the assumed comment contract, not a live observation, and
   the fake's own test says so.
-- **Contract switches.** One per capability — reading comments, creating a
+- **Contract switches.** `w.SetContract(client.CapCommentsRead | CapCommentsWrite |
+  CapTagsWrite, weeektest.<Variant>)`. One per capability — reading comments, creating a
   comment, writing the tag set — "right" by default; each wrong variant (no
   endpoint, 422 on any text, a 2xx without a recognizable comment, written but not
   shown on read, text returned in another form, `hasMore` true, a write that
@@ -72,8 +80,9 @@ parallel (`t.Setenv`).
   such as `Retry-After` in seconds, as an HTTP date, zero, negative or rubbish, raw
   body), `Abort` (close before the headers or after n body bytes; the state is
   applied, so it is a lost answer), `Hang`, `NoChange` (success without change),
-  `ReplaceRead` (what the confirming read returns). Rules are checked in the
-  order added; every matching rule counts the request, the first firing rule with
+  `ReplaceRead` (what the confirming read returns). `w.FailBoard(id, action)` fails
+  the columns and the task pages of one board by its identifier. Rules are checked
+  in the order added; every matching rule counts the request, the first firing rule with
   an `Action` decides the answer.
 - **Between requests.** `Before` / `After` hooks run synchronously in the order
   of the requests and may call any method of the World (an operator action,
@@ -82,14 +91,18 @@ parallel (`t.Setenv`).
 - **Delay.** A fixed delay per request and a delay per rule, in two modes: real
   (the server waits; only the load test of НФТ-6 uses it) and virtual (the server
   advances the controlled clock the worker and the pass share, without waiting;
-  the tests of the term, the lease and the cursor use it).
+  the tests of the term, the lease and the cursor use it): `vc :=
+  weeektest.NewVirtualClock(start); w.SetVirtualDelay(vc)` makes `vc.Now` the clock of
+  the server, and every request moves it by the delay it would have waited.
 - **Journal.** `w.Log()` — sequence number, method, path, query, body (with a
   mark when a tag write carries a key other than `tags`), board and task id, token
   *label* (`old`, `new`, `foreign`, `none`; never the value), kind (the five
   counters of the client — structure, one task, comments, screen, write — and
   "unknown route"), decision, status, for a write whether it was applied, the
   moment by the server's clock, the number of requests in flight by the same token
-  and the marks the test puts before and after a pass. `w.Counts()` is compared
+  and the marks the test puts before and after a pass (`w.Mark("a")`,
+  `w.Window("a", "b")`, `weeektest.WindowCounts`: "per pass" is the difference
+  between two marks). `w.Counts()` is compared
   with `client.Counters()`; `w.MaxConcurrent()` proves "at most N requests in
   flight"; `w.UnknownRoutes()` must be empty at the end of every pass-layer test
   (guard О10) — a client that writes anything but the five writes, or creates a
@@ -99,5 +112,19 @@ parallel (`t.Setenv`).
   their id parameter are 422, a move into a column of another board is 422,
   `complete` / `un-complete` are idempotent, an unknown route is 404 and marked.
 
-The fake's own tests (`server_test.go`) pin those defaults and the behaviour of
-each switch variant; change a default only together with the client contract.
+The fake's own tests (`server_test.go`, `server_v2_test.go`) pin those defaults and
+the behaviour of each switch variant; the defaults of the calls 9–12 are named
+`TestServerReference_…` and those of the calls 13 and 14 `TestServerAssumed_…`,
+because the first repeat the API reference and the second the assumed comment
+contract, not a live observation. Change a default only together with the client
+contract.
+
+## Guard О10 in the client tests
+
+The fixture of `pkg/weeek/client` checks at the end of every test: no request
+to an unknown route (a creation of a tag among them), no tag write with a body
+key other than `tags`, the token value nowhere in the journal, no more requests
+in flight than the clients of the test may have (the sum of their
+`ITERION_WEEEK_READ_CONCURRENCY`), and the counters of the clients equal to the
+journal by the five kinds. A test that wants to be exempt is a violation visible
+in the diff.

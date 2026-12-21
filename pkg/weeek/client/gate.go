@@ -83,7 +83,9 @@ func (g *Gates) Observe(c Capability, e *Error) {
 		e.Capability = c
 		g.strike(s)
 	}
-	e.GateClosed = e.GateClosed || (e.Capability == c && s.closed)
+	if e.Capability == c && s.closed && !e.GateClosed {
+		e.GateClosed = true
+	}
 }
 
 // EventUnconfirmed records the event of a send that left without a known
