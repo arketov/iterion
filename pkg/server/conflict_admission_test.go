@@ -244,7 +244,7 @@ func stalledConflictsGET(t *testing.T, addr, runID string, team ...string) net.C
 	d := net.Dialer{Control: func(network, address string, c syscall.RawConn) error {
 		var serr error
 		if err := c.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4096)
+			serr = setSocketRcvBuf(fd, 4096)
 		}); err != nil {
 			return err
 		}
@@ -591,7 +591,7 @@ func stalledConflictsGETAs(t *testing.T, addr, runID, team, org string, wait tim
 	d := net.Dialer{Control: func(network, address string, c syscall.RawConn) error {
 		var serr error
 		if err := c.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4096)
+			serr = setSocketRcvBuf(fd, 4096)
 		}); err != nil {
 			return err
 		}
@@ -953,7 +953,7 @@ func TestConflictListing_ASlowClientReadsItWhole(t *testing.T) {
 	d := net.Dialer{Control: func(network, address string, c syscall.RawConn) error {
 		var serr error
 		if err := c.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 64<<10)
+			serr = setSocketRcvBuf(fd, 64<<10)
 		}); err != nil {
 			return err
 		}

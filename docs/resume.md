@@ -12,7 +12,7 @@ checkpoint, not `events.jsonl`, is the authoritative execution state.
 | `paused_waiting_human` | A human node, a mid-agent interaction, or a [recovery pause](#recovery-pauses-re-execute-the-node) on a failed node is waiting for answers. | CLI and `POST /api/runs/{id}/resume`; answers are required. |
 | `failed_resumable` | Execution failed after resumable state was captured. | CLI and HTTP resume; the restart node is re-executed. |
 | `cancelled` | The operator interrupted an active run and the checkpoint was preserved. | CLI and HTTP resume; no answers are required. |
-| `paused_operator` | A Studio soft pause, a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. | CLI and HTTP resume through the failure-style path; no answers are required. |
+| `paused_operator` | A Studio soft pause (`POST /api/runs/{id}/pause`), a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. The soft pause reaches only a run held in-process by the server: a detached (`ITERION_RUNS_DETACHED=1`) or cloud run, or one owned by another process, answers `409`, and the `pausable` field of the run summary, snapshot and board card says so beforehand (cross-process pause is not implemented). | CLI and HTTP resume through the failure-style path; no answers are required. |
 | `running` | Execution should still have an owner. | `--force-stale` can promote a provably stale local run after 60 seconds without an event flush. Server startup also reconciles orphans. |
 | `queued` | Cloud queue state. | Internal publisher/runner resume transport; not a user-selected restart state. |
 | `finished`, `failed` | Successful or non-resumable terminal state. | Cannot resume. |

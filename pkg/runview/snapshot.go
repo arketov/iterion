@@ -171,8 +171,13 @@ type RunHeader struct {
 	// EndReason is the typed WHY the run ended, of which Error is the
 	// human sentence — what tells "cancelled because its pull request
 	// closed" from an operator's click. Empty = unknown/legacy.
-	EndReason  store.RunEndReason `json:"end_reason,omitempty"`
-	Checkpoint *store.Checkpoint  `json:"checkpoint,omitempty"`
+	EndReason store.RunEndReason `json:"end_reason,omitempty"`
+	// Pausable is set by Service.SnapshotCtx (never persisted): this
+	// process holds the run with a pause channel, so POST
+	// /api/runs/{id}/pause can succeed. False for a detached runner, a cloud
+	// run, a run owned by another process, and for any cold-built snapshot.
+	Pausable   bool              `json:"pausable,omitempty"`
+	Checkpoint *store.Checkpoint `json:"checkpoint,omitempty"`
 	// Rewindable permits restoring an earlier checkpoint even after a terminal fail.
 	Rewindable bool `json:"rewindable,omitempty"`
 	// WorkDir is the absolute filesystem path the run executed in

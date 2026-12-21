@@ -9563,6 +9563,7 @@ export interface components {
             output?: string;
             parent_issue_id?: string;
             parent_title?: string;
+            pausable?: boolean;
             pending_reviews?: components["schemas"]["PipelineBoardPendingReview"][];
             priority?: number;
             queue_position?: number;
@@ -9909,6 +9910,7 @@ export interface components {
             };
             parent_node_id?: string;
             parent_run_id?: string;
+            pausable?: boolean;
             permission_mode?: string;
             pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
@@ -10046,6 +10048,7 @@ export interface components {
             name?: string;
             parent_node_id?: string;
             parent_run_id?: string;
+            pausable: boolean;
             pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
             queue_position?: number;
