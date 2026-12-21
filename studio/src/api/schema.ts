@@ -4049,6 +4049,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/discard-branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/runs/{id}/discard-branch */
+        post: operations["postRunsByIdDiscardBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{id}/events": {
         parameters: {
             query?: never;
@@ -6697,6 +6716,172 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/weeek-binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding
+         * @description The state document of the binding: whether a token is saved, the settings, the health, the last pass and error, the degradation. No binding is `binding: null` with a 200. Member of the team.
+         */
+        get: operations["getTeamsByIdWeeekBinding"];
+        /**
+         * PUT /api/teams/{id}/weeek-binding
+         * @description Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project or the board ends the history of the old board. The last of two concurrent replacements wins. Manager of the team.
+         */
+        put: operations["putTeamsByIdWeeekBinding"];
+        /**
+         * POST /api/teams/{id}/weeek-binding
+         * @description Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A second binding for the team is binding_exists. Manager of the team.
+         */
+        post: operations["postTeamsByIdWeeekBinding"];
+        /**
+         * DELETE /api/teams/{id}/weeek-binding
+         * @description Delete the token, then the binding. It applies when only one of them exists or neither does, and repeating it is harmless: 204 whenever neither is left. Cards and links stay. Manager of the team.
+         */
+        delete: operations["deleteTeamsByIdWeeekBinding"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/boards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding/boards
+         * @description The boards of a project, read from WEEEK on every call with the saved token. Manager of the team.
+         */
+        get: operations["getTeamsByIdWeeekBindingBoards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding/columns
+         * @description The columns of a board, read from WEEEK on every call with the saved token. Manager of the team.
+         */
+        get: operations["getTeamsByIdWeeekBindingColumns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/teams/{id}/weeek-binding/disable
+         * @description Disable the binding. The result, the last error and the degradation stay as history; a pass that is running reaches its end. Disabling a disabled binding changes nothing. Manager of the team.
+         */
+        post: operations["postTeamsByIdWeeekBindingDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/teams/{id}/weeek-binding/enable
+         * @description Enable the binding, and resume it from any suspension. Enabling an enabled binding changes nothing. WEEEK is not asked anything. Manager of the team.
+         */
+        post: operations["postTeamsByIdWeeekBindingEnable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding/projects
+         * @description The projects of the saved token, read from WEEEK on every call. Manager of the team.
+         */
+        get: operations["getTeamsByIdWeeekBindingProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * PUT /api/teams/{id}/weeek-binding/token
+         * @description Check the token against WEEEK (the workspace is read with it), save it sealed, then lift the suspension "token" of the binding. Nothing is written when the check fails. The token is accepted by this route only and is never returned. Manager of the team.
+         */
+        put: operations["putTeamsByIdWeeekBindingToken"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/unparse": {
         parameters: {
             query?: never;
@@ -7572,7 +7757,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /api/v1/plugins */
+        /**
+         * GET /api/v1/plugins
+         * @description The loaded plugin registry (embedded builtins plus the installed plugins) with each plugin's enable state. load_skips lists, one "<name>: <reason>" per entry, the installed plugins that could not be loaded; it is an empty array when none was skipped.
+         */
         get: operations["getV1Plugins"];
         put?: never;
         post?: never;
@@ -8209,6 +8397,25 @@ export interface components {
             unresolved_at_bind?: string[];
             /** Format: date-time */
             updated_at: string;
+        };
+        BoardLink: {
+            blocker_placed?: boolean;
+            board_id: number;
+            column_id?: number;
+            completed?: boolean;
+            conflict?: components["schemas"]["BoardLinkConflict"];
+            kind: string;
+            parent_task_id?: number;
+            state: string;
+            task_id: number;
+        };
+        BoardLinkConflict: {
+            /** Format: date-time */
+            at?: string;
+            column_id?: number;
+            from: string;
+            reason?: string;
+            to: string;
         };
         BotRoles: {
             brancher?: string;
@@ -9077,6 +9284,7 @@ export interface components {
             assignee?: string;
             awaiting_input?: boolean;
             blockers?: string[];
+            board_link?: components["schemas"]["BoardLink"];
             body?: string;
             bot?: string;
             bot_args?: {
@@ -9106,6 +9314,7 @@ export interface components {
             last_run_id?: string;
             last_run_status?: string;
             last_workdir?: string;
+            launch_failures?: components["schemas"]["LaunchFailure"][];
             launch_refusal?: components["schemas"]["LaunchRefusal"];
             parent_id?: string;
             priority?: number;
@@ -9117,6 +9326,20 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        LaunchFailure: {
+            /** Format: date-time */
+            at: string;
+            attempt?: number;
+            error: string;
+            exit_code?: number;
+            hook?: string;
+            log_path?: string;
+            run_id?: string;
+            shell?: string;
+            shell_path?: string;
+            shell_source?: string;
+            stderr?: string;
         };
         LaunchHints: {
             hidden?: string[];
@@ -9420,6 +9643,29 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             updated_by?: string;
+        };
+        PluginConfigField: {
+            default?: string;
+            description?: string;
+            key: string;
+            label?: string;
+            options?: string[];
+            required?: boolean;
+            type?: string;
+        };
+        PluginView: {
+            author?: string;
+            builtin: boolean;
+            config_schema?: components["schemas"]["PluginConfigField"][];
+            config_secret_set?: string[];
+            config_values?: {
+                [key: string]: string;
+            };
+            description?: string;
+            enabled: boolean;
+            kinds: string[];
+            name: string;
+            version?: string;
         };
         Policy: {
             human_pause_warm?: string;
@@ -9759,6 +10005,7 @@ export interface components {
             viewer?: components["schemas"]["RunViewer"];
         };
         RunSource: {
+            claimed_from_state?: string;
             client_id?: string;
             conversation_id?: string;
             delivery_id?: string;
@@ -10205,6 +10452,137 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             watcher_id?: string;
+        };
+        WeeekBinding: {
+            board_id: number;
+            board_name?: string;
+            cards_with_conflict: number;
+            created_at: string;
+            degraded?: components["schemas"]["WeeekDegraded"];
+            enabled: boolean;
+            entry_state: string;
+            failure_streak: number;
+            health: string;
+            interval_seconds: number;
+            last_error?: components["schemas"]["WeeekError"];
+            last_pass?: components["schemas"]["WeeekPass"];
+            mapping: components["schemas"]["WeeekMapRow"][];
+            project_id: number;
+            project_name?: string;
+            retry_not_before?: string;
+            suspended?: components["schemas"]["WeeekSuspension"];
+            unconfirmed?: components["schemas"]["WeeekUnconfirmed"];
+            updated_at: string;
+        };
+        WeeekBlockerSkipRow: {
+            parent_task_id: number;
+            reason: string;
+            task_id: number;
+        };
+        WeeekBlockerSkipSet: {
+            items?: components["schemas"]["WeeekBlockerSkipRow"][];
+            total: number;
+        };
+        WeeekBoard: {
+            id: number;
+            is_private: boolean;
+            name: string;
+            project_id: number;
+        };
+        WeeekBoards: {
+            boards: components["schemas"]["WeeekBoard"][];
+        };
+        WeeekColumn: {
+            board_id: number;
+            id: number;
+            name: string;
+        };
+        WeeekColumns: {
+            columns: components["schemas"]["WeeekColumn"][];
+        };
+        WeeekCounters: {
+            conflicts: number;
+            created: number;
+            errors: number;
+            forced_done: number;
+            moved: number;
+            refused: number;
+        };
+        WeeekDegraded: {
+            entry?: components["schemas"]["WeeekDegradedEntry"];
+            rows?: components["schemas"]["WeeekDegradedRow"][];
+        };
+        WeeekDegradedEntry: {
+            reason: string;
+            since?: string;
+        };
+        WeeekDegradedRow: {
+            affected: number;
+            column_id: number;
+            column_name?: string;
+            reason: string;
+            since?: string;
+            state: string;
+        };
+        WeeekError: {
+            at: string;
+            class: string;
+            message: string;
+        };
+        WeeekErrorBody: {
+            error: string;
+            error_code?: string;
+            retryable?: boolean;
+            violations?: components["schemas"]["WeeekViolation"][];
+        };
+        WeeekMapRow: {
+            column_id: number;
+            column_name?: string;
+            state: string;
+        };
+        WeeekMapRowInput: {
+            column_id: number;
+            state: string;
+        };
+        WeeekPass: {
+            blocker_skips?: components["schemas"]["WeeekBlockerSkipSet"];
+            counters: components["schemas"]["WeeekCounters"];
+            finished_at: string;
+            outcome: string;
+            started_at: string;
+        };
+        WeeekProject: {
+            id: number;
+            name: string;
+        };
+        WeeekProjects: {
+            projects: components["schemas"]["WeeekProject"][];
+        };
+        WeeekSettings: {
+            board_id: number;
+            entry_state?: string;
+            interval_seconds?: number;
+            mapping?: components["schemas"]["WeeekMapRowInput"][];
+            project_id: number;
+        };
+        WeeekState: {
+            binding: components["schemas"]["WeeekBinding"];
+            token_set: boolean;
+        };
+        WeeekSuspension: {
+            reason: string;
+            since?: string;
+        };
+        WeeekTokenRequest: {
+            token: string;
+        };
+        WeeekUnconfirmed: {
+            streak: number;
+        };
+        WeeekViolation: {
+            code: string;
+            field: string;
+            message: string;
         };
         Window: {
             end_hour: number;
@@ -11083,6 +11461,10 @@ export interface components {
             routing_effective?: components["schemas"]["RunLLMRoutePolicy"];
             routing_effective_scope: string;
             stored?: components["schemas"]["PlatformCredentials"];
+        };
+        pluginsListResponse: {
+            load_skips: string[];
+            plugins: components["schemas"]["PluginView"][];
         };
         poolAttachmentRequest: {
             enabled?: boolean;
@@ -19657,6 +20039,26 @@ export interface operations {
             };
         };
     };
+    postRunsByIdDiscardBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getRunsByIdEvents: {
         parameters: {
             query?: never;
@@ -24232,6 +24634,764 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdWeeekBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description not a member (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    putTeamsByIdWeeekBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeeekSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description invalid_request, validation_failed (violations) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; binding_not_found, weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable; secrets_unavailable; native_board_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    postTeamsByIdWeeekBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeeekSettings"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description invalid_request, validation_failed (violations) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set; binding_exists, token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable; secrets_unavailable; native_board_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    deleteTeamsByIdWeeekBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable; secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    getTeamsByIdWeeekBindingBoards: {
+        parameters: {
+            query?: {
+                /** @description The WEEEK project, an integer from 1 to 9007199254740991. Required. */
+                project_id?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekBoards"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    getTeamsByIdWeeekBindingColumns: {
+        parameters: {
+            query?: {
+                /** @description The WEEEK board, an integer from 1 to 9007199254740991. Required. */
+                board_id?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekColumns"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    postTeamsByIdWeeekBindingDisable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; binding_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    postTeamsByIdWeeekBindingEnable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; binding_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    getTeamsByIdWeeekBindingProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekProjects"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    putTeamsByIdWeeekBindingToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeeekTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekState"];
+                };
+            };
+            /** @description invalid_request, token_shape_invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description store_unavailable, binding_file_busy, binding_file_unreadable; secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
     postUnparse: {
         parameters: {
             query?: never;
@@ -24403,7 +25563,10 @@ export interface operations {
     };
     getV1Bots: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Extra bot sources to list: all or files (the single .bot files directly in the project folder, without a manifest). Comma-separated tokens are accepted; builtin is accepted and ignored (the embedded recipes are not a listed bot source). Ignored for a team-scoped caller. */
+                include?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -25326,12 +26489,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Response */
-            default: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["pluginsListResponse"];
+                };
             };
         };
     };
