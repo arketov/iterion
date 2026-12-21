@@ -11,6 +11,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/botsource"
+	"github.com/arketov/iterion/pkg/bundle"
 	dslast "github.com/arketov/iterion/pkg/dsl/ast"
 	"github.com/arketov/iterion/pkg/dsl/parser/parsertest"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -22,7 +23,7 @@ import (
 )
 
 func TestEveryPreEngineRefusalRecordsItsVerdict(t *testing.T) {
-	for _, name := range []string{"workflow_ir", "workflow", "budget", "credentials", "repository_pin", "workspace", "mcp", "executor", "bundle", "engine_requirement", "usage_cap", "launch_inputs", "engine_success", "engine_pause"} {
+	for _, name := range []string{"workflow_ir", "workflow", "budget", "credentials", "repository_pin", "workspace", "mcp", "executor", "git_gateway", "bundle", "engine_requirement", "usage_cap", "launch_inputs", "engine_success", "engine_pause"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := store.WithIdentity(context.Background(), "refusal-team", "refusal-owner")
 			st, err := store.New(t.TempDir())
@@ -39,9 +40,6 @@ func TestEveryPreEngineRefusalRecordsItsVerdict(t *testing.T) {
 			work := synctestWorkDir(t)
 			r := &Runner{cfg: Config{Store: st, WorkDir: work, Logger: iterlog.Nop()}}
 			src := "workflow main:\n  entry: done\n"
-			if name == "workspace" {
-				src = "secrets:\n  forge_token:\n    sinks: [prompt, egress]\n\n" + src
-			}
 			if name == "usage_cap" {
 				src = "workflow main:\n  entry: act\n  act -> done\nagent act:\n  backend: \"claude_code\"\n  model: \"claude-sonnet-4-5\"\n  system: sys\nprompt sys:\n  no paid execution\n"
 			}
@@ -78,27 +76,45 @@ func TestEveryPreEngineRefusalRecordsItsVerdict(t *testing.T) {
 				}
 				want = "resolve MCP servers"
 			case "workspace":
+				// The clone credential's host lock does not cover the
+				// repository: refused before git presents it.
 				msg.RepoURL = "https://example.invalid/no-clone.git"
-				ctx = secrets.WithCredentials(ctx, secrets.Credentials{Generic: map[string]string{"forge_token": "synthetic-token"}})
-				want = "withhold"
-				code = store.FailureCapabilityUnsupported
+				ctx = secrets.WithCredentials(ctx, secrets.Credentials{
+					Clone: &secrets.CloneCredential{Name: "forge_token", Token: "synthetic-token", Origins: []string{"https://gitlab.real.example"}},
+				})
+				want = "host lock"
+				code = store.FailureWorkspaceSafety
 				status = store.RunStatusFailedResumable
 			case "executor":
 				msg.Vars = map[string]any{"unserializable": func() {}}
 				want = "unsupported type"
+			case "git_gateway":
+				// A trusted repo-targeted run whose clone succeeds and whose
+				// gateway cannot be built: the operator's response bound is
+				// not a duration.
+				forge := newPrivateGitForge(t)
+				forgeRunner(t)
+				t.Setenv(gitGatewayResponseTimeoutEnv, "soon")
+				msg.RepoURL, msg.RepoSHA = forge.url, "main"
+				ctx = secrets.WithCredentials(ctx, secrets.Credentials{Clone: &secrets.CloneCredential{Name: "forge_token", Token: cloneCredTestToken, Origins: []string{mustOrigin(t, forge.url)}}})
+				want = gitGatewayResponseTimeoutEnv
 			case "bundle":
 				msg.BotBundle = &queue.BotBundleRef{TenantID: "refusal-team", Slug: "missing", Version: 1}
-				want = "no bot-source store wired"
+				want = "without a frozen snapshot"
+				code = store.FailureIRUnloadable
+				status = store.RunStatusFailedResumable
 			case "engine_requirement":
 				pinEngineBuild(t, "v3.112.7")
-				mem := botsource.NewMemoryStore()
-				r.cfg.BotSources = mem
-				created, e := mem.Create(store.WithTenant(ctx, botsource.PlatformTenantID), botsource.BotSource{TenantID: botsource.PlatformTenantID, Slug: "needy", Files: map[string]string{botsource.MainBotFile: "workflow main:\n  entry: done\n", "manifest.yaml": "name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n"}})
+				snap := &bundle.Snapshot{Root: "needy", Files: map[string]bundle.SnapshotFile{
+					"needy/" + botsource.MainBotFile: {Content: []byte("workflow main:\n  entry: done\n")},
+					"needy/manifest.yaml":            {Content: []byte("name: needy\nversion: 1.6.0\nrequires:\n  iterion: \">= 3.112.14\"\n")},
+				}}
+				snapBody, snapDigest, e := snap.Encode()
 				if e != nil {
 					t.Fatal(e)
 				}
 				msg.BotID = "needy"
-				msg.BotBundle = &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: created.Version}
+				msg.BotBundle = &queue.BotBundleRef{TenantID: botsource.PlatformTenantID, Slug: "needy", Version: 1, Snapshot: snapBody, SnapshotDigest: snapDigest}
 				want = "requires"
 				code = store.FailureBotRequiresNewerEngine
 				status = store.RunStatusFailed
@@ -164,7 +180,7 @@ func TestEveryPreEngineRefusalRecordsItsVerdict(t *testing.T) {
 			if !status.IsQueued() && doc.FailureCode != code {
 				t.Fatalf("failure code=%s", doc.FailureCode)
 			}
-			if name == "workspace" && !strings.Contains(doc.Error, "grant") {
+			if name == "workspace" && !strings.Contains(doc.Error, "host lock") {
 				t.Fatal("clone remedy missing from durable error")
 			}
 		})

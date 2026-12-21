@@ -141,6 +141,10 @@ type PipelineBoardCard struct {
 	BotID        string          `json:"bot_id,omitempty"`
 	Status       store.RunStatus `json:"status,omitempty"`
 	Error        string          `json:"error,omitempty"`
+	// Pausable is true when the run is running AND this process can deliver
+	// an operator pause to it (an in-process handle; a detached, cloud or
+	// foreign-process run is false). The studio offers Pause only on it.
+	Pausable bool `json:"pausable,omitempty"`
 	// Failed is true when the card's run failed / was cancelled, as opposed
 	// to finishing successfully. It spans two lanes: needs_attention (failed
 	// mid-flight) and closed (cancelled by the operator). The UI shows the

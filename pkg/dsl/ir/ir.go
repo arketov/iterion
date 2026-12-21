@@ -53,9 +53,16 @@ type Workflow struct {
 	// Contracts are the unit's `contract` declarations by name, each bound
 	// to this program (ADR-099); Contract is the one the workflow names by
 	// `contract:` (nil = none).
-	Contracts      map[string]*PublicContract
-	Contract       *PublicContract
-	Worktree       string // "auto" runs in a per-run git worktree; "" or "none" runs in-place
+	Contracts map[string]*PublicContract
+	Contract  *PublicContract
+	Worktree  string // "auto" runs in a per-run git worktree; "" or "none" runs in-place
+
+	// WorktreeDeclared reports that the workflow wrote its own `worktree:`
+	// field; false means Worktree holds the auto default. A workflow that
+	// declares `worktree: auto` commits its work in stride, which the
+	// runner banks to the forge (DeclaresWorktreeAuto).
+	WorktreeDeclared bool
+
 	Compress       string // compress output-compression mode: on|ultra|off ("" = unset)
 	AutoMemory     string // backend auto-memory (MEMORY.md) switch: on|off ("" = unset → off)
 	AmbientContext string // ambient context default for agent/judge nodes: none|workspace|operator|all ("" = unset)
@@ -1605,6 +1612,52 @@ func (s *Secret) IsFile() bool {
 // is not written there.
 func (s *Secret) HasInlineValue() bool {
 	return s != nil && strings.TrimSpace(s.Value) != ""
+}
+
+// RequiredSecretNames returns, sorted, the declared secret names that MUST
+// resolve to a non-empty value for a run to proceed: non-`optional` and with
+// no inline `value:` (an inline value is materialised by the run, never
+// resolved from the store). Both launch-time required-secret gates (the cloud
+// publisher's and the local executor's) and the bot setup read model read
+// this one definition. Nil-safe.
+func (w *Workflow) RequiredSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
+}
+
+// OptionalSecretNames is RequiredSecretNames' complement among the declared
+// secrets a launch must be given: the `optional: true` ones without an inline
+// value, sorted. A run starts without them, but the steps that read one skip
+// or degrade, so a setup view names them rather than reading "no secret".
+func (w *Workflow) OptionalSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || !s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Grants reports whether the secret may reach sink: every sink when the

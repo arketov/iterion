@@ -15,20 +15,18 @@ import (
 // when a member joins the `check` closure (the entry is stale) or leaves the
 // reached gate rows (the entry is dead).
 var beyondTaskCheck = map[string]string{
-	// AGENTS.md names `race` among the checks CI runs beyond `task check`:
-	// minutes of runtime, its flakes are triaged against the CI runner.
-	"test:race": "CI-only by AGENTS.md: minutes of runtime, and its shards and timeout are CI's",
+	// `race` runs in CI's heavy layer, beyond `task check`: minutes of
+	// runtime, its flakes are triaged against the CI runner.
+	"test:race": "CI-only (the heavy layer): minutes of runtime, and its shards and timeout are CI's",
 	// ci:vendor-check REWRITES go.mod, go.sum and vendor/: a gate that
 	// mutates the tree it judges would punish whoever shares the worktree.
 	"ci:vendor-check": "rewrites go.mod, go.sum and vendor/ — `check` must not mutate the tree it judges",
-	// ci:mongo-conformance boots a real replica set through Docker.
-	"ci:mongo-conformance": "needs a Docker daemon, which a machine owing `task check` need not have",
 	// `check` runs `lint`, whose `fmt` dependency runs `go fmt ./...` in
 	// place: after it, ci:gofmt reports what lint already rewrote.
 	"ci:gofmt": "redundant after `check`: `lint` runs `fmt`, which rewrites whatever ci:gofmt would report",
 	// `check` runs `lint`, whose command is the same golangci-lint analysis
 	// (the pinned config; its 5m timeout comes from .golangci.yml where
-	// ci:golangci restates the job's --timeout 10m verbatim).
+	// ci:golangci restates the job's --timeout 15m verbatim).
 	"ci:golangci": "redundant: `check` runs `lint`, the same golangci-lint analysis with the same config",
 	// `test` is `go test ./...`, and ./e2e is inside it.
 	"test:e2e": "redundant: `test` is `go test ./...`, which includes ./e2e",
@@ -44,13 +42,21 @@ var beyondTaskCheck = map[string]string{
 // closure walk refuses.
 var opaqueCallKeys = map[string]bool{"platforms": true, "defer": true, "defer_task": true, "for": true}
 
+// mutingCallKeys are the keys that silence a task CALL: `if` skips it and
+// `ignore_error` swallows its failure. A closure that counts a muted call
+// certifies a member that runs nowhere, or whose failure is never seen, so a
+// call carrying one is refused as an opaque one is. The same holds for
+// `ignore_error` on a task DEFINITION, which taskClosure refuses.
+var mutingCallKeys = map[string]bool{"if": true, "ignore_error": true}
+
 // taskCallName reads the task a cmds/deps entry invokes. In `cmds`, a scalar
 // is a shell line and only a mapping carrying `task` is a call; in `deps`, a
 // scalar IS the task name. A mapping without `task` (a dep object, a shell
 // line with fields) calls nothing. A mapping carrying `task` alongside an
-// opaqueCallKeys key (`platforms`, `defer`, `defer_task`, `for`) fails the
-// guard: the closure must not silently count a call whose execution it
-// cannot certify.
+// opaqueCallKeys key (`platforms`, `defer`, `defer_task`, `for`) or a
+// mutingCallKeys key (`if`, `ignore_error`) fails the guard: the closure must
+// not silently count a call whose execution it cannot certify, or that runs
+// muted.
 func taskCallName(t *testing.T, name string, node yaml.Node, scalarIsTask bool) (string, bool) {
 	if node.Kind == yaml.ScalarNode {
 		if scalarIsTask {
@@ -59,8 +65,7 @@ func taskCallName(t *testing.T, name string, node yaml.Node, scalarIsTask bool) 
 		return "", false
 	}
 	if node.Kind == yaml.MappingNode {
-		var called string
-		var opaque []string
+		called, opaque, muting := "", []string(nil), mutingCallKeysOf(&node)
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, value := node.Content[i].Value, node.Content[i+1]
 			switch {
@@ -69,6 +74,9 @@ func taskCallName(t *testing.T, name string, node yaml.Node, scalarIsTask bool) 
 			case opaqueCallKeys[key]:
 				opaque = append(opaque, key)
 			}
+		}
+		if called != "" && len(muting) > 0 {
+			t.Fatalf("task %q has a cmds/deps entry calling %q with %v — the key silences the call (it is skipped, or its failure is swallowed), so a closure that counts it certifies a member that gates nothing: declare the call without the key", name, called, muting)
 		}
 		if called != "" && len(opaque) > 0 {
 			t.Fatalf("task %q has a cmds/deps entry calling %q with %v — %v does not gate a task call (go-task ignores it and the call runs), so this intended gate does not exist: declare it without the dead key or drop it", name, called, opaque, opaque)
@@ -80,6 +88,65 @@ func taskCallName(t *testing.T, name string, node yaml.Node, scalarIsTask bool) 
 	return "", false
 }
 
+// mutingCallKeysOf names the `if` and `ignore_error` a mapping carries, and
+// nothing else: not a call's variables, not an opaque key. It judges the
+// mapping alone, so it names the key on a shell line too: whether the
+// mapping is a call is the reader's, and the reader refuses only a call.
+func TestAMutingTaskCallIsNamed(t *testing.T) {
+	var node yaml.Node
+	for name, mapping := range map[string]struct {
+		text string
+		want []string
+	}{
+		"if":                 {text: "{task: lint, if: false}", want: []string{"if"}},
+		"ignore_error":       {text: "{task: lint, ignore_error: true}", want: []string{"ignore_error"}},
+		"both, file order":   {text: "{ignore_error: true, task: lint, if: true}", want: []string{"ignore_error", "if"}},
+		"vars only":          {text: "{task: lint, vars: {A: 1}}"},
+		"opaque only":        {text: "{task: lint, defer: true}"},
+		"a non-call mapping": {text: "{cmd: go build, ignore_error: true}", want: []string{"ignore_error"}},
+	} {
+		// A document decodes to a document node whose child is the mapping:
+		// the readers are handed that mapping (a cmds/deps entry).
+		if err := yaml.Unmarshal([]byte(mapping.text), &node); err != nil {
+			t.Fatalf("%s: parse %q: %v", name, mapping.text, err)
+		}
+		mappingNode := node.Content[0]
+		if got := mutingCallKeysOf(mappingNode); strings.Join(got, " ") != strings.Join(mapping.want, " ") {
+			t.Errorf("%s: mutingCallKeysOf(%s) = %q, want %q", name, mapping.text, got, mapping.want)
+		}
+	}
+}
+
+// A mapping that calls no task is no muted call: a shell line that ignores
+// its own error is the command's business, and taskCallName returns no call
+// for it instead of failing.
+func TestAShellLineThatIgnoresItsErrorIsNoMutedCall(t *testing.T) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("- cmd: go build ./...\n  ignore_error: true\n"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	entry := doc.Content[0].Content[0]
+	if called, ok := taskCallName(t, "build", *entry, false); ok || called != "" {
+		t.Fatalf("taskCallName = (%q, %v) for a shell line with fields, want no call", called, ok)
+	}
+}
+
+// mutingCallKeysOf names, in the file's order, the muting keys a mapping
+// carries. It judges the mapping alone, so a guard can be tested on a crafted
+// node.
+func mutingCallKeysOf(node *yaml.Node) []string {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	var keys []string
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if mutingCallKeys[node.Content[i].Value] {
+			keys = append(keys, node.Content[i].Value)
+		}
+	}
+	return keys
+}
+
 // taskClosure walks the Taskfile from root over cmds task calls and deps,
 // breadth-first, and returns every task in the closure, root included. It
 // fails when root is not defined or when a referenced task is not: a closure
@@ -88,10 +155,11 @@ func taskClosure(t *testing.T, root string) map[string]bool {
 	t.Helper()
 	var tf struct {
 		Tasks map[string]struct {
-			Cmds      []yaml.Node `yaml:"cmds"`
-			Deps      []yaml.Node `yaml:"deps"`
-			Platforms []string    `yaml:"platforms"`
-			Status    []string    `yaml:"status"`
+			Cmds        []yaml.Node `yaml:"cmds"`
+			Deps        []yaml.Node `yaml:"deps"`
+			Platforms   []string    `yaml:"platforms"`
+			Status      []string    `yaml:"status"`
+			IgnoreError bool        `yaml:"ignore_error"`
 		} `yaml:"tasks"`
 	}
 	if err := yaml.Unmarshal(mustRead(t, taskfilePath), &tf); err != nil {
@@ -106,6 +174,9 @@ func taskClosure(t *testing.T, root string) map[string]bool {
 		name := queue[0]
 		queue = queue[1:]
 		entry := tf.Tasks[name]
+		if entry.IgnoreError {
+			t.Fatalf("task %q, inside the %q closure, ignores errors: its failure never reaches `task %s`, so it gates nothing", name, root, root)
+		}
 		if len(entry.Platforms) > 0 || len(entry.Status) > 0 {
 			kind, gated := "platforms", entry.Platforms
 			if len(gated) == 0 {
@@ -245,9 +316,9 @@ func TestTaskCheckRunsEveryRequiredMemberOrSaysWhy(t *testing.T) {
 
 // TestTheFastLayerJudgesNothingTaskCheckSkips holds the documented relation
 // between the two layers: `check:fast` is a fast inner-iteration SUBSET of
-// `task check`, which stays owed before every push. A check the fast layer
-// judges and the owed gate skips would let a red tree reach CI dressed in a
-// green fast layer.
+// `task check`, which the CI runs as the gate (ADR-189). A check the fast
+// layer judges and `task check` skips would let a red tree reach CI dressed
+// in a green fast layer.
 //
 // The witness: remove `- task: fmt:check` from `check:` and this names it —
 // the fast layer judged what the owed gate skipped, which is precisely how

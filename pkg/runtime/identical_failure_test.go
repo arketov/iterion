@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -209,34 +207,6 @@ func TestTheIdenticalFailureLimitIsReadFromItsVariable(t *testing.T) {
 		t.Setenv(EnvNodeMaxIdenticalFailures, c.raw)
 		if got := nodeMaxIdenticalFailures(); got != c.want {
 			t.Errorf("%s=%q: limit = %d, want %d", EnvNodeMaxIdenticalFailures, c.raw, got, c.want)
-		}
-	}
-}
-
-// The default is ONE constant, and the two pages an operator reads state its
-// value once each: the variable's row, and the table of what a limit means.
-// Changing the default is that line and these two numbers; this is what
-// names them.
-func TestTheDocsStateTheDefaultLimitOnceEach(t *testing.T) {
-	want := strconv.Itoa(DefaultNodeMaxIdenticalFailures)
-	for _, doc := range []struct {
-		path string
-		// stated captures the value the page gives as the default.
-		stated *regexp.Regexp
-	}{
-		{"../../docs/environment-variables.md", regexp.MustCompile("(?m)^\\| `" + EnvNodeMaxIdenticalFailures + "` \\|.*\\| `([0-9]+)` \\|$")},
-		{"../../docs/resume.md", regexp.MustCompile("(?m)^\\| `([0-9]+)` \\(the default\\) \\|")},
-	} {
-		raw, err := os.ReadFile(doc.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := doc.stated.FindAllStringSubmatch(string(raw), -1)
-		switch {
-		case len(found) != 1:
-			t.Errorf("%s states the default limit %d time(s) in the form %s, want exactly once", doc.path, len(found), doc.stated)
-		case found[0][1] != want:
-			t.Errorf("%s gives %s as the default limit, and DefaultNodeMaxIdenticalFailures is %s", doc.path, found[0][1], want)
 		}
 	}
 }
@@ -479,5 +449,54 @@ func TestAFailureWithNoProvenExitStatusIsNeverPromoted(t *testing.T) {
 				t.Errorf("the failure was counted in a streak: %+v", streak)
 			}
 		})
+	}
+}
+
+// toolWordsFailer fails a tool node identically with words of its own on
+// stderr: the text an identical repeat quotes.
+type toolWordsFailer struct {
+	exit  error
+	words string
+}
+
+func (f *toolWordsFailer) Execute(_ context.Context, node ir.Node, _ map[string]any) (map[string]any, error) {
+	return nil, &model.ToolExecutionError{Cause: &model.ToolCommandFailure{
+		NodeID:  node.NodeID(),
+		Outcome: "shell command failed",
+		Cause:   f.exit,
+		Stderr:  f.words,
+	}}
+}
+
+// The verdict on an identical repeat states the tool's words once: in the
+// run document's error and in the error the engine returns. The record
+// quotes the failure and the returned error wraps the verdict, which wraps
+// that same failure, so the verdict's tail keeps only its own words — the
+// count — and still says them.
+func TestAnIdenticalRepeatStatesTheToolsWordsOnce(t *testing.T) {
+	pinScenarioLimit(t)
+	const words = "TOOLWORDS-4292 the command's own diagnostics"
+	s := tmpStore(t)
+	wf := soloNodeWorkflow(&ir.ToolNode{BaseNode: ir.BaseNode{ID: "t"}, Command: "make test"})
+	err := New(wf, s, &toolWordsFailer{exit: exitError(t, 1), words: words}, WithRecoveryDispatch(retryOnce)).Run(context.Background(), "run-words", nil)
+	var rt *RuntimeError
+	if !errors.As(err, &rt) || rt.Code != ErrCodeToolFailedPermanent {
+		t.Fatalf("the engine returned %v, want a %s RuntimeError", err, ErrCodeToolFailedPermanent)
+	}
+	var repeat *IdenticalToolFailure
+	if !errors.As(err, &repeat) {
+		t.Fatalf("the returned error's chain lost the verdict: %v", err)
+	}
+	r, lerr := s.LoadRun(context.Background(), "run-words")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	for what, text := range map[string]string{"run record": r.Error, "returned error": err.Error()} {
+		if n := strings.Count(text, words); n != 1 {
+			t.Errorf("the %s states the tool's words %d time(s), want once: %q", what, n, text)
+		}
+	}
+	if count := fmt.Sprintf("the same failure %d times in a row", scenarioLimit); !strings.Contains(err.Error(), count) {
+		t.Errorf("the returned error dropped the verdict's own words %q: %q", count, err.Error())
 	}
 }

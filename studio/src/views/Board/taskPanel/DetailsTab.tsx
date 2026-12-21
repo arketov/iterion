@@ -4,6 +4,7 @@ import { Select } from "@/components/ui/Select";
 import { formatDateTime } from "@/lib/format";
 
 import { PullRequestsSection } from "../issueModal/PullRequestsSection";
+import { WeeekCardSection } from "../weeek/boardEntry";
 
 import { BotBlock } from "./BotBlock";
 import {
@@ -129,6 +130,7 @@ export function DetailsTab() {
       <BlocksBlock />
       <ParentBlock resolve={resolve} />
       <PullRequestsSection issue={issue} refreshSignal={refreshSignal} />
+      <WeeekCardSection link={issue.board_link} />
       <dl className="space-y-0.5 text-xs">
         <DateRow label="Created" iso={issue.created_at} />
         <DateRow label="Updated" iso={issue.updated_at} />

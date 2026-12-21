@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/arketov/iterion/pkg/store"
-	"github.com/google/uuid"
 )
 
 // Create persists a new issue. The State must be one of the configured
@@ -105,6 +105,10 @@ func (s *Store) createLocked(in Issue) (created *Issue, err error) {
 	// (card_grant.go): whatever a writer sends under those names is dropped
 	// here, once for the four writers.
 	in.BotArgs = BotArgsForWrite(in.BotArgs)
+	if err := in.BoardLink.Validate(); err != nil {
+		return nil, err
+	}
+	in.BoardLink = in.BoardLink.Clone() // never alias the caller's link
 
 	if in.ID == "" {
 		in.ID = "native:" + uuid.NewString()
@@ -205,6 +209,7 @@ func cloneIssue(in *Issue) *Issue {
 	c := *in
 	c.ConsumedEffects = append([]string(nil), in.ConsumedEffects...)
 	c.External = in.External.Clone()
+	c.BoardLink = in.BoardLink.Clone()
 	if in.GaveUp != nil {
 		g := *in.GaveUp
 		c.GaveUp = &g
@@ -295,6 +300,11 @@ type Patch struct {
 	// forge→board sync worker refreshes url/state; push-to-forge stamps a
 	// previously-unlinked card). A nil pointer leaves the existing link.
 	External *ExternalRef
+	// BoardLink, when non-nil, sets the card's external-board link (an
+	// integration's write; no REST body declares it). A link equal to the
+	// stored one changes nothing: no rewrite, no UpdatedAt bump, no event.
+	// There is no clearing form: the link dies with the card.
+	BoardLink *BoardLink
 }
 
 // Update applies the patch and emits an issue_updated event with the
@@ -310,6 +320,9 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 	defer s.recoverMutator("Update", &err)
 	iss, err := s.readIssueLocked(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.BoardLink.Validate(); err != nil {
 		return nil, err
 	}
 	changed := []string{}
@@ -373,6 +386,10 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 		iss.External = p.External.Clone()
 		changed = append(changed, "external")
 	}
+	if p.BoardLink != nil && !p.BoardLink.Equal(iss.BoardLink) {
+		iss.BoardLink = p.BoardLink.Clone()
+		changed = append(changed, "board_link")
+	}
 	if p.Bot != nil && *p.Bot != iss.Bot {
 		iss.Bot = *p.Bot
 		changed = append(changed, "bot")
@@ -415,6 +432,10 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 			Payload: map[string]any{"blockers": append([]string(nil), iss.Blockers...)},
 		}); err != nil {
 			return nil, err
+		}
+		if iss.State == StateWaitingDeps {
+			// The new list may already be all done: release the card now.
+			return s.releaseIfUnblockedLocked(iss), nil
 		}
 	}
 	return iss, nil
@@ -592,13 +613,23 @@ func (s *Store) Reopen(id, toState string) (updated *Issue, err error) {
 // drifted — an operator got there first), and the terminal guard still
 // applies (automation never exits a sink).
 func (s *Store) SetStateFrom(id, from, to string) (updated *Issue, changed bool, err error) {
+	return s.SetStateFromReason(id, from, to, "")
+}
+
+// SetStateFromReason is SetStateFrom carrying an explicit descriptive
+// provenance (Issue.StateReason and the event reason): the CAS move of an
+// automated writer that must also say why — the source-state check, the
+// terminal guard, the reason and the done cascade in one critical section.
+// An empty reason is exactly SetStateFrom. The reason is a plain string the
+// store does not interpret.
+func (s *Store) SetStateFromReason(id, from, to, reason string) (updated *Issue, changed bool, err error) {
 	if err = s.lockWrite(); err != nil {
 		return
 	}
 	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.recoverMutator("SetStateFrom", &err)
+	defer s.recoverMutator("SetStateFromReason", &err)
 	iss, err := s.readIssueLocked(id)
 	if err != nil {
 		return nil, false, err
@@ -622,7 +653,7 @@ func (s *Store) SetStateFrom(id, from, to string) (updated *Issue, changed bool,
 		// CAS invites — then behaved differently on each backend.
 		return cloneIssue(iss), false, nil
 	}
-	out, err := s.setStateLocked(iss, to, "")
+	out, err := s.setStateReasonLocked(iss, to, "", reason)
 	if err != nil {
 		return nil, false, err
 	}
@@ -689,7 +720,24 @@ func (s *Store) setStateReasonLocked(iss *Issue, newState, byMarker, reason stri
 		// successful transition that just committed.
 		_ = s.promoteUnblockedDependentsLocked(iss.ID)
 	}
+	if newState == StateWaitingDeps {
+		return s.releaseIfUnblockedLocked(iss), nil
+	}
 	return iss, nil
+}
+
+// releaseIfUnblockedLocked is the entry-time D3 check: a card that has just
+// entered waiting_deps (a transition, a reset, a blockers patch) with every
+// blocker already done is released at once, because no blocker transition is
+// left to do it. Best-effort like the done cascade — a failed promote must not
+// roll back the committed move. Returns the card as the store now holds it.
+// Caller holds s.mu.
+func (s *Store) releaseIfUnblockedLocked(iss *Issue) *Issue {
+	_ = s.promoteIfUnblockedLocked(iss.ID, "")
+	if cur := s.index[iss.ID]; cur != nil {
+		return cloneIssue(cur)
+	}
+	return iss
 }
 
 // ClaimForLaunch atomically transitions a ticket from StateReady to
@@ -770,54 +818,94 @@ func (s *Store) promoteUnblockedDependentsLocked(closedID string) error {
 			}
 		}
 	}
-	g := lockedIssueGetter{s: s}
 	for _, id := range candidates {
-		iss := s.index[id]
-		if iss == nil || iss.State != StateWaitingDeps {
-			continue
-		}
-		ok, _ := BlockersSatisfiedForIssue(g, iss)
-		if !ok {
-			continue
-		}
-		target := UnblockTarget(s.board, iss)
-		if target == "" || target == iss.State {
-			continue
-		}
-		if s.board.StateByName(target) == nil {
-			continue
-		}
-		from := iss.State
-		// Mutate a clone then write — index holds shared pointers.
-		next := cloneIssue(iss)
-		next.State = target
-		next.StateReason = tracker.ReasonUnblocked
-		next.UpdatedAt = time.Now().UTC()
-		if err := s.writeIssueLocked(next); err != nil {
-			return err
-		}
-		s.setIndexLocked(id, cloneIssue(next))
-		if err := s.emitPostCommitEvent(Event{
-			Type:    EvtIssueUnblocked,
-			IssueID: id,
-			Payload: map[string]any{
-				"from":           from,
-				"to":             target,
-				"closed_blocker": closedID,
-			},
-		}); err != nil {
-			return err
-		}
-		// Also emit a state-changed for consumers that only watch that type.
-		if err := s.emitPostCommitEvent(Event{
-			Type:    EvtIssueState,
-			IssueID: id,
-			Payload: map[string]any{"from": from, "to": target, "reason": tracker.ReasonUnblocked},
-		}); err != nil {
+		if err := s.promoteIfUnblockedLocked(id, closedID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// promoteIfUnblockedLocked moves one waiting_deps card to UnblockTarget when
+// all its hard blockers are satisfied and emits EvtIssueUnblocked. A card in
+// any other state, or one that still has an open blocker, is left alone.
+// closedID names the blocker whose closing triggered the check; "" is the
+// entry-time / sweep check (the card was parked with its blockers already
+// done, so no blocker transition will ever announce it). Caller holds s.mu.
+func (s *Store) promoteIfUnblockedLocked(id, closedID string) error {
+	iss := s.index[id]
+	if iss == nil || iss.State != StateWaitingDeps || s.board.StateByName(StateWaitingDeps) == nil {
+		return nil
+	}
+	if closedID == "" && len(iss.Blockers) == 0 {
+		// Nothing to be unblocked by: an operator parked it deliberately.
+		return nil
+	}
+	ok, _ := BlockersSatisfiedForIssue(lockedIssueGetter{s: s}, iss)
+	if !ok {
+		return nil
+	}
+	target := UnblockTarget(s.board, iss)
+	if target == "" || target == iss.State {
+		return nil
+	}
+	if s.board.StateByName(target) == nil {
+		return nil
+	}
+	from := iss.State
+	// Mutate a clone then write — index holds shared pointers.
+	next := cloneIssue(iss)
+	next.State = target
+	next.StateReason = tracker.ReasonUnblocked
+	next.UpdatedAt = time.Now().UTC()
+	if err := s.writeIssueLocked(next); err != nil {
+		return err
+	}
+	s.setIndexLocked(id, cloneIssue(next))
+	payload := map[string]any{"from": from, "to": target}
+	if closedID != "" {
+		payload["closed_blocker"] = closedID
+	}
+	if err := s.emitPostCommitEvent(Event{
+		Type:    EvtIssueUnblocked,
+		IssueID: id,
+		Payload: payload,
+	}); err != nil {
+		return err
+	}
+	// Also emit a state-changed for consumers that only watch that type.
+	return s.emitPostCommitEvent(Event{
+		Type:    EvtIssueState,
+		IssueID: id,
+		Payload: map[string]any{"from": from, "to": target, "reason": tracker.ReasonUnblocked},
+	})
+}
+
+// PromoteSatisfiedWaitingDeps releases every waiting_deps card whose hard
+// blockers are all satisfied — the safety net for a card that entered
+// waiting_deps after its blockers were already done (D3 fires only on a
+// blocker's transition to done). Per-card best-effort; the first write error
+// is returned after the walk.
+func (s *Store) PromoteSatisfiedWaitingDeps() (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.recoverMutator("PromoteSatisfiedWaitingDeps", &err)
+	var ids []string
+	for id, iss := range s.index {
+		if iss != nil && iss.State == StateWaitingDeps {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
+		if perr := s.promoteIfUnblockedLocked(id, ""); perr != nil && err == nil {
+			err = perr
+		}
+	}
+	return err
 }
 
 // lockedIssueGetter implements IssueGetter using the store's index without

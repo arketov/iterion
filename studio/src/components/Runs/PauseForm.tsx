@@ -1,3 +1,4 @@
+import { ResumeEffect } from "@/components/Runs/conversation/HumanPromptForm";
 import { errorMessage } from "@/lib/errorHints";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -380,6 +381,7 @@ export default function PauseForm({
       }}
       className="space-y-3"
     >
+      {!onStage && <ResumeEffect runId={runId} />}
       {message && <p className="text-fg-muted text-micro">{message}</p>}
       {fieldNames.map((name) => {
         const prompt = String(questions[name] ?? "");

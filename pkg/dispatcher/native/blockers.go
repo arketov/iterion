@@ -68,11 +68,6 @@ func NormalizeBlockers(ids []string) []string {
 	return out
 }
 
-// ResolveBlockers enriches blocker IDs with the default (state-only) policy.
-func ResolveBlockers(g IssueGetter, ids []string) []BlockerInfo {
-	return ResolveBlockersPolicy(g, ids, BlockerPolicy{})
-}
-
 // ResolveBlockersPolicy enriches blocker IDs. Missing IDs are unsatisfied
 // (fail closed). When policy.RequireLabels is set, a done blocker still
 // fails until it carries every required label.
@@ -153,12 +148,6 @@ func ResolveBlockersForIssue(g IssueGetter, iss *Issue) []BlockerInfo {
 	}
 	policy := BlockerPolicy{RequireLabels: RequireBlockerLabels(iss.BotArgs)}
 	return ResolveBlockersPolicy(g, iss.Blockers, policy)
-}
-
-// OpenBlockerCount is the number of unsatisfied hard blockers (state-only).
-func OpenBlockerCount(g IssueGetter, ids []string) int {
-	_, open := BlockersSatisfied(g, ids)
-	return len(open)
 }
 
 // CanLaunch is the unified admission rule for a pipeline / dispatcher ticket:
@@ -343,26 +332,7 @@ func PromoteUnblockedDependents(store BoardStore, closedID string) error {
 		if !ok {
 			continue
 		}
-		target := UnblockTarget(board, iss)
-		if target == "" || target == iss.State {
-			continue
-		}
-		// SetState may re-enter Promote on done only — target is backlog/ready.
-		// Prefer the reason-carrying setter: the promote is a CASCADE and its
-		// provenance must reach the spine on this twin like on the FS one.
-		// A backend that records the issue_unblocked pair itself (the cloud
-		// store) takes the move through UnblockPromoter; the file store writes
-		// that event inside its locked path and never reaches this helper for
-		// a dependent.
-		if up, ok := store.(UnblockPromoter); ok {
-			if _, err := up.SetStateUnblocked(iss.ID, target, closedID); err != nil {
-				return err
-			}
-		} else if rs, ok := store.(StateReasoner); ok {
-			if _, err := rs.SetStateWithReason(iss.ID, target, tracker.ReasonUnblocked); err != nil {
-				return err
-			}
-		} else if _, err := store.SetState(iss.ID, target); err != nil {
+		if err := releaseWaiting(store, board, iss, closedID); err != nil {
 			return err
 		}
 	}
@@ -377,4 +347,102 @@ func PromoteUnblockedDependents(store BoardStore, closedID string) error {
 // to absorb — it must not fail the move or the closing of the blocker.
 type UnblockPromoter interface {
 	SetStateUnblocked(id, newState, closedBlocker string) (*Issue, error)
+}
+
+// releaseWaiting moves one waiting_deps card (whose blockers the caller has
+// verified) to UnblockTarget. SetState may re-enter Promote on done only —
+// target is backlog/ready. Prefer the reason-carrying setter: the promote is a
+// CASCADE and its provenance must reach the spine on this twin like on the FS
+// one. A backend that records the issue_unblocked pair itself (the cloud
+// store) takes the move through UnblockPromoter; the file store writes that
+// event inside its locked path and never reaches this helper for a dependent.
+// closedBlocker names the blocker whose closing released the card; it is empty
+// for the entry-time release (PromoteIfUnblocked, the sweep), where no
+// transition closed it.
+func releaseWaiting(store BoardStore, board *Board, iss *Issue, closedBlocker string) error {
+	target := UnblockTarget(board, iss)
+	if target == "" || target == iss.State {
+		return nil
+	}
+	if up, ok := store.(UnblockPromoter); ok {
+		_, err := up.SetStateUnblocked(iss.ID, target, closedBlocker)
+		return err
+	}
+	if rs, ok := store.(StateReasoner); ok {
+		_, err := rs.SetStateWithReason(iss.ID, target, tracker.ReasonUnblocked)
+		return err
+	}
+	_, err := store.SetState(iss.ID, target)
+	return err
+}
+
+// PromoteIfUnblocked is the entry-time twin of PromoteUnblockedDependents: a
+// card that has just entered StateWaitingDeps (a transition, a reset, a
+// blockers patch) while every blocker is already done would otherwise wait for
+// a blocker transition that never comes. A card in another state, without
+// blockers, or with an open blocker is left alone.
+func PromoteIfUnblocked(store BoardStore, id string) error {
+	if store == nil || id == "" {
+		return nil
+	}
+	board, err := store.Board()
+	if err != nil {
+		return err
+	}
+	if board == nil || board.StateByName(StateWaitingDeps) == nil {
+		return nil
+	}
+	iss, err := store.Get(id)
+	if err != nil {
+		return err
+	}
+	return promoteWaitingIfSatisfied(store, board, iss)
+}
+
+func promoteWaitingIfSatisfied(store BoardStore, board *Board, iss *Issue) error {
+	if iss == nil || iss.State != StateWaitingDeps || len(iss.Blockers) == 0 {
+		return nil
+	}
+	if ok, _ := BlockersSatisfiedForIssue(store, iss); !ok {
+		return nil
+	}
+	return releaseWaiting(store, board, iss, "")
+}
+
+// waitingDepsSweeper is implemented by a store that can run the sweep under its
+// own lock and emit issue_unblocked (the filesystem *Store).
+type waitingDepsSweeper interface {
+	PromoteSatisfiedWaitingDeps() error
+}
+
+// SweepWaitingDeps releases every waiting_deps card whose hard blockers are all
+// done. D3 fires only when a blocker transitions to done, so a card parked
+// after that (blocker added already closed, a manual move, a replaced blockers
+// list, a missed event) would wait for a human; the dispatcher calls this each
+// tick as the safety net. Cards with an open blocker stay.
+func SweepWaitingDeps(store BoardStore) error {
+	if store == nil {
+		return nil
+	}
+	if sw, ok := store.(waitingDepsSweeper); ok {
+		return sw.PromoteSatisfiedWaitingDeps()
+	}
+	board, err := store.Board()
+	if err != nil {
+		return err
+	}
+	if board == nil || board.StateByName(StateWaitingDeps) == nil {
+		return nil
+	}
+	waiting, err := store.List(ListFilter{States: []string{StateWaitingDeps}})
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, iss := range waiting {
+		if err := promoteWaitingIfSatisfied(store, board, iss); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }

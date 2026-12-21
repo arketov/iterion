@@ -272,7 +272,7 @@ function PullRow({
     });
     if (!ok) return;
     const merged = await mergeAction.run(() =>
-      withServerText(() => mergeIssuePull(issueID, pr.number, { method })),
+      withServerText(() => mergeIssuePull(issueID, pr.number, { method, sha: pr.head_sha })),
     );
     if (merged) await onMerged(merged);
   };

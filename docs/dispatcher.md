@@ -255,7 +255,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-176](adr/176-settled-claim-sweep.md).
+[ADR-201](adr/201-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -693,7 +693,7 @@ record that carries no column-entry time counts as an unfinished transition.
 With `completed_state: none` there is nothing to complete and the old
 behaviour stays. The cloud dispatcher keeps its own watchdog for finished
 runs; this guard is the native tracker's. Design record:
-[ADR-175](adr/175-finish-worker-retries-completed-state-move.md).
+[ADR-180](adr/180-finish-worker-retries-completed-state-move.md).
 
 #### `completed_state` and eligible columns
 
@@ -739,6 +739,24 @@ issue to `agent.failed_state` (default `blocked`) and drops the retry, so a
 doomed ticket stops burning model spend. If the board cannot represent that
 state the move is refused and the unbounded retry is kept instead — a ticket is
 never frozen in place.
+
+#### Failure codes that are never retried (`agent.no_retry_failure_codes`)
+
+`agent.no_retry_failure_codes` is a list of run failure codes — the `code:` of
+the workflow's `fail` node, for example `IMPL_BLOCKED`. When a run fails with
+a listed code the dispatcher does not retry: the card goes straight to
+`agent.failed_state` (the same terminal move as a give-up), whatever
+`max_attempts` still allows, and the log says the code is listed. Matching is
+exact and case-sensitive; blank entries are dropped. The default is an empty
+list, which changes nothing. Like the built-in give-up on deterministic
+failures, it needs a representable `failed_state` — with `failed_state: none`
+the ordinary bounded retry ladder applies.
+
+```yaml
+agent:
+  max_attempts: 3
+  no_retry_failure_codes: [IMPL_BLOCKED]
+```
 
 Only a failed attempt spends the budget. A run interrupted because the operator
 dragged the card out of `agent.running_state` is not an attempt: it schedules no
@@ -1331,7 +1349,7 @@ in a dispatchable column starts a paid run of the implement bot; the
 dispatcher logs one WARN per process the first time it routes this way. To
 make unassigned cards wait for an assignee, keep `ticket_router` off. The
 decision and its rejected alternative are in
-[ADR-174](adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+[ADR-179](adr/179-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
 
 Implemented in
 [pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`).
@@ -1381,9 +1399,21 @@ board.json                     # state + custom-field schema
 issues/<id>.json               # one file per issue
 events.jsonl                   # append-only audit log
 issues.lock                    # cross-process write lock
+weeek-binding.json             # WEEEK board sync binding, if one was created
+weeek-binding.json.lock        # its cross-process lock
 ```
 
-See [docs/native-tracker.md](native-tracker.md) for the full reference.
+`weeek-binding.json` belongs to the optional WEEEK board sync, not to the
+board: the dispatcher never reads it, and it is the same file whether or not
+the dispatcher runs. See [docs/native-tracker.md](native-tracker.md) for the
+full reference.
+
+The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
+adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
+dispatcher takes no work from WEEEK. The sync fills the **native** board from a
+WEEEK board (cards created from open tasks, status moved both ways) and the
+dispatcher then picks those cards up like any other card of the board, by the
+same claim rules.
 
 ### `tracker.kind: github`
 
@@ -1394,7 +1424,7 @@ default; set `tracker.github.token: $GITHUB_TOKEN` for headless / CI.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # optional
     include_labels: [dispatcher-eligible]
     exclude_labels: [blocked, on-hold]
@@ -1439,12 +1469,12 @@ convention to maintain.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # REQUIRED in board mode
     claimed_label: iterion-claimed      # the claim is still a label
     project:
-      owner: SocialGouv
-      number: 203
+      owner: iterion-cloud
+      number: 1
       # owner_kind: org                 # or "user"; default org
       # candidate_statuses: [Planned]   # the columns eligible for dispatch
       # status_map:                     # override the shipped vocabulary

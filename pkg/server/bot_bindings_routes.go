@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,11 +16,27 @@ import (
 // registerBotBindingRoutes wires the per-org bot-secret-binding CRUD: a
 // policy wrapper that makes a stored generic secret resolvable for a
 // specific bot under the name its workflow declares.
+//
+// The create and the update choose which stored team secret every
+// unattended lane of the bot presents under a workflow secret name — the
+// webhook lane's forge_token included, where a binding outranks the team's
+// own secret of that name — and the egress hosts it may reach. That choice
+// outlives the credential that writes it exactly as a webhook's
+// secret_overrides does, so both routes ask the derivation chokepoint the
+// question the webhook update asks (auth.MintTeamToken): a personal access
+// token re-aims no binding (403), the access token of a revoked session
+// neither (401).
+//
+// The delete asks the same question: a binding outranks the team's own
+// secret of the same name (secrets.ResolveGenericWithBindingsReport), so
+// removing one makes every lane of the bot present the team-tier secret of
+// that name instead — a re-aim, not a mere removal — and drops the
+// binding's egress-host narrowing with it.
 func (s *Server) registerBotBindingRoutes() {
 	s.mux.Handle("GET /api/teams/{id}/bots/{bot_id}/bindings", s.requireAuth(http.HandlerFunc(s.handleListBotBindings)))
-	s.mux.Handle("POST /api/teams/{id}/bots/{bot_id}/bindings", s.requireAuth(http.HandlerFunc(s.handleCreateBotBinding)))
-	s.mux.Handle("PATCH /api/teams/{id}/bots/{bot_id}/bindings/{binding_id}", s.requireAuth(http.HandlerFunc(s.handleUpdateBotBinding)))
-	s.mux.Handle("DELETE /api/teams/{id}/bots/{bot_id}/bindings/{binding_id}", s.requireAuth(http.HandlerFunc(s.handleDeleteBotBinding)))
+	s.mux.Handle("POST /api/teams/{id}/bots/{bot_id}/bindings", s.requireAuth(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handleCreateBotBinding))))
+	s.mux.Handle("PATCH /api/teams/{id}/bots/{bot_id}/bindings/{binding_id}", s.requireAuth(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handleUpdateBotBinding))))
+	s.mux.Handle("DELETE /api/teams/{id}/bots/{bot_id}/bindings/{binding_id}", s.requireAuth(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handleDeleteBotBinding))))
 }
 
 type botBindingReq struct {
@@ -93,6 +111,43 @@ func (s *Server) bindingCredentialsAreBindable(r *http.Request, teamID string, b
 	return "", true
 }
 
+// judgeContextBindingSecret refuses a context binding whose read credential
+// the shared plugin-source fetcher would not present to its git_url
+// (bindPluginSourceSecret). It writes the error and reports false.
+func (s *Server) judgeContextBindingSecret(w http.ResponseWriter, r *http.Request, teamID string, b secrets.BotSecretBinding) bool {
+	if b.Context == nil || b.Context.SecretID == "" {
+		return true
+	}
+	if _, err := s.bindPluginSourceSecret(r.Context(), teamID, b.Context.SecretID, b.Context.GitURL, false); err != nil {
+		httpError(w, pluginSourceSecretStatus(err), "context.secret_id: %s", err.Error())
+		return false
+	}
+	return true
+}
+
+// judgeManagedSecretBinding refuses a secret binding that exposes a forge
+// connection's managed token under a name that is no clone credential name
+// (secrets.CloneCredentialNames): a connection's token reaches a run only as
+// the run's forge credential, and the run vetter refuses it under any other
+// name (vetRunForgeSecrets) — refusing it here names the cause at the write.
+// It writes the error and reports false.
+func (s *Server) judgeManagedSecretBinding(w http.ResponseWriter, r *http.Request, teamID string, b secrets.BotSecretBinding) bool {
+	if b.EffectiveKind() != secrets.BindingKindSecret || b.SecretID == "" || slices.Contains(secrets.CloneCredentialNames, b.SecretNameForWorkflow) {
+		return true
+	}
+	owner, managed, err := s.forgeSecretOwner(r.Context(), teamID, b.SecretID)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "secret_id: check whether a forge connection manages secret %s: %s", b.SecretID, err.Error())
+		return false
+	}
+	if managed {
+		httpError(w, http.StatusBadRequest, "secret_id: secret %s is the token forge connection %s manages, bindable only under a clone credential name (%s), not %q — a connection's token reaches a run only as its forge credential",
+			b.SecretID, owner.ID, strings.Join(secrets.CloneCredentialNames, ", "), b.SecretNameForWorkflow)
+		return false
+	}
+	return true
+}
+
 func (s *Server) bindingForTenantBot(w http.ResponseWriter, r *http.Request, teamID, botID, bindingID string) (secrets.BotSecretBinding, bool) {
 	b, err := s.botBindings.Get(teamTenantCtx(r.Context(), teamID), bindingID)
 	if err != nil || b.TenantID != teamID || b.BotID != botID {
@@ -161,6 +216,12 @@ func (s *Server) handleCreateBotBinding(w http.ResponseWriter, r *http.Request) 
 		httpError(w, http.StatusBadRequest, "%s is not a team-scoped secret in this org", field)
 		return
 	}
+	if !s.judgeContextBindingSecret(w, r, teamID, b) {
+		return
+	}
+	if !s.judgeManagedSecretBinding(w, r, teamID, b) {
+		return
+	}
 	// The context kind is stored and served, and this server materialises it
 	// into every launch of the bot when it has the two ingredients (the
 	// binding store and the pinned-source fetcher — botContextResolver). On
@@ -182,7 +243,9 @@ func (s *Server) handleCreateBotBinding(w http.ResponseWriter, r *http.Request) 
 		bindingStoreError(w, err)
 		return
 	}
-	s.auditTenant(r, teamID, "binding.created", "binding", b.ID, map[string]any{"bot_id": botID, "kind": b.EffectiveKind(), "secret_name": b.SecretNameForWorkflow, "allowed_hosts": len(b.AllowedHosts)})
+	createMeta := map[string]any{"bot_id": botID, "kind": b.EffectiveKind(), "secret_name": b.SecretNameForWorkflow}
+	bindingPinAudit(b).put(createMeta, nil)
+	s.auditTenant(r, teamID, "binding.created", "binding", b.ID, createMeta)
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, b)
 }
@@ -198,6 +261,7 @@ func (s *Server) handleUpdateBotBinding(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	pinsBefore := bindingPinAudit(b)
 	var req botBindingReq
 	if !decodeJSON(w, r, &req) {
 		return
@@ -229,12 +293,20 @@ func (s *Server) handleUpdateBotBinding(w http.ResponseWriter, r *http.Request) 
 		httpError(w, http.StatusBadRequest, "%s", err.Error())
 		return
 	}
+	if req.Context != nil && !s.judgeContextBindingSecret(w, r, teamID, b) {
+		return
+	}
+	if !s.judgeManagedSecretBinding(w, r, teamID, b) {
+		return
+	}
 	b.UpdatedAt = time.Now().UTC()
 	if err := s.botBindings.Update(teamPathTenantCtx(r), b); err != nil {
 		bindingStoreError(w, err)
 		return
 	}
-	s.auditTenant(r, teamID, "binding.updated", "binding", b.ID, map[string]any{"bot_id": botID, "kind": b.EffectiveKind(), "secret_name": b.SecretNameForWorkflow})
+	updateMeta := map[string]any{"bot_id": botID, "kind": b.EffectiveKind(), "secret_name": b.SecretNameForWorkflow}
+	bindingPinAudit(b).put(updateMeta, pinsBefore)
+	s.auditTenant(r, teamID, "binding.updated", "binding", b.ID, updateMeta)
 	writeJSON(w, b)
 }
 
@@ -245,13 +317,16 @@ func (s *Server) handleDeleteBotBinding(w http.ResponseWriter, r *http.Request) 
 		httpError(w, http.StatusForbidden, "admin or owner required")
 		return
 	}
-	if _, ok := s.bindingForTenantBot(w, r, teamID, botID, r.PathValue("binding_id")); !ok {
+	b, ok := s.bindingForTenantBot(w, r, teamID, botID, r.PathValue("binding_id"))
+	if !ok {
 		return
 	}
 	if err := s.botBindings.Delete(teamPathTenantCtx(r), r.PathValue("binding_id")); err != nil {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return
 	}
-	s.auditTenant(r, teamID, "binding.deleted", "binding", r.PathValue("binding_id"), map[string]any{"bot_id": botID})
+	deleteMeta := map[string]any{"bot_id": botID, "kind": b.EffectiveKind(), "secret_name": b.SecretNameForWorkflow}
+	bindingPinAudit(b).put(deleteMeta, nil)
+	s.auditTenant(r, teamID, "binding.deleted", "binding", b.ID, deleteMeta)
 	w.WriteHeader(http.StatusNoContent)
 }

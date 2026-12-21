@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,7 +110,9 @@ type updateApiKeyReq struct {
 	BaseURL *string `json:"base_url,omitempty"`
 }
 
-func (s *Server) toApiKeyView(ctx context.Context, k secrets.ApiKey) apiKeyView {
+// toApiKeyView projects k for a caller whose descriptor verdict is d: Last4
+// and Fingerprint are served only where d makes them visible.
+func (s *Server) toApiKeyView(ctx context.Context, k secrets.ApiKey, d credentialDescriptors) apiKeyView {
 	v := apiKeyView{
 		ID:          k.ID,
 		Provider:    string(k.Provider),
@@ -132,6 +135,7 @@ func (s *Server) toApiKeyView(ctx context.Context, k secrets.ApiKey) apiKeyView 
 		v.RefusedUntil = &until
 		v.RefusedReason = ref.Reason
 	}
+	d.apply(k.ScopeUserID, &v.Last4, &v.Fingerprint)
 	return v
 }
 
@@ -211,16 +215,19 @@ func (s *Server) aliveRunsFor(ctx context.Context, k secrets.ApiKey) *int {
 
 // writeApiKeyList serialises a slice of ApiKey records into the
 // {"keys":[...]} envelope shared by the team and user-scoped list
-// endpoints. On error it writes a 500 and returns false so the
-// caller can early-out.
-func (s *Server) writeApiKeyList(w http.ResponseWriter, r *http.Request, keys []secrets.ApiKey, err error) bool {
+// endpoints; scope is the credential scope the keys were listed from, which
+// decides whether the caller reads their descriptors. On error it writes a
+// 500 and returns false so the caller can early-out.
+func (s *Server) writeApiKeyList(w http.ResponseWriter, r *http.Request, scope string, keys []secrets.ApiKey, err error) bool {
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return false
 	}
+	id, _ := auth.FromContext(r.Context())
+	d := s.credentialDescriptorsFor(r.Context(), id, scope)
 	views := make([]apiKeyView, 0, len(keys))
 	for _, k := range keys {
-		views = append(views, s.toApiKeyView(r.Context(), k))
+		views = append(views, s.toApiKeyView(r.Context(), k, d))
 	}
 	writeJSON(w, struct {
 		Keys []apiKeyView `json:"keys"`
@@ -272,7 +279,7 @@ func (s *Server) handleListTeamApiKeys(w http.ResponseWriter, r *http.Request) {
 	// personal credential, managed at /api/me/api-keys; a machine lane
 	// cannot spend one anyway — validateKeyOverrides refuses that pin.
 	keys, err := s.apiKeys.ListByTeam(teamPathTenantCtx(r), teamID, "")
-	s.writeApiKeyList(w, r, keys, err)
+	s.writeApiKeyList(w, r, teamID, keys, err)
 }
 
 func (s *Server) handleCreateTeamApiKey(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +299,7 @@ func (s *Server) handleListMyApiKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys, err := s.apiKeys.ListByUser(r.Context(), id.TeamID, id.UserID)
-	s.writeApiKeyList(w, r, keys, err)
+	s.writeApiKeyList(w, r, id.TeamID, keys, err)
 }
 
 func (s *Server) handleCreateMyApiKey(w http.ResponseWriter, r *http.Request) {
@@ -353,6 +360,17 @@ func (s *Server) handleCreateApiKey(w http.ResponseWriter, r *http.Request, team
 		s.refuseApiKey(w, r, teamID, "", provider, uerr)
 		return
 	}
+	// A shared key created as the default outranks every other shared key of
+	// its provider (secrets.OrderedAPIKeyCandidates), so it is what the
+	// scope's lanes spend from then on: a choice of the stored key a lane
+	// spends, asked like a key's promotion (apiKeyChoiceAdmitted).
+	// A shared key carrying its own gateway (openai_compatible's base_url)
+	// is a candidate of every lane of its scope that spends the provider: it
+	// sends the scope's prompts to a host its writer chose, which is asked
+	// like the default flag.
+	if userID == "" && (req.IsDefault || baseURL != "") && !s.apiKeyChoiceAdmitted(w, r, id) {
+		return
+	}
 	keyID := secrets.NewApiKeyID()
 	now := time.Now().UTC()
 	key := secrets.ApiKey{
@@ -382,22 +400,38 @@ func (s *Server) handleCreateApiKey(w http.ResponseWriter, r *http.Request, team
 	// is an org id while the row belongs under the reserved org-tier
 	// scope. teamID is already the right value on all three callers.
 	ctx := teamTenantCtx(r.Context(), teamID)
-	if err := s.apiKeys.Create(ctx, key); err != nil {
-		httpError(w, http.StatusInternalServerError, "%s", err.Error())
-		return
-	}
-	if req.IsDefault {
-		if err := s.apiKeys.ClearDefault(ctx, teamID, userID, provider, keyID); err != nil {
-			httpError(w, http.StatusInternalServerError, "key %s created but clearing previous default failed: %v", keyID, err)
+	if teamID == secrets.PlatformTenantID && s.authSvc.RecordsEnabled() {
+		public := req
+		public.Secret = ""
+		if !s.platformWrite(w, r.WithContext(ctx), "platform-key-create", public, func(tx context.Context) error {
+			if err := s.apiKeys.Create(tx, key); err != nil {
+				return err
+			}
+			if req.IsDefault {
+				return s.apiKeys.ClearDefault(tx, teamID, userID, provider, keyID)
+			}
+			return nil
+		}) {
 			return
+		}
+	} else {
+		if err := s.apiKeys.Create(ctx, key); err != nil {
+			httpError(w, http.StatusInternalServerError, "%s", err.Error())
+			return
+		}
+		if req.IsDefault {
+			if err := s.apiKeys.ClearDefault(ctx, teamID, userID, provider, keyID); err != nil {
+				httpError(w, http.StatusInternalServerError, "key %s created but clearing previous default failed: %v", keyID, err)
+				return
+			}
 		}
 	}
 	meta := map[string]any{"name": key.Name, "provider": string(provider), "user_scoped": userID != ""}
 	if key.BaseURL != "" {
-		meta["gateway_host"] = key.BaseURL
+		meta["gateway_host"] = auditURL(key.BaseURL)
 	}
 	s.auditApiKey(r, teamID, "created", keyID, meta)
-	writeJSON(w, s.toApiKeyView(r.Context(), key))
+	writeJSON(w, s.toApiKeyView(r.Context(), key, s.credentialDescriptorsFor(r.Context(), id, teamID)))
 }
 
 // maxBotAudienceEntries bounds a key's workload audience. An allow-list is
@@ -700,36 +734,74 @@ func (s *Server) handleUpdateApiKeyIn(w http.ResponseWriter, r *http.Request, sc
 		}
 		patch.Bots = &bots
 	}
-	updated, err := s.apiKeys.Patch(ctx, key.ID, patch)
-	if err != nil {
-		if errors.Is(err, secrets.ErrApiKeyNotFound) {
-			httpError(w, http.StatusNotFound, "key not found")
+	// On a shared key, the default flag and the bot/repo audience decide
+	// which stored key a lane of the scope spends (keyRank, and the audience
+	// filter of the resolution walk): promoting, demoting or narrowing one
+	// moves the lanes onto another key. Moving its gateway (base_url) sends
+	// every prompt of those lanes to another host. Those choices ask the
+	// chokepoint; a rename, a cap or a rotation that keeps the gateway does
+	// not.
+	if key.ScopeUserID == "" {
+		chooses := (req.IsDefault != nil && *req.IsDefault != key.IsDefault) ||
+			(patch.Bots != nil && !slices.Equal(*patch.Bots, key.Bots)) ||
+			(patch.Repos != nil && !slices.Equal(*patch.Repos, key.Repos)) ||
+			target.BaseURL != key.BaseURL
+		if chooses && !s.apiKeyChoiceAdmitted(w, r, id) {
 			return
 		}
-		if errors.Is(err, secrets.ErrApiKeyChanged) {
-			httpError(w, http.StatusConflict, "key %s was rotated or moved by another writer while this update was prepared — read it again and retry", key.ID)
-			return
-		}
-		httpError(w, http.StatusInternalServerError, "%s", err.Error())
-		return
 	}
-	// Only a request that PROMOTES this key clears the others: a rename of
-	// the current default must not race a concurrent promotion of another
-	// key and erase it (updated is already stale by the time it is read).
-	if req.IsDefault != nil && *req.IsDefault && updated.IsDefault {
-		if err := s.apiKeys.ClearDefault(ctx, updated.ScopeTeamID, updated.ScopeUserID, updated.Provider, updated.ID); err != nil {
-			httpError(w, http.StatusInternalServerError, "key updated but clearing previous default failed: %v", err)
+	var updated secrets.ApiKey
+	if key.ScopeTeamID == secrets.PlatformTenantID && s.authSvc.RecordsEnabled() {
+		public := req
+		public.Secret = nil
+		if !s.platformWrite(w, r.WithContext(ctx), "platform-key-update", []any{key.ID, public, rotated}, func(tx context.Context) error {
+			var err error
+			updated, err = s.apiKeys.Patch(tx, key.ID, patch)
+			if errors.Is(err, secrets.ErrApiKeyChanged) {
+				return errPlatformCAS
+			}
+			if err != nil {
+				return err
+			}
+			if req.IsDefault != nil && *req.IsDefault && updated.IsDefault {
+				return s.apiKeys.ClearDefault(tx, updated.ScopeTeamID, updated.ScopeUserID, updated.Provider, updated.ID)
+			}
+			return nil
+		}) {
 			return
+		}
+	} else {
+		updated, err = s.apiKeys.Patch(ctx, key.ID, patch)
+		if err != nil {
+			if errors.Is(err, secrets.ErrApiKeyNotFound) {
+				httpError(w, http.StatusNotFound, "key not found")
+				return
+			}
+			if errors.Is(err, secrets.ErrApiKeyChanged) {
+				httpError(w, http.StatusConflict, "key %s was rotated or moved by another writer while this update was prepared — read it again and retry", key.ID)
+				return
+			}
+			httpError(w, http.StatusInternalServerError, "%s", err.Error())
+			return
+		}
+		// Only a request that PROMOTES this key clears the others: a rename of
+		// the current default must not race a concurrent promotion of another
+		// key and erase it (updated is already stale by the time it is read).
+		if req.IsDefault != nil && *req.IsDefault && updated.IsDefault {
+			if err := s.apiKeys.ClearDefault(ctx, updated.ScopeTeamID, updated.ScopeUserID, updated.Provider, updated.ID); err != nil {
+				httpError(w, http.StatusInternalServerError, "key updated but clearing previous default failed: %v", err)
+				return
+			}
 		}
 	}
 	umeta := map[string]any{"name": updated.Name, "rotated": rotated}
 	// What THIS request moved, not what the row happens to hold: a rename
 	// racing a concurrent move must not be audited as the move.
 	if target.BaseURL != key.BaseURL {
-		umeta["gateway_host"] = target.BaseURL
+		umeta["gateway_host"] = auditURL(target.BaseURL)
 	}
 	s.auditApiKey(r, updated.ScopeTeamID, "updated", updated.ID, umeta)
-	writeJSON(w, s.toApiKeyView(r.Context(), updated))
+	writeJSON(w, s.toApiKeyView(r.Context(), updated, s.credentialDescriptorsFor(r.Context(), id, updated.ScopeTeamID)))
 }
 
 func (s *Server) handleDeleteApiKey(w http.ResponseWriter, r *http.Request) {
@@ -774,7 +846,17 @@ func (s *Server) handleDeleteApiKeyIn(w http.ResponseWriter, r *http.Request, sc
 		httpError(w, http.StatusForbidden, "cannot delete this key")
 		return
 	}
-	if err := s.apiKeys.Delete(ctx, key.ID); err != nil {
+	// Deleting a shared key moves every lane that spent it onto the next
+	// candidate of the walk — a choice of the key they spend. A personal
+	// key reaches only its owner's launches, and its delete stays open.
+	if key.ScopeUserID == "" && !s.apiKeyChoiceAdmitted(w, r, id) {
+		return
+	}
+	if key.ScopeTeamID == secrets.PlatformTenantID && s.authSvc.RecordsEnabled() {
+		if !s.platformWrite(w, r.WithContext(ctx), "platform-key-delete", key.ID, func(tx context.Context) error { return s.apiKeys.Delete(tx, key.ID) }) {
+			return
+		}
+	} else if err := s.apiKeys.Delete(ctx, key.ID); err != nil {
 		httpError(w, http.StatusInternalServerError, "%s", err.Error())
 		return
 	}
@@ -802,4 +884,21 @@ func (s *Server) handleDeleteApiKeyIn(w http.ResponseWriter, r *http.Request, sc
 
 func (s *Server) canMutateApiKey(ctx context.Context, id auth.Identity, k secrets.ApiKey) bool {
 	return s.canMutateScopedRecord(ctx, id, k.ScopeUserID, k.ScopeTeamID)
+}
+
+// apiKeyChoiceAdmitted asks the derivation chokepoint whether the request's
+// credential may choose which shared stored key (team, org or platform tier)
+// the scope's lanes spend, or where it sends them: a key created as the
+// default or with its own gateway, a promotion or a demotion, an audience
+// change, a gateway move, a delete. Each choice outlives the credential
+// writing it, as a binding does, so it asks the question a webhook's update
+// asks (auth.MintTeamToken): a personal access token chooses no shared key
+// (403), the access token of a revoked session neither (401). Reports
+// whether the write may proceed, having answered the refusal when it may not.
+func (s *Server) apiKeyChoiceAdmitted(w http.ResponseWriter, r *http.Request, id auth.Identity) bool {
+	if _, err := s.checkDerivation(r.Context(), id, auth.MintTeamToken); err != nil {
+		s.derivationError(w, r, err)
+		return false
+	}
+	return true
 }

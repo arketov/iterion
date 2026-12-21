@@ -273,6 +273,16 @@ const (
 	// to take, so DESCRIPTIVE, not machine — the external roadmap shows
 	// it, and the card carries the last refusal for the operator to read.
 	ReasonLaunchGivenUp = "launch_given_up"
+	// ReasonWeeekCompleted is the WEEEK board sync forcing a card to done
+	// because its task was completed there first and the card was not in
+	// work. DESCRIPTIVE, not machine: the move must fire triggers like a
+	// person's, and the card must not read as "moved by a machine". Only
+	// declared here — no shared code compares it.
+	ReasonWeeekCompleted = "weeek_completed"
+	// ReasonWeeekMoved is the WEEEK board sync carrying a card to the state
+	// its task's column maps to. Descriptive under the same rules as
+	// ReasonWeeekCompleted.
+	ReasonWeeekMoved = "weeek_moved"
 )
 
 // IsMachineReason reports whether a board-event `reason` names iterion

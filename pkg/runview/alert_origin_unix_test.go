@@ -17,6 +17,9 @@ import (
 	"github.com/arketov/iterion/pkg/store"
 )
 
+// The alert-registration seams that need a real process group (syscall.Kill,
+// Setsid) and a POSIX shell; they cannot compile or run on Windows.
+
 // TR6 (F3/M1c): the detached launch registers at its tailer seam, and the
 // runner's exit releases through the termination pairing. A fake runner
 // binary keeps the subprocess shape without a real iterion CLI.

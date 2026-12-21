@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/artifactlabels"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
@@ -455,8 +456,12 @@ func (e *Engine) execLoopRunNode(ctx context.Context, rs *runState, currentNodeI
 		// instant we cut the node at — instead of being inferred from how
 		// close the run sits to its cap. Proximity answers a different
 		// question the moment an operator raises that cap.
-		budgetDeadline = time.Now().Add(rem)
-		spanCtx, cancel = context.WithDeadline(spanCtx, budgetDeadline)
+		//
+		// Measured on the awake clock (activeclock): on Windows a plain
+		// deadline also counts the host's sleep and cut every node the
+		// instant a laptop woke up.
+		budgetDeadline = activeclock.Now().Add(rem)
+		spanCtx, cancel = activeclock.WithTimeout(spanCtx, rem)
 		defer cancel()
 	}
 
@@ -558,7 +563,7 @@ func (e *Engine) execLoopRunNode(ctx context.Context, rs *runState, currentNodeI
 		// never context.DeadlineExceeded, so the fact is also read from the
 		// context this deadline was frozen into (#2456).
 		if (errors.Is(execErr, context.DeadlineExceeded) || errors.Is(spanCtx.Err(), context.DeadlineExceeded)) &&
-			!budgetDeadline.IsZero() && !time.Now().Before(budgetDeadline) {
+			!budgetDeadline.IsZero() && !activeclock.Now().Before(budgetDeadline) {
 			// Steering is drained BEFORE this verdict, because this return
 			// never reaches the node boundary where the other drain sits. A
 			// raise posted while THIS node was running is still in the

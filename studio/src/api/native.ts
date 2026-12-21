@@ -83,6 +83,10 @@ export interface NativeIssue {
   /** When the card last changed column (UTC; the zero time on a card written
    *  before the field existed). */
   state_at?: string;
+  /** Link to a task of an external board (mirrors Go's `board_link`), written
+   *  only by an integration. Returned on reads; the create and patch bodies
+   *  below do not declare it, so a client cannot set, change or clear it. */
+  board_link?: BoardLink;
   created_at: string;
   updated_at: string;
 }
@@ -96,6 +100,31 @@ export interface GiveUp {
   reason?: string;
   launch?: boolean;
   at?: string;
+}
+
+// BoardLinkConflict mirrors Go's native.BoardLinkConflict: the last move the
+// integration could not apply to the card.
+export interface BoardLinkConflict {
+  from: string;
+  to: string;
+  column_id?: number;
+  reason?: string;
+  at?: string;
+}
+
+// BoardLink mirrors Go's native.BoardLink: which task of which external board
+// a card mirrors and the values both sides last agreed on. `kind` names the
+// integration; nothing in the studio branches on it.
+export interface BoardLink {
+  kind: string;
+  board_id: number;
+  task_id: number;
+  state: string;
+  column_id?: number;
+  completed?: boolean;
+  conflict?: BoardLinkConflict;
+  parent_task_id?: number;
+  blocker_placed?: boolean;
 }
 
 // LaunchFailure mirrors Go's native.LaunchFailure: one dispatch attempt that
@@ -412,6 +441,9 @@ export type MergeMethod = "merge" | "squash" | "rebase";
 // MergeIssuePullBody controls how a linked PR is merged. All fields optional —
 // the forge applies its defaults when omitted.
 export interface MergeIssuePullBody {
+  // sha is the head commit being merged (the PR's head_sha): the server
+  // refuses the merge when the head moved since.
+  sha: string;
   method?: MergeMethod;
   commit_title?: string;
   commit_message?: string;
@@ -422,7 +454,7 @@ export interface MergeIssuePullBody {
 export function mergeIssuePull(
   id: string,
   number: number,
-  body: MergeIssuePullBody = {},
+  body: MergeIssuePullBody,
 ): Promise<PullRef> {
   return request(`/issues/${encodeURIComponent(id)}/pulls/${number}/merge`, {
     method: "POST",

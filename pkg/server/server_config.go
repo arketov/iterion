@@ -51,6 +51,7 @@ import (
 	"github.com/arketov/iterion/pkg/usernotify/webpush"
 	"github.com/arketov/iterion/pkg/valkey"
 	"github.com/arketov/iterion/pkg/webhooks"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // StaticFS embeds the built studio so any importer (the server
@@ -252,8 +253,13 @@ type Config struct {
 
 	// PATs, when non-nil, enables personal access tokens: the
 	// /api/me/tokens CRUD plus `iap_` bearer authentication in
-	// requireAuth. PATMaxTTL (0 = none) caps every token's lifetime
-	// regardless of what the caller requests.
+	// requireAuth. PATMaxTTL caps every token's lifetime: at mint
+	// (clampPATExpiry) and at every use, against the row's created_at
+	// (pat.Token.Usable), so it binds tokens minted before it was set too.
+	// Zero (unset) is pat.DefaultMaxTTL and pat.NoMaxTTL is no ceiling
+	// (pat.Ceiling), so a caller that sets nothing still runs under the
+	// default; the server binary fills it from ITERION_PAT_MAX_TTL
+	// (pat.MaxTTLFromEnv: 2160h unless set, "none" for pat.NoMaxTTL).
 	PATs      pat.Store
 	PATMaxTTL time.Duration
 
@@ -304,6 +310,12 @@ type Config struct {
 	// Absent (local mode) self-disables the board endpoints and the periodic
 	// reconciliation worker.
 	BoardBindings forge.BoardBindingStore
+	// WeeekBindings is the store of the WEEEK board-sync bindings (one per team,
+	// locally one under the key "local"): Mongo in the cloud, a file next to the
+	// native board locally. Absent self-disables the integration: no worker is
+	// started. It is the one field the integration adds to this struct; the cards,
+	// the sealed secrets, the clock and the log come from the fields above.
+	WeeekBindings weekbinding.Store
 	// ProvisionApprovals parks team-admin provisioning requests pending an
 	// org admin's decision when Org.RequireProvisionApproval is set. Nil
 	// disables the approval gate (every org behaves as if the flag were off).
@@ -331,7 +343,9 @@ type Config struct {
 	// with before persisting it (clone + parse the manifest + read the
 	// contributions — the same materialisation a launch performs). Nil skips
 	// the verification, with a warning per registration: a source accepted
-	// unverified is only found broken by the launches that skip it.
+	// unverified is only found broken by the launches that skip it. New
+	// installs the server's credential reader as its CredentialFor (the
+	// source's secret, bound to its git_url's origin), replacing any other.
 	PluginSourceFetcher *pluginsource.Fetcher
 
 	// BotSources holds team-authored bot bundles (pkg/botsource). Non-nil
@@ -406,6 +420,12 @@ type Config struct {
 	// Sealer is the AES-GCM sealer used to encrypt API keys at rest
 	// and run-scoped bundles in flight. Required when ApiKeys is set.
 	Sealer secrets.Sealer
+
+	// CredentialUses is the process's credential-use recorder
+	// (NewCredentialUseLedger), shared with the publisher and the
+	// credential pool so one throttle table spans every reader. nil builds
+	// one over this Config's stores.
+	CredentialUses secrets.UseRecorder
 
 	// OrgSSO is the per-tenant SSO provider store (per-org Keycloak +
 	// GitHub team-gating). When non-nil, the server registers
@@ -525,6 +545,11 @@ type Config struct {
 	// server starts any background worker or accepts traffic. It returns the
 	// final durable rollout state for this process. Nil is the local-mode path.
 	ClaimRunnerEpoch func() (highWater uint64, superseded bool, err error)
+	// FleetRegistry is the live fleet the engine floor reads — one record
+	// per server and runner process (natsq.Conn.FleetMembers). Nil in local
+	// mode, where server and engine are one process and this build answers
+	// for both halves (engine_floor.go).
+	FleetRegistry FleetRegistry
 
 	// TrustedProxyCIDRs is the allowlist of CIDR ranges whose forwarded
 	// client address we believe — X-Forwarded-For, RFC 7239 Forwarded and
@@ -618,6 +643,9 @@ type Config struct {
 	WebPushVAPIDPublicKey  string
 	WebPushVAPIDPrivateKey string
 	WebPushSubscriber      string
+	// WebPushMaxSubscriptions bounds the push subscriptions one account may
+	// register (config.WebPushConfig.MaxSubscriptions); 0 means no bound.
+	WebPushMaxSubscriptions int
 	// EventsBus, when non-nil, is the shared trigger-event spine the
 	// usernotify dispatcher subscribes on (the cloud NATSBus — queue-group
 	// delivery ⇒ exactly one replica handles each event). nil → the
@@ -664,6 +692,12 @@ type Config struct {
 	// hard-purges orgs whose soft-delete grace has elapsed, on the one replica
 	// holding its lease (runElectedOrgPurge). nil disables it.
 	OrgPurgeSweeper *orgsweep.Sweeper
+
+	// IRCopyQueueWindow is how long a queue message can still be delivered
+	// after it starts a life: the run stream's MaxAge plus the DLQ's MaxAge,
+	// effective values. The IR copy reaper (ADR-186) derives its default
+	// retention from it; zero — no queue — starts no reaper.
+	IRCopyQueueWindow time.Duration
 
 	// Bots configures the /api/v1/bots endpoints used by the studio
 	// Board ticket form's bot picker. Empty Paths falls back to the

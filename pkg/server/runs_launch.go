@@ -39,6 +39,11 @@ const tracerName = "github.com/arketov/iterion/pkg/server"
 // but never require clients to parse it.
 const workflowSourceChangedErrorCode = "workflow_source_changed"
 
+// repoLaunchSecretName is the workflow secret a launch on a repository —
+// repo-targeted from the API or the studio, or a repo-bound schedule's tick —
+// pins to the forge token forge.Orchestrator.ManagedSecretFor returns.
+const repoLaunchSecretName = "forge_token"
+
 const (
 	artifactContractIncompatibleErrorCode = "artifact_contract_incompatible"
 	artifactContractUnavailableErrorCode  = "artifact_contract_unavailable"
@@ -807,8 +812,10 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 
 	// Repo-targeted launch (the "Target repository" section): resolve the
 	// forge context on the request ctx (auth identity) BEFORE detaching.
+	// It pins the connection's forge token as repoLaunchSecretName.
 	var repoProjectPath string
 	var repoSecretOverrides map[string]string
+	var repoForgeProvider string
 	if req.RepoURL != "" || req.ConnectionID != "" {
 		if s.cfg.Mode != "cloud" {
 			s.httpErrorFor(w, r, http.StatusBadRequest, "repo-targeted launches need cloud mode — on a local studio, clone the repo and launch from its checkout")
@@ -907,7 +914,8 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 			span.SetStatus(codes.Error, "managed secret")
 			return
 		}
-		repoSecretOverrides = map[string]string{"forge_token": secID}
+		repoSecretOverrides = map[string]string{repoLaunchSecretName: secID}
+		repoForgeProvider = string(conn.Provider)
 		// Canonicalize to the .git clone URL: the runner clones with
 		// http.followRedirects=false (SSRF hardening), and GitLab 301s a
 		// bare repo path to its .git twin — which that git config turns
@@ -926,6 +934,11 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		// The resolved identity, not the typed label: a repo's per-bot launch
 		// rules select on it, and an inline launch names no bot to select by.
 		vars, minted, err := s.applyPRLaunchContext(r.Context(), launchID.TeamID, req.ConnectionID, botID, req.Vars, r)
+		// A repo-targeted launch naming no pull request gets the repo read
+		// grant of its reach-checked target, for a bot declaring a run read.
+		if err == nil && minted == "" && repoProjectPath != "" {
+			vars, minted, err = s.injectRepoGrant(r.Context(), launchID.TeamID, req.ConnectionID, botID, hostOfURL(req.RepoURL), repoProjectPath, vars, r, store.RunTrustDefault)
+		}
 		if err != nil {
 			// One table for the whole class (prLaunchContextStatus): an
 			// inadmissible request answers 422, the server's own grant
@@ -1031,6 +1044,7 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 		CallbackAnswerNode: req.CallbackAnswerNode,
 		RepoURL:            req.RepoURL,
 		RepoRef:            req.RepoRef,
+		CloneForgeProvider: repoForgeProvider,
 		ProjectPath:        repoProjectPath,
 		SecretOverrides:    repoSecretOverrides,
 		WorkDir:            delegationTarget.WorkDir,
@@ -1079,7 +1093,13 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 	// failure charges per attempt; release every error and a run that started
 	// gets refunded.
 	runMayExist = true
-	res, err := s.launchRun(ctx, requestLaunch(r), spec)
+	// A launch of a file that resolved no bot declares no forge.push: it
+	// pushes nothing.
+	var launchManifest *bundle.Manifest
+	if launchLB != nil {
+		launchManifest = launchLB.Manifest
+	}
+	res, err := s.launchRun(ctx, requestLaunch(r).pushing(gitPushLaneManual, launchManifest), spec)
 	if err != nil {
 		// The callee reports whether anything durable happened; the caller no
 		// longer infers it. Absent that marker nothing was persisted and no

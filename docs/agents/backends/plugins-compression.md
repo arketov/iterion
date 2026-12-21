@@ -24,8 +24,8 @@ skill mirroring). Marketplace entries carry a `kind` (`bot`|`plugin`) so both
 share one registry. Public skill libraries install ergonomically: `iterion
 plugin install <git-url>` of a bare `skills/` repo (no `plugin.yaml`)
 synthesizes a skills-only manifest. Full reference + the roadmap toward the full
-Claude plugin taxonomy (commands/agents/hooks) with claude_code⇄claw parity
-(improve claw in `pkg/claw`): [docs/plugins.md](../../plugins.md).
+Claude plugin taxonomy (commands/agents/hooks) on claw (improve claw in
+`pkg/claw`): [docs/plugins.md](../../plugins.md).
 
 **Command-output compression** is the `rewriter` kind, generalized from the old
 hardcoded rtk integration. `rtk` ("Rust Token Killer",
@@ -72,3 +72,13 @@ every `z.record`. The shared schema cleaner (`cleanSchemaJSON`) drops a
 annotations only) — an object key is always a string, so the meaning holds
 for every provider; one that constrains keys stays and still breaks those
 engines (#3645).
+
+Other constructs break other engines: qwen3.6's grammar refuses a hostname
+`pattern` that also carries length bounds (`Unable to determine if regex is
+empty`, #3679). The loop does not chase them schema by schema. A grammar
+refusal (`APIError.IsGrammarRefusal`: `xgrammar` or `Grammar error` in the
+gateway's message, even served as a 500) is never retried as transient.
+When it refuses the forced first-turn choice, that turn retries with
+`tool_choice` auto plus an instruction to use a tool, and the generation
+fails if none runs — the contract always-thinking models already follow.
+The switch shows as an `llm_retry` event naming the refusal.

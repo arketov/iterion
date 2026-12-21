@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/store"
@@ -74,7 +75,7 @@ workflow operator_resume:
 	const runID = "resume-episode"
 	cardID := resumeEpisodeRun(t, storeDir, runID, true)
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunResumeWithFile(ctx, botPath, cli.ResumeOptions{RunID: runID, StoreDir: storeDir}, p); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
@@ -119,7 +120,7 @@ workflow operator_resume:
 		t.Fatal(err)
 	}
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunResumeWithFile(ctx, botPath, cli.ResumeOptions{RunID: runID, StoreDir: storeDir}, p); err != nil {
 		t.Fatalf("resume with a broken board: %v; the write failure must not reach the exit code", err)
 	}

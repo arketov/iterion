@@ -290,8 +290,10 @@ func autoResumeLoop(
 			return ctx.Err()
 		}
 
-		// Re-use the engine; failed_resumable resumes need no answers.
-		err = eng.Resume(ctx, runID, nil)
+		// Re-use the engine; failed_resumable resumes need no answers. A
+		// re-drive of the park: its code names the attempt's cause, as a
+		// cloud redelivery's does (ADR-184).
+		err = eng.ResumePark(ctx, runID)
 		if cfg.OnResumed != nil {
 			cfg.OnResumed()
 		}

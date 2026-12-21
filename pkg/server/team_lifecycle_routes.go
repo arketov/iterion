@@ -10,6 +10,7 @@ import (
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/forge"
 	"github.com/arketov/iterion/pkg/identity"
+	"github.com/arketov/iterion/pkg/orgusage"
 	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/webhooks"
@@ -101,6 +102,10 @@ func (s *Server) handlePutOrgMember(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusUnprocessableEntity, "%s", refusal)
 		return
 	}
+	if s.authSvc.RecordsEnabled() {
+		s.writeMembership(w, r, orgID, "", memberID, string(role), true)
+		return
+	}
 	if err := s.authStore().UpsertOrgMembership(r.Context(), identity.OrgMembership{
 		UserID: memberID, OrgID: orgID, Role: role, JoinedAt: time.Now().UTC(),
 	}); err != nil {
@@ -159,9 +164,8 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 	// so a rename would carry back the Status it read and silently RESUME a
 	// team another admin suspended in between — a governance action undone
 	// by an unrelated edit.
-	t, err := s.authStore().PatchTeam(r.Context(), teamID, identity.TeamPatch{Name: req.Name, Slug: req.Slug})
-	if err != nil {
-		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+	t, applied := s.patchTeam(w, r, teamID, identity.TeamPatch{Name: req.Name, Slug: req.Slug}, false, false)
+	if !applied {
 		return
 	}
 	s.auditTenant(r, teamID, "team.updated", "team", teamID, map[string]any{"name": t.Name, "slug": t.Slug})
@@ -177,7 +181,7 @@ func (s *Server) handleSetTeamStatus(w http.ResponseWriter, r *http.Request) {
 	// Suspension is an ORG-level decision: a team admin suspending their own
 	// team is harmless, but a team admin RESUMING one their org suspended
 	// would undo a governance action from inside the thing being governed.
-	if !s.orgAdminOfTeam(r.Context(), id, teamID) && !id.IsSuperAdmin {
+	if !s.orgAdminOfTeam(r.Context(), id, teamID) && !s.mayExercisePlatform(r.Context(), id) {
 		httpError(w, http.StatusForbidden, "org admin or owner required")
 		return
 	}
@@ -199,11 +203,10 @@ func (s *Server) handleSetTeamStatus(w http.ResponseWriter, r *http.Request) {
 	// The patch carries the suspension trio with the status — one fact, one
 	// write — so a concurrent rename cannot revert it, and a resumed team
 	// cannot keep a SuspendedAt.
-	t, err := s.authStore().PatchTeam(r.Context(), teamID, identity.TeamPatch{
+	t, applied := s.patchTeam(w, r, teamID, identity.TeamPatch{
 		Status: &st, SuspendedBy: id.UserID, SuspendReason: req.Reason,
-	})
-	if err != nil {
-		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+	}, true, false)
+	if !applied {
 		return
 	}
 	s.auditTenant(r, teamID, "team.status_changed", "team", teamID, map[string]any{"status": string(st), "reason": req.Reason})
@@ -224,7 +227,7 @@ func (s *Server) handleSetTeamStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSetTeamRunVisibility(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
 	teamID := r.PathValue("id")
-	if !s.orgAdminOfTeam(r.Context(), id, teamID) && !id.IsSuperAdmin {
+	if !s.orgAdminOfTeam(r.Context(), id, teamID) && !s.mayExercisePlatform(r.Context(), id) {
 		httpError(w, http.StatusForbidden, "org admin or owner required")
 		return
 	}
@@ -244,9 +247,8 @@ func (s *Server) handleSetTeamRunVisibility(w http.ResponseWriter, r *http.Reque
 		httpError(w, http.StatusBadRequest, `invalid run_visibility (use "" or "org")`)
 		return
 	}
-	t, err := s.authStore().PatchTeam(r.Context(), teamID, identity.TeamPatch{RunVisibility: req.RunVisibility})
-	if err != nil {
-		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+	t, applied := s.patchTeam(w, r, teamID, identity.TeamPatch{RunVisibility: req.RunVisibility}, true, false)
+	if !applied {
 		return
 	}
 	meta := map[string]any{"run_visibility": *req.RunVisibility}
@@ -460,12 +462,20 @@ func (s *Server) purgeRetiredHookTombstones(ctx context.Context, teamID string, 
 func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
 	teamID := r.PathValue("id")
+	// The rank below is read on the ORG (canManageOrg), which answers the org
+	// pin only: a credential pinned to one team would pass it for every
+	// sibling team of that org. Refused before the lookup, so the answer is
+	// the same whether the sibling exists or not.
+	if id.PinRefusesTeam(teamID) {
+		httpError(w, http.StatusForbidden, "this credential is pinned to team %s, so it deletes no other team", id.TeamPin)
+		return
+	}
 	t, err := s.authStore().GetTeam(r.Context(), teamID)
 	if err != nil {
 		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
 		return
 	}
-	if t.OrgID == "" || (!s.canManageOrg(r.Context(), id, t.OrgID) && !id.IsSuperAdmin) {
+	if t.OrgID == "" || !s.canManageOrg(r.Context(), id, t.OrgID) {
 		httpError(w, http.StatusForbidden, "org admin or owner required")
 		return
 	}
@@ -500,23 +510,61 @@ func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request) {
 	// The retired forge tombstones go before the first revoke: a failed
 	// purge answers with the team and its grants untouched, and the retry
 	// finds what is left.
-	if err := s.purgeRetiredHookTombstones(r.Context(), teamID, tombstones); err != nil {
-		httpError(w, http.StatusInternalServerError, "purge retired integration tombstones: %v", err)
-		return
-	}
-	for _, m := range members {
-		if err := s.authStore().DeleteMembership(r.Context(), m.UserID, teamID); err != nil {
-			httpError(w, http.StatusInternalServerError, "revoke membership %s: %v", m.UserID, err)
-			return
+	if !s.memberWrite(w, r, auth.GrantChange{Kind: "delete_team", OrgID: t.OrgID, TeamID: teamID, OrgOnly: true}, func(tx context.Context) error {
+		if err := s.purgeRetiredHookTombstones(tx, teamID, tombstones); err != nil {
+			return fmt.Errorf("purge retired integration tombstones: %w", err)
 		}
-	}
-	if err := s.authStore().DeleteTeam(r.Context(), teamID); err != nil {
-		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+		if s.authSvc.RecordsEnabled() {
+			current, err := s.authStore().ListMembershipsByTeam(tx, teamID)
+			if err != nil {
+				return err
+			}
+			if len(current) != len(members) {
+				return auth.ErrCredentialConflict
+			}
+			roles := make(map[string]identity.Role, len(members))
+			for _, m := range members {
+				roles[m.UserID] = m.Role
+			}
+			for _, m := range current {
+				if roles[m.UserID] != m.Role {
+					return auth.ErrCredentialConflict
+				}
+			}
+		}
+		for _, m := range members {
+			if err := s.authStore().DeleteMembership(tx, m.UserID, teamID); err != nil {
+				return fmt.Errorf("revoke membership %s: %w", m.UserID, err)
+			}
+		}
+		if err := s.authStore().DeleteTeam(tx, teamID); err != nil {
+			return err
+		}
+		if s.authSvc.RecordsEnabled() && !s.cfg.DisableAuth {
+			return s.authSvc.PurgeTeamPolicy(tx, teamID)
+		}
+		return nil
+	}) {
 		return
 	}
 	meta := map[string]any{"name": t.Name, "slug": t.Slug}
 	if len(tombstones) > 0 {
 		meta["purged_webhook_tombstones"] = len(tombstones)
+	}
+	// The team's ceiling counter (ADR-175 D2) goes once the team is gone,
+	// never before: a deletion that fails half-way must not reset a live
+	// team's month. A purge that fails here leaves an inert document — team
+	// ids are never reused, and the counter's TTL and the org's purge both
+	// reach it — so it is logged and audited, not answered as a failure of
+	// a deletion that happened. The runs and dollars it counted stay on the
+	// org's budget, which is the one that bills.
+	if team, ok := orgusage.TeamSubject(t.OrgID, teamID); ok && s.orgUsage != nil {
+		if err := s.orgUsage.PurgeSubject(r.Context(), team); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("team delete: the deleted team %s's usage counter %s was not purged: %v (inert; the TTL or the org purge removes it)", teamID, team, err)
+			}
+			meta["usage_counter_purge_error"] = err.Error()
+		}
 	}
 	s.auditOrg(r, t.OrgID, "team.deleted", "team", teamID, meta)
 	w.WriteHeader(http.StatusNoContent)
@@ -579,6 +627,10 @@ func (s *Server) handlePutTeamMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.requireRankOverMember(w, r, id, "", teamID, memberID, role, false) {
+		return
+	}
+	if s.authSvc.RecordsEnabled() {
+		s.writeMembership(w, r, t.OrgID, teamID, memberID, string(role), true)
 		return
 	}
 	now := time.Now().UTC()

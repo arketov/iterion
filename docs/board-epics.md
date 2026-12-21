@@ -3,7 +3,7 @@
 <!-- The "Two axes" heading below carries no emoji on purpose: it is linked by
      anchor, and a leading emoji slugs differently on GitHub than in VitePress. -->
 
-**Read it when** you add a ticket to the [board](https://github.com/orgs/SocialGouv/projects/203),
+**Read it when** you add a ticket to the [board](https://github.com/orgs/iterion-cloud/projects/1),
 create or retire an epic, wonder why a card is in the wrong column, or need to
 know which view answers your question.
 
@@ -167,6 +167,8 @@ means *what is left*.
 3. Attach it as a sub-issue of its epic (`gh issue edit` in the UI, or
    `addSubIssue`).
 4. `task board:epics:sync` — it must say `board is consistent`.
+   A follow-up a chantier opens also carries `debt:caused` or `debt:revealed`
+   and `Refs #<anchor>` ([debt balance](agents/workflow/debt-balance.md)).
 5. Closing it later? Update its epic's **`Latest`**. Picking up the next one?
    Update its **`Next`**.
 
@@ -244,7 +246,7 @@ there is no third grouped view — the same read is one `filterQuery` away on
 Verify by reading it back rather than trusting the UI:
 
 ```bash
-gh api graphql -f query='query{organization(login:"SocialGouv"){projectV2(number:203){
+gh api graphql -f query='query{organization(login:"iterion-cloud"){projectV2(number:1){
   views(first:20){nodes{number name layout
     groupByFields(first:3){nodes{... on ProjectV2FieldCommon{name}}}
     verticalGroupByFields(first:3){nodes{... on ProjectV2FieldCommon{name}}}}}}}}'

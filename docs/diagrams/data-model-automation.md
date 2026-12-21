@@ -191,6 +191,13 @@ erDiagram
         datetime sync_lease_until
         string sync_lease_owner
     }
+    weeek_board_bindings {
+        string _id PK, FK "teams._id - the tenant IS the id"
+        datetime last_synced_at
+        datetime sync_lease_until
+        string sync_lease_owner "replica id / a random part new on every pass"
+        datetime retry_not_before
+    }
     leases {
         string _id PK "the lease NAME - never a tenant"
         string owner "the host plus a random suffix"
@@ -199,7 +206,7 @@ erDiagram
     }
 ```
 
-- **Five mechanisms, five grains.** A card is held by a *fenced CAS claim* (marker plus epoch plus a 15-minute lease); an effect row is held by a *claim id with a 2-minute horizon*; one team's board binding is held, for the length of a reconciliation pass, by a *watermark CAS plus a 5-minute lease*; a named periodic net is held by a *sticky lease* in `leases`; and a schedule's next fire is held by a CAS on `next_fire_at` (`cloudsched`'s `ClaimTick`) — no lease, exactly once per slot. Only the sticky lease is an election.
+- **Five mechanisms, five grains.** A card is held by a *fenced CAS claim* (marker plus epoch plus a 15-minute lease); an effect row is held by a *claim id with a 2-minute horizon*; one team's board binding — the GitHub project board in `forge_board_bindings`, the WEEEK board in `weeek_board_bindings` — is held, for the length of a reconciliation pass, by a *watermark CAS plus a 5-minute lease* (WEEEK's pass also bounds itself to 4 minutes and never renews the lease, and its owner string carries a part that is new on every pass); a named periodic net is held by a *sticky lease* in `leases`; and a schedule's next fire is held by a CAS on `next_fire_at` (`cloudsched`'s `ClaimTick`) — no lease, exactly once per slot. Only the sticky lease is an election.
 - **There is no dispatcher-coordinator lease.** `leases` holds two names in this tree, `merge-gate-sweeper` (the merge-gate sweep) and `board-issue-sync` (the forge→board issue sync of the repo integrations).
 - **`pkg/lease` is load reduction, not mutual exclusion.** A holder that stalls past its TTL can overlap its successor, so the package is for idempotent reconciliation nets whose *cost* scales with replicas.
 - **A lease running out does nothing by itself.** The expiry is a predicate the sweeps query, never a timer.
@@ -276,6 +283,52 @@ erDiagram
 - **A poller fences what `leases` elects.** Each tick takes the poller's next `generation` by compare-and-swap, and the sequence numbers it reserves and the checkpoint it moves name that generation: a holder that overran its lease writes nothing its successor did not. Two overlapping holders can both accept an item; the intake's derived `_id` makes that one row.
 - **Eligibility is iterion's sequence.** A polled intake is owed to the subscriptions whose `poller_since` is below its `sequence`; a poller's first scan writes `primed` intakes, matched to nothing, which only a subscription's `backfill` pairs.
 
+## Block E — the migration ledger
+
+```mermaid
+erDiagram
+    schema_migrations {
+        string _id PK "the migration step id - never a tenant"
+        string state "censused|applying|applied"
+        int64 revision "bumped by every swap"
+        object census "fingerprint, count, cutoff, notes, at, actor"
+        string claim_snapshot "the snapshot id the first claim's PreApply recorded - never replaced"
+        object apply "fingerprint, expected, token, capabilities, started_at, claim_acknowledged_at, finished_at, changed, actor"
+        object verify "remaining, at, actor"
+        array history "census|apply-start|apply-done|apply-noop|apply-failed|resume|verify - apply-start carries its snapshot"
+        datetime updated_at
+    }
+    mfa_role_snapshots {
+        string _id PK "immutable first-claim snapshot id"
+        array users "platform role holders at the claim"
+    }
+    schema_migrations |o..o| mfa_role_snapshots : "claim_snapshot for mfa-records-armed"
+```
+
+- **One document per registered step** of `iterion migrate epoch` ([migration runner](../agents/ops/migration-runner.md)); a swap is a replace filtered on `revision`, `state` and `census.fingerprint`.
+- **The boot floor reads it**: the server and every runner pod refuse a ledger recording a step they do not know as applying or applied, or as censused after an apply, and the other refusals the [migration runner](../agents/ops/migration-runner.md#the-boot-floor) page lists. A missing collection is an empty ledger; nothing creates it until a step records.
+
+## Block F — the secrets key agreement
+
+```mermaid
+erDiagram
+    secrets_key_checks {
+        string _id PK "host name and a nonce drawn at boot - one per server process"
+        string host "the host name"
+        string current "the id of the process's current key"
+        object checks "key id to check value - an HMAC-SHA-384 of a fixed label, never the key"
+        array capabilities "the migrate capabilities the process compiles in"
+        datetime seen_at "the database's clock; TTL seen_at_ttl, 24 hours"
+    }
+    secrets_key_pins {
+        string _id PK "a secrets key id"
+        string check "the check value it was first booted with - never deleted"
+    }
+```
+
+- **Never a tenant, never a key**: both hold check values only ([secrets reference](../secrets-reference.md#the-key-id-pins)). A server records its row at boot and every minute; a graceful shutdown removes it, and the TTL reaps a crashed one.
+- **A pin is insert-only**: a key id names one key forever; a ring holding another key under a pinned id is refused at boot and by the password-hash tools.
+
 ## Collections
 
 | Collection | Package | Document struct | Tenant field (values) | Unique / TTL indexes | Twin |
@@ -288,6 +341,10 @@ erDiagram
 | `board_config` | `pkg/dispatcher/boardmongo` | `configDoc` wrapping `native.Board` | the `_id` is the tenant: `<team>`, `seq:<team>`, `trigger-cursor:<team>` | the `_id` index only | file `board.json` (the seq continues from the last record of `events.jsonl` under the store's write lock; the cursor has no twin) |
 | `scheduled_bots` | `pkg/cloudsched` | `ScheduledBot` | `tenant_id` — a team | none unique, none TTL | none (cloud-only) — the in-process store is test-only; `~/.iterion/schedules.yaml` is the host counterpart |
 | `schedule_launch_intents` | `pkg/cloudsched` | `LaunchIntent` | `schedule.tenant_id` — a team | unique slot `_id`; no TTL | `schedule-intents.json` beside the native board (resident trigger scheduler) |
+| `mfa_role_snapshots` | `pkg/migrate` | `roleSnapshot` | deployment-wide | `_id` only, no TTL | migration file snapshot |
+| `schema_migrations` | `pkg/store/mongo` | `migrate.Entry` | none — deployment-wide step ids | the `_id` index only | file `schema_migrations.json` under the store root (`migrate.FSLedger`) |
+| `secrets_key_checks` | `pkg/secrets/keyagreement` | `keyagreement.Record` | none — one row per server process | TTL `seen_at_ttl`, 24 hours | memory-only (`keyagreement.MemoryStore`, tests) |
+| `secrets_key_pins` | `pkg/secrets/keyagreement` | `pinDoc` | none — one row per key id | the `_id` index only | memory-only (`keyagreement.MemoryStore`, tests) |
 | `leases` | `pkg/lease` | none — `{_id, owner, expires_at, renewed_at}` | none — deployment-wide names | the `_id` index only | memory-only (which elects every process, so it is for one) |
 | `forge_board_bindings` | `pkg/forge` | `BoardBinding` | the `_id` is the team | none unique, none TTL | none (cloud-only) — the in-process store answers the OpenAPI spec generator and tests, no runtime mode |
 | `bot_sources` | `pkg/botsource` | `BotSource` | `tenant_id` — a team, or `platform:` | `tenant_slug_unique` | `memory-only` (local mode and tests); the baked catalog is the filesystem tier |

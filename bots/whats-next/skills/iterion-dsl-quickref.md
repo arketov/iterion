@@ -192,7 +192,7 @@ Backend rules:
   retries the runtime falls through to the next provider
   transparently (generalises `RESCUE_PROVIDER`). Each element may
   pin its own model with `provider:model`
-  (`provider: "zai:glm-5.3,anthropic:claude-opus-5-5"`) so the
+  (`provider: "zai:glm-5.4,anthropic:claude-opus-5-5"`) so the
   fall-through swaps BOTH the hint and the wire model; a model-less
   element inherits the node `model:`. Honoured by `claude_code`
   (same-API family); `claw`/`codex` use only the first hint
@@ -850,7 +850,7 @@ Block-form sandbox:
 ```iter fragment
 workflow isolated:
   sandbox:
-    image: "ghcr.io/socialgouv/iterion-sandbox-slim:v0.13"
+    image: "ghcr.io/iterion-cloud/iterion-sandbox-slim:v0.13"
     # or build:
     #   dockerfile: "Dockerfile.sandbox"
     #   context: "."

@@ -64,6 +64,8 @@ import (
 // files, refused here and recorded on #2789.
 var serialFamily = map[string]string{
 	"codemode_sandbox_crossing_test.go":     "Setenv",
+	"exact_transport_sandbox_test.go":       "Setenv",
+	"generation_image_acceptance_test.go":   "SetDefault, Setenv",
 	"sandbox_transport_env_test.go":         "Setenv",
 	"output_correction_composition_test.go": "Setenv",
 	"output_correction_control_test.go":     "Setenv",
@@ -162,6 +164,7 @@ var serialFamily = map[string]string{
 	"gate_can_ask_test.go":                     "Setenv",
 	"gateway_credential_test.go":               "Setenv",
 	"gateway_routing_test.go":                  "Setenv",
+	"generation_cancel_verdict_test.go":        "Setenv", // also runtime.GOMAXPROCS(1), process-wide: the file stays serial when Setenv is freed
 	"generation_test.go":                       "Setenv",
 	"glm_routes_to_zai_test.go":                "SetCredentialsLookup, Setenv",
 	"human_route_test.go":                      "Setenv",
@@ -214,7 +217,7 @@ var serialFamily = map[string]string{
 // file its own line names and no other.
 var serialByDesign = map[string]string{
 	"claw_sandbox_crossing_test.go":      "counts THIS process's open descriptors (/proc/self/fd) before and after a sandboxed run; any parallel test opening a file moves the count",
-	"claw_sandbox_crossing_unix_test.go": "lowers RLIMIT_NOFILE for the whole process and counts THIS process's open descriptors; any parallel test opening a file moves the count",
+	"claw_sandbox_crossing_unix_test.go": "counts THIS process's open descriptors (/proc/self/fd) before and after a sandboxed run; any parallel test opening a file moves the count",
 	"generation_tracing_test.go":         "errtrack installs its client once per PROCESS: these tests share one span transport and read the transactions appended since their own start",
 }
 

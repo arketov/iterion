@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/internal/gittest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
@@ -418,7 +419,7 @@ func TestVerifyRunDriftTailPresentInAllBots(t *testing.T) {
 	}
 	carriers := 0
 	for _, rel := range mains {
-		src, err := botUnitSource(rel)
+		src, err := catalogtest.BotUnitSource(rel)
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
@@ -537,7 +538,7 @@ func TestVerifyBuildSkillPromiseMatchesItsBot(t *testing.T) {
 				t.Fatal(err)
 			}
 			mainBot := filepath.Join(filepath.Dir(filepath.Dir(skill)), "main.bot")
-			bot, err := botUnitSource(mainBot)
+			bot, err := catalogtest.BotUnitSource(mainBot)
 			if err != nil {
 				t.Fatalf("read %s: %v", mainBot, err)
 			}
@@ -546,6 +547,7 @@ func TestVerifyBuildSkillPromiseMatchesItsBot(t *testing.T) {
 			// it may never say more.
 			for promise, marker := range map[string]string{
 				"MASKED EXIT STATUS":              "masked_pipelines",
+				"OVERSIZED PARALLELISM":           "oversized_parallelism",
 				"lifts every `NOT COVERED:` line": "nc_lines",
 				"on one line or many":             "ends_nonzero",
 			} {
@@ -591,7 +593,7 @@ func commitFixture(t *testing.T, ws string) {
 
 func toolCommand(t *testing.T, rel, node string) string {
 	t.Helper()
-	pr := parseBotUnit(rel)
+	pr := catalogtest.ParseBotUnit(rel)
 	if pr.File == nil {
 		t.Fatalf("parse produced no File")
 	}

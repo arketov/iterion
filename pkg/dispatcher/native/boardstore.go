@@ -36,6 +36,16 @@ type BoardStore interface {
 	// Terminal:true state (operator surfaces only — see the guard in
 	// state_guard.go).
 	SetStateFrom(id, from, to string) (*Issue, bool, error)
+	// SetStateFromReason is SetStateFrom carrying an explicit DESCRIPTIVE
+	// provenance string (Issue.StateReason and the event reason; empty is
+	// exactly SetStateFrom). It is the move an automated writer that mirrors
+	// an external board needs: the source-state check (changed=false when the
+	// card drifted — nothing written, no event), the terminal-exit guard
+	// (declaring a terminal source is refused whatever the card reads), the
+	// reason, and the done cascade (blockers satisfied, dependents promoted)
+	// in ONE write. The store never interprets the reason; it is not a
+	// machine reason unless tracker.IsMachineReason says so.
+	SetStateFromReason(id, from, to, reason string) (*Issue, bool, error)
 	Reopen(id, toState string) (*Issue, error)
 	Delete(id string) error
 	// AdjustLabels is the RELATIVE label write (add_labels /

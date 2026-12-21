@@ -53,6 +53,8 @@ const HREFS: Record<string, string> = {
   "Usage caps": "/studio/admin/settings/usage-caps",
   "Bot roles": "/studio/admin/settings/bot-roles",
   Sandbox: "/studio/admin/settings/sandbox",
+  "Run policy": "/studio/admin/settings/run-policy",
+  "MFA policy": "/studio/admin/settings/mfa-policy",
   "Bot vars": "/studio/admin/settings/bot-vars",
   "Platform creds": "/studio/admin/settings/platform-credentials",
   "Bot overrides": "/studio/admin/bots",

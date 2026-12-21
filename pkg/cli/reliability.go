@@ -74,9 +74,12 @@ func (f filesystemReliabilitySource) CandidateRunIDs(ctx context.Context) ([]str
 // executed — and the listing load leaves that text in the store (#1351).
 // On a cloud store that is the difference between a report and a
 // document-per-run transfer of recorded sources; here it is the same rule
-// stated once, in both backends.
+// stated once, in both backends. The run is read as a listed record
+// (store.ObserveListedRun), so a protocol-1 run is measured, not named
+// unreadable.
 func (f filesystemReliabilitySource) LoadRun(ctx context.Context, id string) (*store.Run, error) {
-	return f.store.LoadRunForListing(ctx, id)
+	listed, err := store.ObserveListedRun(ctx, f.store, id, store.ListingProjection())
+	return listed.Run, err
 }
 
 // ReliabilityReport is the payload of `iterion reliability report`, in
@@ -109,10 +112,15 @@ type ReliabilityReport struct {
 	Mode          string `json:"mode"`
 	ContextPolicy string `json:"context_policy"`
 	// LegacyTenants is the canonical form of
-	// ITERION_RELIABILITY_LEGACY_TENANTS: the tenants the tenant-scoped
-	// legacy cap still holds back while the rest of the deployment applies
-	// the resolved mode. The promotion decision names the escape hatch that
-	// is active; omitted when the list is unset.
+	// ITERION_RELIABILITY_LEGACY_TENANTS as THIS process resolves it: the
+	// tenants the tenant-scoped legacy cap still holds back while the rest
+	// of the deployment applies the resolved mode. Like Mode and
+	// ContextPolicy above, it is read from this process's environment — a
+	// --cloud report still shows the launching CLI's list, not the
+	// deployment's active one (the deployment's values live on its server
+	// pods, per the migration note in docs/workflow-reliability-1006.md).
+	// The promotion decision names the escape hatch that is active; omitted
+	// when the list is unset.
 	LegacyTenants         []string `json:"legacy_tenants,omitempty"`
 	RetryCircuitThreshold int      `json:"retry_circuit_threshold"`
 	RetryCircuitCooldown  string   `json:"retry_circuit_cooldown"`
@@ -367,11 +375,13 @@ func (m mongoReliabilitySource) CandidateRunIDs(ctx context.Context) ([]string, 
 	return m.store.ListRuns(m.scoped(ctx))
 }
 
-// LoadRun asks for the listing projection, for the reason spelled out on
-// the filesystem source: the recorded workflow source is the largest
-// field on a run document and the baseline reads none of it.
+// LoadRun asks for the listing projection of a listed record
+// (store.ObserveListedRun), for the reasons spelled out on the filesystem
+// source: the recorded workflow source is the largest field on a run
+// document and the baseline reads none of it.
 func (m mongoReliabilitySource) LoadRun(ctx context.Context, id string) (*store.Run, error) {
-	return m.store.LoadRunForListing(m.scoped(ctx), id)
+	listed, err := store.ObserveListedRun(m.scoped(ctx), m.store, id, store.ListingProjection())
+	return listed.Run, err
 }
 
 // scoped carries the tenant the way every cloud caller does — on the

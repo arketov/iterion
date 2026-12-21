@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/google/uuid"
+	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 )
 
 // ClaimLeaseDuration bounds how long a claim protects its holder without
