@@ -44,6 +44,9 @@ type fixture struct {
 	tok     string
 	tm      *weeektest.TokenManager
 	clients []*client.Client
+	// limit is the number of requests the clients may have in flight at the
+	// server together: the sum of their read concurrency (guard О10).
+	limit int
 }
 
 func newFixture(t *testing.T, tasks int) *fixture {
@@ -78,9 +81,22 @@ func (f *fixture) verify() {
 		sum.Structure += n.Structure
 		sum.Task += n.Task
 		sum.Write += n.Write
+		sum.Comments += n.Comments
+		sum.Screen += n.Screen
 	}
 	if got := f.w.Counts(); got != sum {
 		f.t.Errorf("the counters of the clients %+v differ from the journal of the server %+v", sum, got)
+	}
+	// Guard О10: a request outside the table of calls, a body key of a tag
+	// write besides `tags` and more requests in flight than the clients are
+	// allowed are violations. The token value is checked below.
+	for _, e := range f.w.Log() {
+		if len(e.ExtraKeys) > 0 {
+			f.t.Errorf("the journal has a tag write with the body keys %v besides tags: %s %s", e.ExtraKeys, e.Method, e.Path)
+		}
+	}
+	if m := f.w.MaxConcurrent(); m > f.limit {
+		f.t.Errorf("%d requests were in flight at the server, the clients allow %d", m, f.limit)
 	}
 	dump, _ := json.Marshal(f.w.Log())
 	if weeektest.ContainsToken(string(dump), f.tok) {
@@ -114,6 +130,11 @@ func (f *fixture) clientWith(opener token.Opener, extraEnv map[string]string, mo
 	c := client.New(opener, opts)
 	f.t.Cleanup(c.Close)
 	f.clients = append(f.clients, c)
+	n, _, err := client.ParseReadConcurrency(opts.Env(client.EnvReadConcurrency))
+	if err != nil {
+		n = 1
+	}
+	f.limit += n
 	return c
 }
 

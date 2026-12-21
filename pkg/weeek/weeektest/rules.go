@@ -2,6 +2,7 @@ package weeektest
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -69,6 +70,10 @@ type Rule struct {
 	Path string
 	// Query lists parameters that must have the given value (`offset=100`).
 	Query map[string]string
+	// Token is the label of the token the request came with ("old", "new",
+	// "foreign", "none"); empty matches any. It fails one binding while a
+	// neighbour with another token goes on.
+	Token string
 	// Nth is the ordinal of the matching request (the second request of the
 	// task list); 0 means every matching request.
 	Nth int
@@ -101,6 +106,17 @@ func (w *World) AddRule(r Rule) *Rule {
 	return &r
 }
 
+// FailBoard makes every read of one board (its columns and its task pages)
+// answer with the action, by the identifier of the board: the other boards
+// are served by the state. It returns the rules, for CancelRule.
+func (w *World) FailBoard(board int64, act Action) []*Rule {
+	id := strconv.FormatInt(board, 10)
+	return []*Rule{
+		w.AddRule(Rule{Method: "GET", Path: "/tm/board-columns", Query: map[string]string{"boardId": id}, Action: act}),
+		w.AddRule(Rule{Method: "GET", Path: "/tm/tasks", Query: map[string]string{"boardId": id}, Action: act}),
+	}
+}
+
 // CancelRule stops a rule (the "every request" rule is cancelled this way).
 func (w *World) CancelRule(r *Rule) {
 	w.mu.Lock()
@@ -108,8 +124,11 @@ func (w *World) CancelRule(r *Rule) {
 	r.cancelled = true
 }
 
-func (r *Rule) patternMatches(method, path string, query map[string][]string) bool {
+func (r *Rule) patternMatches(method, path string, query map[string][]string, label string) bool {
 	if r.Method != "" && !strings.EqualFold(r.Method, method) {
+		return false
+	}
+	if r.Token != "" && r.Token != label {
 		return false
 	}
 	if !pathMatches(r.Path, path) {

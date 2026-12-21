@@ -18,9 +18,11 @@ func (w *World) Log() []Entry {
 // Counts counts the journal by kind, the way the client counts its requests:
 // the test compares the counters of a client with this directly. A request to
 // an unknown route is in no kind (see UnknownRoutes).
-func (w *World) Counts() client.Counters {
+func (w *World) Counts() client.Counters { return countEntries(w.Log()) }
+
+func countEntries(entries []Entry) client.Counters {
 	var c client.Counters
-	for _, e := range w.Log() {
+	for _, e := range entries {
 		switch e.Kind {
 		case client.KindStructure:
 			c.Structure++
@@ -28,6 +30,10 @@ func (w *World) Counts() client.Counters {
 			c.Task++
 		case client.KindWrite:
 			c.Write++
+		case client.KindComments:
+			c.Comments++
+		case client.KindScreen:
+			c.Screen++
 		}
 	}
 	return c

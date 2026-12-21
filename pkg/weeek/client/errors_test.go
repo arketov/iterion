@@ -506,10 +506,14 @@ func TestConcurrency_TwoClientsOfOneTokenDoOverlapAtTheServer(t *testing.T) {
 
 // The counters of the client, of the process and the journal of the server say
 // the same: a failed request is counted, a request that did not leave is not.
+// A cut answer of a write is an error of the level "task": it is counted and
+// stops nothing; the error of the level "pass" stops the client, and the call
+// it refuses is not sent and not counted.
 func TestCounters_TheClientTheProcessAndTheServerAgree(t *testing.T) {
 	before := client.ProcessCounters()
 	f := newFixture(t, 120)
 	f.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/complete", Nth: 1, Action: weeektest.Abort(-1)})
+	f.w.AddRule(weeektest.Rule{Path: "/tm/projects", Nth: 2, Action: weeektest.Abort(-1)})
 	cl := f.client()
 	if got := client.ProcessCounters(); got != before {
 		t.Fatalf("creating a client counted requests: %+v -> %+v", before, got)
@@ -526,10 +530,16 @@ func TestCounters_TheClientTheProcessAndTheServerAgree(t *testing.T) {
 	if err := cl.Complete(ctx, 2); err == nil { // the answer is cut: still counted
 		t.Fatal("the cut answer was accepted")
 	}
-	if err := cl.Complete(ctx, 3); err == nil { // stopped: not sent, not counted
+	if err := cl.Complete(ctx, 3); err != nil { // an error of a task stops nothing
+		t.Fatal(err)
+	}
+	if _, err := cl.Projects(ctx); err == nil { // the answer is cut: an error of the pass
+		t.Fatal("the cut answer was accepted")
+	}
+	if err := cl.Complete(ctx, 4); err == nil { // stopped: not sent, not counted
 		t.Fatal("the stopped client accepted a call")
 	}
-	want := client.Counters{Structure: 5, Task: 1, Write: 2}
+	want := client.Counters{Structure: 5 + 1, Task: 1, Write: 3}
 	if got := cl.Counters(); got != want {
 		t.Fatalf("client counters %+v, want %+v", got, want)
 	}
