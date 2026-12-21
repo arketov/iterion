@@ -120,6 +120,8 @@ vi.mock("@/store/bots", () => ({
     sel({ error: null, fetch: () => {} }),
 }));
 vi.mock("./BotPicker", () => ({ BotPicker: () => null }));
+// The WEEEK chip of the board header reads the active team: no cloud session here.
+vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ activeTeam: null, activeTeamID: "" }) }));
 
 const board = {
   states: [
