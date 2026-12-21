@@ -772,3 +772,36 @@ func TestAChildProcessAndTheParentWriteOneCardWithoutLosingAComment(t *testing.T
 		}
 	}
 }
+
+func TestBusyWaitingDepsSweepAndReasonedCASMoveChangeNothing(t *testing.T) {
+	t.Setenv(LockWaitEnv, "40ms")
+	root := t.TempDir()
+	s := newLockedStore(t, root)
+	card, err := s.Create(Issue{Title: "parked", State: StateBacklog})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	events := len(readEvents(t, s))
+
+	release := holdLock(t, root)
+	if err := s.PromoteSatisfiedWaitingDeps(); !IsStoreBusy(err) {
+		t.Fatalf("PromoteSatisfiedWaitingDeps under a held lock = %v, want the busy refusal", err)
+	}
+	if _, _, err := s.SetStateFromReason(card.ID, StateBacklog, StateReady, "why"); !IsStoreBusy(err) {
+		t.Fatalf("SetStateFromReason under a held lock = %v, want the busy refusal", err)
+	}
+	if _, _, err := s.SetStateFrom(card.ID, StateBacklog, StateReady); !IsStoreBusy(err) {
+		t.Fatalf("SetStateFrom under a held lock = %v, want the busy refusal", err)
+	}
+	if got, _ := s.Get(card.ID); got == nil || got.State != StateBacklog {
+		t.Fatalf("a refused move changed the card: %+v", got)
+	}
+	if n := len(readEvents(t, s)); n != events {
+		t.Fatalf("a refused write appended %d event(s)", n-events)
+	}
+
+	release()
+	if _, changed, err := s.SetStateFromReason(card.ID, StateBacklog, StateReady, "why"); err != nil || !changed {
+		t.Fatalf("SetStateFromReason after the release = changed %v, %v", changed, err)
+	}
+}
