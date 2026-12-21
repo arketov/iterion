@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +17,10 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/internal/gittest"
+	"github.com/arketov/iterion/pkg/backend/secretguard"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/dsl/ir"
+	"github.com/arketov/iterion/pkg/store"
 )
 
 // depUpdateGuardGreenVerdicts is the verdict set every reader treats as
@@ -443,6 +444,22 @@ type contForge struct {
 	rollup          []map[string]any
 	rollupForbidden bool
 	seen            []string
+	// publisherOf, when set, is the server's publish record the grant
+	// serves (grantGateway.publisherOf).
+	publisherOf func(sha, context string) (bot string, byBot, known bool)
+	// publicationOf, when set, is the server's record of who published one
+	// status of a sha's history (grantGateway.publicationOf).
+	publicationOf func(sha, context, targetURL string) (bot string, byBot, known bool)
+	// publicationsOn, when set, is the whole iterion_publications answer per
+	// sha (grantGateway.publicationsOn).
+	publicationsOn map[string][]map[string]any
+	// grantBot is how the gate-history answer names the grant's bot: ""
+	// as the server does, "absent" leaves the field out, "empty" sends "".
+	grantBot string
+	// grantIdentity, when set, is the tenant, botsource tenant and tier the
+	// answer names for the grant's bot (grantGateway.tenant…); recordIdentity
+	// the ones its records name (grantGateway.recordIdentity).
+	grantIdentity, recordIdentity *[3]string
 }
 
 func (f *contForge) requests() []string {
@@ -458,16 +475,22 @@ func (f *contForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/graphql" {
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		for _, kind := range []string{"reviews(", "statusCheckRollup", "viewer"} {
-			if strings.Contains(string(raw), kind) {
-				seen += " " + strings.TrimSuffix(kind, "(")
-				break
-			}
+		if kind := graphQLKind(string(raw)); kind != "" {
+			seen += " " + kind
+		}
+		if strings.Contains(string(raw), "mutation") {
+			f.t.Errorf("continuity WROTE to the forge: a GraphQL mutation — it reads only: %s", raw)
 		}
 	}
 	f.seen = append(f.seen, seen)
-	if got := r.Header.Get("Authorization"); got != "Bearer ghs_test" {
-		f.t.Errorf("continuity read the forge with Authorization %q, want the run token", got)
+	// The run holds no forge token: GitHub is reached by the server's
+	// provider alone, under the server's credential, and the run's grant
+	// bearer never travels past the gateway.
+	if got := r.Header.Get("Authorization"); got != "Bearer "+grantServerToken {
+		f.t.Errorf("GitHub was read with Authorization %q: only the server's provider (%s) reaches it, the run never does", got, grantServerToken)
+	}
+	if got := r.Header.Get("X-Iterion-Run"); got != "" {
+		f.t.Errorf("the run's grant bearer reached GitHub (X-Iterion-Run %q)", got)
 	}
 	if r.Method != http.MethodGet && r.URL.Path != "/graphql" {
 		f.t.Errorf("continuity WROTE to the forge: %s %s — it reads only", r.Method, r.URL.Path)
@@ -480,11 +503,35 @@ func (f *contForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// grantServerToken is the credential the gateway's provider speaks to the
+// stub GitHub with (newGrantGateway): the server's, never the run's.
+const grantServerToken = "ghs_server_side"
+
+// graphQLKind names the read a GraphQL request body is, by the provider
+// query it carries ("" for none of them).
+func graphQLKind(body string) string {
+	for _, k := range []struct{ marker, kind string }{
+		{"reviews(", "reviews"},
+		{"statusCheckRollup", "statusCheckRollup"},
+		{"viewer", "viewer"},
+		{"mergeStateStatus", "merge_state"},
+		{"mergeQueue(branch", "merge_queue"},
+	} {
+		if strings.Contains(body, k.marker) {
+			return k.kind
+		}
+	}
+	return ""
+}
+
 // gateReads is the GitHub surface the gate history and the check rollup are
 // read from, for the pull request acme/widgets#7: the pull request, its
 // reviews (REST-shaped here, served the way GraphQL spells them), the
 // statuses on each sha (the combined status, and the list carrying each
-// status's creator), the GraphQL viewer, and the check rollup on the head.
+// status's creator), the GraphQL viewer, the check rollup on the head, and
+// the pull request's merge state (head, base, mergeability) with its base's
+// merge queue — the queries the server's provider sends
+// (pkg/forge/github/run_reads.go, run_merge.go).
 type gateReads struct {
 	head, base string
 	reviews    []map[string]any
@@ -583,6 +630,21 @@ func (g gateReads) serve(t *testing.T, w http.ResponseWriter, r *http.Request) b
 				viewer = map[string]any{"login": strings.TrimSuffix(vettyLogin, "[bot]"), "databaseId": vettyID}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": viewer}})
+		case strings.Contains(q.Query, "mergeStateStatus"):
+			if q.Variables["owner"] != "acme" || q.Variables["name"] != "widgets" || fmt.Sprint(q.Variables["number"]) != "7" {
+				t.Errorf("the merge state of another pull request was read: %v", q.Variables)
+			}
+			var pull any
+			if g.head != "" {
+				pull = map[string]any{"id": "PR_kwDOacme7", "state": "OPEN", "isDraft": false,
+					"headRefOid": g.head, "baseRefName": g.base, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+					"autoMergeRequest": nil, "mergeQueueEntry": nil}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
+				"mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false, "autoMergeAllowed": true,
+				"pullRequest": pull}}})
+		case strings.Contains(q.Query, "mergeQueue(branch"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"mergeQueue": nil}}})
 		default:
 			return false
 		}
@@ -652,26 +714,70 @@ func gateStatus(state, description, target string) map[string]any {
 	return map[string]any{"context": "vetty/deps", "state": state, "description": description, "target_url": target}
 }
 
-// runContinuity drives the continuity node against a stub forge.
+// runContinuity drives the continuity node against a stub forge, read
+// through the run-grant gateway with the run's bearer.
 func runContinuity(t *testing.T, ws, head string, forge http.Handler, over map[string]string) map[string]any {
 	t.Helper()
-	srv := httptest.NewServer(forge)
-	defer srv.Close()
+	res, _ := runContinuityGrant(t, ws, head, forge, over, grantBearerEnv)
+	return res
+}
+
+// grantBearerEnv is the bearer entry the engine sets for a script reading
+// the grant (grantGateway.Env); runContinuityGrant's env lists the entries
+// to set instead, nil for none.
+var grantBearerEnv = []string{secretguard.PlaceholderForName(store.ForgePublishTokenVar) + "=" + grantBearer}
+
+// runContinuityGrant is runContinuity with the environment entries the
+// script runs with on top of git's, and the gateway it read through. Every
+// call continuity makes on the gateway is a gate-history read: it reads
+// only.
+func runContinuityGrant(t *testing.T, ws, head string, forge http.Handler, over map[string]string, env []string) (map[string]any, *grantGateway) {
+	t.Helper()
+	grant := newGrantGateway(t, forge, "acme/widgets", 7)
+	if cf, ok := forge.(*contForge); ok {
+		if cf.publisherOf != nil {
+			grant.publisherOf = cf.publisherOf
+		}
+		if cf.publicationOf != nil {
+			grant.publicationOf = cf.publicationOf
+		}
+		grant.publicationsOn = cf.publicationsOn
+		if cf.grantIdentity != nil {
+			grant.tenant, grant.sourceTenant, grant.sourceTier = cf.grantIdentity[0], cf.grantIdentity[1], cf.grantIdentity[2]
+		}
+		grant.recordIdentity = cf.recordIdentity
+		switch cf.grantBot {
+		case "absent":
+			grant.bot = ""
+		case "empty":
+			grant.bot, grant.sendEmptyBot = "", true
+		}
+	}
 	enc := func(v string) string {
 		b, _ := json.Marshal(v)
 		return string(b)
 	}
 	subs := map[string]string{
-		"{{vars.workspace_dir}}":       enc(ws),
-		"{{vars.base_ref}}":            `"main"`,
-		"{{vars.pr_url}}":              `"https://github.com/acme/widgets/pull/7"`,
-		"{{vars.continuity}}":          "true",
-		"{{vars.carry_max_age_h}}":     "72",
-		"{{vars.gate_enabled}}":        "true",
-		"{{vars.gate_context}}":        `"vetty/deps"`,
-		"{{secrets.forge_token.path}}": `"ghs_test"`,
-		"{{input.head_sha}}":           enc(head),
-		"{{input.degraded}}":           "false",
+		"{{vars.workspace_dir}}":   enc(ws),
+		"{{vars.base_ref}}":        `"main"`,
+		"{{vars.pr_url}}":          `"https://github.com/acme/widgets/pull/7"`,
+		"{{vars.continuity}}":      "true",
+		"{{vars.carry_max_age_h}}": "72",
+		"{{vars.gate_enabled}}":    "true",
+		"{{vars.gate_context}}":    `"vetty/deps"`,
+		"{{input.head_sha}}":       enc(head),
+		"{{input.degraded}}":       "false",
+		// A bump alone: nothing outside the dependency files.
+		"{{input.has_non_dep_changes}}": "false",
+		"{{input.non_dep_files}}":       "[]",
+		"{{input.no_manifest}}":         "false",
+		"{{input.degraded_reason}}":     `""`,
+		"{{input.truncated}}":           "false",
+		"{{input.diff_chars}}":          "100",
+		"{{vars.audit_diff_max_chars}}": "18000",
+	}
+	for k, v := range grant.Subs() {
+		subs[k] = v
 	}
 	for k, v := range over {
 		subs[k] = v
@@ -680,10 +786,6 @@ func runContinuity(t *testing.T, ws, head string, forge http.Handler, over map[s
 	for ref, val := range subs {
 		body = strings.ReplaceAll(body, ref, val)
 	}
-	if !strings.Contains(body, `"https://api.github.com"`) {
-		t.Fatal("continuity no longer names the GitHub API the stub stands in for")
-	}
-	body = strings.ReplaceAll(body, `"https://api.github.com"`, `"`+srv.URL+`"`)
 	if strings.Contains(body, "{{") {
 		t.Fatalf("unsubstituted ref: %s", firstRef(body))
 	}
@@ -694,10 +796,15 @@ func runContinuity(t *testing.T, ws, head string, forge http.Handler, over map[s
 	}
 	cmd := exec.Command("python3", "-I", path)
 	cmd.Dir = dir
-	cmd.Env = gittest.Env()
+	cmd.Env = append(gittest.Env(), env...)
 	raw, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("continuity: %v: %s", err, raw)
+	}
+	for _, c := range grant.Calls() {
+		if c.Endpoint != "gate-history" {
+			t.Errorf("continuity called the run-grant endpoint %s (%v): it reads the gate history only", c.Endpoint, c.Body)
+		}
 	}
 	var res map[string]any
 	if err := json.Unmarshal(raw, &res); err != nil {
@@ -715,7 +822,17 @@ func runContinuity(t *testing.T, ws, head string, forge http.Handler, over map[s
 	if s, _ := res["reason"].(string); s == "" {
 		t.Fatalf("continuity omitted its reason: %v", res)
 	}
-	return res
+	return res, grant
+}
+
+// grantReads names each gate-history call a run made, as "grant <kind>".
+func grantReads(g *grantGateway) []string {
+	var out []string
+	for _, c := range g.Calls() {
+		kind, _ := c.Body["kind"].(string)
+		out = append(out, "grant "+c.Endpoint+" "+kind)
+	}
+	return out
 }
 
 func utcAgo(d time.Duration) string {
@@ -731,7 +848,8 @@ func utcAgo(d time.Duration) string {
 // change); drop target_url == url (a status linking another review); drop
 // the age comparison in continuity (an expired origin); read the first
 // marker found instead of the last line (a marker planted above the footer);
-// treat a capped page walk as whole (an endless history); stop reading the
+// treat a capped page walk as whole (an endless history: the server's
+// PullReviewHistory in pkg/forge/github/run_reads.go walks it); stop reading the
 // head's own status, or drop the red-on-the-head rule (a hold with no marker
 // on this head, an unstamped red on this head); parse only own markers again
 // (a User's hold on the same change); match by login instead of the user id
@@ -741,7 +859,7 @@ func utcAgo(d time.Duration) string {
 // the stamped status's creator check (the renovate and PAT creators); take an
 // unreadable creator as the App's (the unreadable author); drop the build
 // check before a carry in continuity (the gate-only base, the unreadable
-// rollup); demand the required CI pass rather than exist (CI still running);
+// rollup, the FORBIDDEN rollup); demand the required CI pass rather than exist (CI still running);
 // decide already_gated before the age bound (the head's own stale green,
 // carry_max_age_h=0 renewing); leave gated_verdict out of the already_gated
 // answer (the two already-gated cases).
@@ -901,11 +1019,12 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check:    wantNoCarry("no hold_security"),
 		},
 		{
+			// The server reads the review history whole or refuses it.
 			name:     "a hold history not read whole carries nothing",
 			reviews:  []map[string]any{holdOn(1, fx.x, fx.x, fresh)},
 			statuses: map[string][]map[string]any{fx.x: holdStatus(1)},
 			endless:  true,
-			check:    wantNoCarry("cannot be read whole"),
+			check:    wantNoCarry("(HTTP 502 forge_read_incomplete"),
 		},
 		{
 			name:     "a pure rebase carries the verdict of X",
@@ -1085,14 +1204,28 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check: wantNoCarry("another identity wrote it"),
 		},
 		{
+			// The status list names no creator for the stamped status: its
+			// author cannot be told, and it vetoes.
 			name:    "a stamped status whose author cannot be read vetoes",
+			reviews: []map[string]any{greenOn(1, fx.x, "clean", fx.x, fresh)},
+			statuses: map[string][]map[string]any{fx.x: {func() map[string]any {
+				st := greenStatus(1)[0]
+				st["creator"] = nil
+				return st
+			}()}},
+			check: wantNoCarry("the author of the vetty/deps status on " + fx.x[:12] + " cannot be read"),
+		},
+		{
+			// A status id that is no integer: the server refuses the status
+			// read, and a refused read carries nothing.
+			name:    "a stamped status whose id cannot be read vetoes",
 			reviews: []map[string]any{greenOn(1, fx.x, "clean", fx.x, fresh)},
 			statuses: map[string][]map[string]any{fx.x: {func() map[string]any {
 				st := greenStatus(1)[0]
 				st["id"] = "not-a-status-id"
 				return st
 			}()}},
-			check: wantNoCarry("cannot be read"),
+			check: wantNoCarry("the gate history could not be read (HTTP 502 forge_read_forge_error"),
 		},
 		{
 			// A carried verdict attests no build: on a base that requires no
@@ -1115,13 +1248,14 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check:    wantNoCarry("could not be read whole"),
 		},
 		{
-			// A rollup read the token may not make (GitHub answers FORBIDDEN
-			// beside the data) is a failed read, never a reading of the data.
+			// A rollup read the server's credential may not make (GitHub
+			// answers FORBIDDEN beside the data) is a failed read the server
+			// refuses, never a reading of the data.
 			name:      "a check rollup read answering FORBIDDEN carries nothing",
 			reviews:   []map[string]any{greenOn(1, fx.x, "clean", fx.x, fresh)},
 			statuses:  map[string][]map[string]any{fx.x: greenStatus(1)},
 			forbidden: true,
-			check:     wantNoCarry("could not be read (ValueError: the GraphQL read answered errors)"),
+			check:     wantNoCarry("the gate history could not be read (HTTP 502 forge_read_forge_error"),
 		},
 		{
 			// Required CI still running is the build the carry leans on: the
@@ -1262,12 +1396,14 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check:    wantNoCarry("no green"),
 		},
 		{
+			// The server walks the review pages to its bound and refuses the
+			// history as incomplete past it.
 			name:     "a review history not read whole carries nothing",
 			reviews:  []map[string]any{greenOn(1, fx.x, "clean", fx.x, fresh)},
 			statuses: map[string][]map[string]any{fx.x: greenStatus(1)},
 			endless:  true,
 			check: func(t *testing.T, res map[string]any, reads []string) {
-				wantNoCarry("cannot be read whole")(t, res, reads)
+				wantNoCarry("(HTTP 502 forge_read_incomplete")(t, res, reads)
 				pages := 0
 				for _, r := range reads {
 					if strings.HasSuffix(r, "/graphql reviews") {
@@ -1289,7 +1425,7 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check: func(t *testing.T, res map[string]any, reads []string) {
 				wantNoCarry("the merge gate is off")(t, res, reads)
 				if len(reads) != 0 {
-					t.Errorf("a launch with no gate read the forge: %v", reads)
+					t.Errorf("a launch with no gate read the forge or the gateway: %v", reads)
 				}
 			},
 		},
@@ -1301,7 +1437,7 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			check: func(t *testing.T, res map[string]any, reads []string) {
 				wantNoCarry("continuity is GitHub-only; gitlab.com")(t, res, reads)
 				if len(reads) != 0 {
-					t.Errorf("a non-GitHub forge was read: %v", reads)
+					t.Errorf("a non-GitHub forge was read, or the gateway called: %v", reads)
 				}
 			},
 		},
@@ -1322,8 +1458,9 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 				}
 				forge := &contForge{t: t, head: head, baseRef: base, reviews: reviews, endless: tc.endless,
 					statuses: tc.statuses, viewer: tc.viewer, rollup: tc.rollup, rollupForbidden: tc.forbidden}
-				res := runContinuity(t, fx.ws, fx.y, forge, tc.over)
-				t.Run(order, func(t *testing.T) { tc.check(t, res, forge.requests()) })
+				res, grant := runContinuityGrant(t, fx.ws, fx.y, forge, tc.over, grantBearerEnv)
+				reads := append(forge.requests(), grantReads(grant)...)
+				t.Run(order, func(t *testing.T) { tc.check(t, res, reads) })
 				outs = append(outs, res)
 			}
 			if !reflect.DeepEqual(outs[0], outs[1]) {
@@ -1331,6 +1468,109 @@ func TestDepUpdateGuardContinuityDecides(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDepUpdateGuardContinuityNeedsTheGateHistoryGrant: continuity reads the
+// gate history only through the run's publish grant — the gate-history
+// endpoint and the bearer the engine sets. A run missing either runs the
+// full audit, says why, keeps the change's identity, and calls nothing. The
+// control carries the same history with both.
+//
+// Mutations (main.bot, continuity): `if not s(history_url) or not
+// grant_token:` -> `if not s(history_url):` (the bearer case calls the
+// gateway with an empty bearer, refused); -> `if not grant_token:` (the URL
+// case posts to no endpoint).
+func TestDepUpdateGuardContinuityNeedsTheGateHistoryGrant(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not on PATH")
+	}
+	fx := newContFixture(t)
+	fresh := utcAgo(time.Hour)
+	reviews := []map[string]any{vettyReview(1, vettyLogin, gateMarker(fx.x, fx.id, "clean", fx.x, fresh))}
+	statuses := map[string][]map[string]any{fx.x: {gateStatus("success", "supply-chain audit clean · "+fx.id, reviewURL(1))}}
+	forge := func() *contForge {
+		return &contForge{t: t, head: fx.y, baseRef: "main", reviews: reviews, statuses: statuses}
+	}
+	if res, _ := runContinuityGrant(t, fx.ws, fx.y, forge(), nil, grantBearerEnv); res["carry"] != true {
+		t.Fatalf("control: the history does not carry with the grant: %v", res)
+	}
+	for _, tc := range []struct {
+		name string
+		over map[string]string
+		env  []string
+	}{
+		{"no gate-history endpoint", map[string]string{"{{vars.forge_gate_history_url}}": `""`}, grantBearerEnv},
+		{"no bearer", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := forge()
+			res, grant := runContinuityGrant(t, fx.ws, fx.y, f, tc.over, tc.env)
+			wantNoCarry("no publish grant with the gate-history read (forge_gate_history_url and forge_publish_token)")(t, res, nil)
+			if res["change_id"] != fx.id {
+				t.Errorf("a run with no grant computed no identity (%v): the full audit it runs would publish unstamped", res["change_id"])
+			}
+			if calls := grantReads(grant); len(calls) != 0 {
+				t.Errorf("a run with no grant called the gateway: %v", calls)
+			}
+			if reads := f.requests(); len(reads) != 0 {
+				t.Errorf("a run with no grant reached GitHub: %v", reads)
+			}
+		})
+	}
+}
+
+// TestDepUpdateGuardContinuityPresentsTheGrantOnEveryCall: every
+// gate-history call continuity makes carries the run's bearer and names its
+// run, on a carry that reads every kind the decision needs; a bearer the
+// server does not know is refused, and the refusal is a full audit that says
+// so, never a reading.
+//
+// Mutations (main.bot, continuity's grant_call): `payload["run_id"] =
+// s(run_id)` -> `payload["run_id"] = ""` (the run is not named); the
+// `"X-Iterion-Run": grant_token` header -> `"X-Iterion-Run": ""` (no bearer
+// presented).
+func TestDepUpdateGuardContinuityPresentsTheGrantOnEveryCall(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not on PATH")
+	}
+	fx := newContFixture(t)
+	fresh := utcAgo(time.Hour)
+	reviews := []map[string]any{vettyReview(1, vettyLogin, gateMarker(fx.x, fx.id, "clean", fx.x, fresh))}
+	statuses := map[string][]map[string]any{fx.x: {gateStatus("success", "supply-chain audit clean · "+fx.id, reviewURL(1))}}
+
+	f := &contForge{t: t, head: fx.y, baseRef: "main", reviews: reviews, statuses: statuses}
+	res, grant := runContinuityGrant(t, fx.ws, fx.y, f, nil, grantBearerEnv)
+	if res["carry"] != true {
+		t.Errorf("the history did not carry through the grant: %v", res)
+	}
+	kinds := map[string]bool{}
+	calls := grant.Calls()
+	for i, c := range calls {
+		kind, _ := c.Body["kind"].(string)
+		kinds[kind] = true
+		if c.Status != http.StatusOK || c.Body["run_id"] != grantRunID {
+			t.Errorf("gate-history call %d (%s) was answered %d %s with run_id %v: every call must present the bearer and name run %s",
+				i, kind, c.Status, c.Code, c.Body["run_id"], grantRunID)
+		}
+	}
+	for _, k := range []string{"merge_state", "viewer", "reviews", "commit_status", "commit_statuses", "check_rollup"} {
+		if !kinds[k] {
+			t.Errorf("the carry never read kind %s through the grant (calls: %v): the check above covers less than the decision reads", k, grantReads(grant))
+		}
+	}
+
+	t.Run("a bearer the server does not know is a full audit", func(t *testing.T) {
+		f := &contForge{t: t, head: fx.y, baseRef: "main", reviews: reviews, statuses: statuses}
+		wrong := []string{secretguard.PlaceholderForName(store.ForgePublishTokenVar) + "=not-this-runs-bearer"}
+		res, grant := runContinuityGrant(t, fx.ws, fx.y, f, nil, wrong)
+		wantNoCarry("the gate history could not be read (HTTP 401 forge_grant_unknown")(t, res, nil)
+		if calls := grant.Calls(); len(calls) != 1 || calls[0].Status != http.StatusUnauthorized {
+			t.Errorf("want one refused call, then no other read: %v", calls)
+		}
+		if reads := f.requests(); len(reads) != 0 {
+			t.Errorf("a refused grant still reached GitHub: %v", reads)
+		}
+	})
 }
 
 func wantNoCarry(reason string) func(t *testing.T, res map[string]any, reads []string) {
@@ -1396,7 +1636,7 @@ func TestDepUpdateGuardCommandForcesAFullAudit(t *testing.T) {
 		t.Fatalf("control: the history does not carry with continuity on: %v", res)
 	}
 	off := &contForge{t: t, head: fx.y, baseRef: "main", reviews: reviews, statuses: statuses}
-	res := runContinuity(t, fx.ws, fx.y, off, map[string]string{"{{vars.continuity}}": "false"})
+	res, grant := runContinuityGrant(t, fx.ws, fx.y, off, map[string]string{"{{vars.continuity}}": "false"}, grantBearerEnv)
 	if res["carry"] == true || res["already_gated"] == true {
 		t.Errorf("continuity=false still short-circuited the audit: %v", res)
 	}
@@ -1406,24 +1646,26 @@ func TestDepUpdateGuardCommandForcesAFullAudit(t *testing.T) {
 	if reason, _ := res["reason"].(string); !strings.Contains(reason, "continuity is off") || !strings.Contains(reason, "full audit") {
 		t.Errorf("the reason must name the full-audit request, got %q", reason)
 	}
-	if reads := off.requests(); len(reads) != 0 {
-		t.Errorf("continuity=false read the forge: %v", reads)
+	if reads := append(off.requests(), grantReads(grant)...); len(reads) != 0 {
+		t.Errorf("continuity=false read the forge or called the gateway: %v", reads)
 	}
 }
 
 // TestDepUpdateGuardContinuityPathSpendsNoTokens walks the compiled graph
-// from continuity along its carry, carry_hold and already_gated edges: no node they can
+// from continuity along its scope_hold, carry, carry_hold and already_gated edges: no node they can
 // reach can call a model, by the engine's own predicate (ir.NodeUsesLLM — a
 // tool node whose recovery ladder has an agent or self-repair rung counts),
-// so a carry and a standby cost 0 LLM tokens and are immune to a provider's
-// quota wall; and both reach arm_automerge, which renews the arming pinned
-// to the new head.
+// so a carry and a re-publication cost 0 LLM tokens and are immune to a
+// provider's quota wall; and every one reaches arm_automerge, which arms
+// behind the verdict the run published, or takes down what an earlier pass
+// left on a revision it no longer vouches for.
 //
 // Mutations: route `continuity -> security_audit when carry` (or `when
 // carry_hold`), or insert an
 // agent on either path (an LLM node is reached); give feedback_health a
 // recovery ladder with an agent rung (a tool node that can call a model);
-// route `continuity_standby -> done` (arm_automerge is not reached).
+// route `continuity -> done when already_gated` (arm_automerge is not
+// reached).
 func TestDepUpdateGuardContinuityPathSpendsNoTokens(t *testing.T) {
 	wf := compilePlanPhaseBot(t, "dep-update-guard")
 	if _, ok := wf.Nodes["continuity"].(*ir.ToolNode); !ok {
@@ -1433,7 +1675,7 @@ func TestDepUpdateGuardContinuityPathSpendsNoTokens(t *testing.T) {
 	for _, e := range wf.Edges {
 		out[e.From] = append(out[e.From], e)
 	}
-	for _, cond := range []string{"carry", "already_gated", "carry_hold"} {
+	for _, cond := range []string{"carry", "already_gated", "carry_hold", "scope_hold"} {
 		t.Run(cond, func(t *testing.T) {
 			var start []string
 			for _, e := range out["continuity"] {
@@ -1476,7 +1718,7 @@ func TestDepUpdateGuardContinuityPathSpendsNoTokens(t *testing.T) {
 					reached = append(reached, k)
 				}
 				slices.Sort(reached)
-				t.Errorf("the %s path never reaches arm_automerge (reached %v): the arming is not renewed on the new head", cond, reached)
+				t.Errorf("the %s path never reaches arm_automerge (reached %v): no commitment on the new head is ever judged", cond, reached)
 			}
 		})
 	}
@@ -1528,10 +1770,10 @@ func TestDepUpdateGuardCommandForcesAFullAuditOverAHold(t *testing.T) {
 		t.Fatalf("control: the hold is not carried with continuity on: %v", res)
 	}
 	off := &contForge{t: t, head: fx.y, baseRef: "main", reviews: reviews, statuses: statuses}
-	res := runContinuity(t, fx.ws, fx.y, off, map[string]string{"{{vars.continuity}}": "false"})
+	res, grant := runContinuityGrant(t, fx.ws, fx.y, off, map[string]string{"{{vars.continuity}}": "false"}, grantBearerEnv)
 	wantNoCarry("continuity is off")(t, res, nil)
-	if reads := off.requests(); len(reads) != 0 {
-		t.Errorf("continuity=false read the forge: %v", reads)
+	if reads := append(off.requests(), grantReads(grant)...); len(reads) != 0 {
+		t.Errorf("continuity=false read the forge or called the gateway: %v", reads)
 	}
 }
 

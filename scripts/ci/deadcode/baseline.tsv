@@ -2,16 +2,11 @@
 # Every line is a function the analyser reports today, outside allowlist.tsv.
 # The list only shrinks: delete the function, then its line (task deadcode:prune).
 # A new dead function is never added here.
-github.com/arketov/iterion/e2e	assertCommitsBeyond
 github.com/arketov/iterion/internal/clawfold	RewriteFile
-github.com/arketov/iterion/internal/modtypes	Module.Rel
-github.com/arketov/iterion/internal/testparallel	Campaign.Declares
 github.com/arketov/iterion/pkg/backend/cost	EstimateUSDWithKnown
 github.com/arketov/iterion/pkg/backend/credroute	Carries
 github.com/arketov/iterion/pkg/backend/model	SlashCommandMaxBytes
 github.com/arketov/iterion/pkg/backend/tool	HostCapabilitiesFrom
-github.com/arketov/iterion/pkg/benchmark/discovery	SortNodes
-github.com/arketov/iterion/pkg/bundle	NormalizeBotCategory
 github.com/arketov/iterion/pkg/claw/internal/api/providers/anthropic	MapModelID
 github.com/arketov/iterion/pkg/claw/internal/api/providers/bedrock	MapModelID
 github.com/arketov/iterion/pkg/claw/internal/api/providers/zai	MapModelID
@@ -60,22 +55,9 @@ github.com/arketov/iterion/pkg/claw/pkg/api/tools	ResolveSkillFrontmatter
 github.com/arketov/iterion/pkg/claw/pkg/api/tools	ResolveSkillPinned
 github.com/arketov/iterion/pkg/claw/pkg/api/tools	ScopedTodosPath
 github.com/arketov/iterion/pkg/claw/pkg/runtime	PromptSectionNames
-github.com/arketov/iterion/pkg/dispatcher/native	IssueHasAllLabels
-github.com/arketov/iterion/pkg/dispatcher/native	OpenBlockerCount
-github.com/arketov/iterion/pkg/dispatcher/native	ResolveBlockers
-github.com/arketov/iterion/pkg/dsl/expr	Budget.Limit
 github.com/arketov/iterion/pkg/dsl/ir	DeliverableIsWorkspacePath
-github.com/arketov/iterion/pkg/dsl/parser	Budget.Spent
-github.com/arketov/iterion/pkg/dsl/unit	FragmentOf
-github.com/arketov/iterion/pkg/dsl/unit	Salvaged.RelError
-github.com/arketov/iterion/pkg/runtime	BuildSquashMessage
-github.com/arketov/iterion/pkg/runtime	WithArtifactContractsPrevalidated
 github.com/arketov/iterion/pkg/runview	WithExecutionContextPolicy
 github.com/arketov/iterion/pkg/runview	WithoutWorkspaceTracking
-github.com/arketov/iterion/pkg/scripthost	LandlockABI
 github.com/arketov/iterion/pkg/server/cloudpublisher	OrgCredentialAudienceOf
 github.com/arketov/iterion/pkg/store	DrainPendingMessages
 github.com/arketov/iterion/pkg/store	RetireAsyncInteractions
-github.com/arketov/iterion/pkg/trigger	WithBoardRepo
-github.com/arketov/iterion/pkg/trigger	WithBoardTenant
-github.com/arketov/iterion/pkg/usagecap	WithSettingsTTL

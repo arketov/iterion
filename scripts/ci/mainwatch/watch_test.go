@@ -30,7 +30,7 @@ func newWatcher(t *testing.T, gh GitHub, git Git) (*Watcher, *bytes.Buffer) {
 	return &Watcher{
 		GH: gh, Git: git, Repo: "SocialGouv/iterion", Out: out,
 		Now:      func() time.Time { return time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC) },
-		SelfURL:  "https://github.com/SocialGouv/iterion/actions/runs/1",
+		SelfURL:  "https://github.com/iterion-cloud/iterion/actions/runs/1",
 		Workflow: workflow,
 		ValidateQuarantine: func(list []byte) error {
 			t.Fatalf("the quarantine list was validated in a scenario that adds no row:\n%s", list)
@@ -89,7 +89,7 @@ func TestARedRerunIsARegressionTicketNamingTestsAndSuspects(t *testing.T) {
 	for _, want := range []string{
 		"main red: 🧪 Tests failing on main since d49ced5d4",
 		"`github.com/arketov/iterion/pkg/store/mongo` `TestRunMetadataPublicWireGuard/acquisition/malformed` — job [mongo-conformance]",
-		"Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
+		"Merged since the last heavy green run https://github.com/iterion-cloud/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
 		"proposes a revert of #3644, the only change merged since the last heavy green run: a pull request it does not arm",
 		`"suspects":[3644],"revertable":true,"weight":"heavy"`,
 		"A light green run, which skips the heavy legs, does not close it.",
@@ -175,7 +175,7 @@ func TestAGreenRerunFilesAFlakeTicketAndAQuarantinePullRequest(t *testing.T) {
 	}
 	f.write("sub-issue 70010 of #1410")
 	f.write("sub-issue 70020 of #1410")
-	if c := f.write("comment #7001"); !strings.Contains(c, "quarantined by https://github.com/SocialGouv/iterion/pull/8001") {
+	if c := f.write("comment #7001"); !strings.Contains(c, "quarantined by https://github.com/iterion-cloud/iterion/pull/8001") {
 		t.Errorf("the flake ticket does not link its quarantine pull request:\n%s", c)
 	}
 }
@@ -880,7 +880,7 @@ func TestAGreenMainClosesTheEpisodesOpenRevert(t *testing.T) {
 	}
 	f.write("close-pr #8001")
 	f.write("comment #8001")
-	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/SocialGouv/iterion/pull/8001") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/iterion-cloud/iterion/pull/8001") {
 		t.Errorf("the ticket does not say the revert was closed:\n%s", c)
 	}
 }
@@ -1171,7 +1171,7 @@ func TestAFlakeTicketSaysTheQuarantineAutoMergeWasDisabled(t *testing.T) {
 	f := newFixture(t)
 	recorded(t, f, redRaceRun, 2, "success")
 	branch := "main-watch/quarantine-run-45604352729"
-	pr := PullRequest{Number: 8001, NodeID: "PR_node", Title: "test(quarantine)", State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001"}
+	pr := PullRequest{Number: 8001, NodeID: "PR_node", Title: "test(quarantine)", State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8001"}
 	pr.Head.Ref = branch
 	f.pulls[8001], f.byHead[branch] = pr, 8001
 	f.history[8001] = []AutoMergeEvent{{Kind: AutoMergeEnabled, Actor: selfLogin}, {Kind: AutoMergeDisabled, Actor: "someone", Reason: "disabled by a user"}}
@@ -1304,7 +1304,7 @@ func TestAGreenMainClosesARevertTheTicketNeverRecorded(t *testing.T) {
 	if pr := f.pulls[8001]; pr.State != "closed" {
 		t.Fatalf("the unrecorded revert after main's green run: state %q; writes %v", pr.State, f.kinds())
 	}
-	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/SocialGouv/iterion/pull/8001") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/iterion-cloud/iterion/pull/8001") {
 		t.Errorf("the closing comment does not name the revert:\n%s", c)
 	}
 }
@@ -1331,10 +1331,10 @@ func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 		t.Fatalf("writes = %v, want the ticket and the suspect told, nothing armed", got)
 	}
 	c := f.write("comment #7000")
-	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Recorded https://github.com/SocialGouv/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass: for this ticket, whose record of it failed, or for an earlier ticket naming #3688.") || strings.Contains(c, "Opened") {
+	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Recorded https://github.com/iterion-cloud/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass: for this ticket, whose record of it failed, or for an earlier ticket naming #3688.") || strings.Contains(c, "Opened") {
 		t.Errorf("the ticket does not record the revert proposal:\n%s", c)
 	}
-	if s := f.write("comment #3688"); strings.Contains(s, "not armed") || !strings.Contains(s, "#7000 records https://github.com/SocialGouv/iterion/pull/8001, the open revert proposal of this pull request that main-watch opened earlier, and does not arm it: a person merges it or closes it") || !strings.Contains(s, "While it is open, main-watch closes it on the green run that closes #7000. If a person closes #7000 first, it stays open until a person closes it, or until main-watch closes it on the green run that closes a later `main red` ticket naming #3688 among its suspects.") {
+	if s := f.write("comment #3688"); strings.Contains(s, "not armed") || !strings.Contains(s, "#7000 records https://github.com/iterion-cloud/iterion/pull/8001, the open revert proposal of this pull request that main-watch opened earlier, and does not arm it: a person merges it or closes it") || !strings.Contains(s, "While it is open, main-watch closes it on the green run that closes #7000. If a person closes #7000 first, it stays open until a person closes it, or until main-watch closes it on the green run that closes a later `main red` ticket naming #3688 among its suspects.") {
 		t.Errorf("the suspect is not told of the revert proposal:\n%s", s)
 	}
 	if len(git.reverts) != 1 {
@@ -1365,7 +1365,7 @@ func TestARevertBranchWithoutAnOpenPullRequestRefuses(t *testing.T) {
 			redMain(t, f)
 			f.branches["main-watch/revert-3688"] = tc.branch
 			if tc.state != "" {
-				pr := PullRequest{Number: 8001, State: tc.state, HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001"}
+				pr := PullRequest{Number: 8001, State: tc.state, HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8001"}
 				pr.Head.Ref = "main-watch/revert-3688"
 				f.pulls[8001], f.byHead[pr.Head.Ref] = pr, 8001
 			}
@@ -1492,7 +1492,7 @@ func TestTheSweepTellsTheTicketsOfAQuarantineTheMergeQueueDropped(t *testing.T) 
 	}
 	for _, n := range []int{7001, 7002} {
 		c := f.write(fmt.Sprintf("comment #%d", n))
-		if !strings.Contains(c, "https://github.com/SocialGouv/iterion/pull/8001") || !strings.Contains(c, "removed from the merge queue by GitHub or a person the timeline does not name (merge conflict)") || !strings.Contains(c, unarmedMarker(8001, 3)) {
+		if !strings.Contains(c, "https://github.com/iterion-cloud/iterion/pull/8001") || !strings.Contains(c, "removed from the merge queue by GitHub or a person the timeline does not name (merge conflict)") || !strings.Contains(c, unarmedMarker(8001, 3)) {
 			t.Errorf("#%d is not told the queue dropped its quarantine:\n%s", n, c)
 		}
 	}
@@ -1542,6 +1542,137 @@ func TestTheSweepDoesNotTellTheClosedTicketOfARowMainDropped(t *testing.T) {
 	}
 }
 
+// A row main dropped after the quarantine branch was cut (its test fixed) is
+// on the branch, though the pull request does not add it: it was there where
+// the branch was cut. Its ticket stays open while it owns other rows, and is
+// told nothing: the sweep tells the open tickets of the rows the pull request
+// adds, against the branch's merge base, not against main.
+func TestTheSweepTellsNoOpenTicketOfARowMainDropped(t *testing.T) {
+	f, w, _ := flakeQuarantined(t)
+	row := "github.com/arketov/iterion/pkg/runtime/recovery\tTestOwnedExtractionAllowanceAndControl/parent-cancel\t#3588\n"
+	branch := "main-watch/quarantine-run-45604352729"
+	if !strings.Contains(f.list, row) || !strings.Contains(f.onBranch[branch], row) {
+		t.Fatalf("the fixture lacks the #3588 row on main or on the branch")
+	}
+	f.list = strings.Replace(f.list, row, "", 1)                                                               // main dropped it: the test is fixed
+	f.issues = append(f.issues, Issue{Number: 3588, Title: "flake(runtime/recovery): the parent-cancel case"}) // other rows of its own: it stays open
+	pr := f.pulls[8001]
+	pr.AutoMerge = nil
+	f.pulls[8001] = pr
+	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "merge conflict"})
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment", "comment"}) {
+		t.Fatalf("writes = %v, want the two added rows' tickets told, and no other write", got)
+	}
+	for _, wr := range f.writes {
+		if strings.HasPrefix(wr, "comment #3588") {
+			t.Errorf("an open ticket whose row main dropped, which the pull request does not add, is told the quarantine lost its arming:\n%s", wr)
+		}
+	}
+	for _, n := range []int{7001, 7002} {
+		if c := f.write(fmt.Sprintf("comment #%d", n)); !strings.Contains(c, unarmedMarker(8001, 3)) {
+			t.Errorf("#%d is not told the queue dropped its quarantine:\n%s", n, c)
+		}
+	}
+}
+
+// A row the branch adds that main's list holds already — landed through
+// another change since the cut — is nothing the pull request adds either:
+// its ticket is not told to merge a row main has.
+func TestTheSweepTellsNoTicketOfARowTheBranchAddsAndMainAlreadyHolds(t *testing.T) {
+	f, w, _ := flakeQuarantined(t)
+	branch := "main-watch/quarantine-run-45604352729"
+	var row string
+	for _, line := range strings.Split(f.onBranch[branch], "\n") {
+		if strings.HasSuffix(line, "\t#7002") {
+			row = line + "\n"
+		}
+	}
+	if row == "" || strings.Contains(f.list, row) {
+		t.Fatalf("the fixture lacks #7002's row on the branch alone:\n%q", row)
+	}
+	f.list += row // main lists it now
+	pr := f.pulls[8001]
+	pr.AutoMerge = nil
+	f.pulls[8001] = pr
+	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "merge conflict"})
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment"}) {
+		t.Fatalf("writes = %v, want #7001 alone told: main already lists #7002's row", got)
+	}
+	if c := f.write("comment #7001"); !strings.Contains(c, unarmedMarker(8001, 3)) {
+		t.Errorf("#7001 is not told the queue dropped its quarantine:\n%s", c)
+	}
+}
+
+// Two quarantine pull requests lost their arming; the merge base of the
+// first cannot be read. The sweep says so and names it, writes nothing for
+// it, and still tells the tickets of the second.
+func TestTheSweepNamesAQuarantineWhoseMergeBaseCannotBeReadAndStillTellsTheOthers(t *testing.T) {
+	f, w, _ := flakeQuarantined(t)
+	first := "main-watch/quarantine-run-45604352729"
+	pr := f.pulls[8001]
+	pr.AutoMerge = nil
+	f.pulls[8001] = pr
+	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "merge conflict"})
+	f.mergeBaseErr[first] = errors.New("HTTP 404: {\"message\":\"Not Found\"}")
+	twoQuarantinesLost(t, f)
+	err := w.Sweep(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "https://github.com/iterion-cloud/iterion/pull/8001") || !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("err %v — want the sweep to fail, naming pull request 8001 and the compare's error", err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment", "comment"}) {
+		t.Fatalf("writes = %v, want the second pull request's two tickets told, and nothing for the first", got)
+	}
+	for _, wr := range f.writes {
+		if strings.Contains(wr, unarmedMarker(8001, 3)) {
+			t.Errorf("a pull request whose merge base could not be read is judged, and tells its tickets:\n%s", wr)
+		}
+	}
+	for _, n := range []int{7001, 7002} {
+		if c := f.write(fmt.Sprintf("comment #%d", n)); !strings.Contains(c, unarmedMarker(8011, 3)) {
+			t.Errorf("#%d is not told the second quarantine lost its arming:\n%s", n, c)
+		}
+	}
+}
+
+// A quarantine pull request whose list is missing at its merge base is not
+// judged against another list: the sweep says so, names it, and writes
+// nothing for it.
+func TestTheSweepNamesAQuarantineWhoseListIsMissingAtItsMergeBase(t *testing.T) {
+	f, w, _ := flakeQuarantined(t)
+	pr := f.pulls[8001]
+	pr.AutoMerge = nil
+	f.pulls[8001] = pr
+	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "merge conflict"})
+	f.cutListMissing = true
+	err := w.Sweep(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "https://github.com/iterion-cloud/iterion/pull/8001") || !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("err %v — want the sweep to fail, naming pull request 8001 and the read's error", err)
+	}
+	if len(f.writes) != 0 {
+		t.Fatalf("writes %v, want none: nothing says which rows the pull request adds", f.kinds())
+	}
+}
+
+// twoQuarantinesLost adds a second quarantine pull request, 8011, that lost
+// its arming too and carries the same added rows as 8001 (under #7001 and
+// #7002), and returns its head branch.
+func twoQuarantinesLost(t *testing.T, f *fixtureGitHub) string {
+	t.Helper()
+	second := "main-watch/quarantine-run-999"
+	pr := PullRequest{Number: 8011, NodeID: "PR_node_8011", Title: "test(quarantine)", State: "open",
+		HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8011", Head: Head{Ref: second, Repo: &RepoRef{FullName: "SocialGouv/iterion"}}}
+	f.pulls[8011], f.byHead[second], f.branches[second] = pr, 8011, true
+	f.onBranch[second] = f.onBranch["main-watch/quarantine-run-45604352729"]
+	f.history[8011] = []AutoMergeEvent{{Kind: AutoMergeEnabled, Actor: selfLogin}, {Kind: AddedToQueue, Actor: selfLogin}, {Kind: RemovedFromQueue, Reason: "merge conflict"}}
+	return second
+}
+
 // A quarantine pull request that lost its arming while it adds no row under
 // an open ticket is told on itself, once per loss, and on no closed ticket.
 func TestTheSweepTellsAQuarantineThatLostItsArmingUnderNoOpenTicketOnItself(t *testing.T) {
@@ -1580,7 +1711,7 @@ func TestTheSweepDoesNotRepeatALossTheFlakePassTold(t *testing.T) {
 	f := newFixture(t)
 	recorded(t, f, redRaceRun, 2, "success")
 	branch := "main-watch/quarantine-run-45604352729"
-	pr := PullRequest{Number: 8001, NodeID: "PR_node", Title: "test(quarantine)", State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001", Head: Head{Ref: branch, Repo: &RepoRef{FullName: "SocialGouv/iterion"}}}
+	pr := PullRequest{Number: 8001, NodeID: "PR_node", Title: "test(quarantine)", State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8001", Head: Head{Ref: branch, Repo: &RepoRef{FullName: "SocialGouv/iterion"}}}
 	f.pulls[8001], f.byHead[branch] = pr, 8001
 	f.history[8001] = []AutoMergeEvent{{Kind: AutoMergeEnabled, Actor: selfLogin}, {Kind: AddedToQueue, Actor: selfLogin}, {Kind: RemovedFromQueue, Reason: "failed checks"}}
 	w, _ := newWatcher(t, f, &recordingGit{})
@@ -1636,7 +1767,7 @@ func TestTheSweepFailsWhileItCannotArmAQuarantineNeverArmed(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		f.writes = nil
 		err := w.Sweep(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "arm the quarantine https://github.com/SocialGouv/iterion/pull/8001") {
+		if err == nil || !strings.Contains(err.Error(), "arm the quarantine https://github.com/iterion-cloud/iterion/pull/8001") {
 			t.Fatalf("sweep %d: err = %v, want the failed arming of #8001", i, err)
 		}
 		if len(f.writes) != 0 {
@@ -1650,7 +1781,7 @@ func TestTheSweepFailsWhileItCannotArmAQuarantineNeverArmed(t *testing.T) {
 func TestTheSweepIgnoresAForeignQuarantineBranch(t *testing.T) {
 	f := newFixture(t)
 	f.mainRuns = []Run{}
-	pr := PullRequest{Number: 8009, State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8009", Head: Head{Ref: "main-watch/quarantine-run-1", Repo: &RepoRef{FullName: "someone/iterion"}}}
+	pr := PullRequest{Number: 8009, State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8009", Head: Head{Ref: "main-watch/quarantine-run-1", Repo: &RepoRef{FullName: "someone/iterion"}}}
 	f.pulls[8009] = pr
 	w, _ := newWatcher(t, f, &recordingGit{})
 	if err := w.Sweep(context.Background()); err != nil {
@@ -1666,7 +1797,7 @@ func TestTheSweepIgnoresAForeignQuarantineBranch(t *testing.T) {
 func TestTheSweepIgnoresAQuarantineBranchOfADeletedFork(t *testing.T) {
 	f := newFixture(t)
 	f.mainRuns = []Run{}
-	f.pulls[8010] = PullRequest{Number: 8010, State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8010", Head: Head{Ref: quarantinePrefix + "run-2", Repo: nil}}
+	f.pulls[8010] = PullRequest{Number: 8010, State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8010", Head: Head{Ref: quarantinePrefix + "run-2", Repo: nil}}
 	w, _ := newWatcher(t, f, &recordingGit{})
 	if err := w.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1701,7 +1832,7 @@ func TestAFailedSubIssueFilingIsRetriedByTheNextPass(t *testing.T) {
 // rerun close the red episode and its armed revert.
 func TestAFlakePassThatKeepsFailingStillClosesTheRedEpisode(t *testing.T) {
 	f, w := openedRevert(t)
-	quarantine := PullRequest{Number: 8002, State: "closed", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8002"}
+	quarantine := PullRequest{Number: 8002, State: "closed", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8002"}
 	merged := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	quarantine.MergedAt = &merged
 	quarantine.Head.Ref = "main-watch/quarantine-run-45604352729"
@@ -1769,7 +1900,7 @@ func TestAFlakeOffTheScaleSetIsTicketedNotQuarantined(t *testing.T) {
 // write without its dry-run twin fails.
 func TestTheDryRunReplacesEveryWrite(t *testing.T) {
 	reads := map[string]bool{
-		"Run": true, "Attempt": true, "Jobs": true, "JobLog": true, "MainRuns": true, "Compare": true,
+		"Run": true, "Attempt": true, "Jobs": true, "JobLog": true, "MainRuns": true, "Compare": true, "MergeBase": true,
 		"PullRequest": true, "OpenIssues": true, "Comments": true, "MainSHA": true, "File": true,
 		"BranchExists": true, "PullRequestFrom": true, "OpenPullRequests": true, "AutoMergeHistory": true, "Reopenings": true, "SubIssues": true,
 	}
@@ -1959,7 +2090,7 @@ func TestAHeavyRedsSuspectsStartFromTheLastHeavyGreenRun(t *testing.T) {
 	}
 	is := f.write("issue")
 	for _, want := range []string{
-		"Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
+		"Merged since the last heavy green run https://github.com/iterion-cloud/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
 		`"suspects":[3644],"revertable":true,"weight":"heavy"`,
 	} {
 		if !strings.Contains(is, want) {
@@ -2345,7 +2476,7 @@ func TestAnUnprovenGreenRunDoesNotStartTheSuspectRange(t *testing.T) {
 	if err := w.HandleRun(context.Background(), redMongoRun); err != nil {
 		t.Fatal(err)
 	}
-	if is := f.write("issue"); !strings.Contains(is, "Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644") {
+	if is := f.write("issue"); !strings.Contains(is, "Merged since the last heavy green run https://github.com/iterion-cloud/iterion/actions/runs/45550686629 (commit 8f2068563): #3644") {
 		t.Errorf("the suspects do not start from the last proven heavy green run:\n%s", is)
 	}
 }
@@ -2537,8 +2668,8 @@ func TestAGreenRerunOfACancelledAttemptThatSkippedAJobKeepsTheEpisodeOpen(t *tes
 func TestTheUpgradeCommentAfterAProposalSaysItStands(t *testing.T) {
 	f := newFixture(t)
 	weighedEpisode(t, f, []int{3688}, weightLight)
-	f.comments[7000] = []Comment{ownComment("Opened https://github.com/SocialGouv/iterion/pull/8001, a revert proposal of #3688.\n" + revertOpenedMarker(8001))}
-	f.pulls[8001] = PullRequest{Number: 8001, State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001", Head: Head{Ref: "main-watch/revert-3688"}}
+	f.comments[7000] = []Comment{ownComment("Opened https://github.com/iterion-cloud/iterion/pull/8001, a revert proposal of #3688.\n" + revertOpenedMarker(8001))}
+	f.pulls[8001] = PullRequest{Number: 8001, State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8001", Head: Head{Ref: "main-watch/revert-3688"}}
 	heavyRed := recorded(t, f, redRaceRun, 2, "failure")
 	failedJobsAgain(t, f, redRaceRun, 2)
 	f.mainRuns = []Run{heavyRed}
@@ -2816,7 +2947,7 @@ func TestALostArmingOfAProposalSaysMainWatchNeverArmsOne(t *testing.T) {
 
 // orphanProposal is an open revert proposal of #3688 no ticket claims.
 func orphanProposal(f *fixtureGitHub) {
-	f.pulls[8001] = PullRequest{Number: 8001, State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001", Head: Head{Ref: "main-watch/revert-3688", Repo: &RepoRef{FullName: "SocialGouv/iterion"}}}
+	f.pulls[8001] = PullRequest{Number: 8001, State: "open", HTMLURL: "https://github.com/iterion-cloud/iterion/pull/8001", Head: Head{Ref: "main-watch/revert-3688", Repo: &RepoRef{FullName: "SocialGouv/iterion"}}}
 	f.byHead["main-watch/revert-3688"] = 8001
 }
 
@@ -2846,7 +2977,7 @@ func TestAReopenedProposalIsNotALaterEpisodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := f.write("comment #7000")
-		if !strings.Contains(c, revertRefusedMarker) || !strings.Contains(c, "the earlier revert of #3688, https://github.com/SocialGouv/iterion/pull/8001, is open and carries main-watch's closing marker of a ticket's green run: it is a person's, and main-watch opens no other.") || strings.Contains(c, revertOpenedMarker(8001)) {
+		if !strings.Contains(c, revertRefusedMarker) || !strings.Contains(c, "the earlier revert of #3688, https://github.com/iterion-cloud/iterion/pull/8001, is open and carries main-watch's closing marker of a ticket's green run: it is a person's, and main-watch opens no other.") || strings.Contains(c, revertOpenedMarker(8001)) {
 			t.Errorf("the ticket does not refuse naming the reopened proposal:\n%s", c)
 		}
 		if len(git.reverts) != 0 {
@@ -2860,7 +2991,7 @@ func TestAReopenedProposalIsNotALaterEpisodes(t *testing.T) {
 		if f.pulls[8001].State != "open" || slices.Contains(f.kinds(), "close-pr") {
 			t.Fatalf("the later ticket's green closed the reopened #8001: writes %v", f.kinds())
 		}
-		if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
+		if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/iterion-cloud/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
 			t.Errorf("the closing comment does not say the reopened proposal stays open:\n%s", c)
 		}
 	})
@@ -2940,7 +3071,7 @@ func TestAProposalWhoseCloseFailedIsClosedByTheNextPass(t *testing.T) {
 	if len(f.comments[8001]) != 1 {
 		t.Errorf("#8001 has %d comments, want the one closing comment", len(f.comments[8001]))
 	}
-	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/SocialGouv/iterion/pull/8001") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "Closed the revert https://github.com/iterion-cloud/iterion/pull/8001") {
 		t.Errorf("the ticket does not say the revert was closed:\n%s", c)
 	}
 }
@@ -2996,7 +3127,7 @@ func TestAGreenTicketLeavesAProposalAPersonReopenedOpen(t *testing.T) {
 	if f.pulls[8001].State != "open" || slices.Contains(f.kinds(), "close-pr") {
 		t.Fatalf("closed the reopened proposal #8001: writes %v", f.kinds())
 	}
-	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/iterion-cloud/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
 		t.Errorf("the closing ticket comment does not say the reopened proposal stays open:\n%s", c)
 	}
 	f.write("close #7000")
@@ -3042,10 +3173,10 @@ func TestALaterTicketRecordsAnEarlierTicketsProposalWithoutClaimingToOpenIt(t *t
 		t.Fatalf("reverts = %v: the open proposal is recorded, not opened again", git.reverts)
 	}
 	c := f.write("comment #7000")
-	if strings.Contains(c, "Opened") || !strings.Contains(c, "Recorded https://github.com/SocialGouv/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass") || !strings.Contains(c, revertOpenedMarker(8001)) {
+	if strings.Contains(c, "Opened") || !strings.Contains(c, "Recorded https://github.com/iterion-cloud/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass") || !strings.Contains(c, revertOpenedMarker(8001)) {
 		t.Errorf("the ticket's record claims to have opened the proposal:\n%s", c)
 	}
-	if s := f.write("comment #3688"); strings.Contains(s, "proposes its revert") || !strings.Contains(s, "#7000 records https://github.com/SocialGouv/iterion/pull/8001") {
+	if s := f.write("comment #3688"); strings.Contains(s, "proposes its revert") || !strings.Contains(s, "#7000 records https://github.com/iterion-cloud/iterion/pull/8001") {
 		t.Errorf("the suspect is told a new proposal:\n%s", s)
 	}
 	f.writes = nil
@@ -3084,7 +3215,7 @@ func TestAProposalAPersonReopenedAfterTheCloseStaysOpen(t *testing.T) {
 	if f.pulls[8001].State != "open" || len(f.comments[8001]) != 1 {
 		t.Errorf("#8001 is %s with %d comments, want it open with the one closing comment", f.pulls[8001].State, len(f.comments[8001]))
 	}
-	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch closed, was reopened since: it stays open for a person.") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/iterion-cloud/iterion/pull/8001, which main-watch closed, was reopened since: it stays open for a person.") {
 		t.Errorf("the ticket does not say the reopened proposal stays open:\n%s", c)
 	}
 }

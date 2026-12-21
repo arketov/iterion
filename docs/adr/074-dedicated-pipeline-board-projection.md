@@ -1,12 +1,12 @@
 # ADR-074 — A dedicated pipeline board projection
 
-- **Amended by**: [ADR-192](192-the-studio-board-loop-yields-to-a-configured-dispatcher.md)
+- **Amended by**: [ADR-202](202-the-studio-board-loop-yields-to-a-configured-dispatcher.md)
 
-ADR-192 amends D5 and D6: D5's default cap of 3 now applies to every local entry point (it was the `iterion studio` flag only), and D6's launch-loop gate is a saved dispatcher config, not `State != running`.
+ADR-202 amends D5 and D6: D5's default cap of 3 now applies to every local entry point (it was the `iterion studio` flag only), and D6's launch-loop gate is a saved dispatcher config, not `State != running`.
 
 - **Status**: Accepted (2026-07-14, revised same day; shipped in #193, the needs-attention lane in #344). Refines ADR-071 and
 implements the core product direction described in
-[issue #125](https://github.com/SocialGouv/iterion/issues/125) without replacing
+[issue #125](https://github.com/iterion-cloud/iterion/issues/125) without replacing
 the native backlog board.
 - **Amends**: [ADR-071](071-board-as-pipeline-projection.md) — its D1–D2
 

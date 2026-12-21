@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/textclip"
 )
 
 // StallCause names which of the schedule row's own health fields shows the
@@ -99,7 +100,10 @@ func AssessScheduleStall(sb ScheduledBot, now time.Time, grace time.Duration) *S
 	// decision, not a stall.
 	status := store.RunStatus(sb.LastRunStatus)
 	if sb.LastRunID != "" && (status.IsFinalFailure() || status == store.RunStatusFailedResumable) {
-		detail := sb.LastRunError
+		// The alert leaves the server for the operator's channel: the copied
+		// run Error goes out as every outbound reader reads it, with no
+		// credential identity (ScheduleForRead).
+		detail := ScheduleForRead(sb).LastRunError
 		if sb.LastRunErrorCode != "" {
 			detail = fmt.Sprintf("[%s] %s", sb.LastRunErrorCode, detail)
 		}
@@ -120,9 +124,5 @@ func fingerprint(s string) string {
 
 // truncateReason bounds an error excerpt carried into an alert.
 func truncateReason(s string) string {
-	const limit = 300
-	if len(s) <= limit {
-		return s
-	}
-	return s[:limit] + "…"
+	return textclip.Clip(s, 300, "…")
 }

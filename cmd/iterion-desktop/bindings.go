@@ -185,9 +185,9 @@ func (a *App) GetAppInfo() AppInfo {
 		OS:            goruntime.GOOS,
 		Arch:          goruntime.GOARCH,
 		License:       "MIT",
-		Homepage:      "https://github.com/SocialGouv/iterion",
-		IssueTracker:  "https://github.com/SocialGouv/iterion/issues",
-		Documentation: "https://socialgouv.github.io/iterion/",
+		Homepage:      "https://github.com/iterion-cloud/iterion",
+		IssueTracker:  "https://github.com/iterion-cloud/iterion/issues",
+		Documentation: "https://iterion-cloud.github.io/iterion/",
 	}
 }
 

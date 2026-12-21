@@ -17,6 +17,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/auth/desktopsso"
+	"github.com/arketov/iterion/pkg/auth/mfa"
 	"github.com/arketov/iterion/pkg/identity"
 	iterlog "github.com/arketov/iterion/pkg/log"
 )
@@ -296,12 +297,12 @@ func (s *sessionGate) RotateSession(ctx context.Context, id string, rot auth.Rot
 	return s.MemorySessionStore.RotateSession(ctx, id, rot)
 }
 
-func (s *sessionGate) RecordAccountRevocation(ctx context.Context, userID string, at time.Time) (int64, error) {
+func (s *sessionGate) RecordAccountRevocation(ctx context.Context, userID string, at time.Time, floorLinks bool) (int64, error) {
 	s.sleep()
 	if s.failRevokeAllArmed.CompareAndSwap(true, false) {
 		return 0, fmt.Errorf("auth: revoke user sessions: %w", errClusterUnreachable)
 	}
-	return s.MemorySessionStore.RecordAccountRevocation(ctx, userID, at)
+	return s.MemorySessionStore.RecordAccountRevocation(ctx, userID, at, floorLinks)
 }
 
 func (s *sessionGate) RecordLineageRevocation(ctx context.Context, userID, lineageID string, at time.Time) error {
@@ -357,7 +358,9 @@ func mintDesktopTicket(t *testing.T, f *authRouteFixture, userID string) string 
 	if err != nil {
 		t.Fatalf("name the session root: %v", err)
 	}
-	ticket, err := f.s.desktopTickets.Mint(context.Background(), auth.DesktopLogin{UserID: userID, Root: root})
+	// Match the primary the callback must retain through redemption.
+	primary := mfa.Credential{ID: "password", Version: 1, Method: mfa.KindPassword, Level: mfa.AAL1}.Proof(time.Now().UTC())
+	ticket, err := f.s.desktopTickets.Mint(context.Background(), auth.DesktopLogin{UserID: userID, Root: root, Primary: &primary})
 	if err != nil {
 		t.Fatalf("mint ticket: %v", err)
 	}
@@ -612,8 +615,8 @@ func credentialRoutes() []credentialRoute {
 	jsonReq := func(path, body string) *http.Request {
 		return httptest.NewRequest("POST", path, strings.NewReader(body))
 	}
-	authed := func(f *authRouteFixture, r *http.Request) *http.Request {
-		return r.WithContext(auth.WithIdentity(context.Background(), auth.Identity{UserID: f.user.User.ID, TeamID: f.user.ActiveTeamID, Credential: auth.CredentialAccessToken}))
+	authed := func(t *testing.T, f *authRouteFixture, r *http.Request) *http.Request {
+		return r.WithContext(auth.WithIdentity(context.Background(), withLiveSession(t, f.s, auth.Identity{UserID: f.user.User.ID, TeamID: f.user.ActiveTeamID})))
 	}
 	return []credentialRoute{
 		{name: "login", refresh: true, handle: func(s *Server) http.HandlerFunc { return s.handleLogin },
@@ -632,7 +635,7 @@ func credentialRoutes() []credentialRoute {
 			}},
 		{name: "pending password change", refresh: true, handle: func(s *Server) http.HandlerFunc { return s.handleChangePassword },
 			prepare: func(t *testing.T, f *authRouteFixture) *http.Request {
-				hash, err := auth.HashPassword("temporary-password-1")
+				hash, err := testHashPassword("temporary-password-1")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -657,7 +660,7 @@ func credentialRoutes() []credentialRoute {
 			}},
 		{name: "change my password", refresh: true, handle: func(s *Server) http.HandlerFunc { return s.handleChangeMyPassword },
 			prepare: func(t *testing.T, f *authRouteFixture) *http.Request {
-				return authed(f, jsonReq("/api/me/password", fmt.Sprintf(`{"current_password":%q,"new_password":"another-password-7"}`, fixturePassword)))
+				return authed(t, f, jsonReq("/api/me/password", fmt.Sprintf(`{"current_password":%q,"new_password":"another-password-7"}`, fixturePassword)))
 			}},
 		{name: "desktop exchange", refresh: true, handle: func(s *Server) http.HandlerFunc { return s.handleDesktopExchange },
 			prepare: func(t *testing.T, f *authRouteFixture) *http.Request {
@@ -666,13 +669,13 @@ func credentialRoutes() []credentialRoute {
 			}},
 		{name: "switch team", handle: func(s *Server) http.HandlerFunc { return s.handleSwitchTeam },
 			prepare: func(t *testing.T, f *authRouteFixture) *http.Request {
-				r := authed(f, httptest.NewRequest("POST", "/api/auth/me/team/ta", nil))
+				r := authed(t, f, httptest.NewRequest("POST", "/api/auth/me/team/ta", nil))
 				r.SetPathValue("team_id", "ta")
 				return r
 			}},
 		{name: "switch org", pickReadsTeams: true, handle: func(s *Server) http.HandlerFunc { return s.handleSwitchOrg },
 			prepare: func(t *testing.T, f *authRouteFixture) *http.Request {
-				r := authed(f, httptest.NewRequest("POST", "/api/auth/me/org/o1", nil))
+				r := authed(t, f, httptest.NewRequest("POST", "/api/auth/me/org/o1", nil))
 				r.SetPathValue("org_id", "o1")
 				return r
 			}},
@@ -875,7 +878,7 @@ func TestHandleSwitchTeam_FailedReadMovesNothing(t *testing.T) {
 	f.ids.fail("GetOrgMembership", 1)
 	r := httptest.NewRequest("POST", "/api/auth/me/team/ta", nil)
 	r.SetPathValue("team_id", "ta")
-	r = r.WithContext(auth.WithIdentity(context.Background(), auth.Identity{UserID: f.user.User.ID, Credential: auth.CredentialAccessToken}))
+	r = r.WithContext(auth.WithIdentity(context.Background(), withLiveSession(t, f.s, auth.Identity{UserID: f.user.User.ID})))
 	w := httptest.NewRecorder()
 	f.s.handleSwitchTeam(w, r)
 	assertIdentityUnavailable(t, w, f.logs, "a team switch whose org read fails")
@@ -910,7 +913,7 @@ func TestHandleSwitchOrg_NoTeamInTheOrgStaysOK(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/auth/me/org/o2", nil)
 	r.SetPathValue("org_id", "o2")
-	r = r.WithContext(auth.WithIdentity(ctx, auth.Identity{UserID: "u3", Credential: auth.CredentialAccessToken}))
+	r = r.WithContext(auth.WithIdentity(ctx, withLiveSession(t, s, auth.Identity{UserID: "u3"})))
 	w := httptest.NewRecorder()
 	s.handleSwitchOrg(w, r)
 	if w.Code != http.StatusOK {

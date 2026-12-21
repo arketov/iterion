@@ -95,7 +95,7 @@ var Catalog = map[DiagCode]DiagInfo{
 	DiagAttachmentSubfieldUnknown: {"Unknown attachment sub-field", "Use `.path`, `.url`, `.mime`, `.size` or `.sha256`, or drop the sub-field."},
 
 	// Browser pane.
-	DiagPlaywrightNeedsBrowserImage: {"Playwright MCP server requires a browser-capable sandbox image", "Use a browser-capable image (e.g. `ghcr.io/socialgouv/iterion-sandbox-browser`) or remove the Playwright MCP server."},
+	DiagPlaywrightNeedsBrowserImage: {"Playwright MCP server requires a browser-capable sandbox image", "Use a browser-capable image (e.g. `ghcr.io/iterion-cloud/iterion-sandbox-browser`) or remove the Playwright MCP server."},
 
 	// Presets.
 	DiagPresetUnknownVar:   {"Preset references unknown variable", "Declare the variable in `vars:`, or fix/remove the preset key."},
@@ -117,7 +117,7 @@ var Catalog = map[DiagCode]DiagInfo{
 	// Secrets.
 	DiagDuplicateSecret:   {"Duplicate secret", "Rename or merge the duplicate `secrets:` entry."},
 	DiagSecretVarConflict: {"Secret / var name collision", "Rename one of them — secrets and vars share a template namespace."},
-	DiagInvalidSecretHost: {"Invalid secret host", "Use hostnames or domains in `hosts:` (quoted strings)."},
+	DiagInvalidSecretHost: {"Invalid secret host", "Name each host exactly in `hosts:` (quoted strings); its subdomains through `*.example.org` (one label) or `**.example.org` (any depth)."},
 	DiagUnknownSecret:     {"Unknown secret reference", "Declare the secret in the `secrets:` block, or fix the name."},
 	DiagInvalidSecretFile: {"Malformed file secret", "An `as: file` secret takes an optional `value:`/`env:`/`mount_path:`; a bare `as: file` (+ `optional: true`) resolves the stored secret by name."},
 	DiagSecretSubfield:    {"Unsupported secret sub-field", "Use `{{secrets.X}}` or `{{secrets.X.path}}` (file secrets only)."},
@@ -319,7 +319,7 @@ var Catalog = map[DiagCode]DiagInfo{
 	DiagShellScriptDataCode:             {"Data reference another shell parses as code", "Single-quote the text a local shell runs (`sh -c 'printf %s {{input.x}}'`, `trap '…' EXIT`, a heredoc with a quoted delimiter fed to `sh`): it then reads the variable from the environment it inherits, as data — or hand the value as an argument (`sh -c '…\"$1\"' _ {{input.x}}`). For `ssh` and other shells that do not inherit the environment, hand the value on stdin."},
 	DiagSecretNameReserved:              {"Secret name reserved for a redact-only form", "Rename the secret so its name does not end in `_redacted`: `__ITERION_SECRET_<name>_redacted__` is the token the engine writes in place of `<name>`'s placeholder wherever it must resolve nowhere, and a secret spelled so would resolve there to its own value."},
 	DiagTypedSecretPlaceholder:          {"Secret placeholder typed as text in a tool body", "Write the reference — `{{secrets.<name>}}`, or `{{vars.<name>}}` for a credential the server mints: a body resolves only the references its author writes, and a placeholder typed as text reaches the process as written. A shell body's `$__ITERION_SECRET_<name>__` read and a script's read of a minted credential's variable are not reported (docs/secrets.md)."},
-	DiagNativeVerbNotExposed:            {"Native action verb the facade does not expose", "Name one of the verbs the message lists; a board act the facade does not serve (closing, commenting, assigning, …) goes through an agent or judge node's board tools under its `capabilities:` grant."},
+	DiagNativeVerbNotExposed:            {"Native action verb the facade does not expose", "Name one of the verbs the message lists; a board act the facade does not serve (closing, assigning, …) goes through an agent or judge node's board tools under its `capabilities:` grant."},
 	DiagCodemodeMemoryBelowFloor:        {"Codemode memory below the working floor", "Declare 67108864 (64 MiB) or more, or drop the line and take the default. The bound is the room the child's Go heap may grow by, above the data segment the script host holds before the program runs: below the measured floor a child either dies at once (the typed memory refusal) or cannot do real work, so the platform RAISES the bound to the floor where it spawns the program and reports the raise — a warning, not a refusal, because philosophy 1 warns rather than silently replaces. The floor is measured, not guessed (#3290, #3383)."},
 	DiagInvalidCodemodeStoreQuota:       {"Invalid codemode store quota", "Declare non-negative store_entries or store_bytes on the workflow codemode block or at run launch, never on an individual node. Zero inherits."},
 	DiagCodemodeBoundAboveCeiling:       {"Codemode bound above the platform ceiling", "Lower the value to the ceiling the message names, or drop the line and take the default. The ceiling (`scripthost.Ceiling`) is the deployment's, not the bundle's: the parent clamps the request where it spawns the program, so the declaration above it describes something that will not happen. A warning, not a refusal — philosophy 1 warns rather than rejects, and the clamp stays what enforces the bound."},

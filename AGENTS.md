@@ -27,11 +27,10 @@ interactive sessions).
   (direnv works); `task` lists every command ([development](docs/development.md)).
   CLI map: [cli-reference](docs/cli-reference.md), [cloud-cli](docs/cloud-cli.md).
 - `task check` — lint and the free deterministic layer (bot format, tests,
-  goldens, studio, pi extension, brand, DSL and map checks) — is owed by every
-  session; CI also
-  runs `race`, `vendor-check` and `mongo-conformance`. The `live` layer costs
-  real LLM money and no CI job runs it: only when a real model alone can prove
-  the change — and say which target and what it cost ([proof discipline](docs/agents/testing/testing.md#the-proof-discipline)).
+  goldens, studio, pi extension, brand, DSL and map checks) — runs in CI,
+  [the gate](docs/merge-policy.md#the-ci-is-the-gate): before a push, test
+  what you touched. The `live` layer costs LLM money; no CI job runs it:
+  only when a real model alone can prove the change — and say which target and what it cost ([proof discipline](docs/agents/testing/testing.md#the-proof-discipline)).
 
 ## Non-negotiables
 
@@ -84,7 +83,7 @@ typed-refused ([ADR-178](docs/adr/178-claw-is-the-only-harness.md)).
 
 ## Work tracking — interactive sessions
 
-The [project board](https://github.com/orgs/SocialGouv/projects/203) is the
+The [project board](https://github.com/orgs/iterion-cloud/projects/1) is the
 truth for ongoing work: every non-trivial task is an issue under an `epic:`,
 as a sub-issue **and** through the `Epic` field ([mechanics](docs/board-epics.md)).
 

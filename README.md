@@ -117,7 +117,7 @@ More than a DAG runner: Iterion is built for long, autonomous, multi-agent work 
 
 - ☁️ **Multi-tenant agent control plane** — Self-hostable Helm deployment (MongoDB + S3 + NATS JetStream, KEDA-scaled runners, per-run Kubernetes sandboxes) with org → team tenancy, repo-first forge integrations, schedules/triggers/webhooks, bound credentials, quotas/metering, audit, SSO, PATs, SMTP onboarding, and a typed remote CLI — see the [Iterion Cloud overview](docs/cloud-overview.md)
 - 🧩 **Skills, plugins, and marketplace** — Package bot resources, install project/global skills, contribute MCP/rewriter/skill/hook/lifecycle plugins, and distribute bots or plugins through one registry model
-- 🧰 **TypeScript SDK** — [`@iterion/sdk`](sdks/typescript/) wraps the CLI with typed `run` / `resume` / `events` streaming for Node, Deno, and Bun apps
+- 🧰 **TypeScript SDK** — [`sdks/typescript/`](sdks/typescript/) wraps the CLI with typed `run` / `resume` / `events` streaming for Node, Deno, and Bun apps; it is not published to npm, so it builds from source
 - 🧠 **AI agent skills** — Install in Claude Code, Codex, Cursor, Windsurf, GitHub Copilot, Cline, Aider, and other AI coding agents: the `.bot` DSL reference, and the repo-agnostic [adversarial review loop](docs/skill.md#adversarial-review-loop--ship-a-change-through-a-loop) this project ships its own changes through
 
 ---
@@ -142,7 +142,7 @@ flowchart LR
 
 Five steps to a working forge loop:
 
-1. `helm install iterion oci://ghcr.io/socialgouv/charts/iterion -f values.yaml` — [chart README](charts/iterion/README.md)
+1. `helm install iterion oci://ghcr.io/iterion-cloud/charts/iterion -f values.yaml` — [chart README](charts/iterion/README.md)
 2. Activate the bootstrap super-admin (temp password in the boot logs), create an org
 3. In the studio, open **Integrations**, connect GitHub/GitLab/Forgejo, and select a repository
 4. Enable a bot for that repository; Iterion provisions the managed hook, webhook secret, credential binding, and optional schedule
@@ -188,14 +188,14 @@ Same engine, eight delivery modes — pick the one that fits your workflow:
 
 | Mode | Best for | Install | Docs |
 |---|---|---|---|
-| 🖥️ **CLI** | Scripted runs, CI/CD pipelines | `curl -fsSL https://socialgouv.github.io/iterion/install.sh \| sh` | [install.md](docs/install.md) |
+| 🖥️ **CLI** | Scripted runs, CI/CD pipelines | `curl -fsSL https://iterion-cloud.github.io/iterion/install.sh \| sh` | [install.md](docs/install.md) |
 | 🌐 **Studio (web app)** | Visual workflow design (browser-based) | Bundled with the CLI: `iterion studio` | [visual-editor.md](docs/visual-editor.md) |
-| 🪟 **Desktop app** | Native window, multi-project, OS keychain, auto-update | Download `iterion-desktop` from [Releases](https://github.com/SocialGouv/iterion/releases/latest) | [desktop.md](docs/desktop.md) |
-| 🐳 **Docker** | Zero-install runs, reproducible CI | `docker run --rm ghcr.io/socialgouv/iterion:latest` | [install.md#docker](docs/install.md#docker) |
-| ☁️ **Cloud / server** | Multi-tenant deployment, shared run store, REST/WS API | `helm install iterion oci://ghcr.io/socialgouv/charts/iterion` | [cloud.md](docs/cloud.md) |
+| 🪟 **Desktop app** | Native window, multi-project, OS keychain, auto-update | Download `iterion-desktop` from [Releases](https://github.com/iterion-cloud/iterion/releases/latest) | [desktop.md](docs/desktop.md) |
+| 🐳 **Docker** | Zero-install runs, reproducible CI | `docker run --rm ghcr.io/iterion-cloud/iterion:latest` | [install.md#docker](docs/install.md#docker) |
+| ☁️ **Cloud / server** | Multi-tenant deployment, shared run store, REST/WS API | `helm install iterion oci://ghcr.io/iterion-cloud/charts/iterion` | [cloud.md](docs/cloud.md) |
 | 🎼 **Dispatcher** | Autonomous loop — poll a tracker, dispatch a workflow per issue | Bundled: `iterion dispatch iterion.dispatcher.yaml` | [dispatcher.md](docs/dispatcher.md) |
 | ⏰ **Scheduler** | Cron recurring runs (weekly audits, nightly passes) — no resident daemon | Bundled: `iterion schedule add … && iterion schedule install` | [scheduling.md](docs/scheduling.md) |
-| 📦 **TypeScript SDK** | Programmatic invocation from Node/Deno/Bun | `npm install @iterion/sdk` | [sdks/typescript/](sdks/typescript/) |
+| 📦 **TypeScript SDK** | Programmatic invocation from Node/Deno/Bun | Not published to npm — build from source: `task sdk:ts:build` | [install.md#typescript-sdk](docs/install.md#typescript-sdk) |
 
 All eight use the same Go compiler and runtime contracts. They differ in launch
 transport, persistence adapter, isolation driver, and whether execution is

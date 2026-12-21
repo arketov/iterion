@@ -253,8 +253,13 @@ type Config struct {
 
 	// PATs, when non-nil, enables personal access tokens: the
 	// /api/me/tokens CRUD plus `iap_` bearer authentication in
-	// requireAuth. PATMaxTTL (0 = none) caps every token's lifetime
-	// regardless of what the caller requests.
+	// requireAuth. PATMaxTTL caps every token's lifetime: at mint
+	// (clampPATExpiry) and at every use, against the row's created_at
+	// (pat.Token.Usable), so it binds tokens minted before it was set too.
+	// Zero (unset) is pat.DefaultMaxTTL and pat.NoMaxTTL is no ceiling
+	// (pat.Ceiling), so a caller that sets nothing still runs under the
+	// default; the server binary fills it from ITERION_PAT_MAX_TTL
+	// (pat.MaxTTLFromEnv: 2160h unless set, "none" for pat.NoMaxTTL).
 	PATs      pat.Store
 	PATMaxTTL time.Duration
 
@@ -338,7 +343,9 @@ type Config struct {
 	// with before persisting it (clone + parse the manifest + read the
 	// contributions — the same materialisation a launch performs). Nil skips
 	// the verification, with a warning per registration: a source accepted
-	// unverified is only found broken by the launches that skip it.
+	// unverified is only found broken by the launches that skip it. New
+	// installs the server's credential reader as its CredentialFor (the
+	// source's secret, bound to its git_url's origin), replacing any other.
 	PluginSourceFetcher *pluginsource.Fetcher
 
 	// BotSources holds team-authored bot bundles (pkg/botsource). Non-nil
@@ -413,6 +420,12 @@ type Config struct {
 	// Sealer is the AES-GCM sealer used to encrypt API keys at rest
 	// and run-scoped bundles in flight. Required when ApiKeys is set.
 	Sealer secrets.Sealer
+
+	// CredentialUses is the process's credential-use recorder
+	// (NewCredentialUseLedger), shared with the publisher and the
+	// credential pool so one throttle table spans every reader. nil builds
+	// one over this Config's stores.
+	CredentialUses secrets.UseRecorder
 
 	// OrgSSO is the per-tenant SSO provider store (per-org Keycloak +
 	// GitHub team-gating). When non-nil, the server registers
@@ -679,6 +692,12 @@ type Config struct {
 	// hard-purges orgs whose soft-delete grace has elapsed, on the one replica
 	// holding its lease (runElectedOrgPurge). nil disables it.
 	OrgPurgeSweeper *orgsweep.Sweeper
+
+	// IRCopyQueueWindow is how long a queue message can still be delivered
+	// after it starts a life: the run stream's MaxAge plus the DLQ's MaxAge,
+	// effective values. The IR copy reaper (ADR-186) derives its default
+	// retention from it; zero — no queue — starts no reaper.
+	IRCopyQueueWindow time.Duration
 
 	// Bots configures the /api/v1/bots endpoints used by the studio
 	// Board ticket form's bot picker. Empty Paths falls back to the

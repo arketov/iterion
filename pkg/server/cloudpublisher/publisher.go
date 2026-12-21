@@ -16,13 +16,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/arketov/iterion/pkg/dsl/unit"
 	"github.com/google/uuid"
+	"github.com/arketov/iterion/pkg/dsl/unit"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -110,6 +112,10 @@ type Config struct {
 	// Sealer is the AES-GCM master-key sealer (shared with the
 	// REST handlers).
 	Sealer secrets.Sealer
+	// CredentialUses records each stored credential a resolution opens
+	// (last_used_at). nil records through one ledger over the publisher's
+	// own credential stores.
+	CredentialUses secrets.UseRecorder
 	// OAuthForfait is the per-user OAuth credential store. When
 	// non-nil and a run's owner has connected an OAuth subscription,
 	// the publisher embeds the verbatim credentials.json / auth.json
@@ -123,7 +129,7 @@ type Config struct {
 	// rotates would otherwise let a long run die at token expiry.
 	RotatedOAuthKinds []secrets.OAuthKind
 	// ForgeConnections, when non-nil, lets the publisher resolve the
-	// github_app connection a run's forge_token came from and thread its
+	// github_app connection a run's clone credential came from and thread its
 	// bot login to the runner, so an installation token's commits are
 	// attributed to the App bot (the runner can't self-resolve it — see
 	// RunBundle.ForgeAppBotLogin).
@@ -242,19 +248,24 @@ type Publisher struct {
 	// maxPayload reports the NATS server-negotiated max message size so
 	// the offload path can size a RunMessage against it. Nil (the default
 	// in unit tests) disables IR offload — the message is published as-is.
-	maxPayload           func() int64
-	store                store.RunStore
-	runs                 *mongo.Collection
-	logger               *iterlog.Logger
-	metrics              *metrics.Registry
-	apiKeys              secrets.ApiKeyStore
-	genericSecrets       secrets.GenericSecretStore
-	botBindings          secrets.BotSecretBindingStore
-	runSecrets           secrets.RunSecretsStore
-	sealer               secrets.Sealer
+	maxPayload     func() int64
+	store          store.RunStore
+	runs           *mongo.Collection
+	logger         *iterlog.Logger
+	metrics        *metrics.Registry
+	apiKeys        secrets.ApiKeyStore
+	genericSecrets secrets.GenericSecretStore
+	botBindings    secrets.BotSecretBindingStore
+	runSecrets     secrets.RunSecretsStore
+	sealer         secrets.Sealer
+	// uses is Config.CredentialUses; nil records through usesDefault, one
+	// ledger over the publisher's own stores built by credentialUses.
+	uses                 secrets.UseRecorder
+	usesDefault          secrets.UseRecorder
 	oauthForfait         secrets.OAuthStore
 	rotatedOAuthKinds    map[string]bool
 	forgeConns           connection.ForgeStore
+	forgeSecretVetter    atomic.Pointer[RunForgeSecretsVetter] // SetRunForgeSecretsVetter; nil refuses a run that resolved a workflow secret
 	pluginSources        *pluginsource.Resolver
 	sandboxImage         func(context.Context) string
 	credPool             *credpool.Broker
@@ -267,6 +278,13 @@ type Publisher struct {
 	identity             TeamResolver
 	pools                RunnerPoolResolver
 	requireLLMCredential bool
+	// cloneBinder is the server's clone credential binder
+	// (SetCloneCredentialBinder); nil refuses a repo-targeted run that
+	// carries a forge credential.
+	cloneBinder atomic.Pointer[CloneCredentialBinder]
+	// cloneMinter is the server's per-run clone token minter
+	// (SetRunCloneTokenMinter); nil seals the stored secret's value.
+	cloneMinter atomic.Pointer[RunCloneTokenMinter]
 	// priceFeedEffective answers the run's effective gateway price-feed
 	// table (ADR-163): the server-side fold over the platform, org and
 	// team feeds, nil when no feed answers. A func, not a store handle:
@@ -568,6 +586,7 @@ func newPublisher(cfg Config) *Publisher {
 		botBindings:          cfg.BotBindings,
 		runSecrets:           cfg.RunSecrets,
 		sealer:               cfg.Sealer,
+		uses:                 cfg.CredentialUses,
 		oauthForfait:         cfg.OAuthForfait,
 		rotatedOAuthKinds:    rotatedOAuthKindSet(cfg.RotatedOAuthKinds),
 		forgeConns:           cfg.ForgeConnections,
@@ -633,6 +652,35 @@ func requiredSecretsRefusal(missing []string, unreadable map[string]error) error
 	return fmt.Errorf("cloudpublisher: %s — a stored candidate could not be read: %w", secrets.RequiredSecretsError(missing, "this team/bot").Error(), errors.Join(readErrs...))
 }
 
+// unreadableSecretsRefusal is the refusal of a launch that declares, optional
+// ones included, a name that resolved nothing while the resolver dropped a
+// candidate it could not be read (secrets.ResolveGenericWithBindingsReport):
+// the binding or pin the operator chose exists, and no lower tier stood in
+// for it (#3857). The run does not go without that secret, nor with the
+// team's secret of the same name. The error joins the read errors and is not
+// secrets.ErrRequiredSecretUnresolved — nothing is known to be missing — so
+// an automatic resume is retried. names is iterated in a sorted order.
+func unreadableSecretsRefusal(names []string, haveValue map[string]bool, unreadable map[string]error) error {
+	var dropped []string
+	var readErrs []error
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		if haveValue[name] {
+			continue
+		}
+		rerr, ok := unreadable[name]
+		if !ok {
+			continue
+		}
+		dropped = append(dropped, fmt.Sprintf("%q", name))
+		readErrs = append(readErrs, fmt.Errorf("%q: %w", name, rerr))
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	return fmt.Errorf("cloudpublisher: declared secret(s) %s could not be read — the binding or pin that answers them exists, and no lower tier stands in for it: %w",
+		strings.Join(dropped, ", "), errors.Join(readErrs...))
+}
+
 // appBotLoginForForgeToken returns the github_app bot login (e.g.
 // "iterion-forge-1234[bot]") whose managed secret backs the run's resolved
 // forge push token, or "" when the token is a PAT/OAuth/GitLab token (the
@@ -686,7 +734,7 @@ var errUntrustedRequiresSecrets = errors.New("untrusted workspace cannot be give
 // the run's content boundary (a launch) or replays the one the run froze (a
 // resume) decides the bundle's ambient refusal and the ladder's screen
 // (content_boundary.go).
-func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID, tenantID, ownerID, botID, runnerPool string, wf *ir.Workflow, keyOverrides, secretOverrides map[string]string, view model.RouteView, launchVars map[string]string, trust store.RunTrust, pinnedProviders []string, routePolicy *store.RunLLMRoutePolicy, poolAttachment *store.RunPoolAttachment, boundary boundarySource) (credResolution, error) {
+func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID, tenantID, ownerID, botID, runnerPool string, wf *ir.Workflow, keyOverrides, secretOverrides map[string]string, view model.RouteView, launchVars map[string]string, trust store.RunTrust, pinnedProviders []string, routePolicy *store.RunLLMRoutePolicy, poolAttachment *store.RunPoolAttachment, boundary boundarySource, clone cloneTarget) (credResolution, error) {
 	// The launch-frozen pinned set (store.Run.PinnedProviders), passed in
 	// rather than derived here: the resume path must replay the launch's
 	// answer, not re-derive it from a source that may have moved. Only the
@@ -832,8 +880,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 	}
 	gateway := p.gatewayRouting(ctx, view, tenantID, orgID, ownerID, audienceBotID, sovereign, runnerPool != "",
 		gatewayProbe{lists: policy, allowed: allowed, attachment: poolAttachment, botID: botID, boundary: boundary, opens: func(k secrets.ApiKey) error {
-			_, err := secrets.OpenApiKey(p.sealer, k)
-			return err
+			return secrets.CheckApiKeyOpens(p.sealer, k)
 		}})
 	view, envFunded := gateway.view, gateway.envFunded
 	if gateway.replayHeldOut != "" && p.logger != nil {
@@ -948,13 +995,11 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 					// Evidence-based skip: a key the provider freshly refused is
 					// passed over so the priority walk yields the next key of that
 					// provider — the BYOK tier becomes an ordered fallback chain.
-					resolved, err := secrets.Resolve(ctx, p.apiKeys, tenantID, ownerID, audienceBotID, allKnownProviders, overrides, p.sealer,
+					resolved, err := secrets.Resolve(ctx, p.apiKeys, tenantID, ownerID, audienceBotID, allKnownProviders, overrides, p.sealer, p.credentialUses(),
 						policy.heldSlotUsable(p.apiKeyUsable(ctx, usagecap.TenantScope(tenantID), runID, botID, skips)), withheld.note)
 					if err != nil {
 						return fmt.Errorf("cloudpublisher: resolve creds: %w", err)
 					}
-					now := time.Now().UTC()
-					usedIDs := make([]string, 0, len(resolved))
 					for prov, r := range resolved {
 						if len(r.Plaintext) == 0 {
 							continue
@@ -971,7 +1016,6 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 						}
 						setAPIKey(&bundle, prov, string(r.Plaintext), r.BaseURL, r.Fingerprint, false)
 						noteSealedAPIKey(apiKeyFPs, apiKeyIDs, wants, prov, sealedKey{id: r.KeyID, fingerprint: r.Fingerprint, max: r.MaxConcurrentRuns, name: r.Name})
-						usedIDs = append(usedIDs, r.KeyID)
 					}
 					p.warnRefusedPins(ctx, runID, tenantID, botID, overrides, resolved, withheld, allowed, pairRefusals, policy.sealableSlot)
 					// A provider whose EVERY key was refused resolves to nothing under
@@ -983,7 +1027,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 					// with an empty wire fails on a no-credential auth error nothing
 					// retries (or silently spends the runner pod's ambient env).
 					if refused := providersWithoutKey(allKnownProviders, bundle.APIKeys, bundle.PinnedAPIKeys); len(refused) > 0 {
-						fallback, ferr := secrets.Resolve(ctx, p.apiKeys, tenantID, ownerID, audienceBotID, refused, overrides, p.sealer, restorableKey(skips), withheld.note)
+						fallback, ferr := secrets.Resolve(ctx, p.apiKeys, tenantID, ownerID, audienceBotID, refused, overrides, p.sealer, p.credentialUses(), restorableKey(skips), withheld.note)
 						if ferr != nil {
 							p.logger.Warn("cloudpublisher: refused-key fallback resolve: %v", ferr)
 						}
@@ -994,32 +1038,16 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 							skippedAPIKeys.remember(prov, skippedAPIKey{plaintext: string(r.Plaintext), baseURL: r.BaseURL, keyID: r.KeyID, fingerprint: r.Fingerprint, maxConcurrentRuns: r.MaxConcurrentRuns, name: r.Name})
 						}
 					}
-					// Bumping last_used_at is best-effort observability, not on
-					// the launch's critical path. Fire it detached with a short
-					// timeout so a slow Mongo write doesn't block the NATS
-					// publish.
-					if len(usedIDs) > 0 {
-						ids, t, tenant := usedIDs, now, tenantID
-						p.goSafeDetached("apikey-markused", func() {
-							// MarkUsed is tenant-filtered; carry the run's tenant onto the
-							// detached ctx (matching the generic-secrets path below) or the
-							// update silently matches nothing and last_used_at never moves.
-							bg, cancel := context.WithTimeout(store.WithTenant(context.Background(), tenant), 5*time.Second)
-							defer cancel()
-							for _, id := range ids {
-								_ = p.apiKeys.MarkUsed(bg, id, t)
-							}
-						})
-					}
 				}
 
 			case credentialTierGeneric:
-				// An untrusted workspace resolves NO workflow secret. This is
-				// the tier that puts the tenant's forge_token into the run's
-				// credential bundle, and the runner writes that token into
-				// the clone's git credential store (pkg/runner/loop_gitws.go)
-				// — i.e. into a working tree whose content the PR author
-				// wrote. The refusal is loud rather than a silent skip: a bot
+				// An untrusted workspace resolves NO workflow secret and no
+				// clone credential. This is the tier that puts the tenant's
+				// secrets into the run's credential bundle, and the runner
+				// authenticates its git with the clone credential
+				// (pkg/runner/loop_gitws.go) against a working tree whose
+				// content the PR author wrote. The
+				// refusal is loud rather than a silent skip: a bot
 				// whose manifest declares a secret it cannot be given here is
 				// a misconfigured lane, not a run to start anyway.
 				//
@@ -1037,14 +1065,24 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 					}
 					return nil
 				}
+				// A workflow declaring a clone credential name is refused:
+				// the forge token reaches a run as its clone credential only,
+				// never as a declared secret. SubmitLaunch and SubmitResume
+				// refuse it before anything persists; this is the backstop of
+				// every walk.
+				if err := refuseDeclaredCloneCredential(runID, wf); err != nil {
+					return err
+				}
 				// 2. Workflow/user generic secrets. A declared secret with an empty
 				// value means "resolve a stored secret of the same name" for this run.
+				genericResolved := map[string]secrets.GenericResolution{}
 				if p.genericSecrets != nil && wf != nil && len(wf.Secrets) > 0 {
 					names := genericSecretNamesForWorkflow(wf)
-					resolved, unreadable, err := secrets.ResolveGenericWithBindingsReport(ctx, p.genericSecrets, p.botBindings, tenantID, ownerID, botID, names, secretOverrides, p.sealer, p.logger)
+					resolved, unreadable, err := secrets.ResolveGenericWithBindingsReport(ctx, p.genericSecrets, p.botBindings, tenantID, ownerID, botID, names, secretOverrides, p.sealer, p.credentialUses(), p.logger)
 					if err != nil {
 						return fmt.Errorf("cloudpublisher: resolve workflow secrets: %w", err)
 					}
+					genericResolved = resolved
 					// Required-secret launch gate: a non-`optional` declared secret with no
 					// inline value MUST resolve to a non-empty value. If it resolves to
 					// nothing (store secret deleted, no binding, no override) fail the launch
@@ -1060,8 +1098,12 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 					if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), haveValue); len(missing) > 0 {
 						return requiredSecretsRefusal(missing, unreadable)
 					}
-					now := time.Now().UTC()
-					usedIDs := make([]string, 0, len(resolved))
+					// Optional names take the same road when a candidate could not
+					// be read: the run goes neither without that secret nor with
+					// the team's of the same name (#3857).
+					if refusal := unreadableSecretsRefusal(names, haveValue, unreadable); refusal != nil {
+						return refusal
+					}
 					for name, r := range resolved {
 						if len(r.Plaintext) == 0 {
 							// Resolved to a metadata-only record with no plaintext (e.g. a
@@ -1087,25 +1129,52 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 							// outlives short-TTL credentials (App tokens live 1h).
 							bundle.GenericSecretRefs[name] = r.SecretID
 						}
-						usedIDs = append(usedIDs, r.SecretID)
 					}
-					if len(usedIDs) > 0 {
-						ids, t, tenant := usedIDs, now, tenantID
-						p.goSafeDetached("generic-secret-markused", func() {
-							bg, cancel := context.WithTimeout(store.WithTenant(context.Background(), tenant), 5*time.Second)
-							defer cancel()
-							for _, id := range ids {
-								_ = p.genericSecrets.MarkUsed(bg, id, t)
-							}
-						})
-					}
-					// When the run's forge token came from a github_app connection,
-					// thread the App bot login so the runner can seed the App-bot git
-					// committer (an installation token can't `GET /user`). Best-effort:
-					// a lookup failure just leaves the neutral fallback identity.
-					if login := p.appBotLoginForForgeToken(ctx, tenantID, resolved); login != "" {
+				}
+				// 3. The clone credential of a repo-targeted run, resolved by
+				// the server itself — whatever the workflow declares.
+				cloneName, cloneRes, err := p.resolveCloneCredential(ctx, runID, tenantID, ownerID, botID, secretOverrides, clone)
+				if err != nil {
+					return err
+				}
+				// A credential of a kind no run receives (a GitHub personal
+				// token, a refused stored PAT, a forge token iterion did not
+				// provide, a forge, tracker or registry credential within a
+				// model's reach) refuses the launch before anything is sealed:
+				// the declared secrets and the clone credential, judged
+				// together.
+				vetValues, vetRefs := map[string]string{}, map[string]string{}
+				vetResolved := map[string]secrets.GenericResolution{}
+				maps.Copy(vetValues, bundle.GenericSecrets)
+				maps.Copy(vetRefs, bundle.GenericSecretRefs)
+				maps.Copy(vetResolved, genericResolved)
+				if cloneName != "" {
+					vetValues[cloneName] = string(cloneRes.Plaintext)
+					vetRefs[cloneName] = cloneRes.SecretID
+					vetResolved[cloneName] = cloneRes
+				}
+				if err := p.vetRunForgeSecrets(ctx, runID, tenantID, clone, wf, vetValues, vetRefs, vetResolved); err != nil {
+					return err
+				}
+				if cloneName != "" {
+					// When the run's forge token came from a github_app
+					// connection, thread the App bot login so the runner can
+					// seed the App-bot git committer (an installation token
+					// can't `GET /user`). Best-effort: a lookup failure just
+					// leaves the neutral fallback identity.
+					if login := p.appBotLoginForForgeToken(ctx, tenantID, map[string]secrets.GenericResolution{cloneName: cloneRes}); login != "" {
 						bundle.ForgeAppBotLogin = login
 					}
+					// The clone credential is sealed bound to the origins its
+					// provenance allows, and the launch is refused when the
+					// repository URL is on none of them — whichever lane
+					// named that URL.
+					if err := p.sealCloneCredential(ctx, runID, tenantID, clone, &bundle, cloneName, cloneRes); err != nil {
+						return err
+					}
+					// The push allowance the server decided travels beside the
+					// clone credential it governs, as the run stores it.
+					sealGitPush(clone, &bundle)
 				}
 
 			case credentialTierOAuth:
@@ -1141,7 +1210,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 							if !policy.sealableHeldSlot(slotOfKind(string(rec.Kind))) {
 								continue
 							}
-							payload, err := secrets.OpenOAuthPayload(p.sealer, rec.UserID, rec.Kind, rec.SealedPayload)
+							payload, err := secrets.UseOAuthPayload(ctx, p.credentialUses(), p.sealer, rec)
 							if err != nil {
 								p.logger.Warn("cloudpublisher: unseal oauth %s/%s: %v", rec.UserID, rec.Kind, err)
 								continue
@@ -1804,7 +1873,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 	// to refuse. A launch never reaches this with nothing (team_gateway needs
 	// the sealed key); a resume replaying the stamp may, when the team's key
 	// is gone since.
-	if noLLMCred && len(bundle.GenericSecrets) == 0 && !teamGateway {
+	if noLLMCred && len(bundle.GenericSecrets) == 0 && bundle.CloneCredential == nil && !teamGateway {
 		return res, nil
 	}
 
@@ -2385,7 +2454,7 @@ func (p *Publisher) fillFromPlatform(ctx context.Context, runID, orgID, tenantID
 				if !policy.sealableHeldSlot(slotOfKind(string(rec.Kind))) {
 					continue
 				}
-				payload, err := secrets.OpenOAuthPayload(p.sealer, rec.UserID, rec.Kind, rec.SealedPayload)
+				payload, err := secrets.UseOAuthPayload(ctx, p.credentialUses(), p.sealer, rec)
 				if err != nil {
 					p.logger.Warn("cloudpublisher: unseal platform oauth %s: %v", rec.Kind, err)
 					continue
@@ -2435,13 +2504,11 @@ func (p *Publisher) fillFromPlatform(ctx context.Context, runID, orgID, tenantID
 			}
 			if len(missing) > 0 {
 				pctx := store.WithTenant(ctx, secrets.PlatformTenantID)
-				resolved, err := secrets.Resolve(pctx, p.apiKeys, secrets.PlatformTenantID, "", audienceBotID, missing, nil, p.sealer,
+				resolved, err := secrets.Resolve(pctx, p.apiKeys, secrets.PlatformTenantID, "", audienceBotID, missing, nil, p.sealer, p.credentialUses(),
 					policy.heldSlotUsable(p.apiKeyUsable(pctx, usagecap.ScopePlatform, runID, botID, skips)), withheld.note)
 				if err != nil {
 					p.logger.Warn("cloudpublisher: platform api-key resolve: %v", err)
 				} else {
-					now := time.Now().UTC()
-					usedIDs := make([]string, 0, len(resolved))
 					// Iterate `missing` (allKnownProviders order), NOT the
 					// resolved map: when the platform holds two keys on one wire
 					// family (anthropic + zai both map to "anthropic-wire"),
@@ -2476,22 +2543,11 @@ func (p *Publisher) fillFromPlatform(ctx context.Context, runID, orgID, tenantID
 						pinnedOnly := fillAPIKeySlotAs(bundle, taken, prov, string(r.Plaintext), r.BaseURL, r.Fingerprint, outcome)
 						bundle.PlatformSourced[string(prov)] = true
 						noteSealedAPIKey(apiKeyFPs, apiKeyIDs, wants, prov, sealedKey{id: r.KeyID, fingerprint: r.Fingerprint, max: r.MaxConcurrentRuns, name: r.Name})
-						usedIDs = append(usedIDs, r.KeyID)
 						if pinnedOnly {
 							p.logger.Info("cloudpublisher: platform credential used run=%s slot=%s (pinned route only — %s)", runID, prov, routeOnlyWhy(familyTaken, policy))
 						} else {
 							p.logger.Info("cloudpublisher: platform credential used run=%s slot=%s", runID, prov)
 						}
-					}
-					if len(usedIDs) > 0 {
-						ids, t := usedIDs, now
-						p.goSafeDetached("platform-apikey-markused", func() {
-							bg, cancel := context.WithTimeout(store.WithTenant(context.Background(), secrets.PlatformTenantID), 5*time.Second)
-							defer cancel()
-							for _, id := range ids {
-								_ = p.apiKeys.MarkUsed(bg, id, t)
-							}
-						})
 					}
 				}
 				// This tier is the last DB-backed one and the runner's env
@@ -2506,7 +2562,7 @@ func (p *Publisher) fillFromPlatform(ctx context.Context, runID, orgID, tenantID
 				// platform sibling that would have parked the run had never
 				// been written down.
 				if refused := providersWithoutKey(missing, bundle.APIKeys, bundle.PinnedAPIKeys); len(refused) > 0 {
-					fallback, ferr := secrets.Resolve(pctx, p.apiKeys, secrets.PlatformTenantID, "", audienceBotID, refused, nil, p.sealer, restorableKey(skips), withheld.note)
+					fallback, ferr := secrets.Resolve(pctx, p.apiKeys, secrets.PlatformTenantID, "", audienceBotID, refused, nil, p.sealer, p.credentialUses(), restorableKey(skips), withheld.note)
 					if ferr != nil {
 						p.logger.Warn("cloudpublisher: platform refused-key fallback resolve: %v", ferr)
 					}
@@ -4054,10 +4110,11 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	// A keyed submission is judged again HERE, at the persistence point
 	// (runview/submission.go): the service read the run before compiling, and
 	// a runner may have claimed it since. A run still queued by the launch
-	// path's own attempt is completed as a new attempt — the save below
-	// replaces it under compare-and-swap on the version read here, so a claim
-	// or a flip landing in between refuses the save instead of being
-	// overwritten.
+	// path's own attempt is completed as a new attempt — the write below
+	// replaces it under compare-and-swap on the version read here (a legacy
+	// run's whole-document save, a run born Exact × Incarnation's completion
+	// over its incarnation), so a claim or a flip landing in between refuses
+	// the write instead of being overwritten.
 	prior, err := p.priorSubmission(ctx, runID, tenantID, spec.SubmissionKey)
 	if err != nil {
 		return runview.LaunchSubmission{}, err
@@ -4083,6 +4140,18 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 			return runview.LaunchSubmission{}, fmt.Errorf("launch input %s names no var of the workflow (declared: %s)",
 				strings.Join(refused, ", "), strings.Join(ir.DeclaredVarNames(wf), ", "))
 		}
+	}
+	// A launch var carrying a GitHub or GitLab token is refused here, before
+	// anything persists: the run's model and shell would read it.
+	if err := refuseLaunchVarForgeTokens(runID, inputs); err != nil {
+		return runview.LaunchSubmission{}, err
+	}
+	// A workflow declaring a clone credential name is refused here, before
+	// anything persists: the server seals the run's forge token itself and
+	// never mounts it. Every cloud lane (API, studio, webhook, trigger,
+	// schedule, connector, board dispatch) launches through this point.
+	if err := refuseDeclaredCloneCredential(runID, wf); err != nil {
+		return runview.LaunchSubmission{}, err
 	}
 	// The team's pool mapping, resolved BEFORE anything persists: the run
 	// document freezes it (a later re-mapping must not move this run), and
@@ -4140,6 +4209,11 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 		ProjectPath:       spec.ProjectPath,
 		BotID:             spec.BotID,
 		BotSourceTenant:   botSourceTenantOf(spec.BotBundle),
+
+		// The server's push allowance and the lane's forge provider, stored
+		// write-once: every resume re-seals and re-binds from these.
+		GitPush:            spec.GitPush,
+		CloneForgeProvider: spec.CloneForgeProvider,
 		// The tier the launch resolver actually served, in its own field:
 		// BotSourceTenant is empty for a baked bundle AND for a run that
 		// resolved no bot, so it cannot say which of the two happened.
@@ -4273,6 +4347,43 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	if p.runPolicyEffective != nil {
 		r.RunPolicy = p.runPolicyEffective(ctx, orgID, tenantID, spec.BotID)
 	}
+	// The deployment's `sandbox: auto` fallback image, read once: the queue
+	// message carries it, and an Exact birth states the same value.
+	sandboxImage := p.effectiveSandboxImage(ctx)
+	// A store whose birth policy is exact births a fresh launch through the
+	// birth port (launchBirth): phase 0 freezes the launch here, before the
+	// credential walk seals anything, so a launch the exact codec refuses
+	// has had no effect. A completion updates the run it completes and is
+	// never a birth: the completion of a run born Exact × Incarnation freezes
+	// its launch the same way and writes it over that incarnation
+	// (launchBirth.complete); a legacy run's completion keeps its
+	// whole-document save.
+	exact := prior != nil && prior.run.DataProtocol == store.IncarnationRunData
+	if prior == nil {
+		if exact, err = p.launchBirthsExact(ctx); err != nil {
+			return runview.LaunchSubmission{}, err
+		}
+	}
+	var exactBirth *launchBirth
+	if exact {
+		b, err := launchBundle(spec)
+		if err != nil {
+			return runview.LaunchSubmission{}, err
+		}
+		if exactBirth, err = freezeLaunchBirth(ctx, wf, p.store, r, queuedLaunchFacts(hash, runnerPool, sandboxImage, spec), b, spec.SubmissionKey != ""); err != nil {
+			return runview.LaunchSubmission{}, err
+		}
+		// A completion its run refuses whatever the admission adds
+		// (store.CheckLaunchCompletion), a write-once launch value the run
+		// holds stated otherwise among them, is refused here, at phase 0: no
+		// credential is sealed, no slot is reserved, and the slots the run's
+		// first attempt holds stay its own.
+		if prior != nil {
+			if err := store.CheckLaunchCompletion(exactBirth.preimage, prior.run); err != nil {
+				return runview.LaunchSubmission{}, fmt.Errorf("cloudpublisher: complete run %s: %w", runID, err)
+			}
+		}
+	}
 	// The pinned set is derived ONCE, here, and stamped on the document
 	// before it is persisted: every later resolution of this run (every
 	// resume) replays it from the doc instead of re-reading a source that
@@ -4293,7 +4404,7 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	// The repository this launch serves rides the context into the walk:
 	// a key restricted to repositories is spent only for one of them.
 	ctx = secrets.WithLaunchRepo(ctx, spec.ProjectPath)
-	creds, err := p.resolveAndSealCredentials(ctx, runID, orgID, tenantID, ownerID, spec.BotID, runnerPool, wf, spec.KeyOverrides, spec.SecretOverrides, launchView, spec.Vars, spec.Trust, r.PinnedProviders, spec.LLMRoutePolicy, spec.PoolAttachment, boundaryDerived)
+	creds, err := p.resolveAndSealCredentials(ctx, runID, orgID, tenantID, ownerID, spec.BotID, runnerPool, wf, spec.KeyOverrides, spec.SecretOverrides, launchView, spec.Vars, spec.Trust, r.PinnedProviders, spec.LLMRoutePolicy, spec.PoolAttachment, boundaryDerived, cloneTarget{repoURL: spec.RepoURL, forgeProvider: spec.CloneForgeProvider, gitPush: spec.GitPush})
 	// A donor's admission is consumed the moment it is granted. Armed BEFORE
 	// the error check: resolveAndSealCredentials can fail AFTER acquiring —
 	// sealing the bundle, persisting it — and still returns the grant. Every
@@ -4487,22 +4598,66 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	// armed retry in the one persist: no reader ever sees the park without
 	// its retry, and no failure between two writes strands it.
 	parker := store.AsCapacityParker(p.store)
-	save := p.store.SaveRun
-	if refusal != nil {
-		parkRunOnCredSlot(r, refusal, retryStore)
-		if parker != nil {
-			park := launchCapacityPark(r, refusal)
-			save = func(ctx context.Context, r *store.Run) error { return parker.SaveParkedLaunchRun(ctx, r, park) }
+	if exactBirth != nil {
+		// The Exact birth: the admission outputs join the preimage, then one
+		// insert under the launch's guard, or for a completion one write over
+		// the incarnation it completes, conditional on the version read. A
+		// park the store hosts is armed by that write; on a store without one
+		// the run is born, or completed, queued and parked below by the
+		// granular writers (parkQueuedLaunch).
+		var park *store.CapacityPark
+		launchStatus = store.RunStatusQueued
+		if refusal != nil && parker != nil {
+			pk := launchCapacityPark(r, refusal)
+			park = &pk
+			launchStatus = store.RunStatusFailedResumable
 		}
-	}
-	launchStatus = r.Status
-	// PersistLaunchRun, not a PersistLaunch closure over r: a scheduler's
-	// guard runs this write in a transaction the driver replays, and SaveRun
-	// advances r.CASVersion in place — so the replay has to start from the
-	// run as it stood before the first attempt, or it offers a version the
-	// rolled-back document never reached and refuses the launch.
-	if err := store.PersistLaunchRun(ctx, r, save); err != nil {
-		return runview.LaunchSubmission{}, fmt.Errorf("cloudpublisher: save run: %w", err)
+		if err := exactBirth.admit(ctx, r, inputs, creds.stamp(), park); err != nil {
+			return runview.LaunchSubmission{}, err
+		}
+		var born *store.Run
+		if prior == nil {
+			born, err = exactBirth.birth(ctx, p.store, runID)
+		} else {
+			born, err = exactBirth.complete(ctx, p.store, prior.run)
+		}
+		if err != nil {
+			return runview.LaunchSubmission{}, err
+		}
+		// The receipt is adopted as soon as the birth, or the completion,
+		// committed: the row stands as this launch wrote it, and every later
+		// failure is the rollback's to end, a failure to bind the launch to
+		// its birth included. A park's later writes are bound without the
+		// request's cancellation (bornContexts).
+		*r, persisted = *born, true
+		bound, rollback, err := bornContexts(ctx, born, refusal != nil)
+		if err != nil {
+			if rollback != nil {
+				// The rollback deferred above ends the row under ctx: bound
+				// to the birth, past a request cancelled after the commit.
+				ctx = rollback
+			}
+			return runview.LaunchSubmission{}, fmt.Errorf("cloudpublisher: bind run %s to its birth: %w", runID, err)
+		}
+		ctx = bound
+	} else {
+		save := p.store.SaveRun
+		if refusal != nil {
+			parkRunOnCredSlot(r, refusal, retryStore)
+			if parker != nil {
+				park := launchCapacityPark(r, refusal)
+				save = func(ctx context.Context, r *store.Run) error { return parker.SaveParkedLaunchRun(ctx, r, park) }
+			}
+		}
+		launchStatus = r.Status
+		// PersistLaunchRun, not a PersistLaunch closure over r: a scheduler's
+		// guard runs this write in a transaction the driver replays, and SaveRun
+		// advances r.CASVersion in place — so the replay has to start from the
+		// run as it stood before the first attempt, or it offers a version the
+		// rolled-back document never reached and refuses the launch.
+		if err := store.PersistLaunchRun(ctx, r, save); err != nil {
+			return runview.LaunchSubmission{}, fmt.Errorf("cloudpublisher: save run: %w", err)
+		}
 	}
 	persisted = true
 
@@ -4520,7 +4675,13 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	}
 
 	if refusal != nil {
-		if parker == nil {
+		if parker == nil && exactBirth != nil {
+			// Born queued: the park is the granular status write and the
+			// arming that follows it, as for a slot lost before publishing.
+			if err := p.parkQueuedLaunch(ctx, r, refusal); err != nil {
+				return runview.LaunchSubmission{}, err
+			}
+		} else if parker == nil {
 			// A parked row nothing wakes is a stuck run: an arming that fails
 			// leaves the deferred choke point above to mark the row
 			// LAUNCH_FAILED, which the caller re-does.
@@ -4574,7 +4735,7 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 		// not pair this compile's IR with newer resources). The runner
 		// rebuilds the bundle from the store and verifies the version.
 		BotBundle:       queueBotBundleRef(spec.BotBundle),
-		SandboxImage:    p.effectiveSandboxImage(ctx),
+		SandboxImage:    sandboxImage,
 		AutoMemory:      spec.AutoMemory,
 		AmbientContext:  spec.AmbientContext,
 		Codemode:        spec.Codemode,
@@ -4710,7 +4871,10 @@ type priorRun struct {
 // Completing is a new attempt, as a resume is: it re-resolves and re-seals
 // the credentials, and its acquisition supersedes the first attempt's pool
 // lease — that attempt can no longer claim the run. The first attempt's
-// sealed bundle is left to its own expiry.
+// sealed bundle is left to its own expiry. A run born Exact × Incarnation,
+// which a bare read refuses, is read through the door (observeIncarnation),
+// and its completion is written over the incarnation read here
+// (launchBirth.complete).
 func (p *Publisher) priorSubmission(ctx context.Context, runID, tenantID, key string) (*priorRun, error) {
 	if key == "" {
 		return nil, nil
@@ -4719,6 +4883,7 @@ func (p *Publisher) priorSubmission(ctx context.Context, runID, tenantID, key st
 		return nil, fmt.Errorf("cloudpublisher: run id %q is not the one submission key %q derives in tenant %q (%q)", runID, key, tenantID, want)
 	}
 	r, err := p.store.LoadRun(ctx, runID)
+	_, r, err = observeIncarnation(ctx, p.store, runID, r, err)
 	switch {
 	case errors.Is(err, store.ErrRunNotFound):
 		return nil, nil
@@ -4732,6 +4897,22 @@ func (p *Publisher) priorSubmission(ctx context.Context, runID, tenantID, key st
 		return nil, err
 	}
 	return &priorRun{run: r, acknowledged: verdict == runview.SubmissionAcknowledged}, nil
+}
+
+// observeIncarnation answers a bare read of run id (r, err) that a run born
+// Exact × Incarnation refused for want of its binding
+// (store.ErrRunDataBindingRequired): the run is read again through the door
+// (store.ObserveRunFrom), and ctx comes back bound to the incarnation the door
+// observed, for every later read and write of that run on the caller's path.
+// Any other answer of the bare read is returned as it is, ctx unchanged: a
+// protocol-0 run is read and written as it always was, unbound. A build
+// without the iterion_exact tag refuses a protocol-1 run's payload either way
+// (store.ErrRunDataCapability), and that refusal is returned as it is too.
+func observeIncarnation(ctx context.Context, runs store.RunStore, id string, r *store.Run, err error) (context.Context, *store.Run, error) {
+	if !errors.Is(err, store.ErrRunDataBindingRequired) {
+		return ctx, r, err
+	}
+	return store.ObserveRunFrom(ctx, runs, id)
 }
 
 // CancelRun flips the Mongo doc to cancelled. Two effects:
@@ -4772,9 +4953,13 @@ func (p *Publisher) CancelRunWithReason(ctx context.Context, runID string, reaso
 	// A checked caller (runview.Service.CancelCtx) hands a context bound to
 	// the run it admitted; the bypass keeps that binding, so the load and
 	// the flip below refuse a successor recreated under the ID — and the
-	// NATS cancel, keyed by run ID, follows only a flip that landed.
+	// NATS cancel, keyed by run ID, follows only a flip that landed. An
+	// unchecked caller's run born Exact × Incarnation is read through the
+	// door, and its flip and re-read are made under the binding read
+	// (observeIncarnation).
 	ctx = store.WithoutTenantFilter(ctx)
 	r, err := p.store.LoadRun(ctx, runID)
+	ctx, r, err = observeIncarnation(ctx, p.store, runID, r, err)
 	if err != nil {
 		return fmt.Errorf("cloudpublisher: load run %s: %w", runID, err)
 	}
@@ -4861,6 +5046,11 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 }
 
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
+	// A resume serves the workflow again, warm or cold: one declaring a
+	// clone credential name is refused before either continues it.
+	if err := refuseDeclaredCloneCredential(spec.RunID, wf); err != nil {
+		return err
+	}
 	// A run its runner holds warm (ADR-183) continues in place there; any
 	// other answer, or one the holder does not continue, resumes cold below.
 	handled, judged, err := p.tryWarmResume(ctx, spec)
@@ -4897,7 +5087,13 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// resumable state if publish fails — the user could be resuming
 	// from paused_waiting_human, paused_operator, failed_resumable, or
 	// cancelled.
+	//
+	// A run born Exact × Incarnation is read through the door, and the resume
+	// goes on under ctx bound to the incarnation it read (observeIncarnation):
+	// its claim, its stamps, its publication and its rollback reach that
+	// incarnation or none. A protocol-0 run keeps the unbound ctx.
 	prior, loadErr := p.store.LoadRun(ctx, spec.RunID)
+	ctx, prior, loadErr = observeIncarnation(ctx, p.store, spec.RunID, prior, loadErr)
 	if loadErr != nil {
 		return fmt.Errorf("cloudpublisher: load prior run %s: %w", spec.RunID, loadErr)
 	}
@@ -4985,7 +5181,8 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// verified: the flip compares the birth in its own write (the FS lock,
 	// Mongo's bound metadata predicate), so a successor recreated since the
 	// check is refused, not queued. Everything after the claim — credentials,
-	// stamps, the publication, the rollback — keeps the unbound ctx.
+	// stamps, the publication, the rollback — keeps ctx: unbound on a
+	// protocol-0 run, bound to the incarnation read above on a protocol-1 run.
 	claimCtx, bindErr := spec.ExpectOrigin.Bind(ctx, p.store)
 	if bindErr != nil {
 		return fmt.Errorf("cloudpublisher: claim resume %s: %w", spec.RunID, bindErr)
@@ -5174,6 +5371,13 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 		prior.BudgetOverrides = persisted
 	}
 
+	// The run's stored inputs are judged again on every resume: a fork's
+	// supplied values and a run launched before the launch judged them reach
+	// the runner through here.
+	if err := refuseLaunchVarForgeTokens(spec.RunID, prior.Inputs); err != nil {
+		return err
+	}
+
 	// Keys may have rotated between launch and resume; using the prior run's
 	// secrets ref blindly would inject stale plaintext. Preserve BotID so bot-
 	// secret bindings remain durable across pause/failure/TTL republishes.
@@ -5213,7 +5417,7 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// The run's content boundary replays as the launch froze it (ADR-131
 	// §4): the bundle this resume seals carries the ambient refusal, and the
 	// ladder screens, on the stamp the message replays beside it.
-	creds, secretsErr := p.resolveAndSealCredentials(secretsCtx, spec.RunID, priorOrgID, prior.TenantID, prior.OwnerID, prior.BotID, prior.RunnerPool, wf, prior.KeyOverrides, prior.SecretOverrides, resumeView, launchVarsAsStrings(prior.Inputs), prior.Trust, prior.PinnedProviders, prior.LLMRoutePolicy, prior.PoolAttachment, boundaryFrozen(prior.ContentBoundary).forkOf(prior.ForkedFrom))
+	creds, secretsErr := p.resolveAndSealCredentials(secretsCtx, spec.RunID, priorOrgID, prior.TenantID, prior.OwnerID, prior.BotID, prior.RunnerPool, wf, prior.KeyOverrides, prior.SecretOverrides, resumeView, launchVarsAsStrings(prior.Inputs), prior.Trust, prior.PinnedProviders, prior.LLMRoutePolicy, prior.PoolAttachment, boundaryFrozen(prior.ContentBoundary).forkOf(prior.ForkedFrom), cloneTarget{repoURL: prior.RepoURL, forgeProvider: prior.CloneForgeProvider, gitPush: prior.GitPush})
 	grant = creds.poolLease()
 	releasedGrants = creds.releasedGrants
 	if len(creds.grants) > 1 {
@@ -5324,7 +5528,12 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// when a credential-pool grant serves the run. It rides the wire below
 	// AND stamps the doc's effective-caps snapshot further down — the same
 	// figure, so the studio never advertises a cap the run does not have.
+	// A max_duration this resume does not ask is the record's replayed, and
+	// the wire says so (ResumeSpec.DurationReplayed): the runner executes an
+	// Exact run's env-read replay on its birth's value, an asked one on the
+	// pod's expansion, and the two can carry the same string.
 	merged := runtime.MergeResumeBudgetAsk(spec.Budget, prior.BudgetOverrides)
+	durationReplayed := runtime.ResumeReplaysDuration(spec.Budget, prior.BudgetOverrides)
 	wire := clampBudgetToGrant(merged, wf, creds.grant, checkpointCostUSD(prior), p.logger, spec.RunID, creds.grants...)
 	var quotaPatch *queue.CodemodeQuotaPatch
 	if quota != (store.CodemodeScratchLimits{}) {
@@ -5351,6 +5560,8 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 			PriorStatus:       priorStatus,
 			AcceptScratchLoss: spec.AcceptScratchLoss,
 			CodemodeQuota:     quotaPatch,
+			Cause:             resumeCauseOfSpec(spec),
+			DurationReplayed:  durationReplayed,
 		},
 		SecretsRef: creds.secretsRef,
 		BundleDEK:  creds.dek,
@@ -5739,7 +5950,10 @@ func (p *Publisher) offloadOversizedIR(ctx context.Context, msg *queue.RunMessag
 	}
 	key, err := blobs.PutIRBlob(ctx, logicalID, msg.IRCompiled)
 	if err != nil {
-		return fmt.Errorf("cloudpublisher: stash oversized IR for run %s: %w", msg.RunID, err)
+		// The launch's refusal names the content id without its nonce; the
+		// operator log keeps it whole.
+		p.logger.Error("cloudpublisher: run %s: stash oversized IR under %s: %v", msg.RunID, logicalID, err)
+		return store.RedactIRContentNonceErr(fmt.Errorf("cloudpublisher: stash oversized IR for run %s: %w", msg.RunID, err))
 	}
 	msg.IRCompiled = nil
 	msg.IRRef = &queue.IRRef{StorageKey: key, Backend: backend, Digest: digest}
@@ -6453,4 +6667,33 @@ func slotFilled(bundle *secrets.RunBundle, want credpool.Credential) bool {
 		return bundle.APIKeys[secrets.Provider(want.Ref)] != ""
 	}
 	return false
+}
+
+// usesDefaultMu guards the lazily built default recorder of a publisher
+// handed none. Package-level: a lock in the struct must not be copied.
+var usesDefaultMu sync.Mutex
+
+// credentialUses is the recorder every opening of the publisher records
+// through: Config.CredentialUses when wired, otherwise one ledger over the
+// publisher's own stores (the three it opens credentials from), built once.
+func (p *Publisher) credentialUses() secrets.UseRecorder {
+	if p.uses != nil {
+		return p.uses
+	}
+	usesDefaultMu.Lock()
+	defer usesDefaultMu.Unlock()
+	if p.usesDefault == nil {
+		p.usesDefault = secrets.NewSecretStoresUseLedger(p.logger, p.genericSecrets, p.apiKeys, p.oauthForfait)
+	}
+	return p.usesDefault
+}
+
+// resumeCauseOfSpec is the cause a resume's trigger knows beyond the run's
+// prior status (ADR-184): a resume the platform scheduled once capacity came
+// back is a capacity retry. Empty leaves it to the prior status and the claim.
+func resumeCauseOfSpec(spec runview.ResumeSpec) store.AttemptCauseKind {
+	if spec.Automatic {
+		return store.AttemptCapacityRetry
+	}
+	return ""
 }

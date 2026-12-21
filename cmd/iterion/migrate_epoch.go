@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -15,6 +16,9 @@ import (
 	iterconfig "github.com/arketov/iterion/pkg/config"
 	"github.com/arketov/iterion/pkg/migrate"
 	"github.com/arketov/iterion/pkg/migrate/epoch"
+	natsq "github.com/arketov/iterion/pkg/queue/nats"
+	"github.com/arketov/iterion/pkg/secrets"
+	"github.com/arketov/iterion/pkg/secrets/keyagreement"
 	"github.com/arketov/iterion/pkg/store"
 	mongostore "github.com/arketov/iterion/pkg/store/mongo"
 )
@@ -69,7 +73,7 @@ func init() {
 	f.BoolVar(&migrateEpochOpts.apply, "apply", false, "Apply each step whose census still matches the store")
 	f.BoolVar(&migrateEpochOpts.resume, "resume", false, "Apply, continuing a step whose apply was interrupted")
 	f.BoolVar(&migrateEpochOpts.verify, "verify", false, "Count what each step still has to change; fail unless all are applied and at zero")
-	f.StringSliceVar(&migrateEpochOpts.steps, "step", nil, "Only these step ids (repeatable; default every registered step)")
+	f.StringSliceVar(&migrateEpochOpts.steps, "step", nil, "Only these step ids (repeatable; default excludes explicit-only steps)")
 	f.StringVar(&migrateEpochOpts.storeDir, "store-dir", "", "Filesystem store to migrate (local mode; default: the resolved store of the working directory)")
 	f.StringVar(&migrateEpochOpts.configPath, "config", "", "Path to YAML config (env vars take precedence)")
 }
@@ -125,11 +129,15 @@ func runMigrateEpoch(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("migrate epoch: load config: %w", err)
 	}
+	if err := applyMajorityTimeouts(cfg); err != nil {
+		return fmt.Errorf("migrate epoch: %w", err)
+	}
 	reg, err := epoch.Registry()
 	if err != nil {
 		return err
 	}
-	if _, err := reg.Select(migrateEpochOpts.steps); err != nil {
+	steps, err := reg.Select(migrateEpochOpts.steps)
+	if err != nil {
 		return fmt.Errorf("%w: %w", cli.ErrUserInput, err)
 	}
 	ctx := cmd.Context()
@@ -138,6 +146,23 @@ func runMigrateEpoch(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	defer closeTarget()
+
+	// Other operations, including verify, never need the broker. The
+	// registry reader has no provision, epoch write or presence join.
+	if handles.Backend() == migrate.BackendMongo && mode != "verify" {
+		for _, step := range steps {
+			if !step.Requirements().FleetGuard {
+				continue
+			}
+			reader, err := natsq.OpenFleetReader(ctx, natsConfig(cfg, nil))
+			if err != nil {
+				return fmt.Errorf("migrate epoch: open fleet registry: %w", err)
+			}
+			defer reader.Close()
+			handles.WithFleet(reader)
+			break
+		}
+	}
 
 	host, _ := os.Hostname()
 	runner := &migrate.Runner{
@@ -211,6 +236,13 @@ func openMigrateEpochTarget(ctx context.Context, cfg iterconfig.Config) (migrate
 			closeDB()
 			return nil, nil, nil, err
 		}
+		keyagreement.SetFallbackWarn(warnOnStderr)
+		sealer, err := migrateEpochSealer(cfg, os.Stderr)
+		if err != nil {
+			closeDB()
+			return nil, nil, nil, err
+		}
+		h.WithSealer(sealer).WithLedgerWriteTimeout(mongostore.LedgerWriteTimeout)
 		return mongostore.NewSchemaMigrations(mdb.DB()), h, closeDB, nil
 	}
 	cwd, err := os.Getwd()
@@ -225,6 +257,28 @@ func openMigrateEpochTarget(ctx context.Context, cfg iterconfig.Config) (migrate
 	return migrate.NewFSLedger(root), h, func() { _ = h.Close() }, nil
 }
 
+// migrateEpochSealer builds the secrets key ring the cloud server seals
+// with, from the same configuration (ITERION_SECRETS_KEY, or
+// ITERION_SECRETS_KEYS with ITERION_SECRETS_KEY_ID), for the steps that
+// seal what they write (password-hash-sealing) and for the password hash
+// re-seal. A cloud configuration without key material is refused when it
+// loads; key material that does not build a ring is an error here.
+func migrateEpochSealer(cfg iterconfig.Config, warn io.Writer) (secrets.KeyedSealer, error) {
+	if cfg.Auth.SecretsKey == "" && cfg.Auth.SecretsKeys == "" {
+		return nil, errors.New("migrate: no secrets key ring (ITERION_SECRETS_KEY, or ITERION_SECRETS_KEYS with ITERION_SECRETS_KEY_ID)")
+	}
+	// Given both, the tools do what the server does: the ring wins and the
+	// bare key is ignored, said on stderr. The report names the ring it used.
+	if strings.TrimSpace(cfg.Auth.SecretsKey) != "" && strings.TrimSpace(cfg.Auth.SecretsKeys) != "" {
+		fmt.Fprintln(warn, "warning: ITERION_SECRETS_KEY is set but ITERION_SECRETS_KEYS wins; the bare key is ignored")
+	}
+	sealer, err := secrets.NewKeyRingFromConfig(cfg.Auth.SecretsKey, cfg.Auth.SecretsKeys, cfg.Auth.SecretsKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: build the secrets key ring: %w", err)
+	}
+	return sealer, nil
+}
+
 func printMigrateEpoch(p *cli.Printer, res migrateEpochResult, registered int) {
 	p.Header(fmt.Sprintf("migrate epoch --%s", res.Mode))
 	p.KV("store", fmt.Sprintf("%s %s", res.Backend, res.Location))
@@ -235,21 +289,38 @@ func printMigrateEpoch(p *cli.Printer, res migrateEpochResult, registered int) {
 		rows := make([][]string, 0, len(res.Steps))
 		for _, r := range res.Steps {
 			detail := r.Fingerprint
-			if len(r.Notes) > 0 {
-				detail = strings.Join(r.Notes, "; ")
-			}
 			if r.Error != "" {
 				detail = r.Error
+			}
+			if len(r.Notes) > 0 {
+				detail = strings.TrimSpace(fmt.Sprintf("%s (%d note(s) below)", detail, len(r.Notes)))
 			}
 			rows = append(rows, []string{r.StepID, string(r.Outcome), string(r.State), fmt.Sprint(r.Count), detail})
 		}
 		p.Table([]string{"STEP", "OUTCOME", "STATE", count, "DETAIL"}, rows)
+		printMigrateEpochNotes(p, res.Steps)
 	}
 	if res.Preflight != nil {
 		printMigrateEpochPreflight(p, *res.Preflight)
 	}
 	for _, u := range res.Unknown {
 		p.Line("! the ledger records step %s (%s), which this binary does not know", u.StepID, u.recorded)
+	}
+}
+
+// printMigrateEpochNotes prints each step's notes after the table, one
+// line per note and whole: a table cell is cut for the terminal, and a
+// census's notes are its report.
+func printMigrateEpochNotes(p *cli.Printer, steps []migrate.Report) {
+	for _, r := range steps {
+		if len(r.Notes) == 0 {
+			continue
+		}
+		p.Blank()
+		p.Header(r.StepID + " notes")
+		for _, n := range r.Notes {
+			p.Line("  %s", n)
+		}
 	}
 }
 

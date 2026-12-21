@@ -5,7 +5,7 @@ work) and iterion's **native board** (the surface bots dispatch from) the same
 tickets: tasks become cards, statuses, mapped tags and new comments follow in
 both directions.
 
-Decision records: [ADR-193](adr/193-weeek-board-sync.md) (the integration) and
+Decision records: [ADR-203](adr/203-weeek-board-sync.md) (the integration) and
 [ADR-194](adr/194-weeek-sync-v2-narrows-the-adr-193-refusals.md) (what the
 second version adds: labels, comments, a whole project). It is the same idea as
 the [GitHub project board sync](github-board-sync.md) — a neighbour with its

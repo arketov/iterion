@@ -15,11 +15,13 @@ import (
 	"github.com/arketov/iterion/pkg/store"
 )
 
-// teamBlindAssertStore watches the FIRST LoadRun the service makes — the
-// launch's taken-id lookup, which is the first store read of a launch — and
-// counts the ones that are not team-blind. It counts rather than fails:
-// the check reads a lookup error as "id free", so a probe error would be
-// swallowed by the very code it probes, and the engine's own later loads
+// teamBlindAssertStore watches the FIRST run read the service makes — a
+// launch's taken-id lookup or a keyed submission's lookup of the run its key
+// derives, each the first store read of its gesture, reaching the store
+// first as the read door's header observation — and counts the ways its
+// context is not team-blind. It counts rather than fails: a probe error would
+// reach the code it probes as a lookup failure, which refuses the launch for
+// another reason than the one judged, and the engine's own later loads
 // (unstamped, unfiltered, by design) must pass through untouched.
 type teamBlindAssertStore struct {
 	store.RunStore
@@ -27,7 +29,8 @@ type teamBlindAssertStore struct {
 	badCtxs atomic.Int64
 }
 
-func (s *teamBlindAssertStore) LoadRun(ctx context.Context, id string) (*store.Run, error) {
+// judge counts ctx when it is the first run read's and not team-blind.
+func (s *teamBlindAssertStore) judge(ctx context.Context) {
 	if s.seen.CompareAndSwap(false, true) {
 		if _, ok := store.TenantFromContext(ctx); ok {
 			s.badCtxs.Add(1)
@@ -36,6 +39,17 @@ func (s *teamBlindAssertStore) LoadRun(ctx context.Context, id string) (*store.R
 			s.badCtxs.Add(1)
 		}
 	}
+}
+
+// ObserveRunDataHeader is the read door's first access to a run: the
+// wrapped store's header observation, judged.
+func (s *teamBlindAssertStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	s.judge(ctx)
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
+func (s *teamBlindAssertStore) LoadRun(ctx context.Context, id string) (*store.Run, error) {
+	s.judge(ctx)
 	return s.RunStore.LoadRun(ctx, id)
 }
 
@@ -72,6 +86,35 @@ func TestLaunch_TheTakenIDLookupIsTeamBlind(t *testing.T) {
 	}
 	if n := probe.badCtxs.Load(); n != 0 {
 		t.Fatalf("the taken-id lookup was not team-blind (%d bad context(s))", n)
+	}
+}
+
+// A keyed submission's lookup of the run its key derives runs team-blind
+// like the taken-id lookup: the derived id is judged against the run that
+// holds it in ANY team. The caller's context is stamped with a tenant, which
+// the lookup must shed; a filesystem store ignores the context entirely, so
+// the counter is the only witness the wiring has.
+func TestAnswerSubmission_TheKeyedRunLookupIsTeamBlind(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := store.New(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	probe := &teamBlindAssertStore{RunStore: fs}
+	svc, err := NewService(dir, WithLogger(iterlog.Nop()), WithStore(probe))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	spec := LaunchSpec{SubmissionKey: "team-blind-key"}
+	res, err := svc.AnswerSubmission(store.WithIdentity(context.Background(), "team-a", "owner-1"), &spec)
+	if err != nil || res != nil {
+		t.Fatalf("AnswerSubmission over a key no run holds = %+v, %v; want the launch still owed (nil, nil)", res, err)
+	}
+	if !probe.seen.Load() {
+		t.Fatal("the submission never looked up the run its key derives")
+	}
+	if n := probe.badCtxs.Load(); n != 0 {
+		t.Fatalf("the keyed submission's run lookup was not team-blind (%d bad context(s))", n)
 	}
 }
 
@@ -125,6 +168,45 @@ func TestLaunch_RefusesARunIDAnotherRunAlreadyUses(t *testing.T) {
 	}
 	<-res.Done
 	<-fresh.Done
+}
+
+// headerBlindStore is a run store that observes no run header: the filesystem
+// store held as a bare store.RunStore, without its header capability
+// (store.RunDataHeaderStore) and unwrapping to nothing.
+type headerBlindStore struct {
+	store.RunStore
+}
+
+// A caller-chosen run id is free only when the taken-id lookup finds no run.
+// A lookup that cannot tell — on a store that observes no run header, the
+// read door refuses with store.ErrRunDataCapability — refuses the launch with
+// that cause, before the launch acts on the id: the bot it names is never
+// compiled, and no run is created under the id.
+func TestLaunch_ATakenIDLookupThatCannotTellRefusesTheLaunch(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := store.New(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	blind := headerBlindStore{RunStore: fs}
+	if store.AsRunDataHeaderStore(blind) != nil {
+		t.Fatal("fixture: the store observes run headers")
+	}
+	svc, err := NewService(dir, WithLogger(iterlog.Nop()), WithStore(blind), WithWorkDir(t.TempDir()))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	missingBot := filepath.Join(dir, "missing.bot")
+	res, err := svc.Launch(context.Background(), LaunchSpec{FilePath: missingBot, RunID: "header-blind"})
+	if res != nil && res.Done != nil {
+		<-res.Done
+	}
+	if !errors.Is(err, store.ErrRunDataCapability) || errors.Is(err, ErrRunIDTaken) {
+		t.Fatalf("launch under a run id a header-blind store cannot look up = %v, want the lookup's %v", err, store.ErrRunDataCapability)
+	}
+	if _, err := fs.LoadRun(context.Background(), "header-blind"); !errors.Is(err, store.ErrRunNotFound) {
+		t.Fatalf("the refused launch left a run under its id (LoadRun = %v)", err)
+	}
 }
 
 // irBlobSeamStore is a filesystem run store that also offers the IR blob

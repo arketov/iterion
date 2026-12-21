@@ -30,22 +30,30 @@ func floorReg(t *testing.T, steps ...migrate.Step) *migrate.Registry {
 	return reg
 }
 
-// The v7.x binary: the epoch registry is empty, and the floor must pass on
-// every deployment that never ran a migration.
-func TestTheDormantEpochPassesAnEmptyOrMissingLedger(t *testing.T) {
+// The epoch's steps require capabilities and never the boot floor: the
+// floor must pass on every deployment that never ran a migration, and the
+// binary compiles in every capability its own steps require.
+func TestTheEpochFloorPassesAnEmptyOrMissingLedger(t *testing.T) {
 	reg, err := epoch.Registry()
 	if err != nil {
 		t.Fatalf("the epoch registry does not build: %v", err)
 	}
-	if n := len(reg.Steps()); n != 0 {
-		t.Fatalf("the epoch registers %d steps; v7.x ships the runner dormant", n)
+	var ids []string
+	for _, s := range reg.Steps() {
+		ids = append(ids, s.ID())
+		if s.Requirements().Boot {
+			t.Fatalf("step %s is boot-required: every deployment that never ran it would refuse to boot", s.ID())
+		}
+		if missing := epoch.Capabilities().Missing(s.Requirements().Capabilities); len(missing) > 0 {
+			t.Fatalf("step %s requires %v, which this binary does not compile in", s.ID(), missing)
+		}
 	}
-	if n := len(epoch.Capabilities()); n != 0 {
-		t.Fatalf("the binary compiles in %d migration capabilities, want none in v7.x", n)
+	if fmt.Sprint(ids) != "[bot-sources-dsl-v8 password-hash-sealing pair-order mfa-records-armed mfa-enforcement-armed]" {
+		t.Fatalf("the epoch registers %v, want [bot-sources-dsl-v8 password-hash-sealing pair-order mfa-records-armed mfa-enforcement-armed]", ids)
 	}
 	l := migrate.NewFSLedger(t.TempDir())
 	if err := migrate.EnforceFloor(context.Background(), l, reg, epoch.Capabilities(), false, nil); err != nil {
-		t.Fatalf("a missing ledger refused the dormant epoch: %v", err)
+		t.Fatalf("a missing ledger refused the epoch: %v", err)
 	}
 	if _, err := os.Stat(l.Path()); !os.IsNotExist(err) {
 		t.Fatalf("the floor created the ledger file (stat err %v); a boot check writes nothing", err)
@@ -54,7 +62,7 @@ func TestTheDormantEpochPassesAnEmptyOrMissingLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := migrate.EnforceFloor(context.Background(), l, reg, epoch.Capabilities(), false, nil); err != nil {
-		t.Fatalf("an empty ledger refused the dormant epoch: %v", err)
+		t.Fatalf("an empty ledger refused the epoch: %v", err)
 	}
 }
 

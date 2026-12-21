@@ -161,7 +161,7 @@ export default function TokensPanel() {
 
   const toggleDisabled = async (t: PersonalAccessToken) => {
     try {
-      if (t.disabled_at) await enableMyToken(t.id);
+      if (tokenStatus(t) === "disabled") await enableMyToken(t.id);
       else await disableMyToken(t.id);
       reload();
     } catch (e) {
@@ -455,7 +455,7 @@ function CreateTokenDialog({
           </Select>
         </label>
         <label className="block">
-          <div className="text-xs text-fg-muted mb-1">Expires in (days, 0 = no expiry)</div>
+          <div className="text-xs text-fg-muted mb-1">Expires in (days, 0 = none of its own; the platform maximum still applies)</div>
           <Input
             type="number"
             min={0}

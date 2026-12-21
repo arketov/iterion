@@ -84,7 +84,9 @@ Mark a key `is_default` on creation to skip steps 3 and 5.
 The key value itself is **write-only** — once submitted, iterion
 seals it with the deployment master key and never returns the
 plaintext. The UI only shows `last4` + a fingerprint so you can
-distinguish two keys for the same provider.
+distinguish two keys for the same provider — and only to the admins of the
+key's team or org and to its owner; a viewer or member sees the key listed
+without them ([why](secrets.md#credential-descriptors)).
 
 Supported providers: Anthropic, OpenAI, AWS Bedrock, GCP Vertex,
 Azure (Foundry), OpenRouter, xAI, z.ai.
@@ -156,18 +158,61 @@ creation) and dies instantly on revoke, on **Sign out everywhere**, on
 account disable, or when you leave the pinned team; a password change
 keeps it, so your CI keeps working. A PAT is pinned: it switches no team
 or org and mints no other token (the server answers `403` — create the
-new token here, or from the CLI after `iterion remote login`). The
-operator may cap token lifetimes (`ITERION_PAT_MAX_TTL`). Details:
+new token here, or from the CLI after `iterion remote login`). A
+token lives at most the platform ceiling from its creation — 90 days
+unless the operator sets another (`ITERION_PAT_MAX_TTL`) — whatever
+expiry you chose; the token list shows the instant it stops working.
+Details:
 [secrets-reference.md](secrets-reference.md).
 
 ## 7. Password & account security
+
+Open **Account → Security** in Studio. The account security page is also
+available in the limited configuration and marketplace views. If enrollment
+is available, choose **Add authenticator** and scan the QR code with your
+authenticator app, or enter the setup key manually. Studio draws the code
+locally. Keep the QR code and key private. If setup expires, start again.
+You can also use the [remote CLI](cloud-cli.md) or [account API](cloud-rest-api.md).
+
+Enter the current code to confirm setup. Save the recovery codes somewhere
+safe before closing the dialog. Studio can show this batch only once.
+Each recovery code works once. Generating a new batch retires the previous
+batch. If the confirmation reports legacy compatibility, your app used
+SHA-1 instead of the requested SHA-512.
+
+Your first enrollment signs out the other sessions and disables existing
+personal access tokens. Review each one before re-enabling it. Its original
+proofs stay unchanged. A revoked token cannot be re-enabled. If you lose
+the authenticator and all recovery codes, contact the deployment operator.
+At sign-in, choose a verification method offered for this account. If several
+authenticators are listed, select the one that generated your code. Keep
+leading zeroes. If verification expires, restart sign-in. When Studio asks
+for fresh proof during an account change, sign in again as the same user,
+then review and confirm the action. An administrator may need a stronger
+method than a recovery code.
+
+If you see **Restricted session**, only the listed account actions are
+available. Complete verification or enrollment as offered. Reopen any
+invitation or CLI approval link once you have full access.
+
+A password reset by email alone does not remove a second factor.
+If you see a recovery in progress, complete sign-in with an independent
+method the account offers. When email is enabled, changes to your factors
+trigger a notice. These notices never contain a setup URI or recovery code.
 
 - **Forgot password** — when the deployment has email enabled, the
   login page offers a reset link (valid 60 minutes, single use; every
   other session is revoked on completion). Without email, ask an
   admin to force a password rotation on your account.
-- **Change password** — `/account` → Profile: rotating your password
-  signs out every *other* session; yours continues seamlessly.
+- **Change password** — open **Account → Profile**. Changing your password
+  signs out your other sessions. If Studio requests another proof after
+  the change, use the new password from then on, even if you cancel.
+- **Interrupted confirmation** — keep the tab open. If Studio offers a
+  retry, use it for the original action. If asked, sign in as the same
+  account in a separate tab first. A receipt can confirm the operation
+  without delivering the new session or codes. Sign in again, then
+  regenerate any lost codes. If you have reloaded or left the original
+  page, check the current status before starting over.
 - **Change email** — `/account` → Profile → Change email (the studio only:
   it takes a signed-in session, which the CLI's stored token is not): enter
   the new address and your
@@ -208,13 +253,9 @@ operator may cap token lifetimes (`ITERION_PAT_MAX_TTL`). Details:
   one, and that surviving row still reads **removed** — the mark says how
   the identity was made, and only the sign-out itself shows which one
   stays. An open browser tab
-  elsewhere keeps the access it
-  holds for at most 15 minutes, and what it does with it then — a run
-  launched, a setting changed, an API key added — stays done; but it signs
-  no one in as you: it mints no token, connects no SSO identity, and
-  changes or removes none of what you sign in with (your password, your
-  tokens, your connected identities). The other tabs of this browser sign
-  out at once, for a plain **Sign out** too.
+  elsewhere loses its access at its next request: the server refuses the
+  access token of a session that was signed out. The other tabs of this
+  browser sign out at once, for a plain **Sign out** too.
 
 ## 8. My org's usage
 

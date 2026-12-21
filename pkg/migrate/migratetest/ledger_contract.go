@@ -19,17 +19,21 @@ func LedgerContract(t *testing.T, newLedger func(t *testing.T) migrate.Ledger) {
 		return migrate.Entry{
 			StepID: id,
 			State:  migrate.StateApplying,
-			Census: &migrate.CensusRecord{Fingerprint: "sha256:aa", Count: 7, Notes: []string{"one note"}, At: at, Actor: "census-actor"},
+			Census: &migrate.CensusRecord{Fingerprint: "sha256:aa", Count: 7, Notes: []string{"one note"}, At: at, Actor: "census-actor", Cutoff: at.Add(-5 * time.Minute)},
 			Apply: &migrate.ApplyRecord{
 				Fingerprint: "sha256:aa", Expected: 7, Token: "tok", Capabilities: []string{"cap-a"},
-				StartedAt: at.Add(time.Minute), Changed: 3, Actor: "apply-actor",
+				StartedAt: at.Add(time.Minute), ClaimAcknowledgedAt: at.Add(time.Minute + time.Second),
+				Changed: 3, Actor: "apply-actor",
 			},
 			Verify: &migrate.VerifyRecord{Remaining: 4, At: at.Add(2 * time.Minute), Actor: "verify-actor"},
 			History: []migrate.Event{
 				{Kind: migrate.EventCensus, At: at, Actor: "census-actor", Count: 7, Fingerprint: "sha256:aa"},
+				{Kind: migrate.EventApplyStart, At: at, Actor: "apply-actor", Count: 7, Fingerprint: "sha256:aa", Snapshot: "snapshot-1"},
 				{Kind: migrate.EventApplyFailed, At: at.Add(time.Minute), Actor: "apply-actor", Error: "boom"},
 			},
-			UpdatedAt: at.Add(3 * time.Minute),
+			FailuresDropped: 2,
+			ClaimSnapshot:   "snapshot-1",
+			UpdatedAt:       at.Add(3 * time.Minute),
 		}
 	}
 	censused := func(id, fp string) migrate.Entry {
@@ -38,6 +42,42 @@ func LedgerContract(t *testing.T, newLedger func(t *testing.T) migrate.Ledger) {
 			UpdatedAt: at}
 	}
 	ctx := context.Background()
+
+	t.Run("FirstClaimUsesStoreClockAndReturnsTheWinningPostImage", func(t *testing.T) {
+		l := newLedger(t)
+		c, err := l.Swap(ctx, migrate.Entry{}, censused("stamp", "$literal"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := c.Clone()
+		next.State = migrate.StateApplying
+		next.ClaimSnapshot = "$first"
+		wrong := time.Unix(1, 0).UTC()
+		next.History = []migrate.Event{
+			{Kind: migrate.EventCensus, At: at, Actor: "$history"},
+			{Kind: migrate.EventApplyStart, At: wrong, Actor: "$$NOW", Snapshot: "$first"},
+		}
+		stored, err := l.Swap(ctx, c, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := stored.FirstApplyAt()
+		if stamp.IsZero() || stamp.Equal(wrong) || !next.FirstApplyAt().Equal(wrong) ||
+			stored.History[1].Actor != "$$NOW" || stored.History[1].Snapshot != "$first" ||
+			stored.History[0].Actor != "$history" || !stored.History[0].At.Equal(at) ||
+			stored.CensusFingerprint() != "$literal" || canon(t, stored) != canon(t, mustEntry(t, l, "stamp")) {
+			t.Fatal("the first claim did not return the store-clock post-image with all other values literal")
+		}
+		if _, err := l.Swap(ctx, c, next); !errors.Is(err, migrate.ErrLedgerConflict) {
+			t.Fatalf("stale claim swap = %v, want ledger conflict", err)
+		}
+		reclaim := stored.Clone()
+		reclaim.History = append(reclaim.History, migrate.Event{Kind: migrate.EventApplyStart, At: wrong})
+		repeated, err := l.Swap(ctx, stored, reclaim)
+		if err != nil || !repeated.FirstApplyAt().Equal(stamp) || !repeated.History[2].At.Equal(wrong) {
+			t.Fatalf("reclaim moved the first stamp or restamped the new event: %v", err)
+		}
+	})
 
 	t.Run("AnEmptyLedgerHasNoEntries", func(t *testing.T) {
 		l := newLedger(t)
@@ -74,6 +114,26 @@ func LedgerContract(t *testing.T, newLedger func(t *testing.T) migrate.Ledger) {
 		es, err := l.Entries(ctx)
 		if err != nil || len(es) != 1 || canon(t, es[0]) != canon(t, want) {
 			t.Fatalf("Entries = %v (err %v), want the one inserted entry", es, err)
+		}
+	})
+
+	t.Run("ACommittedReadAnswersWhatASwapStored", func(t *testing.T) {
+		l := newLedger(t)
+		c, ok := l.(migrate.CommittedReader)
+		if !ok {
+			t.Fatalf("%T reads no committed entry (migrate.CommittedReader): what arms on a claim cannot read it", l)
+		}
+		if _, ok, err := c.CommittedEntry(ctx, "s1"); err != nil || ok {
+			t.Fatalf("CommittedEntry(absent) = ok %v err %v, want absent and no error", ok, err)
+		}
+		want := full("s1")
+		if _, err := l.Swap(ctx, migrate.Entry{}, want); err != nil {
+			t.Fatalf("Swap insert: %v", err)
+		}
+		want.Revision = 1
+		got, ok, err := c.CommittedEntry(ctx, "s1")
+		if err != nil || !ok || canon(t, got) != canon(t, want) {
+			t.Fatalf("CommittedEntry = %s ok %v err %v, want %s", canon(t, got), ok, err, canon(t, want))
 		}
 	})
 

@@ -80,6 +80,14 @@ iterion remote forge connections webhook-base <conn-id> \
 iterion remote forge connections webhook-base <conn-id> --url ""   # clear
 ```
 
+Pinning a base takes a **live session** (the studio, or a CLI holding a
+session credential): the reconcile below re-registers every hook of the
+connection — its durable `iwh_` secret included, which a GitLab hook sends
+in clear to its URL — at the pinned base, so the pin asks what minting that
+secret asked, and a personal access token is refused (`403`). Clearing the
+pin hands the hooks back to the deployment's public URL and stays open to
+one.
+
 **From the studio**, the same pin lives on the connection card:
 **Integrations → Repositories** (`/integrations`) → the connection's
 **`Webhook delivery`** row, which says where this connection's hooks point:
@@ -109,9 +117,16 @@ the PATCH, on purpose: a wrong base does not fail when it is set — it fails
 as hooks that register successfully and never arrive.
 
 Re-provisioning a repo is the gesture that applies it, and it is a
-**reconcile** — and it mints nothing, so a stored personal access token may
-run it where the repo's first enable is refused
-([cloud-cli](cloud-cli.md#tenant-scope-teams--orgs)):
+**reconcile** — it mints nothing, so a stored personal access token may run
+it where the repo's first enable is refused
+([cloud-cli](cloud-cli.md#tenant-scope-teams--orgs)) — **as long as the hook
+stays on its origin**. A reconcile that moves an existing hook to another
+scheme or host (a base pinned on the connection, a deployment whose public
+URL changed, an integration with no recorded hook URL) re-issues the hook's
+durable `iwh_` secret at that origin, so it asks what minting the secret
+asked: it takes a live session, and a personal access token's reconcile is
+refused (`403`) with the hook left where it was. Run the move once from the
+studio; later reconciles keep the new origin and stay open to a token:
 `POST /api/teams/{id}/forge/repo-bots` with the repo's current
 `bot_ids` and nothing else (`launch_vars`, `overlap`,
 `auto_fix_on_gate_failure` and `hold_labels` all mean "leave the stored one
@@ -499,7 +514,7 @@ no-fork guarantees hold regardless.
 ### <a name="fork-review-lane"></a>The fork review lane — what ships today
 
 A fork pull request is still refused on every ordinary lane, unconditionally,
-and no setting lifts that. The lane [#874](https://github.com/SocialGouv/iterion/issues/874)
+and no setting lifts that. The lane [#874](https://github.com/iterion-cloud/iterion/issues/874)
 specifies has LANDED (ADR-162): the enforcement half — the controls that make
 serving a fork survivable — plus the **admission half**: a maintainer's
 `/command` gesture on the fork pull request opts one commit of one PUBLIC
@@ -1711,7 +1726,7 @@ team admin (`canManageTeam`) for mutations; team membership
 | `GET` | `/api/teams/{id}/webhooks` | team member | List webhooks for the team |
 | `POST` | `/api/teams/{id}/webhooks` | team admin | Create + mint token (returned once) |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}` | team member | Read a single webhook |
-| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Update name/enabled/scope/rate/quota/vars/key_overrides and the config keys below |
+| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin, live session | Update name/enabled/scope/rate/quota/vars/key_overrides and the config keys below — refused to a personal access token (`403`), like the create and the rotate |
 | `DELETE` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Remove (deliveries kept for audit) |
 | `POST` | `/api/teams/{id}/webhooks/{webhook_id}/rotate` | team admin | Rotate token + re-seal HMAC secret |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}/deliveries` | team member | List recent deliveries (default 100) |
@@ -1788,7 +1803,7 @@ accepted with the key dropped, never refused
 | `operator_launch_vars` | — | Vars layered **over** the handler-derived base and a bot's own rule vars (precedence: base < bot rule vars < these). A carded run (board or ticket lane) reads both layers live at launch too — `launch_vars` under the card's `bot_args`, these over them, their names trusted for the routing gate — and a `bot_arg` carrying one of these names is ignored and signalled (#2665). Kept separate from `launch_vars` so co-enabling two bots that declare the same key does not make them share whichever value won. Written by the integration rather than this API: `launch_vars` on `POST /api/teams/{id}/forge/repo-bots` or `PATCH …/repo-bots/{integration_id}` lands here (the per-repo `gate_enabled` / `gate_context` pins, for example), and a re-provision carries it. |
 | `secret_overrides` | — | Pins a stored secret per workflow-secret name, so several webhooks for the same bot can post under different forge tokens / bot identities. The secret twin of `key_overrides`. |
 | `retry_usage_window`, `retry_max_attempts`, `retry_max_wait`, `retry_jitter` | *(bot manifest, then machine default)* | The launch-surface layer of the [retry policy](scheduling.md#retry--a-provider-quota-window-is-waited-out-not-re-attempted) for a run that dies on an exhausted provider usage window. A stored value overrides the layers below and survives a re-provision, but no webhook route sets one — the webhook request struct declares none of the four — so a webhook-launched run takes its bot manifest's policy and the machine default, clamped by the platform ceiling (`ITERION_CLOUD_RETRY_MAX_ATTEMPTS`, `ITERION_CLOUD_RETRY_MAX_WAIT`). |
-| `forge_base_url` | *(derived)* | Explicit forge base URL for a self-hosted instance. |
+| `forge_base_url` | *(derived)* | The forge base URL this webhook's deliveries address (https at write). A delivery resolves it only when its own payload host matches it, and launches only on a clone URL of its exact origin; it never widens which forge a credential may reach — a connection's managed secret reaches its connection's forge only, any other `forge_token` the provider's SaaS host or a host the operator lists for that provider in `ITERION_WEBHOOK_FORGE_HOSTS` (`<provider>:<host[:port]>`) ([security envelopes](forge-integrations.md#security-envelopes)). |
 
 `authorized_repliers` / `min_replier_role` gate who may talk back to a
 bot in a note thread — see

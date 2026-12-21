@@ -17,6 +17,7 @@ import (
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/secure/httpdial"
+	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/trigger"
 	"github.com/arketov/iterion/pkg/usernotify"
 	"github.com/arketov/iterion/pkg/usernotify/webpush"
@@ -66,6 +67,10 @@ func (s *Server) StartEmbedded() error {
 	s.embeddedOnce.Do(func() {
 		if s.forgeRoutingDefaultErr != nil {
 			s.embeddedErr = s.forgeRoutingDefaultErr
+			return
+		}
+		if s.operatorForgeHostsErr != nil {
+			s.embeddedErr = fmt.Errorf("server: %w", s.operatorForgeHostsErr)
 			return
 		}
 		if s.cfg.Mode == "cloud" {
@@ -133,6 +138,7 @@ func (s *Server) StartEmbedded() error {
 		s.startOperatorAlerts()
 		s.startGateReconciler()
 		s.startForgePublishGrantExpiry()
+		s.startRunCloneTokenRevocation()
 		s.startBoardSync()
 		s.startWeeekSync()
 		s.startGateAutofix()
@@ -147,6 +153,10 @@ func (s *Server) ListenAndServe() error {
 		// A refused configuration is a boot failure, before the bind.
 		close(s.addrReady)
 		return s.forgeRoutingDefaultErr
+	}
+	if s.operatorForgeHostsErr != nil {
+		close(s.addrReady)
+		return fmt.Errorf("server: %w", s.operatorForgeHostsErr)
 	}
 	ln, err := net.Listen("tcp", s.server.Addr)
 	if err != nil {
@@ -293,6 +303,7 @@ func (s *Server) ListenAndServe() error {
 	s.startOperatorAlerts()
 	s.startGateReconciler()
 	s.startForgePublishGrantExpiry()
+	s.startRunCloneTokenRevocation()
 	s.startBoardSync()
 	s.startWeeekSync()
 	s.startGateAutofix()
@@ -300,6 +311,9 @@ func (s *Server) ListenAndServe() error {
 	s.startRunOutcomeSpine()
 	s.startConnectorWorker()
 	s.startConnectorPollers()
+	if s.authSvc.RecordsEnabled() && !s.cfg.DisableAuth {
+		s.goUntilShutdown("server.mfaWarnings", s.authSvc.RunMFAWarnings)
+	}
 	// Sweep abandoned OIDC PendingAuth entries — a user who clicks
 	// "Sign in with Google" then closes the tab never returns to
 	// trigger the lazy eviction inside Take, so without this the
@@ -319,6 +333,7 @@ func (s *Server) ListenAndServe() error {
 			Connections:    s.forgeConnections,
 			Secrets:        s.genericSecrets,
 			Sealer:         s.sealer,
+			Uses:           s.credentialUses(),
 			RefresherFor:   s.forgeRefresherFor,
 			SecurityMinter: s.forgeSecurityTokenMinter,
 			Lead:           forgeRefreshLead,
@@ -470,6 +485,15 @@ func (s *Server) ListenAndServe() error {
 	if s.orgPurgeStarts() {
 		s.goUntilShutdown("server.orgPurgeSweeper", s.runElectedOrgPurge)
 	}
+	// IR copy reaper: reclaims the offloaded IR copies no queue message can
+	// name any more (ADR-186), on the ONE replica holding its lease.
+	if ledger, objects, ok := s.irCopyReaperStart(); ok {
+		s.goUntilShutdown("server.irCopyReaper", func(ctx context.Context) {
+			s.runElectedIRCopyReaper(ctx, ledger, objects)
+		})
+	} else if s.cfg.IRCopyQueueWindow > 0 && !s.irCopyReap.off && store.AsIRBlobStore(s.cfg.Store) != nil {
+		s.warnf("IR copy reaper NOT started: the store hosts IR blobs but cannot record or delete IR copies — offloaded IR copies accumulate until their run is deleted")
+	}
 	// Cloud board dispatcher: claim + run eligible cards across all tenants.
 	// Multi-replica-safe via the per-card Claim CAS (no leader election).
 	if s.cfg.CloudBoardCoordinator != nil {
@@ -562,6 +586,13 @@ func (s *Server) forgeCredentialSweep(ctx context.Context, worker *forge.Refresh
 	record("forge token refresh", renewed, err)
 	rotated, err := s.forgeOrchestrator.RotateDueProjectBots(ctx, 0)
 	record("forge project bot rotation", rotated, err)
+	s.warnOverPrivilegedProjectBotsOnce(ctx)
+	// The per-run forge tokens: re-minted while their run is live, revoked
+	// once it is not. A server whose store cannot hold them minted none.
+	if _, err := s.runCloneTokenStore(); err == nil {
+		swept, err := s.sweepRunCloneTokens(ctx, time.Now().UTC())
+		record("per-run forge token sweep", swept, err)
+	}
 	return pass.Verdict()
 }
 
@@ -577,6 +608,7 @@ func (s *Server) oauthRefreshWorker() *secrets.OAuthRefreshWorker {
 	return &secrets.OAuthRefreshWorker{
 		Store:             s.oauthStore,
 		Sealer:            s.sealer,
+		Uses:              s.credentialUses(),
 		HTTP:              s.httpClient,
 		AnthropicClientID: s.cfg.AnthropicOAuthClientID,
 		CodexClientID:     s.cfg.CodexOAuthClientID,
@@ -790,7 +822,13 @@ func (s *Server) startOperatorAlerts() {
 
 // drainBudgetShare is the fraction of the caller's shutdown deadline the
 // run-console drain may consume; the remainder is reserved for the HTTP
-// shutdown so in-flight requests keep a real window.
+// shutdown so in-flight requests keep a real window. The drain's window
+// after the cancel is therefore two thirds of ITERION_SHUTDOWN_TEARDOWN:
+// a sandboxed node command's sweep that outlasts it leaves the run
+// AMBIGUOUS_EFFECT (runview's markDrained). A teardown of two minutes lets a
+// sweep that starts on the cancelled node, 74 s at the default
+// ITERION_PROC_WAIT_DELAY, record its own verdict; a sweep a live node
+// started before the cancel keeps its three-minute budget (ADR-127).
 const drainBudgetShare = 2.0 / 3.0
 
 // drainBudget derives a context holding drainBudgetShare of ctx's
@@ -849,7 +887,10 @@ func (s *Server) beginDrain(ctx context.Context) {
 // Drain (rather than Stop) is intentional: it flips each in-flight
 // run to failed_resumable and emits EventRunInterrupted so the next
 // boot can offer one-click resume and clients can distinguish
-// shutdown-induced termination from user-initiated cancel.
+// shutdown-induced termination from user-initiated cancel. A run whose
+// sandboxed node command has not proven its end by the drain's deadline
+// is recorded AMBIGUOUS_EFFECT instead, never offered a resume that would
+// run the command again beside it.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.beginDrain(ctx)
 	if s.runs != nil {
@@ -947,6 +988,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.forgePublishExpiryCancel != nil {
 		s.forgePublishExpiryCancel(subCancelCtx)
 		s.forgePublishExpiryCancel = nil
+	}
+	if s.runCloneRevokeCancel != nil {
+		s.runCloneRevokeCancel(subCancelCtx)
+		s.runCloneRevokeCancel = nil
 	}
 	if s.watcher != nil {
 		s.watcher.Stop()

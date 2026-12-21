@@ -167,16 +167,17 @@ func (e *Engine) inferredBotOrigin() *store.BotOrigin {
 //
 // Two entry shapes are accepted:
 //
-//   - **Direct** (CLI / single-process): no doc exists yet, CreateRun
-//     inserts a fresh row.
+//   - **Direct** (single-process, under a context bound to no run): no
+//     doc exists yet, and the engine births it through its own launch
+//     preimage (directLaunch).
 //   - **Cloud pickup** (runner pool): the cloudpublisher already
 //     persisted the run with status=queued before publishing on
 //     JetStream. The runner calls Run with the same runID, expecting
 //     us to claim the existing row and transition it to running. A
-//     plain CreateRun would error with "already exists".
+//     second birth would error with "already exists".
 //
 // LoadRun + transition is attempted first; if no doc exists we fall
-// back to CreateRun. Any other status (running, finished, …) is a
+// back to the birth. Any other status (running, finished, …) is a
 // programming error — refuse to clobber state.
 func (e *Engine) Run(ctx context.Context, runID string, inputs map[string]any) (err error) {
 	return e.runPreparedEntry(ctx, runID, inputs, nil, PreparedStopOptions{})
@@ -189,9 +190,6 @@ func (e *Engine) runPreparedEntry(ctx context.Context, runID string, inputs map[
 	ctx = e.withPreparedQueuedStart(ctx, prepared)
 	if _, err := store.ValueFormatForWrite(ctx, runID); err != nil {
 		return e.stopPreparedEntry(ctx, runID, prepared, err, stopOptions)
-	}
-	if e.botOrigin == nil {
-		e.botOrigin = e.inferredBotOrigin()
 	}
 	entryCtx := ctx
 	ctx, run, err := e.runResolveDoc(ctx, runID, inputs)
@@ -425,9 +423,15 @@ func (e *Engine) runPreparedEntry(ctx context.Context, runID string, inputs map[
 // row to running for cloud-pickup or rejecting an already-terminal
 // run, then stamps any engine-level metadata (workflow hash, file
 // path, parent run, run name, merge strategy, auto-merge, preset, bundle hash)
-// onto the persisted record.
+// onto the persisted record. A run born Exact is compared with that stamp
+// instead, before any write, and saved never (compareBornExact).
 func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[string]any) (context.Context, *store.Run, error) {
 	var run *store.Run
+	// exact marks a run born Exact × Incarnation from a launch preimage
+	// (startsExact): its stamp compares, never saves (compareBornExact,
+	// stampBornExact). Every other run keeps the stamp and its save.
+	exact := false
+	var exactStart bornExactStart
 	bound, existing, loadErr := store.LoadRunWithValueFormat(ctx, e.store, runID)
 	if loadErr == nil {
 		ctx = bound
@@ -435,6 +439,24 @@ func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[str
 		// A peer already running must not select the historical running path.
 		if start, _ := ctx.Value(preparedQueuedStartKey{}).(*preparedQueuedStart); start != nil && existing.Status != start.original.Status {
 			return nil, nil, ErrAdmissionStopped
+		}
+		// An Exact run is compared before the pickup transition and the
+		// execution acquisition: a start its birth refuses writes nothing,
+		// and a queued run stays queued. The compared fields are the launch
+		// projection and the stamp's facts, which neither write touches.
+		// Only a status the pickup starts (CanStartExecution) is read and
+		// compared: any other is refused on its status below, the cause the
+		// caller is given.
+		if existing.Status.CanStartExecution() {
+			var startErr error
+			if exact, startErr = e.startsExact(ctx, existing); startErr != nil {
+				return nil, nil, startErr
+			}
+			if exact {
+				if exactStart, startErr = e.compareBornExact(ctx, existing, inputs); startErr != nil {
+					return nil, nil, startErr
+				}
+			}
 		}
 		// Pickup path: the doc already exists.
 		//   - queued: cloudpublisher pre-created the row before
@@ -470,34 +492,28 @@ func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[str
 		default:
 			return nil, nil, fmt.Errorf("runtime: run %s already in status %s, refusing to restart", runID, existing.Status)
 		}
-		if len(inputs) > 0 {
-			existing.Inputs = inputs
-		}
 		run = existing
 	} else if !errors.Is(loadErr, store.ErrRunNotFound) {
 		return nil, nil, fmt.Errorf("runtime: load run: %w", loadErr)
 	} else {
 		// A prepared existing invocation must not resurrect a row that
 		// disappeared after its first read. Only the unbound historical
-		// Engine.Run API retains its direct legacy-birth behavior.
+		// Engine.Run API births its run itself.
 		if store.RequireRunValueFormat(ctx, runID) == nil {
 			return nil, nil, loadErr
 		}
-		// Direct path: no doc yet, create one. CreateRun is strict
-		// (InsertOne) so a parallel pickup would lose this race —
-		// acceptable: the only callers here are the CLI and tests, both
-		// single-writer.
+		// Direct path: no doc yet, this engine is the launcher and births
+		// its run through its own launch preimage (directLaunch). The insert
+		// is exclusive, so a parallel pickup would lose this race —
+		// acceptable: the only callers here are single-writer launchers
+		// (the benchmark runner) and tests.
 		//
-		// A CHILD is created with its parent link in the SAME write. The
-		// stamping SaveRun further down would otherwise leave a window in
-		// which the row exists, is `running`, and has no ParentRunID — and a
-		// row with no parent is indistinguishable from a top-level run, which
-		// is exactly what the orphan reconciler judges. Subbot children go
-		// through here (the runtime spawns them; only Service.Launch
-		// pre-creates its own rows), so the window was reachable on every
-		// `subbot` node. Service.Launch already closed it the same way.
-		// Runtime direct births remain legacy until the complete birth port is
-		// composed. An explicit exact intent must never degrade to CreateRun.
+		// A CHILD is born with its parent link in the SAME write. A later
+		// write would otherwise leave a window in which the row exists, is
+		// `running`, and has no ParentRunID — and a row with no parent is
+		// indistinguishable from a top-level run, which is exactly what the
+		// orphan reconciler judges. A context bound to another run is
+		// refused: an explicit exact intent never degrades to a birth.
 		format, formatErr := store.ValueFormatForWrite(ctx, runID)
 		if formatErr != nil {
 			return nil, nil, formatErr
@@ -505,12 +521,27 @@ func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[str
 		if format != store.LegacyValueFormat {
 			return nil, nil, store.ErrValueFormatCapability
 		}
-		invocation, err := store.PrepareRunInvocation(ctx, e.store, store.NewLegacyRunInvocation{Spec: store.RunCreateSpec{ID: runID, WorkflowName: e.workflow.Name, ParentRunID: e.parentRunID, Inputs: inputs}})
+		launchCtx, preimage, err := e.directLaunch(ctx, runID, inputs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("runtime: create run: %w", err)
+		}
+		invocation, err := store.PrepareRunInvocation(launchCtx, e.store, store.LaunchBirthInvocation{Preimage: preimage})
 		if err != nil {
 			return nil, nil, fmt.Errorf("runtime: create run: %w", err)
 		}
 		ctx = invocation.Context
 		created := invocation.Run
+		// The birth is compared before the transition, as a pickup's is: a
+		// run born Exact from this engine's own preimage is found equal,
+		// and its start saves nothing (compareBornExact).
+		if exact, err = e.startsExact(ctx, created); err != nil {
+			return nil, nil, err
+		}
+		if exact {
+			if exactStart, err = e.compareBornExact(ctx, created, inputs); err != nil {
+				return nil, nil, err
+			}
+		}
 		// A store may insert a fresh row as `queued` (the cloud store does —
 		// CreateChildRun mirrors the publisher's shape). This engine is about
 		// to execute it, so the row must read `running` now, as the pickup
@@ -531,7 +562,28 @@ func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[str
 		}
 		run = created
 	}
-	if e.workflowHash != "" || e.workflowSource != "" || e.filePath != "" || e.trust != "" || e.repoSHAExpected != "" || e.botSourceTier != "" || e.runnerPool != "" || e.contentBoundary != nil || e.parentRunID != "" || e.parentNodeID != "" || e.runName != "" || e.mergeStrategy != "" || e.autoMerge || e.preset != "" || len(e.extraSkills) > 0 || e.bundle != nil || e.source != nil || e.callbackURL != "" || len(e.modelOverrides) > 0 || len(e.launchModelOverrides) > 0 || e.llmRoutePolicy != nil || e.workflow.Budget != nil || e.executionContext != nil ||
+	// A legacy start judges and saves the launcher's own inputs, the ones its
+	// run state executes (runInitState), never the record's reading of them:
+	// a launch birth records the inputs the exact codec refuses as a legacy
+	// record reads them back (store.FreezeRunLaunch), and the var gate and
+	// the stamp's save below read run.Inputs. An Exact start's run holds
+	// them through stampBornExact, once compareBornExact has compared them
+	// with its born inputs.
+	if len(inputs) > 0 && !exact {
+		run.Inputs = inputs
+	}
+	// A legacy start infers the bot origin no option stated (settleBotOrigin)
+	// for its stamp. An Exact start does not: compareBornExact has compared
+	// its born origin with a stated one only, and an origin observed from
+	// this engine's checkout is no launch fact.
+	if !exact {
+		e.settleBotOrigin()
+	}
+	if exact {
+		if err := e.stampBornExact(ctx, run, inputs, exactStart); err != nil {
+			return nil, nil, err
+		}
+	} else if e.workflowHash != "" || e.workflowSource != "" || e.filePath != "" || e.trust != "" || e.repoSHAExpected != "" || e.botSourceTier != "" || e.runnerPool != "" || e.contentBoundary != nil || e.parentRunID != "" || e.parentNodeID != "" || e.runName != "" || e.mergeStrategy != "" || e.autoMerge || e.preset != "" || len(e.extraSkills) > 0 || e.bundle != nil || e.source != nil || e.callbackURL != "" || len(e.modelOverrides) > 0 || len(e.launchModelOverrides) > 0 || e.llmRoutePolicy != nil || e.workflow.Budget != nil || e.executionContext != nil ||
 		e.routingPolicy != nil || e.budgetAsk != nil || e.budgetOverrides != nil || e.botOrigin != nil || e.delegation != nil ||
 		e.sandboxOverride != "" || e.sandboxDefaultImage != "" || e.sandboxHostStateOverride != "" || e.mergeInto != "" || e.branchName != "" || e.workflow.Contract != nil || len(run.PublicContract) > 0 ||
 		// The launch-time override choices are durable run intent on their
@@ -564,7 +616,9 @@ func (e *Engine) runResolveDoc(ctx context.Context, runID string, inputs map[str
 // (workflow hash and source, file path, parent run, run name, merge
 // strategy, overrides, budget, bundle, contract, …) onto run. It depends on
 // engine state and on the document it is applied to, nothing else, so
-// saveRunOwned re-applies it to a fresh copy after a lost CAS.
+// saveRunOwned re-applies it to a fresh copy after a lost CAS. It is also
+// the list of facts a launch preimage carries (LaunchPreimage), and the
+// stamp an Exact run is compared with (compareBornExact).
 func (e *Engine) stampRunMetadata(run *store.Run) error {
 	if e.workflowHash != "" {
 		run.WorkflowHash = e.workflowHash
@@ -1073,7 +1127,10 @@ func (e *Engine) runPersistWorkspace(ctx context.Context, runID string, run *sto
 	// collision (see runtime/bundle.go for the rule). Tier sidecars from a
 	// PREVIOUS run are wiped first: precedence arbitrates within this
 	// pass, never across runs.
-	ClearMirroredTierMarkers(e.workDir, pass, e.logger)
+	if err := ClearMirroredTierMarkers(e.workDir, pass, e.logger); err != nil {
+		st, stCode, err := e.markFailedBestEffort(ctx, runID, "workspace mirror layout", err)
+		return setupErrFrom(st, stCode, fmt.Errorf("runtime: workspace mirror layout: %w", err))
+	}
 	ownedSkills, err := mirrorBundleSkills(e.workDir, e.bundle, pass, e.logger)
 	if err != nil {
 		st, stCode, err := e.markFailedBestEffort(ctx, runID, "bundle skills", err)
@@ -1405,10 +1462,15 @@ func (e *Engine) runInitState(ctx context.Context, run *store.Run, inputs map[st
 	runID := run.ID
 	// Resolve the family root before expanding its scratch variables.
 	e.runScratchOwner = e.resolveRunScratchOwner(ctx, runID, e.parentRunID)
-	rs := e.newRunState(runID, inputs)
+	rs, err := e.startRunState(ctx, run, inputs)
+	if err != nil {
+		if errors.Is(err, ErrExactValueRefused) {
+			st, stCode, ferr := e.markFailedBestEffort(ctx, runID, "read the run's vars", err)
+			return nil, setupErrFrom(st, stCode, ferr)
+		}
+		return nil, err
+	}
 	rs.codemodeState = e.bindCodemodeState(ctx, run)
-	rs.ctx = ctx
-	rs.vars = e.resolveVars(inputs)
 	rs.attachments = e.loadAttachmentInfos(ctx, runID)
 	if _, r, err := store.LoadRunWithValueFormat(ctx, e.store, runID); err == nil && r != nil {
 		rs.isWorktree = r.Worktree

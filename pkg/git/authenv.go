@@ -60,18 +60,19 @@ func AuthEnv(env []string, remoteURL, token string) ([]string, error) {
 	if u.Host == "" {
 		return nil, fmt.Errorf("git: the http(s) remote URL names no host to scope the forge credential to")
 	}
-	next, err := nextConfigIndex(env)
-	if err != nil {
-		return nil, err
-	}
-	header := "AUTHORIZATION: Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+token))
-	out := make([]string, 0, len(env)+3)
-	out = append(out, env...)
-	return append(out,
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=http.%s://%s/.extraHeader", next, strings.ToLower(u.Scheme), u.Host),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", next, header),
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", next+1),
-	), nil
+	return AppendConfigEnv(env, ConfigEntry{
+		Key:   fmt.Sprintf("http.%s://%s/.extraHeader", strings.ToLower(u.Scheme), u.Host),
+		Value: "AUTHORIZATION: " + BasicAuthorization(token),
+	})
+}
+
+// BasicAuthorization returns the Authorization header value a forge token
+// travels in over git's smart HTTP: `Basic base64("oauth2:"+token)`. It is
+// the one spelling of that credential, shared by AuthEnv (the runner's git
+// subprocesses) and pkg/gitgateway (the per-run gateway's upstream requests),
+// so the two cannot drift on the username or the encoding.
+func BasicAuthorization(token string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+token))
 }
 
 // nextConfigIndex reads the GIT_CONFIG_COUNT in force in env (the last one
@@ -89,7 +90,7 @@ func nextConfigIndex(env []string) (int, error) {
 	}
 	n, err := strconv.Atoi(strings.TrimLeft(raw, " \t\n\v\f\r"))
 	if err != nil || n < 0 {
-		return 0, fmt.Errorf("git: GIT_CONFIG_COUNT=%q is not a non-negative integer; the forge credential cannot be appended to the git config it numbers", raw)
+		return 0, fmt.Errorf("git: GIT_CONFIG_COUNT=%q is not a non-negative integer; no git config entry can be appended to the ones it numbers", raw)
 	}
 	return n, nil
 }

@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/errtrack"
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/webhooks"
-	"github.com/google/uuid"
 )
 
 var ErrProvisionBusy = errors.New("forge: repo provisioning is already running; retry")

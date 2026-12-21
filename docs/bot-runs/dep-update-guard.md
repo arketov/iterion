@@ -7,6 +7,47 @@ commit onto the PR branch, post the verdict comment. Never merges past a
 required check — and only ever the commit it audited. See
 [bots/dep-update-guard/](../../bots/dep-update-guard/).
 
+## 2026-12-09 — 2.16.0: a head already gated re-publishes its verdict, and arms behind it — no live run yet
+
+- Status: **structurally validated, live pending** (iterion.cloud is off
+  after the 2026-12-07 incident). Deterministic witnesses only.
+- What changed, and why. The server arms, enqueues or merges a pull request
+  only behind a gate verdict the SAME run published. The standby of 2.15.0 —
+  continuity's `already_gated`, a head that already carries this App's green
+  for its change — published nothing, so it could arm nothing either: an
+  arming lost by the run that audited the head (arming off at the time, a
+  refused or failed arming) waited for the next run that published, which on
+  a quiet pull request never came.
+  - `already_gated` now routes to `post_feedback` with the verdict on record
+    for the head (`gated_verdict`: `clean`, `committed` or `carried`), pinned
+    to the head prepare read, its origin and `origin_at` travelling, and the
+    earlier review's URL (`gated_url`). `post_feedback` re-publishes it
+    through the same publish-review path, gate context and validation as any
+    verdict; the review says it is a re-publication, links the earlier one
+    and the run (`{{run.url}}`); the marker keeps the original audit, so the
+    age bound is never reset. Then `feedback_health` and `arm_automerge` run
+    as for any publishing run.
+  - Never another head: a re-publication takes no repin, and is withdrawn
+    unless its pin is the head prepare read. Never an upgrade: only a green
+    verdict is re-published, and the gate history read right before the
+    publish must still list that same verdict, from that same original
+    audit, on this head (a hold landed on the change since vetoes it); a
+    `carried` one still needs a check the base requires other than the gate.
+    A withdrawn re-publication publishes nothing, the head's gate stands as
+    published, and the run is not typed as a claim left unanswered (the
+    server claims no gate over a verdict): `gate_disposition` `kept`.
+  - The `continuity_standby` node and `arm_automerge`'s standby door are
+    gone; `carry` and `carry_hold` are unchanged.
+  - `automerge_method: rebase` is now asked of the server as named (the
+    server's verdict accepts `rebase`, and GitHub arms it as `REBASE`); it
+    was refused before.
+- Witnesses: `bots/dep_update_guard_guarantee_test.go` rows 6 (the
+  re-delivery rows on a gate-only base, and the CLEAN control merging the
+  re-published head), 10 (re-published, pinned, armed, with `squash` and
+  `rebase`) and 11 (a rebase between the decision and the publish leaves the
+  new head ungated and unarmed); `dep_update_guard_routing_test.go` pins the
+  edge's mappings.
+
 ## 2026-11-27 — 2.13.2: the verify is sized to the sandbox, and scoped to what the bump reaches (#3785, #3884)
 
 - Revi finding R5d07cf on #3885 (medium): with a CPU request and no CPU limit, `cpu.max` reads `max` and the budget fell back to the node's `nproc`, so `GOMAXPROCS=16` could pass on a large node. The budget is now also capped by the cgroup memory limit (v2 `memory.max`, v1 `memory.limit_in_bytes`) at `verify_mem_per_job_mib` (2048 MiB) per job: an 8 Gi sandbox holds it to 4. Production also gained a sandbox CPU limit of 2 the same day (appsets `38bfc6f`), so its default case reads a quota of 2. Revi's second point is fixed too: a diagnostic `echo` that names `nproc` is no longer rejected, because only the value of a parallelism setting is judged. Mutations: the cap not applied, the next token always read, the v1 limit ignored; each went red on its own case.
@@ -449,8 +490,8 @@ PR Revi had already reviewed:
 1. **It breaks the deployment.** Renovate wrote the digest into
    `charts/iterion/values.yaml`'s `tag:` field, which `_helpers.tpl`
    concatenates with `':'`. Vetty *rendered the helper* instead of reasoning
-   about it: base → `ghcr.io/socialgouv/iterion:3.40.6`, head →
-   `ghcr.io/socialgouv/iterion:@sha256:8f28503…` — an invalid OCI reference that
+   about it: base → `ghcr.io/socialgouv/iterion:3.40.6`, head → <!-- repoint-ghcr:keep -->
+   `ghcr.io/socialgouv/iterion:@sha256:8f28503…` — an invalid OCI reference that <!-- repoint-ghcr:keep -->
    kubelet rejects with `InvalidImageName`, so no pod starts. It also silently
    replaces the chart's `.Chart.AppVersion` tracking with a floating `latest`.
 2. **The pin freezes a vulnerable version.** `mermaid: 11.16.0` evicts the clean
@@ -569,9 +610,9 @@ manifest list — neither of which this repo's arches care about.
 
 - **A flaky non-required check is worse than a failing one.** `cloud-e2e` is
   green on `main` and failed on
-  [#399](https://github.com/SocialGouv/iterion/actions/runs/31629807903/job/94225394077)
+  [#399](https://github.com/iterion-cloud/iterion/actions/runs/31629807903/job/94225394077)
   and on
-  [#417](https://github.com/SocialGouv/iterion/actions/runs/31638317750/job/94254159369)
+  [#417](https://github.com/iterion-cloud/iterion/actions/runs/31638317750/job/94254159369)
   — the latter a **documentation-only PR that cannot break it**. Both links are
   the failing jobs themselves, because a re-run replaces the check rollup and
   the evidence for a flake disappears exactly when someone comes to check it.
@@ -1291,7 +1332,7 @@ class this bot exists to catch in other people's diffs.
 - Versions: bot 2.1.0 → 2.2.0 · iterion `9d5efc6c` (runner image `:edge`
   `sha256:c499ba03`)
 - Method: `/vetty` on
-  [socialgouv/buildkit-operator#5](https://github.com/SocialGouv/buildkit-operator/pull/5)
+  [socialgouv/buildkit-operator#5](https://github.com/SocialGouv-historique/buildkit-operator/pull/5)
   (a `golang:1.26` digest bump), cloud run on `ovh-prod`, sandbox
   `iterion-sandbox-sec:edge`, `gate_context: iterion/review`,
   `arm_automerge: true`.
@@ -1400,7 +1441,7 @@ looked and found nothing".
   provisioning, so it could only ever be false in production. Since a commit
   status lives on one SHA, that made every merge gate self-defeating: the
   status went absent from the head after any push. Observed live on
-  SocialGouv/iterion#300 (20 checks green, PR blocked). Now derived from the
+  iterion-cloud/iterion#300 (20 checks green, PR blocked). Now derived from the
   declared `statuses` scope.
 - A PR event could only launch **one** bot, via a hardcoded fallback, and the
   shared author allowlist was nil'd as soon as one co-enabled bot was open —
@@ -1438,7 +1479,7 @@ asserts on what we sent rather than on what a real peer would accept.
 ## 2026-07-14 — cloud run on a real Dependabot go-minor-patch PR (#182); excellent audit/align/verify, wired via `/vetty` command (run 019f60cf)
 
 - Status: **VALIDATED (cloud, real forge PR)** — Vetty ran end-to-end on a live
-  Dependabot PR ([#182](https://github.com/SocialGouv/iterion/pull/182),
+  Dependabot PR ([#182](https://github.com/iterion-cloud/iterion/pull/182),
   go-minor-patch, 10 modules incl. x/crypto, mongo-driver, aws-sdk, go-selfupdate)
   and produced a correct verdict. The `post_feedback` comment step failed the first
   time on the Anthropic forfait's **session rate-limit** (`failed_resumable`); a
@@ -1491,7 +1532,7 @@ asserts on what we sent rather than on what a real peer would accept.
 ## 2026-07-10 — first CLOUD runs on a real Dependabot PR: HOLD verdict with a real CVE finding, then safe re-verdict (runs 019f4ba8 / 019f4bcb / 019f4d3b)
 - Status: **VALIDATED (cloud, real forge PR)** — the two paths the 07-07 bilan
   asked for both ran live: a real Dependabot PR
-  ([#80](https://github.com/SocialGouv/iterion/pull/80), go-minor-patch, 22
+  ([#80](https://github.com/iterion-cloud/iterion/pull/80), go-minor-patch, 22
   modules) and the real `post_feedback` forge POST, verdict comments posted
   under the App identity `iterion-forge-83fde406[bot]` with re-fetch verify.
 - Versions: bot v2.0.0 · iterion `499957c31`→`6dd452c2a` (fixes landed mid-session).

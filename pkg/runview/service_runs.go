@@ -33,23 +33,36 @@ func resolveBundleName(bundleName, bundlePath string) string {
 // callers that need tenant-scoped lookup (e.g. authorize a WS
 // subscription before upgrading) must use LoadRunCtx.
 func (s *Service) LoadRun(runID string) (*store.Run, error) {
-	return s.store.LoadRun(context.Background(), runID)
+	return s.LoadRunCtx(context.Background(), runID)
 }
 
 // LoadRunCtx is the tenant-aware variant of LoadRun: it propagates the
 // caller's ctx so the mongo store applies the tenant_id filter
 // stamped by requireAuth (store.WithIdentity). A cross-tenant ID
 // resolves to not-found instead of leaking the run document.
+//
+// The run is read through the read door (store.ObserveRunFrom, ADR-181 D8):
+// its header is observed and the record loaded under that binding, so an
+// Exact run is served and a successor born under the ID between the two is
+// refused. The read writes nothing, so it takes no run write lock
+// (store.LockFreeObservation). The binding stays here: a caller that reads
+// or writes the run next under the binding it observed reads it through the
+// door itself.
 func (s *Service) LoadRunCtx(ctx context.Context, runID string) (*store.Run, error) {
-	return s.store.LoadRun(ctx, runID)
+	_, r, err := store.ObserveRunFrom(ctx, s.store, runID, store.LockFreeObservation())
+	return r, err
 }
 
 // RenameRunCtx replaces a run's friendly Name. The run id stays
 // stable; only the human-readable label changes. The store is the
 // source of truth — clients keep their per-runId state and the next
 // snapshot push surfaces the new name.
+//
+// The run is read through the read door and saved under the binding it
+// observed: a successor born under the ID since the read is refused, never
+// renamed.
 func (s *Service) RenameRunCtx(ctx context.Context, runID, name string) (*store.Run, error) {
-	r, err := s.store.LoadRun(ctx, runID)
+	bound, r, err := store.ObserveRunFrom(ctx, s.store, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +70,7 @@ func (s *Service) RenameRunCtx(ctx context.Context, runID, name string) (*store.
 		return r, nil
 	}
 	r.Name = name
-	if err := s.store.SaveRun(ctx, r); err != nil {
+	if err := s.store.SaveRun(bound, r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -81,15 +94,23 @@ var ErrRunNotDeletable = store.ErrRunNotDeletable
 // burning. The studio already disables delete on those; this is the
 // choke the HTTP handler and the MCP escape hatch cross, and prune
 // crosses the same guard at its own delete.
+//
+// The run is read through the read door and deleted under the binding it
+// observed: the delete removes the run the guard judged, never a successor
+// born under the ID since. A delete that stopped part-way leaves its marker
+// beside the record, so the door answers ErrRunDeleted to a retry and
+// `iterion runs prune` finishes the removal; a retry that finishes it needs
+// a store delete that decides under the store's own locks (#4479), which no
+// call under the caller's context can be.
 func (s *Service) DeleteRunCtx(ctx context.Context, runID string) error {
-	r, err := s.store.LoadRun(ctx, runID)
+	bound, r, err := store.ObserveRunFrom(ctx, s.store, runID)
 	if err != nil {
 		return err
 	}
 	if err := store.RunDeletable(r); err != nil {
 		return err
 	}
-	return s.store.DeleteRun(ctx, runID)
+	return s.store.DeleteRun(bound, runID)
 }
 
 // List returns every run in the store filtered by f. The result is
@@ -298,15 +319,18 @@ func (s *Service) ListChildren(ctx context.Context, parentRunID string) ([]RunSu
 // listing surface carries the same derived fields (source-kind
 // classification, shard tuple, active flag).
 func (s *Service) summarize(r *store.Run) RunSummary {
-	return summarizeRun(r, s.manager.Active(r.ID))
+	return summarizeRun(r, s.manager.Active(r.ID), s.Pausable(r.ID))
 }
 
 // summarizeRun is the manager-free core of summarize: it projects a
-// persisted Run into a RunSummary given a precomputed active flag. Shared
-// by the Service (which knows liveness via its manager) and the cross-store
+// persisted Run into a RunSummary given precomputed active and pausable
+// flags. Shared by the Service (which knows liveness via its manager) and the cross-store
 // read path (BuildChildrenFromStore, where runs are owned by another daemon
-// and thus never active in this process).
-func summarizeRun(r *store.Run, active bool) RunSummary {
+// and thus never active in this process). A summary carries no credential
+// stamp, so no reader of it is shown a credential identity: its Error is the
+// run's through store.WithoutCredentialIdentities (the run's snapshot is
+// where an administrator of the run's credentials reads them).
+func summarizeRun(r *store.Run, active, pausable bool) RunSummary {
 	return RunSummary{
 		ID:                r.ID,
 		BirthID:           r.BirthID,
@@ -323,11 +347,12 @@ func summarizeRun(r *store.Run, active bool) RunSummary {
 		CreatedAt:         r.CreatedAt,
 		UpdatedAt:         r.UpdatedAt,
 		FinishedAt:        r.FinishedAt,
-		Error:             r.Error,
+		Error:             store.WithoutCredentialIdentities(r.Error),
 		PreEngineRefusal:  clonePreEngineRefusal(r.PreEngineRefusal),
 		FailureCode:       r.FailureCode,
 		EndReason:         r.EndReason,
 		Active:            active,
+		Pausable:          pausable,
 		FinalCommit:       r.FinalCommit,
 		FinalBranch:       r.FinalBranch,
 		FinalBranchError:  r.FinalBranchError,
@@ -404,7 +429,7 @@ func BuildChildrenFromStore(ctx context.Context, s store.RunStore, parentRunID s
 		if err != nil {
 			continue
 		}
-		out = append(out, summarizeRun(l.Run, false))
+		out = append(out, summarizeRun(l.Run, false, false))
 	}
 	return out, nil
 }
@@ -530,13 +555,27 @@ func (s *Service) SnapshotCtx(ctx context.Context, runID string) (*RunSnapshot, 
 	// already on the target. Best-effort, and only for "pending": "skipped"
 	// is a deliberate branch-only outcome, and failed/conflicted have their
 	// own UX.
-	if r, err := s.store.LoadRun(ctx, runID); err == nil && r.MergeStatus == store.MergeStatusPending {
+	// The run is read through the read door, and the reconciliation writes
+	// under the binding it observed. A snapshot reads far more often than it
+	// reconciles, so the observation takes no run write lock
+	// (store.LockFreeObservation): the merge write takes it, and compares
+	// the binding there.
+	if bound, r, err := store.ObserveRunFrom(ctx, s.store, runID, store.LockFreeObservation()); err == nil && r.MergeStatus == store.MergeStatusPending {
 		// The guard above admits only merge_status=pending, so that is
 		// the only state this CAS can exit from.
-		_, _ = s.reconcileOutOfBandMerge(ctx, r, mergeRepoRoot(r), "",
+		_, _ = s.reconcileOutOfBandMerge(bound, r, mergeRepoRoot(r), "",
 			[]store.MergeStatus{store.MergeStatusPending})
 	}
-	return BuildSnapshot(ctx, s.store, runID)
+	return s.withPausable(BuildSnapshot(ctx, s.store, runID))
+}
+
+// withPausable stamps the live pause capability onto a freshly built
+// snapshot's run header (see RunHeader.Pausable); an error passes through.
+func (s *Service) withPausable(snap *RunSnapshot, err error) (*RunSnapshot, error) {
+	if err == nil && snap != nil {
+		snap.Run.Pausable = s.Pausable(snap.Run.ID)
+	}
+	return snap, err
 }
 
 // SnapshotWithoutReconcileCtx is SnapshotCtx without the out-of-band merge
@@ -546,7 +585,7 @@ func (s *Service) SnapshotCtx(ctx context.Context, runID string) (*RunSnapshot, 
 // load is refused rather than written; every other snapshot — a run
 // socket's included — reconciles.
 func (s *Service) SnapshotWithoutReconcileCtx(ctx context.Context, runID string) (*RunSnapshot, error) {
-	return BuildSnapshot(ctx, s.store, runID)
+	return s.withPausable(BuildSnapshot(ctx, s.store, runID))
 }
 
 // MaxEventsPerPage caps the number of events any single LoadEvents

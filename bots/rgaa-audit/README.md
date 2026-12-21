@@ -215,10 +215,10 @@ jobs:
         with: { node-version: 24 }
       - run: |
           mkdir -p "$HOME/.local/bin"   # install.sh falls back to sudo mv when the directory is missing
-          curl -fsSL https://socialgouv.github.io/iterion/install.sh | INSTALL_DIR="$HOME/.local/bin" sh -s -- "$ITERION_VERSION"
+          curl -fsSL https://iterion-cloud.github.io/iterion/install.sh | INSTALL_DIR="$HOME/.local/bin" sh -s -- "$ITERION_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           npm install -g @anthropic-ai/claude-code
-      - run: iterion bots install https://github.com/SocialGouv/iterion --path bots/rgaa-audit --ref "$ITERION_VERSION"
+      - run: iterion bots install https://github.com/iterion-cloud/iterion --path bots/rgaa-audit --ref "$ITERION_VERSION"
       - run: |
           iterion run .botz/rgaa-audit --sandbox none --no-interactive \
             --max-cost-usd 60 \
@@ -230,7 +230,7 @@ jobs:
 ```
 
 GitLab CI — a Node image, because `prepare` installs the engine with `npm`.
-The published `ghcr.io/socialgouv/iterion` image carries the `node` binary
+The published `ghcr.io/iterion-cloud/iterion` image carries the `node` binary
 but no `npm`, so the engine resolves nowhere there and the run stops at
 `ENGINE_UNRESOLVED`:
 
@@ -244,9 +244,9 @@ rgaa-audit:
     # ANTHROPIC_API_KEY: a masked CI/CD variable. git refuses a clone owned by
     # another uid than the job's, which depends on the runner.
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
-    - curl -fsSL https://socialgouv.github.io/iterion/install.sh | sh -s -- "$ITERION_VERSION"
+    - curl -fsSL https://iterion-cloud.github.io/iterion/install.sh | sh -s -- "$ITERION_VERSION"
     - npm install -g @anthropic-ai/claude-code
-    - iterion bots install https://github.com/SocialGouv/iterion --path bots/rgaa-audit --ref "$ITERION_VERSION"
+    - iterion bots install https://github.com/iterion-cloud/iterion --path bots/rgaa-audit --ref "$ITERION_VERSION"
     - >-
       iterion run .botz/rgaa-audit --sandbox none --no-interactive
       --max-cost-usd 60

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/store"
-	"github.com/google/uuid"
 )
 
 func (e *Engine) pauseHandoffForClaim(r *store.Run, cp *store.Checkpoint) *store.ResumePauseHandoff {

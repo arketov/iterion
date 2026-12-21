@@ -130,6 +130,72 @@ workflow w:
   child the worktree its own `worktree: auto` gives it; a child declared
   without it works in the parent's tree.
 - A depth guard bounds nested subbot recursion. Diagnostic **C119** (no `source`).
+- On the cloud runner, a child refused before any child run is recorded for
+  a reason no redelivery changes — recursion past the depth guard (`subbot
+  recursion too deep`), a source found neither beside the parent nor in the
+  baked catalogue (`subbot source "…": not found beside the parent …`), a
+  child that does not compile (`compile child "…"`), a declared clone
+  credential, a landing intent the child cannot act on, a business-store
+  declaration that does not merge with the parent's (`invalid business-store
+  declaration`), a routing fold for the child that the launch screens refuse —
+  fails the subbot node with `IR_UNLOADABLE`, the refusal's words in the
+  error. That code is
+  deterministic in [`pkg/retrypolicy`](../pkg/retrypolicy/classify.go): the
+  parent ends `failed_resumable`, its delivery is acked rather than
+  redelivered until the run is `DLQ_PARKED`, the attempt's commits are
+  banked, and `run_retry_skipped` says no attempt follows. Fix the bot or
+  ship the child in the runner image, then resume. The other runners settle
+  the same refusals the same way (`runtime.SubbotChildRefusal`, shared by
+  all four): the studio's in-process runner, `iterion run` / `resume` and
+  the dispatcher's direct engine path refuse a child nested past the depth
+  guard, a child that is missing or does not compile (`compile child "…"`),
+  a landing intent the child cannot act on, and — in the studio and the CLI,
+  which merge the child's business stores — a business-store declaration
+  that does not merge with the parent's; the studio also refuses a routing
+  fold its launch screens refuse. The parent ends `failed_resumable` under
+  `IR_UNLOADABLE`, `--auto-resume` does not re-drive the run, and the
+  dispatcher, when its `failed_state` names a state, moves the ticket there
+  instead of retrying it. Two failures stay untyped, so the retry layers
+  re-drive them: on these three runners a `bot://` source that does not
+  resolve (`resolve child "…"`), because `iterion bots update` and
+  `iterion bots sync` rewrite its `bots.lock` and `.botz/` tree in place,
+  file by file, and a tree half-copied at one attempt is whole at the next;
+  and on all four a refusal whose cause carries a transient OS error
+  (`EMFILE`, `ENFILE`, `ENOMEM`, `EAGAIN`, `EINTR`, `EIO`, `ESTALE`) — in
+  its error chain, or in its text where the DSL loader (a main or fragment
+  read, `E046`) or the compiler (a prompt include, `C055`) keeps only the
+  read error's words. The chain includes the probe of the child's bundle: a
+  manifest, `skills/` or `presets/` that cannot be read for another reason
+  than its absence is the error of the bundle's opening, never a "not a
+  bundle" verdict that compiles the child without the prompts only its
+  bundle puts in scope ([bundles](bundles.md#layout)); only a permission or
+  a symlink loop above the child's own directory reads as no bundle there,
+  the shape of another user's file. The text is read where
+  a read error prints the errno — after `path: `, closing the text, the
+  error before a `; ` or a new line, or the read refusal before its ` — `
+  remedy — so an author's name that merely spells one (an include
+  `notes: input/output error.md` that does not exist) stays `IR_UNLOADABLE`.
+  A
+  routing-fold refusal
+  reads the root run's frozen policy and launch rows, the run's permission,
+  and, when neither the run nor the child's node or workflow sets a
+  permission, the runner's `ITERION_PERMISSION`. A resume replays the frozen
+  parts, the run's permission included: change the child bot, relaunch under
+  a corrected policy, rows or run-level permission, or, for a permission no
+  level sets, change the runner's `ITERION_PERMISSION`. A child's own engine
+  floor is refused the same way, under `BOT_REQUIRES_NEWER_ENGINE`
+  ([bundles](bundles.md)), and before every refusal above but the depth
+  guard, a source not found and a bundle that does not open: the floor is
+  read from the child's manifest before the child compiles, so a child
+  written for a newer engine, whose `.bot` syntax this build cannot parse, is
+  refused on its floor and never as `compile child "…"`. A manifest key or value
+  this build does not know is the exception: the strict manifest decode fails
+  while the bundle opens, before the floor can be read, and the child is
+  refused as `compile child "…"` naming the decode error. Both codes are
+  deterministic, so an operator
+  cancel or a drain that lands while the refusal is decided leaves the
+  refusal's record, not `cancelled` or `INTERRUPTED` (the exception the next
+  item states).
 - Stopping the **parent** stops the child through the context it runs under,
   and the parent's own verdict wins: an operator cancel ends the child and
   the parent `cancelled` (never auto-resumed), a drain ends them

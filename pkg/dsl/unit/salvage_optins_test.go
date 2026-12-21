@@ -833,6 +833,7 @@ var unsafeFiles = map[string]string{
 	"pkg/scripthost/confine_linux.go":                 "the landlock_ruleset_attr handed to landlock_create_ruleset(2), which takes a struct pointer and its size",
 	"pkg/scripthost/socketdeny_linux.go":              "the sock_fprog handed to seccomp(2) to install the child's socket-denial filter",
 	"scripts/ci/inpodbench/main.go":                   "the io_uring_params buffer handed to io_uring_setup(2), the escape probe's attempt to get a ring",
+	"pkg/runtime/conflict.go":                         "a string view of the conflict listing's reusable read buffer for the cost pass, which returns counts only and keeps no string of it (TestConflictEntryCost_AllocatesNothingPerLine), and unsafe.Sizeof of the records a listing holds",
 }
 
 // reflectPointerFiles are the production files that turn a reflect.Value
@@ -845,6 +846,7 @@ var reflectPointerFiles = map[string]string{
 	"pkg/backend/model/output_correction_ownership.go": "identity-only memoization while copying cyclic values; no pointer reconstruction or hidden field access",
 	"pkg/dsl/expr/numeric_format.go":                   "identity-only active-path cycle detection; values stay rooted in the active map",
 	"pkg/recordcodec/plan.go":                          "identity-only metadata cycle detection; no reconstructed pointer or access to unexported fields",
+	"pkg/store/run_launch_projection.go":               "identity-only test of whether two runs hold one inputs map (sharesInputs); no pointer reconstruction or dereference through an address",
 	"pkg/valuecodec/encode.go":                         "identity-only exact-value cycle detection; no pointer reconstruction or dereference through an address",
 }
 

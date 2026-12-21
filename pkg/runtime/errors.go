@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/arketov/iterion/pkg/errtrack"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/arketov/iterion/pkg/backend/model"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -82,6 +85,12 @@ const (
 	// the container (sandbox.go's network floor, ADR-162 decision 7): the
 	// proxy env would be a convention, not a floor.
 	ErrCodeSandboxNetworkRefused = store.FailureSandboxNetworkRefused
+	// Raised at sandbox start when the image a writable source chose (the
+	// platform setting, a workflow, a devcontainer, a launch override) is
+	// not admitted by the operator's image policy: not pinned by digest,
+	// outside ITERION_SANDBOX_IMAGE_ALLOW, or a `build:`
+	// (sandbox_image_policy.go).
+	ErrCodeSandboxImageRefused = store.FailureSandboxImageRefused
 	// Raised at sandbox start when the run carries attachments and the
 	// selected driver can neither bind-mount nor copy their directory in
 	// (sandbox_attachments.go). The operator attached the files on purpose;
@@ -181,21 +190,176 @@ type RuntimeError struct {
 	NodeID  string    // node where the error originated (may be empty)
 	Hint    string    // suggested resolution for the user
 	Cause   error     // underlying error (may be nil)
+	// Quotes is the error Message quotes whole (may be nil), named when the
+	// Cause is not that error but something its chain carries — a fan-out
+	// join quoting the branch error it settles on, with the sentinel or the
+	// loop decline that error carries as its Cause — or something that
+	// carries it: an identical tool failure quoting the node's failure, with
+	// the verdict that wraps that failure as its Cause. Error() reads it to
+	// keep out of the tail what the quote already prints. Error() passes it
+	// to errors.Is as the target, so it compares safely with ==: a struct
+	// error whose field holds an uncomparable value panics there.
+	Quotes error
 	// AlsoNeedsForce marks a refusal of its own consent that also names a
 	// change only --force accepts (WithSourceChange,
 	// WithArtifactContractChange): the resume needs both.
 	AlsoNeedsForce bool
 }
 
+// Error prints the code, the message, the node and the cause's text — once.
+// A message that ends by quoting its cause (a node failure's
+// `node "x" execution failed: <cause>`, a subbot node's
+// `subbot "x" (source "y"): <child's error>`), that is the cause's text, or
+// that quotes an error (Quotes) whose chain carries the cause and whose text
+// prints it (a fan-out join quoting its branch's error, with the sentinel
+// that error carries as its cause) keeps the cause out of the tail: printing
+// it again would repeat the text at every level of a nested chain, a subbot
+// tree carrying its leaf's words 2^depth times and a tree of fan-outs its
+// sentinel once per level. A message that quotes an error (Quotes) the cause
+// carries and prints as a quote (an identical tool failure quoting the
+// node's failure, with the verdict wrapping it as its cause) keeps only the
+// cause's own words in the tail (causeBeyondQuote). A cause whose text the
+// message names only by coincidence — elsewhere in the message, inside a
+// word, or in a quoted error whose chain does not carry it and that it does
+// not carry — is printed whole. The cause stays in the chain through Unwrap
+// either way.
 func (e *RuntimeError) Error() string {
 	s := fmt.Sprintf("[%s] %s", e.Code, e.Message)
 	if e.NodeID != "" {
 		s += fmt.Sprintf(" (node: %s)", e.NodeID)
 	}
 	if e.Cause != nil {
-		s += fmt.Sprintf(": %v", e.Cause)
+		if tail, printed := e.causeTail(); printed {
+			s += ": " + tail
+		}
 	}
 	return s
+}
+
+// causeTail is what Error() prints of e.Cause after the message and the node,
+// and whether it prints anything: nothing when the message already prints
+// the cause (messageQuotesCause), the cause's words beyond the quote when the
+// cause carries the error the message quotes (causeBeyondQuote), the cause's
+// whole text otherwise.
+func (e *RuntimeError) causeTail() (string, bool) {
+	cause := fmt.Sprint(e.Cause)
+	if e.messageQuotesCause(cause) {
+		return "", false
+	}
+	if rest, ok := e.causeBeyondQuote(cause); ok {
+		return rest, rest != ""
+	}
+	return cause, true
+}
+
+// messageQuotesCause reports whether the message already prints cause, the
+// text of e.Cause: as its own tail, `...: <cause>`, as its whole text, or
+// inside the error it quotes whole (Quotes) when the message prints that
+// error's text (printsQuote), that error's chain carries e.Cause and its text
+// prints cause as a quote (quotesErrorText).
+func (e *RuntimeError) messageQuotesCause(cause string) bool {
+	if e.Message == cause || strings.HasSuffix(e.Message, ": "+cause) {
+		return true
+	}
+	if e.Quotes == nil || cause == "" || !errors.Is(e.Quotes, e.Cause) {
+		return false
+	}
+	quoted := fmt.Sprint(e.Quotes)
+	return printsQuote(e.Message, quoted) && quotesErrorText(quoted, cause)
+}
+
+// causeBeyondQuote is cause, the text of e.Cause, without the text of the
+// error the message quotes (Quotes): the words the cause adds to what the
+// message already prints, joined where the quote stood. ok is false — the
+// cause is printed whole — unless e.Cause's chain carries Quotes, the message
+// prints Quotes' text (printsQuote), and the cause prints that text as a
+// quote (quoteIndex): a cause that holds the quoted words by coincidence,
+// inside other words or without wrapping the quoted error, keeps them, and so
+// does a cause whose quoted words the message holds only inside its own.
+func (e *RuntimeError) causeBeyondQuote(cause string) (rest string, ok bool) {
+	if e.Quotes == nil || !errors.Is(e.Cause, e.Quotes) {
+		return "", false
+	}
+	quoted := fmt.Sprint(e.Quotes)
+	if quoted == "" || !printsQuote(e.Message, quoted) {
+		return "", false
+	}
+	start, found := quoteIndex(cause, quoted)
+	if !found {
+		return "", false
+	}
+	before, after := cause[:start], cause[start+len(quoted):]
+	before, cut := strings.CutSuffix(before, ": ")
+	if cut && before != "" {
+		return before + after, true
+	}
+	// The quote opened the cause or one of its lines (errors.Join's
+	// separator): what follows it stands on its own, on that line.
+	if a, cut := strings.CutPrefix(after, ": "); cut {
+		after = a
+	} else {
+		after = strings.TrimPrefix(strings.TrimPrefix(after, "\n"), " ")
+	}
+	if after == "" {
+		before = strings.TrimSuffix(before, "\n")
+	}
+	return before + after, true
+}
+
+// printsQuote reports whether text prints quoted with no letter or digit
+// glued to it: a quote whose first or last rune is a letter or a digit is not
+// printed where text holds it only inside a longer word (`exit 1` in
+// `exit 10`); a bracket, a space or a colon around it is a boundary.
+func printsQuote(text, quoted string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], quoted)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		end := start + len(quoted)
+		first, _ := utf8.DecodeRuneInString(quoted)
+		last, _ := utf8.DecodeLastRuneInString(quoted)
+		prev, _ := utf8.DecodeLastRuneInString(text[:start])
+		next, _ := utf8.DecodeRuneInString(text[end:])
+		gluedBefore := isWordRune(first) && isWordRune(prev)
+		gluedAfter := isWordRune(last) && isWordRune(next)
+		if !gluedBefore && !gluedAfter {
+			return true
+		}
+		from = start + 1
+	}
+}
+
+// isWordRune reports whether r is a letter or a digit.
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// quotesErrorText reports whether text prints cause as a quote (quoteIndex).
+func quotesErrorText(text, cause string) bool {
+	_, found := quoteIndex(text, cause)
+	return found
+}
+
+// quoteIndex is where text first prints quoted where an error chain prints a
+// wrapped error: at the start of the text or after `: ` (or a line break,
+// errors.Join's separator), and followed by the end of the text, by `: `, by
+// ` (` — a RuntimeError's ` (node: x)` — or by a line break. It reports false
+// when text holds quoted only inside other words.
+func quoteIndex(text, quoted string) (int, bool) {
+	for from := 0; ; {
+		i := strings.Index(text[from:], quoted)
+		if i < 0 {
+			return 0, false
+		}
+		start := from + i
+		end := start + len(quoted)
+		before, after := text[:start], text[end:]
+		if (before == "" || strings.HasSuffix(before, ": ") || strings.HasSuffix(before, "\n")) &&
+			(after == "" || strings.HasPrefix(after, ": ") || strings.HasPrefix(after, " (") || strings.HasPrefix(after, "\n")) {
+			return start, true
+		}
+		from = start + 1
+	}
 }
 
 func (e *RuntimeError) Unwrap() error { return e.Cause }

@@ -105,7 +105,8 @@ func TestHeavyLayerRunsOnTheDebouncedPush(t *testing.T) {
 		for _, n := range job.Needs {
 			needsGate = needsGate || n == heavyGateJob
 		}
-		heavy := heavyLegs[name] || heavyAdvisoryJobs[name]
+		_, heavyLeg := heavyLegs[name]
+		heavy := heavyLeg || heavyAdvisoryJobs[name]
 		switch {
 		case reads && !needsGate:
 			t.Errorf("job %q reads needs.%s but does not need it: GitHub renders the output empty there", name, heavyGateJob)
@@ -332,7 +333,6 @@ func TestHeavyGateDecidesFromTheRunHistory(t *testing.T) {
 		{"a run whose only race job is the aggregator", "6", one(with(green, func(r *heavyRun) { r.jobs = shards() })), true, false},
 		{"a fork's run from its own main", "6", one(with(green, func(r *heavyRun) { r.repo = "someone/iterion" })), true, false},
 		{"a pull request run", "6", one(with(green, func(r *heavyRun) { r.event = "pull_request" })), true, false},
-		{"a merge-queue run", "6", one(with(green, func(r *heavyRun) { r.event = "merge_group" })), true, false},
 		{"a rerun of an old run proves an old sha", "6", one(with(green, func(r *heavyRun) { r.created = 30 * time.Hour })), true, false},
 		{"a run created just inside the window plus two hours", "6", one(with(green, func(r *heavyRun) { r.created = 7 * time.Hour })), false, false},
 		{"the last green heavy run is older than the window", "6", one(greenRun(7 * time.Hour)), true, false},

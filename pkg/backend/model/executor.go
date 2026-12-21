@@ -50,6 +50,9 @@ type ClawExecutor struct {
 	// toolHeartbeatEvery is the interval of a running tool node's heartbeat
 	// (zero: toolNodeHeartbeatEvery). It exists for tests, not as an option.
 	toolHeartbeatEvery time.Duration
+	// heldUnproven keeps, until Close, the marks of the sandboxed commands
+	// whose sweep could not prove their end (UnprovenSandboxedCommands).
+	heldUnproven heldUnprovenCommands
 
 	registry        *Registry
 	backendRegistry *delegate.Registry // backend registry (claw, claude_code, codex)
@@ -75,6 +78,12 @@ type ClawExecutor struct {
 	cursors         map[string]*ir.CursorDef
 	imageAttachs    map[string]bool // names of image-typed attachments declared in the workflow
 	vars            map[string]any
+	// values is the numeric contract the run read vars under (ADR-181 P9c),
+	// pushed beside them (SetVarsUnder): a route's `when:` gate evaluates in
+	// its mode, at dispatch and at every reader of the chain dispatch walks
+	// (chainReading). The zero value is the legacy contract, the reading of
+	// an executor no run pushed a contract to.
+	values ir.ValueContract
 	// varTypes are the declared types of the workflow's vars, the ones a
 	// launch value is read at before the engine's own reading arrives
 	// (SetLaunchVars). A name absent here is no var of the workflow.
@@ -1257,9 +1266,12 @@ func WithRunFilesGrant(grant store.RunFilesGrant) ClawExecutorOption {
 func (e *ClawExecutor) RunFilesGrant() store.RunFilesGrant { return e.runFilesGrant }
 
 // Close releases resources held by the executor, including MCP server
-// connections and the per-run host secret-file tempdir (host runs only —
-// sandbox runs never populate it).
+// connections, the per-run host secret-file tempdir (host runs only —
+// sandbox runs never populate it), and the marks of the sandboxed commands
+// whose end its nodes could not prove: the engine has recorded the run's
+// verdict by now.
 func (e *ClawExecutor) Close() error {
+	e.heldUnproven.releaseAll()
 	var errs []error
 	if e.mcpManager != nil {
 		errs = append(errs, e.mcpManager.Close())
@@ -1337,12 +1349,37 @@ func (e *ClawExecutor) ensureHostSecretFiles() error {
 // document would be decoded a second time, a `$` in an expanded string
 // expanded again).
 func (e *ClawExecutor) SetVars(vars map[string]any) {
+	e.mergeVars(vars)
+}
+
+// mergeVars merges vars into the executor's map: the one merge SetVars and
+// SetVarsUnder share.
+func (e *ClawExecutor) mergeVars(vars map[string]any) {
 	if e.vars == nil {
 		e.vars = make(map[string]any, len(vars))
 	}
 	for k, v := range vars {
 		e.vars[k] = v
 	}
+}
+
+// SetVarsUnder is SetVars with the numeric contract the run read vars under
+// (delegate.RunValueContract, the engine's pushExecutorVars): the contract
+// replaces the one the executor held, and the vars merge as SetVars merges
+// them. A route's `when:` gate then evaluates in the contract's mode — at
+// dispatch (fallbackWhenActive), at the admission seams that read the chain
+// dispatch walks (EffectiveBackendName, EffectiveFallbackBackends,
+// EffectiveToolNames) and in the view the executor reports
+// (CredentialRouteView) — so an Exact run's gate `vars.n > 9007199254740992`
+// decides 9007199254740993 exactly, where the legacy mode cannot compare the
+// json.Number the run holds. Under the legacy contract it is SetVars, as
+// before any contract existed. Must be called before Execute.
+func (e *ClawExecutor) SetVarsUnder(values delegate.ValueContract, vars map[string]any) {
+	e.values = ir.ValueContract{}
+	if values.Exact() {
+		e.values = ir.ExactValueContract()
+	}
+	e.mergeVars(vars)
 }
 
 // SetLaunchVars seeds the executor with a launch's RAW values, read the way
@@ -1909,6 +1946,16 @@ func (e *ClawExecutor) delegateHooksFor(nodeID string, backendName string, itera
 
 // Execute implements runtime.NodeExecutor.
 func (e *ClawExecutor) Execute(ctx context.Context, node ir.Node, input map[string]any) (map[string]any, error) {
+	// The value contract, derived once from the run's bound format (ADR-181
+	// P9b) before anything else runs, so a context it cannot read is refused
+	// before any effect: every value this node's execution reads off a
+	// backend or a sandbox — a tool node's stdout, claw's answer, the
+	// sandboxed runner's result and relays, the script host's frames —
+	// decodes under it.
+	ctx, err := withNodeValueContract(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model: node %q: %w", node.NodeID(), err)
+	}
 	ctx = WithOutputCorrectionPolicy(ctx, outputCorrectionPolicy(ctx))
 	// Host runs (no sandbox) materialise `as: file` workflow secrets to a
 	// tempdir on the first call so {{secrets.X.path}} resolves to a real

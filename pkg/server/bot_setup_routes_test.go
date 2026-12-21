@@ -157,7 +157,7 @@ func (f *botSetupFixture) summary(t *testing.T, id auth.Identity) (botsetup.BotS
 
 func (f *botSetupFixture) connect(t *testing.T, tenant, id string, status connection.Status) {
 	t.Helper()
-	if err := f.conns.Create(store.WithTenant(context.Background(), tenant), connection.ForgeConnection{ID: id, TenantID: tenant, Provider: connection.ProviderGitHub, Status: status}); err != nil {
+	if err := f.conns.Create(store.WithTenant(context.Background(), tenant), connection.ForgeConnection{ID: id, TenantID: tenant, Provider: connection.ProviderGitHub, Kind: connection.KindGitHubApp, Status: status}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -309,7 +309,7 @@ func TestBotSetup_StepStatesFollowTheContract(t *testing.T) {
 	if err := f.binds.Delete(ctx, "b2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.conns.Update(ctx, connection.ForgeConnection{ID: "c1", TenantID: "t1", Provider: connection.ProviderGitHub, Status: connection.StatusActive}); err != nil {
+	if err := f.conns.Update(ctx, connection.ForgeConnection{ID: "c1", TenantID: "t1", Provider: connection.ProviderGitHub, Kind: connection.KindGitHubApp, Status: connection.StatusActive}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.scheds.Delete(ctx, "s1"); err != nil {
@@ -888,7 +888,7 @@ func TestBotSetup_AWebhookSecretOverrideBindsTheNameForItsDeliveries(t *testing.
 	f := newBotSetupFixture(t)
 	ctx := store.WithTenant(context.Background(), "t1")
 	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "forgebot", Files: map[string]string{
-		botsource.MainBotFile: "secrets:\n  forge_token:\n    as: file\n\n" + testBotMain,
+		botsource.MainBotFile: testBotMain,
 		bundle.ManifestFile:   "name: forgebot\ndescription: d\ninvocations:\n  - kind: command\n    command: { name: fixit, scope: any }\n",
 	}}); err != nil {
 		t.Fatal(err)
@@ -901,7 +901,7 @@ func TestBotSetup_AWebhookSecretOverrideBindsTheNameForItsDeliveries(t *testing.
 	if err := f.hooks.Create(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", webhookActor(cfg.ID), "forgebot", []string{"forge_token"}, cfg.SecretOverrides, nil, nil)
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", webhookActor(cfg.ID), "forgebot", []string{"forge_token"}, cfg.SecretOverrides, nil, nil, nil)
 	if err != nil || res["forge_token"].SourceScope != "webhook-override" {
 		t.Fatalf("the launch resolver = %+v, %v; want forge_token from the webhook override — the premise", res, err)
 	}
@@ -938,7 +938,7 @@ func TestBotSetup_ABindingToAPersonalSecretDangles(t *testing.T) {
 	if err := f.binds.Create(ctx, secrets.BotSecretBinding{ID: "legacy", TenantID: "t1", BotID: "pbot", SecretID: "mine", SecretNameForWorkflow: "api_key"}); err != nil {
 		t.Fatal(err)
 	}
-	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", f.viewer.UserID, "pbot", []string{"api_key"}, nil, nil, nil)
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", f.viewer.UserID, "pbot", []string{"api_key"}, nil, nil, nil, nil)
 	if _, ok := res["api_key"]; ok || err != nil {
 		t.Fatalf("the launch resolver resolved api_key (%v) — the premise is that it drops the binding", err)
 	}
@@ -1024,7 +1024,7 @@ func TestBotSetup_ARepositoryLaunchPinsTheForgeTokenItsWebhookOverrides(t *testi
 	f := newBotSetupFixture(t)
 	ctx := store.WithTenant(context.Background(), "t1")
 	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "forgebot", Files: map[string]string{
-		botsource.MainBotFile: "secrets:\n  forge_token:\n    as: file\n  deploy_key:\n    as: file\n\n" + testBotMain,
+		botsource.MainBotFile: "secrets:\n  deploy_key:\n    as: file\n\n" + testBotMain,
 		bundle.ManifestFile:   "name: forgebot\ndescription: d\ninvocations:\n  - kind: command\n    command: { name: fixit, scope: any }\n",
 	}}); err != nil {
 		t.Fatal(err)
@@ -1117,7 +1117,7 @@ func TestBotSetup_ASubscriptionOverrideBindsTheNameForItsLaunches(t *testing.T) 
 	if err := f.subs.Create(ctx, sub); err != nil {
 		t.Fatal(err)
 	}
-	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", "", "deployer", []string{"deploy_key"}, sub.SecretOverrides, nil, nil)
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", "", "deployer", []string{"deploy_key"}, sub.SecretOverrides, nil, nil, nil)
 	if err != nil || res["deploy_key"].SourceScope != "webhook-override" {
 		t.Fatalf("the launch resolver = %+v, %v; want deploy_key from the subscription's override — the premise", res, err)
 	}

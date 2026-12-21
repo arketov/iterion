@@ -43,6 +43,7 @@ func TestHandler_servesPrometheusText(t *testing.T) {
 	r.BotOverrideUnorderableVersion.WithLabelValues("review-pr").Set(1)
 	r.GatewayAliveRuns.Replace(map[string]float64{"gw.example": 1})
 	r.GatewayAliveRunsUnavailable.Set(0)
+	r.PasswordHashUnsealedAfterArming.Inc()
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -61,6 +62,7 @@ func TestHandler_servesPrometheusText(t *testing.T) {
 		"iterion_bot_override_unorderable_version",
 		"iterion_gateway_alive_runs{",
 		"iterion_gateway_alive_runs_unavailable",
+		"iterion_password_hash_unsealed_after_arming_total",
 	} {
 		if !strings.Contains(string(body), name) {
 			t.Errorf("/metrics body missing %s (registered?):\n%s", name, string(body))
@@ -208,4 +210,23 @@ func TestNew_ServesEveryChildARuleReadsAtZero(t *testing.T) {
 	if len(launchDeniedReasons) == 0 || len(webhookProviders) == 0 || len(launchGateFailOpenArms) == 0 || len(rateLimitBuckets) == 0 {
 		t.Fatal("no launch-denial reason, webhook provider, fail-open arm or rate-limit bucket to create")
 	}
+}
+
+func TestAccessRemovalsOnlyExposeKind(t *testing.T) {
+	r := New()
+	r.AccessRemovalsNotDurableTotal.WithLabelValues("revoke_pat").Inc()
+	families, err := r.reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == "iterion_access_removals_not_durable_total" {
+			m := family.Metric[0]
+			if len(m.Label) != 1 || m.Label[0].GetName() != "kind" || m.Label[0].GetValue() != "revoke_pat" || m.Counter.GetValue() != 1 {
+				t.Error("unexpected label set or count")
+			}
+			return
+		}
+	}
+	t.Fatal("missing removal counter")
 }

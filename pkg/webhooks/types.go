@@ -147,8 +147,10 @@ type Config struct {
 	SignMode               SignatureMode `bson:"sign_mode,omitempty" json:"sign_mode,omitempty"`
 	Enabled                bool          `bson:"enabled" json:"enabled"`
 	TokenHash              string        `bson:"token_hash" json:"-"`
-	TokenLast4             string        `bson:"token_last4" json:"token_last4"`
-	Fingerprint            string        `bson:"fingerprint,omitempty" json:"fingerprint,omitempty"`
+	// TokenLast4 and Fingerprint are the token's descriptors: the API serves
+	// them to the team's administrators only (omitted below that rank).
+	TokenLast4  string `bson:"token_last4" json:"token_last4,omitempty"`
+	Fingerprint string `bson:"fingerprint,omitempty" json:"fingerprint,omitempty"`
 
 	// HMACSecretSealed holds the sealed plaintext used to recompute the
 	// body HMAC for hmac-mode providers (GitHub, Forgejo). Same plaintext
@@ -389,13 +391,18 @@ type Config struct {
 	// (webhookProvenanceRefusal).
 	ForkLanePool string `bson:"fork_lane_pool,omitempty" json:"fork_lane_pool,omitempty"`
 
-	// ForgeBaseURL, when set, pins the forge instance this webhook's bot
-	// token may call back to (e.g. "https://gitlab.example.com"). The
-	// inbound payload's MR-URL host must match it or the delivery is
-	// refused, so a hostile (but secret-authenticated) payload can't
-	// redirect the bot's forge_token to an arbitrary host. Empty = derive
-	// the host from the payload, still gated by the optional global
-	// ITERION_WEBHOOK_FORGE_HOSTS allowlist. GitLab note/MR flows only.
+	// ForgeBaseURL, when set, pins the forge instance this webhook's
+	// deliveries address (e.g. "https://gitlab.example.com"), on every lane.
+	// The inbound payload's own subject URL host must match it, and a
+	// launch's clone URL must be on its exact origin, or the delivery is
+	// refused (pkg/server webhookPinnedSubjectRefusal,
+	// webhookPinnedRepoRefusal). It ADDRESSES, it does not authorize: the
+	// bot's credential is presented there only when its own binding covers
+	// that origin (a connection's managed secret → its connection's forge;
+	// any other secret → the provider's SaaS host or a host listed for that
+	// provider in ITERION_WEBHOOK_FORGE_HOSTS; pkg/server/forge_egress.go).
+	// Empty = derive the host from the payload, gated by the optional
+	// ITERION_WEBHOOK_FORGE_HOSTS allowlist.
 	ForgeBaseURL string `bson:"forge_base_url,omitempty" json:"forge_base_url,omitempty"`
 
 	// Limits.
@@ -946,6 +953,13 @@ type DeferredTarget struct {
 	// would not survive its first retry. Empty on a target legacy routed.
 	SubscriptionID string `bson:"subscription_id,omitempty" json:"subscription_id,omitempty"`
 	RoutedBy       string `bson:"routed_by,omitempty" json:"routed_by,omitempty"`
+	// PRHead and DefaultBranch are the git push facts the verified payload
+	// named — the head branch of a same-repository pull request and the
+	// repository's default branch — parked so a replay decides the same
+	// push allowance the inbound delivery would have. Empty on a target that
+	// names no pull request head, and on a row written before the fields.
+	PRHead        string `bson:"pr_head,omitempty" json:"pr_head,omitempty"`
+	DefaultBranch string `bson:"default_branch,omitempty" json:"default_branch,omitempty"`
 }
 
 // DeferredLaunch parks one webhook delivery's resolved launch for a

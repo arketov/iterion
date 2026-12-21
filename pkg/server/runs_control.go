@@ -235,10 +235,11 @@ func (s *Server) handlePauseRun(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, runview.ErrRunNotActive) {
 			// 409 is the right code for "operator pause is meaningless
 			// right now" — either the run is terminal or it's running
-			// in another process (cloud mode). The studio hides the
-			// Pause button in both cases; this is a defensive guard
-			// against double-clicks racing with status changes.
-			s.httpErrorFor(w, r, http.StatusConflict, "run is not active in this process")
+			// in another process (cloud mode) or as a detached runner.
+			// The studio hides the Pause button from the `pausable` flag
+			// of the run summary / snapshot / board card; this guard
+			// covers races with status changes.
+			s.httpErrorFor(w, r, http.StatusConflict, pauseNotPausableMsg)
 			return
 		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pause: %v", err)
@@ -247,6 +248,10 @@ func (s *Server) handlePauseRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	s.writeJSONFor(w, r, pauseRunResponse{RunID: id, Status: "pause_requested"})
 }
+
+// pauseNotPausableMsg is the 409 / not_active text of an operator pause
+// this process cannot deliver (HTTP and WS share it).
+const pauseNotPausableMsg = "run is not pausable from this process (it is terminal, detached, or owned by another process)"
 
 // forkRunRequest is the body of POST /api/runs/{id}/fork. Mirrors
 // runview.ForkSpec but kept as a separate type so the HTTP wire shape
@@ -324,6 +329,15 @@ func (s *Server) handleForkRun(w http.ResponseWriter, r *http.Request) {
 			s.httpErrorFor(w, r, http.StatusBadRequest, "fork: %v", err)
 			return
 		}
+		// A legacy run on a store that births Exact runs (ADR-181 D5b), and a
+		// run whose clone provenance its Exact child would inherit on a
+		// workspace that does not clone, are refused by name: the run's state,
+		// not a server fault, and the message tells the operator to relaunch,
+		// which the 500 arm would redact.
+		if errors.Is(err, runview.ErrForkOfLegacyRun) || errors.Is(err, runview.ErrForkWithoutClone) {
+			s.httpErrorFor(w, r, http.StatusConflict, "fork: %v", err)
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "fork: %v", err)
 		return
 	}
@@ -338,18 +352,27 @@ func (s *Server) handleForkRun(w http.ResponseWriter, r *http.Request) {
 // grant and neither's verdict nor end may cut it back. A grant already cut
 // back cannot be shared again, and one already gone cannot serve the child at
 // all — its publish will be refused — and the line says so, rather than the
-// child finding out at its publish step.
+// child finding out at its publish step. The child is read through the read
+// door (store.ObserveRun), under its own binding, which an Exact child
+// requires; a child it cannot read is said in the log, its grant then neither
+// bound to it nor shared.
 func (s *Server) shareForkGrant(ctx context.Context, childID string) {
 	if s.cfg.Store == nil || s.forgePublishTokens == nil || childID == "" {
 		return
 	}
-	child, err := s.cfg.Store.LoadRun(store.WithoutTenantFilter(ctx), childID)
-	if err != nil || child == nil {
+	_, child, err := store.ObserveRun(store.WithoutRunDataBinding(store.WithoutTenantFilter(ctx)), s.cfg.Store, childID, store.LockFreeObservation())
+	if err != nil {
+		s.warnf("fork %s: could not read the fork to share the publish grant it inherited — the grant is neither bound to it nor shared, so its grant calls are refused and its parent's verdict or end may cut the grant back: %v", childID, err)
 		return
 	}
 	token := runInputString(child, forgePublishVarToken)
 	if token == "" {
 		return
+	}
+	// The child is bound to the grant like any run holding it: the grant
+	// surfaces act for it, by the run_id it names.
+	if _, err := s.bindGrantRun(token, childID); err != nil {
+		s.warnf("fork %s: could not bind its inherited publish grant to it — every grant call it makes is refused: %v", childID, err)
 	}
 	cutBack, found, err := s.shareGrant(token)
 	switch {

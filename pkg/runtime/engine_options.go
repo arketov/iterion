@@ -14,6 +14,7 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/sandbox"
 	"github.com/arketov/iterion/pkg/scripthost"
+	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/workspacetrack"
 )
@@ -62,6 +63,10 @@ type SharedSandbox struct {
 	// the parent's credential admission read it: an adopted child's own
 	// admission judges its nodes on the same mount (ADR-161 decision 4).
 	CredentialHome credroute.SandboxHomeState
+	// GitPush is the push allowance of the run that owns the sandbox: its
+	// git gateway enforces it for every git command in the container, so a
+	// child whose own allowance is not within it is refused adoption.
+	GitPush secrets.GitPushAllowance
 }
 
 // WithSharedSandbox makes the engine execute every node in the given
@@ -150,7 +155,7 @@ func WithRepoDevbox(mode string) EngineOption {
 // WithSandboxDefaultImage sets the image ref used as fallback when
 // `sandbox: auto` is active but no .devcontainer/devcontainer.json is
 // found. Empty string lets the runtime pick the built-in default
-// (`ghcr.io/socialgouv/iterion-sandbox-slim:<iterion-version>`).
+// (`ghcr.io/iterion-cloud/iterion-sandbox-slim:<iterion-version>`).
 func WithSandboxDefaultImage(ref string) EngineOption {
 	return func(e *Engine) { e.sandboxDefaultImage = ref }
 }
@@ -771,14 +776,12 @@ func WithResumeReceiptID(id string) EngineOption {
 	return func(e *Engine) { e.resumeReceiptID = id }
 }
 
-// WithArtifactContractsPrevalidated avoids re-running the contract-only gate
-// when an in-process launch authority has just validated the same immutable
-// artifact set synchronously. Under enforce, exact checkpoint bodies are still
-// loaded and identity-checked by Resume because they are required to rebuild
-// execution state; legacy/report retain their compatibility behavior. Do not
-// carry this option across a process or queue boundary.
-func WithArtifactContractsPrevalidated(prevalidated bool) EngineOption {
-	return func(e *Engine) { e.artifactContractsChecked = prevalidated }
+// WithResumeCause names why the trigger resumes the run (ADR-184): a
+// capacity retry, a recovery after a lost runner, an operator resume of a
+// run the claim finds queued. It wins over the cause the claim path knows
+// (an answer, a failure), keeping that path's gate; "" leaves the path's own.
+func WithResumeCause(kind store.AttemptCauseKind) EngineOption {
+	return func(e *Engine) { e.resumeCause = kind }
 }
 
 // WithArtifactResumePreflight reuses the immutable artifact bodies loaded by

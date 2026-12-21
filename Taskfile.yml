@@ -110,11 +110,14 @@ tasks:
       # TestExactLanePackagesAreComplete derives the set from the tree (a Go
       # file the lane compiles that references a lane helper, or a file only
       # the lane's build compiles) and holds the union of both lists to it.
-      EXACT_PACKAGES: ./pkg/cli ./pkg/dispatcher ./pkg/runner ./pkg/runtime ./pkg/runview ./pkg/runview/runstream ./pkg/store ./pkg/store/storetest
+      # Both invocations default to the same 30-minute budget: pkg/server
+      # takes about 16 minutes in this build, so a 20-minute budget for the
+      # shared invocation bounds a loaded machine, not a hang.
+      EXACT_PACKAGES: ./internal/subbottest ./pkg/botreplay ./pkg/cli ./pkg/dispatcher ./pkg/operatormcp ./pkg/queue ./pkg/queue/nats ./pkg/runner ./pkg/runtime ./pkg/runview ./pkg/runview/runstream ./pkg/server ./pkg/server/cloudpublisher ./pkg/store ./pkg/store/storetest
       # The Mongo store harness runs alone afterwards, as in CI's
       # mongo-conformance job: its transactions and change streams saturate a
       # shared mongod and starve the suites beside it; sharing one, it runs
-      # past its 20-minute budget.
+      # past the shared invocation's budget.
       EXACT_ALONE_PACKAGES: ./pkg/store/mongo
     preconditions:
       - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
@@ -139,7 +142,7 @@ tasks:
         out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-lane.XXXXXX")
         # Each stream goes to a file and its exit code is read on the next
         # line: never a pipe on a gate command.
-        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1200s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
+        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
         shared=$?
         go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_ALONE_PACKAGES}} > "$out/alone.json" 2> "$out/alone.stderr"
         alone=$?
@@ -255,10 +258,17 @@ tasks:
       ## usable on a bare machine.
       - |
         if ! node e2e/guard.mjs; then
-          echo "task: [test:e2e:ui] SKIPPED — no Playwright chromium: run 'corepack pnpm -C studio exec playwright install chromium' to run the 13-spec studio e2e suite (39 tests). This line being the only output means NOTHING ran."
+          echo "task: [test:e2e:ui] SKIPPED — no Playwright chromium: run 'corepack pnpm -C studio exec playwright install chromium' to run the Studio UI e2e suite. This line being the only output means NOTHING ran."
           exit 0
         fi
         ./node_modules/.bin/playwright test {{.CLI_ARGS}}
+
+  test:e2e:auth:
+    desc: Exercise Studio authentication against the real cloud handlers (requires pinned Chromium)
+    dir: studio
+    deps: [studio:build]
+    cmds:
+      - corepack pnpm exec playwright test --config playwright.auth.config.ts
 
   test:e2e:ui:install:
     desc: Download the Playwright chromium build the studio UI e2e suite needs
@@ -806,7 +816,9 @@ tasks:
   check:
     desc: Run all checks (bot format + lint + deadcode + test + golden replay + studio + pi extension + chart render gate)
     cmds:
-      # gen:check carries map:check, so the map freshness gate runs once.
+      # gen:check carries map:check, so the map freshness gate runs once:
+      # TestNoTaskRunsTwiceInCheck (internal/ciguard) holds every task to one
+      # run, or to the declared repeat its repeatedRunsInCheck pins.
       - task: gen:check
       - task: chart:check
       - task: fmt:check
@@ -838,7 +850,7 @@ tasks:
       - ./scripts/prompt-parity.sh
 
   check:fast:
-    desc: "Fast inner-iteration layer (format + vet + fast-only lint + bot fmt + dsl + map + positioning + prompt parity) — NOT a replacement for `task check`, which stays owed before every push"
+    desc: "Fast inner-iteration layer (format + vet + fast-only lint + bot fmt + dsl + map + positioning + prompt parity) — a SUBSET of `task check`, which the CI runs as the gate (ADR-189)"
     cmds:
       # Sequential on purpose: the point is a fast, stable gate, not maximum
       # parallelism — six Go invocations racing on one GOCACHE made the vet
@@ -916,6 +928,11 @@ tasks:
     cmds:
       - bash scripts/ci/gate.sh {{.CLI_ARGS}}
 
+  ci:release-pins:
+    desc: "Regenerate internal/ciguard/testdata/release_pins from version.yml, release.yml and the Sigstore qualification (after a reviewed change of the release flow's trusted jobs or of the qualification, a Renovate action bump included)"
+    cmds:
+      - ITERION_REGEN_RELEASE_PINS=1 go test -count=1 -run '^TestRegenerateReleasePins$' ./internal/ciguard/
+
   ci:golangci:
     desc: "The local member of CI's `golangci` required check — `golangci-lint run --timeout 15m`, the job's command verbatim. NOT `task lint`, which has `deps: [fmt, vet]` and whose `fmt` runs `go fmt ./...` and REWRITES tracked source: a member that repairs the defect CI fails on and then reports green is worse than no member"
     env:
@@ -931,6 +948,11 @@ tasks:
     desc: "The local member of CI's `vendor-check` required check — go mod verify, then tidy+vendor and `git diff --exit-code`. It REWRITES go.mod, go.sum and vendor/, so it refuses a tree whose own paths are already dirty and must run LAST in any aggregate"
     cmds:
       - bash scripts/ci/vendor-check.sh
+
+  test:mongo:psa:
+    desc: "The password-hash sealing tests gated on ITERION_TEST_MONGO_PSA_*: a three-member primary-secondary-arbiter set on its own docker network (enableTestCommands=1), a healthy phase (the tests stall the secondary with the stopReplProducer failpoint) and a degraded one (secondary stopped, primary restarted into a new term). No CI job runs it: it needs docker. docs/agents/ops/mongo-psa-harness.md"
+    cmds:
+      - bash scripts/tests/mongo-psa.sh
 
   ci:mongo-conformance:
     desc: "The local member of CI's held `mongo-conformance` job (heavy layer: push, nightly, dispatch, ci:full) — a real one-member mongo:8.0 replica set (change streams + transactions), then BOTH `go test` invocations READ FROM the job itself rather than restated here. Needs docker; `ITERION_CI_GATE_EVIDENCE=<dir>` keeps the per-invocation logs and the exit-code matrix"
@@ -1029,6 +1051,27 @@ tasks:
     cmds:
       - go run -mod=vendor ./scripts/docslinks -base {{.BASE}}
 
+  adr:191:model:
+    desc: Rerun ADR-191's frozen executable model (python3 on PATH, about three minutes) and rewrite its committed run log internal/adr191model/model.run.log; outside `task check`, whose `go test ./...` checks the record against the log
+    preconditions:
+      - sh: command -v python3
+        msg: "ADR-191's model runs on python3, which is not on PATH"
+    cmds:
+      # The log is replaced only by a complete run: a failed or interrupted run
+      # leaves the committed log as it was and its output in the .new file.
+      - python3 -I -B internal/adr191model/model.py > internal/adr191model/model.run.log.new
+      - mv internal/adr191model/model.run.log.new internal/adr191model/model.run.log
+
+  adr:191:model:check:
+    desc: Rerun ADR-191's frozen executable model (python3 on PATH, about three minutes) and fail if its output differs from the committed run log, rewriting nothing; outside `task check`
+    preconditions:
+      - sh: command -v python3
+        msg: "ADR-191's model runs on python3, which is not on PATH"
+    env:
+      ITERION_ADR191_MODEL_RUN: "1"
+    cmds:
+      - go test -count=1 -run '^TestModelRunMatchesTheCommittedLog$' -v ./internal/adr191model/
+
   brand:gen:
     desc: Regenerate every committed copy of the brand assets (favicons, app icon, docs logo, pkg/brand, studio mark) from assets/brand/
     cmds:
@@ -1112,28 +1155,9 @@ tasks:
       - ./node_modules/.bin/esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 --external:@earendil-works/* --external:typebox --outfile=../pkg/backend/delegate/piext/asset/iterion-pi.js
 
   pi-ext:check:
-    desc: Typecheck the pi extension and verify the embedded asset matches its source
-    dir: pi-extension
+    desc: Typecheck the pi extension and verify the embedded asset matches its source (scripts/ci/pi-ext-check.sh, the studio job's step verbatim)
     cmds:
-      - task: pi-ext:typecheck
-      # The asset is committed and compiled into the binary, so a stale one
-      # means every pi run silently loads yesterday's extension.
-      #
-      # Rebuild to a TEMP file and compare, rather than rebuilding in place and
-      # running `git diff`: the latter also fails on a legitimately uncommitted
-      # edit, which makes the guard fire during ordinary development and trains
-      # people to ignore it.
-      - |
-        set -e
-        tmp="$(mktemp -t iterion-pi-XXXXXX.js)"
-        trap 'rm -f "$tmp"' EXIT
-        ./node_modules/.bin/esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 \
-          --external:@earendil-works/* --external:typebox --outfile="$tmp" >/dev/null
-        if ! cmp -s "$tmp" ../pkg/backend/delegate/piext/asset/iterion-pi.js; then
-          echo "pi extension asset is stale: pi-extension/src does not match the embedded bundle."
-          echo "Run 'task pi-ext:build' and commit pkg/backend/delegate/piext/asset/iterion-pi.js."
-          exit 1
-        fi
+      - bash scripts/ci/pi-ext-check.sh
 
   studio:build:
     desc: Build the studio frontend
@@ -1601,9 +1625,9 @@ tasks:
         ./scripts/desktop/build-deb.sh amd64
 
   desktop:sign-release:
-    desc: Sign all desktop release artefacts with Ed25519 (requires UPDATER_ED25519_PRIVATE)
+    desc: "Sign a desktop release manifest with ECDSA P-384 (requires UPDATER_SIGNING_KEY, the private key in PEM): task desktop:sign-release -- dist/iterion-desktop-manifest.json"
     cmds:
-      - ./scripts/desktop/sign-release.sh
+      - ./scripts/desktop/sign-release.sh {{.CLI_ARGS}}
 
   desktop:test:
     desc: Run desktop-only Go unit tests (build tag `desktop` excluded — just the platform-neutral subset)
@@ -1705,6 +1729,11 @@ tasks:
 
   chart:check-version:
     desc: Fail if Chart.yaml version or appVersion drifts from package.json (CI gate)
+    # Reached from two places under `check` — `gen:check` calls it and
+    # `chart:check` depends on it, each so that it stands alone — and run
+    # once there: TestNoTaskRunsTwiceInCheck (internal/ciguard) holds every
+    # task to one run.
+    run: once
     cmds:
       - |
         PKG=$(node -p "require('./package.json').version")
@@ -1828,6 +1857,6 @@ tasks:
       - scripts/board-epics-sync.sh {{if eq .APPLY "1"}}--apply{{end}}
 
   docker:build:
-    desc: Build the iterion container image locally (tagged ghcr.io/socialgouv/iterion:dev)
+    desc: Build the iterion container image locally (tagged ghcr.io/iterion-cloud/iterion:dev)
     cmds:
-      - docker build --build-arg VERSION={{.VERSION}} --build-arg COMMIT={{.COMMIT}} -t ghcr.io/socialgouv/iterion:dev .
+      - docker build --build-arg VERSION={{.VERSION}} --build-arg COMMIT={{.COMMIT}} -t ghcr.io/iterion-cloud/iterion:dev .

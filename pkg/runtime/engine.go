@@ -27,6 +27,7 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/sandbox"
 	"github.com/arketov/iterion/pkg/scripthost"
+	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/workspacetrack"
 )
@@ -157,6 +158,16 @@ type scratchDirSetter interface {
 
 type varsSetter interface{ SetVars(map[string]any) }
 
+// varsUnderSetter receives the run's vars with the numeric contract they were
+// read under (ADR-181 P9c, delegate.RunValueContract): the executor evaluates
+// a model route's `when:` gate in that contract's mode, at dispatch and at the
+// admission seams that read its chain. Preferred over varsSetter where the
+// executor implements both (model.ClawExecutor); pushed from pushExecutorVars
+// only.
+type varsUnderSetter interface {
+	SetVarsUnder(delegate.ValueContract, map[string]any)
+}
+
 // Engine executes workflows. It supports sequential execution and
 // parallel fan-out via bounded branch scheduling.
 type Engine struct {
@@ -230,11 +241,13 @@ type Engine struct {
 	recordRetryPause         time.Duration                        // first pause between tries at writing a record a resume decides from (emitRecord); zero is recordRetryPauseDefault
 	expectedResumeStatus     store.RunStatus                      // optional exact CAS source status for a durable host action
 	resumeReceiptID          string                               // durable host action correlation stamped on run_resumed
+	resumeCause              store.AttemptCauseKind               // the trigger's cause for this resume (WithResumeCause); "" = the claim path's own
+	parkResume               bool                                 // this resume re-drives the run's park (ResumePark): its code names the cause
+	pendingAttemptCause      *store.AttemptCause                  // the cause of the attempt the event being emitted opens (markResumed), before any scrubbing
 	onResumeClaimed          func()                               // called once when a resume claims the run (WithOnResumeClaimed)
 	onResumeAdmitted         func()                               // called once when a resume is past its refusals (WithOnResumeAdmitted)
 	queuedAttempt            time.Time                            // the publication of the delivery a queued resume claims for (WithQueuedAttempt)
 	legacyDigestAccepted     bool                                 // the run recorded the bare digest of its bundle's main.bot from before the promotion; accepted, with the artifacts it published under that revision
-	artifactContractsChecked bool                                 // caller already ran the synchronous contract gate for this in-process resume
 	artifactResumePreflight  *ArtifactResumePreflight             // same-run snapshot from the synchronous in-process resume boundary
 	workDir                  string                               // working directory for subprocesses + PROJECT_DIR expansion; defaults to os.Getwd() at Run() time
 	runEnv                   []string                             // project-specific child environment snapshot
@@ -249,6 +262,8 @@ type Engine struct {
 	sandboxDefault           string                               // global ITERION_SANDBOX_DEFAULT value snapshot; set via WithSandboxDefault
 	sandboxDefaultImage      string                               // image ref used as fallback when sandbox: auto and no .devcontainer/devcontainer.json is found; "" lets the runtime pick the built-in pinned to the iterion version; set via WithSandboxDefaultImage
 	sandboxDrivers           map[string]sandbox.DriverConstructor // the driver set the factory selects from; nil = the shipped registry (registry.Default()). Set via WithSandboxDrivers — the seam a composition test uses to drive a REAL sandbox lifecycle against a driver it controls
+	cloudExecution           bool                                 // cloud mode for this engine when cloudExecutionSet: every run must execute inside a container sandbox (cloud_sandbox.go); set via WithCloudExecution
+	cloudExecutionSet        bool                                 // true when WithCloudExecution decided cloudExecution; false defers to the process-level SetCloudExecution
 	sandboxHostStateOverride string                               // CLI/Launch-level override for sandbox.host_state ("auto"|"none"|""); set via WithSandboxHostStateOverride
 	sandboxHostStateDefault  string                               // global ITERION_SANDBOX_HOST_STATE snapshot; set via WithSandboxHostStateDefault
 	loopBudgetGuardOverride  string                               // CLI/Launch-level loop_budget_guard override ("on"|"off"|""); highest precedence, above the workflow block; set via WithLoopBudgetGuard
@@ -268,6 +283,8 @@ type Engine struct {
 	subbotRunner             SubbotRunner                         // optional: host-supplied closure that compiles + runs a child .bot for a `subbot` node. nil → subbot nodes hard-error (the runtime can't compile a child itself — import cycle with runview). Set via WithSubbotRunner.
 	simulation               Simulation                           // a dry run's answers to the waits on the world; zero for every production engine. Set via WithSimulation.
 	sandboxRunObserver       func(sandbox.Run)                    // optional: invoked with the live sandbox Run right after it starts, so the host (cloud runner) can drive mid-run file-secret refresh against the driver's SecretFileRefresher. nil disables it. Set via WithSandboxRunObserver.
+	sandboxGitGateway        *SandboxGitGateway                   // optional: the run's per-run git gateway (host-owned); a sandboxed trusted run binds a listener for it and points the container's git at it. Set via WithSandboxGitGateway
+	gitPushAllowance         secrets.GitPushAllowance             // the run's sealed push allowance; carried to adopting subbot children, which are refused when theirs is wider. Set via WithGitPushAllowance
 	sharedSandbox            *SharedSandbox                       // optional: a PARENT run's live sandbox this engine executes in, instead of starting its own (a subbot child). Set via WithSharedSandbox; nil = this engine decides its own sandbox.
 	// Warm pauses (ADR-183, warm_hold.go): the holder a warm-eligible pause's
 	// sandbox is offered to, the pause noted for that offer, the held sandbox
@@ -548,8 +565,13 @@ type runState struct {
 	// where adding ctx to every signature would 80+ call sites with
 	// no semantic gain — the lifetime of rs IS the lifetime of ctx.
 	// Set in Run() before execLoop().
-	ctx           context.Context
-	runID         string
+	ctx   context.Context
+	runID string
+	// values is the numeric contract the run's bound format selects
+	// (runValueContract): every expression, var, decoded collection, answer
+	// and loop cap of this execution reads under it. Set by startRunState;
+	// a fan-out branch inherits it (cloneRunStateForBranch).
+	values        valueContract
 	codemodeState model.CodemodeState
 	runInputs     map[string]any
 	vars          map[string]any
@@ -1076,9 +1098,38 @@ func setupErrFrom(status store.RunStatus, code store.FailureCode, err error) err
 	}
 }
 
-// newRunState builds a runState with all maps allocated. Resume paths
-// then overwrite specific fields (outputs, loop counters, vars, etc.)
-// from the persisted checkpoint.
+// startRunState builds the runState one execution of run walks its graph
+// with — a launch, a pause's resume, a failure's resume: its context, the
+// value contract the run's bound format selects (runValueContract) and the
+// vars read under that contract. A context that binds another format than
+// the run's record is refused, so an Exact run never reads its values
+// through the legacy contract. A value the exact contract cannot hold is
+// refused (ErrExactValueRefused), never read as its raw text.
+func (e *Engine) startRunState(ctx context.Context, run *store.Run, inputs map[string]any) (*runState, error) {
+	values, err := runValueContract(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	recorded, err := store.NormalizeValueFormat(run.FormatVersion)
+	if err != nil {
+		return nil, err
+	}
+	if values.exact != (recorded == store.ExactValueFormat) {
+		return nil, fmt.Errorf("%w: run %s records format %d, its context binds another", store.ErrValueFormatChanged, run.ID, recorded)
+	}
+	rs := e.newRunState(run.ID, inputs)
+	rs.ctx = ctx
+	rs.values = values
+	if rs.vars, err = e.resolveVarsUnder(ctx, values, inputs, e.logger); err != nil {
+		return nil, err
+	}
+	return rs, nil
+}
+
+// newRunState builds a runState with all maps allocated, under the legacy
+// value contract: an execution builds its state with startRunState. Resume
+// paths then overwrite specific fields (outputs, loop counters, etc.) from
+// the persisted checkpoint.
 func (e *Engine) newRunState(runID string, inputs map[string]any) *runState {
 	rs := &runState{
 		runID:              runID,

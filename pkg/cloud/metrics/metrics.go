@@ -68,7 +68,15 @@ type Registry struct {
 	WebhookThrottledTotal   *prometheus.CounterVec // provider, reason (rate_limited|quota_exceeded|backlog_full)
 	AuthLoginsTotal         *prometheus.CounterVec // result (success|invalid|locked|password_change_required|error)
 	AuthPasswordResetsTotal *prometheus.CounterVec // step (requested|confirmed)
-	LaunchDeniedTotal       *prometheus.CounterVec // reason (org_suspended|monthly_run_quota_exceeded|…)
+	// PasswordHashUnsealedAfterArming counts the unsealed password hashes
+	// read once sealing is armed: hashes written unsealed between the
+	// password-hash-sealing migration and the arming of a pod, each sealed
+	// at its account's next sign-in.
+	PasswordHashUnsealedAfterArming prometheus.Counter
+	// AccessRemovalsNotDurableTotal has one fixed-cardinality label and
+	// never identifies the account or credential being retired.
+	AccessRemovalsNotDurableTotal *prometheus.CounterVec
+	LaunchDeniedTotal             *prometheus.CounterVec // reason (org_suspended|monthly_run_quota_exceeded|…)
 	// LaunchGateFailOpenTotal counts the admission checks a launch passed
 	// because a store or the limiter errored (ADR-175 D5), by arm: one
 	// increment per check skipped, so a launch can count an arm more than
@@ -184,10 +192,12 @@ type Registry struct {
 	// outcome (held, missing: the place is gone and the run parks, error:
 	// the ledger did not answer, expired: the hold lapsed before the claim,
 	// legacy: a message from a publisher older than the guard, resumed
-	// unguarded, unheld_out_of_transit: a delivery that resumes a run holding
-	// nothing — neither alive nor in its transit — while the run's stamp names
-	// a subject its message holds no place for — counted per such subject, the
-	// delivery proceeding)
+	// unguarded, unheld_out_of_transit: a delivery that proceeds for a run
+	// holding nothing — neither alive nor in its transit — while the run's
+	// stamp names a subject its message holds no place for and the ledger
+	// counts nobody on — counted per such subject; since ADR-167 T4b a run
+	// resumed in place while the ledger counts a holder on such a subject
+	// parks instead, counted missing)
 	// and kind (key|gateway). legacy must read 0 before the per-gateway bound
 	// moves to enforce.
 	CapacityReassertTotal *prometheus.CounterVec // stage, outcome, kind
@@ -212,6 +222,18 @@ type Registry struct {
 	// freeze is counted when it fails, a park the store then refused
 	// included.
 	CapacityFrozenProgramTotal *prometheus.CounterVec // source, outcome
+	// IRCopyReapTotal counts what the IR copy reaper did with each copy it
+	// claimed (ADR-186): reaped (object deleted, record forgotten), refused
+	// (the record names a key that is not its copy's own object: left in
+	// place) or error (a claim, a delete or a forget failed: retried once
+	// the claim is stale).
+	IRCopyReapTotal *prometheus.CounterVec // outcome
+	// IRCopyReferenceTotal counts the re-references of an IR copy when a
+	// message that names it starts a new life (ADR-186), by site (park: a
+	// runner parks it on the DLQ; hold: a runner still holds its delivery;
+	// replay: an operator replays it) and
+	// outcome (referenced, adopted, claimed, unknown, error).
+	IRCopyReferenceTotal *prometheus.CounterVec // site, outcome
 }
 
 // Outcomes and stages of CapacityReassertTotal and its siblings.
@@ -315,6 +337,7 @@ var launchGateFailOpenArms = []string{
 // RateLimitFailOpenTotal and RateLimitDeniedTotal.
 var rateLimitBuckets = []string{
 	"login",
+	"mfa",
 	"register",
 	"refresh",
 	"pwproof",
@@ -449,6 +472,14 @@ func New() *Registry {
 		Name: "iterion_auth_logins_total",
 		Help: "Password login attempts by result.",
 	}, []string{"result"})
+	r.AccessRemovalsNotDurableTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_access_removals_not_durable_total",
+		Help: "Access removals applied on the primary without majority acknowledgement, by kind.",
+	}, []string{"kind"})
+	r.PasswordHashUnsealedAfterArming = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "iterion_password_hash_unsealed_after_arming_total",
+		Help: "Unsealed password hashes read once password hash sealing is armed; each is sealed at its account's next sign-in.",
+	})
 	r.AuthPasswordResetsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "iterion_auth_password_resets_total",
 		Help: "Self-service password reset flow progression (requested|confirmed).",
@@ -542,6 +573,14 @@ func New() *Registry {
 		Name: "iterion_capacity_frozen_program_total",
 		Help: "What a runner's park did with the program of the delivery it parked (ADR-167 T4a), by source (capacity: a lost capacity place; usage_window: a provider usage window) and outcome: written (a started run's program frozen for its re-admission), not_started (nothing ran, the re-admission resumes the current bot), freeze_failed or hash_mismatch (a started run parked without its program — its re-admission resumes the current program, refused if it changed). written and not_started count a park once it lands; a failed freeze is counted when it fails, a park the store then refused included.",
 	}, []string{"source", "outcome"})
+	r.IRCopyReapTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_ir_copy_reap_total",
+		Help: "What the IR copy reaper did with each offloaded IR copy it claimed past its retention (ADR-186): reaped (object deleted, ledger record forgotten), refused (the record names a key that is not its copy's own object, left in place) or error (a claim, a delete or a forget failed; a later pass retries once the claim is stale). Only the replica holding the ir-copy-reaper lease counts.",
+	}, []string{"outcome"})
+	r.IRCopyReferenceTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_ir_copy_reference_total",
+		Help: "Re-references of an offloaded IR copy when a message that names it starts a new life (ADR-186), by site (park: a runner parks it on the DLQ; hold: a runner still holds its delivery; replay: an operator replays it) and outcome (referenced; adopted: a copy written before the ledger; claimed: the reaper took it, so a replay is refused; unknown: no record, the copy is gone; error: the ledger did not answer — a park proceeds, and its replay re-checks).",
+	}, []string{"site", "outcome"})
 	r.DLQDepthByPool = newGaugeSnapshot(prometheus.GaugeOpts{
 		Name: "iterion_dlq_depth_by_pool",
 		Help: "Messages parked on each registry-known, non-disabled runner pool DLQ.",
@@ -554,7 +593,7 @@ func New() *Registry {
 		r.LLMTokensTotal, r.LLMCostUSDTotal, r.DelegateIdleDeadlockTotal, r.DelegateBackgroundTotal, r.RunnerHeartbeatErrors, r.WarmHolds, r.WarmHoldOutcomesTotal, r.WarmHoldSeconds,
 		r.RunnerAdmissionRejected, r.RolloutEpochRegression,
 		r.WebhookDeliveriesTotal, r.WebhookThrottledTotal,
-		r.AuthLoginsTotal, r.AuthPasswordResetsTotal,
+		r.AuthLoginsTotal, r.AuthPasswordResetsTotal, r.PasswordHashUnsealedAfterArming, r.AccessRemovalsNotDurableTotal,
 		r.LaunchDeniedTotal, r.LaunchGateFailOpenTotal, r.RateLimitFailOpenTotal, r.RateLimitDeniedTotal,
 		r.RunsOrphanRecovered, r.OrphanSweepErrors, r.DLQDepth, r.DLQDepthByPool,
 		r.BotOverrideShadowsNewer, r.BotShadowCheckUnavailable, r.BotOverrideUnorderableVersion,
@@ -562,7 +601,7 @@ func New() *Registry {
 		r.RunsUsageWindowBlocked, r.RunsRetryScheduled,
 		r.RunsRetryResumed, r.RunsRetryPending, r.RunsRetrySweeps, r.RunsRetryProbes,
 		r.CapacityReassertTotal, r.CapacityTransitEndTotal, r.CapacityLaunchReassertTotal,
-		r.CapacityFrozenProgramTotal,
+		r.CapacityFrozenProgramTotal, r.IRCopyReapTotal, r.IRCopyReferenceTotal,
 	)
 	r.createRuleChildren()
 	return r
@@ -600,6 +639,12 @@ func (r *Registry) createRuleChildren() {
 		for _, outcome := range []string{FrozenProgramFreezeFailed, FrozenProgramHashMismatch} {
 			r.CapacityFrozenProgramTotal.WithLabelValues(source, outcome)
 		}
+	}
+	for _, outcome := range []string{"refused", "error"} {
+		r.IRCopyReapTotal.WithLabelValues(outcome)
+	}
+	for _, site := range []string{"park", "hold", "replay"} {
+		r.IRCopyReferenceTotal.WithLabelValues(site, "error")
 	}
 }
 

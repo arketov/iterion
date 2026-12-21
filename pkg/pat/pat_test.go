@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arketov/iterion/pkg/auth/mfa"
+	"github.com/arketov/iterion/pkg/identity"
 )
 
 func runStoreSuite(t *testing.T, s Store) {
@@ -57,7 +60,7 @@ func runStoreSuite(t *testing.T, s Store) {
 		if err != nil {
 			t.Fatalf("Get after revoke: %v", err)
 		}
-		if got.Usable(now.Add(2 * time.Hour)) {
+		if got.Usable(now.Add(2*time.Hour), NoMaxTTL) {
 			t.Fatal("revoked token still usable")
 		}
 	})
@@ -117,7 +120,7 @@ func runStoreSuite(t *testing.T, s Store) {
 			t.Fatalf("RevokeAllByUser revoked %d token(s), want the one still live", n)
 		}
 		live, _ := s.Get(ctx, "ra-1")
-		if live.RevokedAt == nil || !live.RevokedAt.Equal(at) || live.Usable(at.Add(time.Second)) {
+		if live.RevokedAt == nil || !live.RevokedAt.Equal(at) || live.Usable(at.Add(time.Second), NoMaxTTL) {
 			t.Fatalf("the live token after RevokeAllByUser: %+v", live)
 		}
 		kept, _ := s.Get(ctx, "ra-2")
@@ -130,6 +133,48 @@ func runStoreSuite(t *testing.T, s Store) {
 		}
 		if n, err := s.RevokeAllByUser(ctx, "ra", at.Add(time.Hour)); err != nil || n != 0 {
 			t.Fatalf("a second RevokeAllByUser revoked %d (err %v), want 0", n, err)
+		}
+	})
+
+	t.Run("erase proofs only on revoked rows of the erased account", func(t *testing.T) {
+		proof := mfa.LegacyAssurance(mfa.Anchors{"holder"})
+		for _, row := range []Token{
+			{ID: "erased", UserID: "subject", RevokedAt: &now},
+			{ID: "live", UserID: "subject"},
+			{ID: "other", UserID: "other", RevokedAt: &now},
+		} {
+			row.TokenHash = "fixture-" + row.ID
+			row.CreatedAt = now.Add(-time.Hour)
+			row.Assurance = &proof
+			row.ProofStamp = &identity.ProvenanceStamp{}
+			if err := s.Create(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			if err := s.EraseProofs(ctx, "subject"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, id := range []string{"erased", "live", "other"} {
+			row, err := s.Get(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id == "erased" {
+				if row.Assurance != nil || row.ProofStamp != nil {
+					t.Error("the revoked row retained its personal proofs")
+				}
+			} else if row.Assurance == nil || row.ProofStamp == nil {
+				t.Errorf("the %s row lost its proofs", id)
+			}
+			if id == "live" {
+				if row.RevokedAt != nil {
+					t.Error("the live row was revoked")
+				}
+			} else if row.RevokedAt == nil || !row.RevokedAt.Equal(now) {
+				t.Errorf("the %s row lost its first revocation time", id)
+			}
 		}
 	})
 
@@ -166,7 +211,7 @@ func runStoreSuite(t *testing.T, s Store) {
 		if err != nil {
 			t.Fatalf("Get after disable: %v", err)
 		}
-		if got.DisabledAt == nil || !got.DisabledAt.Equal(first) || got.Usable(first.Add(time.Second)) {
+		if got.DisabledAt == nil || !got.DisabledAt.Equal(first) || got.Usable(first.Add(time.Second), NoMaxTTL) {
 			t.Fatalf("a disabled token reads %+v, want DisabledAt %v and unusable", got, first)
 		}
 		if err := s.Disable(ctx, "d1", first.Add(time.Hour)); err != nil {
@@ -179,7 +224,7 @@ func runStoreSuite(t *testing.T, s Store) {
 			t.Fatalf("Enable: %v", err)
 		}
 		got, _ = s.Get(ctx, "d1")
-		if got.DisabledAt != nil || !got.Usable(first.Add(time.Second)) {
+		if got.DisabledAt != nil || !got.Usable(first.Add(time.Second), NoMaxTTL) {
 			t.Fatalf("an enabled token reads %+v, want no DisabledAt and usable", got)
 		}
 		if err := s.Enable(ctx, "d1"); err != nil {
@@ -206,7 +251,7 @@ func runStoreSuite(t *testing.T, s Store) {
 		if err := s.Enable(ctx, "d2"); !errors.Is(err, ErrRevoked) {
 			t.Fatalf("Enable on a revoked token: %v, want ErrRevoked", err)
 		}
-		if got, _ := s.Get(ctx, "d2"); got.DisabledAt == nil || got.Usable(now.Add(2*time.Hour)) {
+		if got, _ := s.Get(ctx, "d2"); got.DisabledAt == nil || got.Usable(now.Add(2*time.Hour), NoMaxTTL) {
 			t.Fatalf("a refused Enable changed the revoked token: %+v", got)
 		}
 		if err := s.Disable(ctx, "p1", now); !errors.Is(err, ErrRevoked) {
@@ -273,7 +318,7 @@ func TestUsable(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := c.tok.Usable(now); got != c.want {
+			if got := c.tok.Usable(now, NoMaxTTL); got != c.want {
 				t.Fatalf("Usable = %v, want %v", got, c.want)
 			}
 		})

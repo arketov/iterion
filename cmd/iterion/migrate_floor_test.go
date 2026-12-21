@@ -12,11 +12,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/migrate"
+	"github.com/arketov/iterion/pkg/migrate/epoch"
 )
 
 // appliedByANewerBinary records, in l, a step applied by a binary that
@@ -143,8 +145,11 @@ func TestMigrateEpochReportsAnUnknownStepAsTheFloorReadsIt(t *testing.T) {
 	t.Setenv("ITERION_MODE", "")
 	saved, savedJSON := migrateEpochOpts, jsonOutput
 	t.Cleanup(func() { migrateEpochOpts, jsonOutput = saved, savedJSON })
-	migrateEpochOpts.verify, migrateEpochOpts.storeDir = true, root
 	migrateEpochCmd.SetContext(ctx)
+	// The registered steps are applied (nothing to change on a filesystem
+	// store), so --verify passes on them and reports the unknown entries.
+	applyRegisteredSteps(t, root)
+	migrateEpochOpts.verify, migrateEpochOpts.storeDir = true, root
 
 	jsonOutput = false
 	text := captureStdout(t, func() error { return runMigrateEpoch(migrateEpochCmd, nil) })
@@ -244,8 +249,19 @@ func TestBootPathsCheckTheMigrationFloorFirst(t *testing.T) {
 				}
 			}
 
-			if len(floors) != 1 {
-				t.Fatalf("%s calls %s.enforce %d times, want once", tc.fn, tc.floor, len(floors))
+			wantFloors := 1
+			if tc.file == "server.go" {
+				wantFloors = 2
+			}
+			if len(floors) != wantFloors {
+				t.Fatalf("%s calls %s.enforce %d times, want %d", tc.fn, tc.floor, len(floors), wantFloors)
+			}
+			if tc.file == "server.go" {
+				recheck := floors[1]
+				if recheck.Pos() < first["join"] || recheck.Pos() > first["ClaimRunnerEpoch"] ||
+					types.ExprString(recheck.Args[1]) != "mongostore.NewSchemaMigrations(st.DB())" {
+					t.Fatal("the server must recheck its own ledger after joining the fleet and before claiming the epoch")
+				}
 			}
 			floor := floors[0]
 			if direct != floor {
@@ -315,4 +331,31 @@ func returnsRefusal(ifs *ast.IfStmt, floor string) bool {
 	}
 	ret, ok := ifs.Body.List[0].(*ast.ReturnStmt)
 	return ok && len(ret.Results) == 1 && types.ExprString(ret.Results[0]) == "err"
+}
+
+// applyRegisteredSteps censuses and applies every registered step on the
+// filesystem store at root, through the runner `migrate epoch` drives.
+func applyRegisteredSteps(t *testing.T, root string) {
+	t.Helper()
+	reg, err := epoch.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := migrate.OpenFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	r := &migrate.Runner{Registry: reg, Ledger: migrate.NewFSLedger(root), Handles: h, Capabilities: epoch.Capabilities(), Actor: "test"}
+	if _, err := r.Census(context.Background(), nil); err != nil {
+		t.Fatalf("census the registered steps: %v", err)
+	}
+	if _, err := r.Apply(context.Background(), nil, migrate.ApplyOptions{}); err != nil {
+		t.Fatalf("apply the registered steps: %v", err)
+	}
+}
+
+// Retain the single-step test fixture while exercising the shared ticker.
+func watchPasswordSealing(ctx context.Context, ledger sealingLedger, armer passwordSealingArmer, ticks <-chan time.Time, logger *iterlog.Logger, check ringCheck, state *sealingArming) {
+	watchMigrationArms(ctx, ledger, ticks, logger, []migrationArm{passwordArm(armer, check, state)})
 }

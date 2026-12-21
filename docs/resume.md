@@ -12,7 +12,7 @@ checkpoint, not `events.jsonl`, is the authoritative execution state.
 | `paused_waiting_human` | A human node, a mid-agent interaction, or a [recovery pause](#recovery-pauses-re-execute-the-node) on a failed node is waiting for answers. | CLI and `POST /api/runs/{id}/resume`; answers are required. |
 | `failed_resumable` | Execution failed after resumable state was captured. | CLI and HTTP resume; the restart node is re-executed. |
 | `cancelled` | The operator interrupted an active run and the checkpoint was preserved. | CLI and HTTP resume; no answers are required. |
-| `paused_operator` | A Studio soft pause, a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. | CLI and HTTP resume through the failure-style path; no answers are required. |
+| `paused_operator` | A Studio soft pause (`POST /api/runs/{id}/pause`), a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. The soft pause reaches only a run held in-process by the server: a detached (`ITERION_RUNS_DETACHED=1`) or cloud run, or one owned by another process, answers `409`, and the `pausable` field of the run summary, snapshot and board card says so beforehand (cross-process pause is not implemented). | CLI and HTTP resume through the failure-style path; no answers are required. |
 | `running` | Execution should still have an owner. | `--force-stale` can promote a provably stale local run after 60 seconds without an event flush. Server startup also reconciles orphans. |
 | `queued` | Cloud queue state. | Internal publisher/runner resume transport; not a user-selected restart state. |
 | `finished`, `failed` | Successful or non-resumable terminal state. | Cannot resume. |
@@ -117,7 +117,7 @@ it another. The cut is read from the TYPE the site that froze the deadline
 names, never from the words the backend came back with — a sandboxed
 crossing reports a killed runner, and the bare context error the in-node
 retry loop hands up reads exactly like the network needle that would have
-retried it six times ([#2456](https://github.com/SocialGouv/iterion/issues/2456)).
+retried it six times ([#2456](https://github.com/iterion-cloud/iterion/issues/2456)).
 A request-level timeout INSIDE the node is a different thing — the upstream
 client's own bound — and stays the transient fault the longer backoff
 absorbs.
@@ -249,7 +249,7 @@ may outlast: the recovery dispatcher re-runs the node once, and in cloud the
 runner hands the run back to the queue. A command that fails *identically*
 again is not that — nothing between two executions of an unchanged command
 says the next will differ. Measured on run `01a1f47f`
-(2026-11-19, [#3420](https://github.com/SocialGouv/iterion/issues/3420)): a
+(2026-11-19, [#3420](https://github.com/iterion-cloud/iterion/issues/3420)): a
 `curl` exiting 3 on an unresolved template was resumed on its node by every
 redelivery, a sandbox pod rebuilt each time, until an operator cancelled it;
 left alone it ran to the stream's delivery bound, where `DLQ_PARKED`
@@ -1243,6 +1243,17 @@ being parked at once:
   timeline — a continued hold is released at the continuation's claim, so its
   `held_ms` is the wait alone; the run document's `warm_hold` records it (since, until, node,
   runner, pool) while it is live.
+
+**Why an attempt was opened (ADR-184).** Every attempt carries its cause,
+written by the producer that opened it: `started`, `resumed_after_answer` (with
+the gate, its interaction and when the run paused there),
+`resumed_after_failure`, `operator_resume`, `capacity_retry` or `recovered` (a
+runner was lost). An automatic re-drive — a cloud redelivery, `--auto-resume`,
+the board dispatcher's retry — names the cause its park's code proves: a
+capacity park is a capacity retry, a lost runner a recovery. The same cause
+rides on `run_resumed`, with `warm` set for a continuation in place, which
+opens no attempt. The studio opens a run on its
+whole story (totals over every attempt) and labels each attempt by its cause.
 
 Only a pause the run reached at a `human` node stays warm, a review gate's
 every turn included: a reply that leaves the gate waiting again ends its resume

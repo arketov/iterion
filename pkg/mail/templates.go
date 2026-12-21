@@ -1,9 +1,11 @@
 package mail
 
 import (
+	"crypto/sha512"
 	"fmt"
 	"html/template"
 	"strings"
+	"time"
 )
 
 // ResetData parameterises the password-reset email.
@@ -128,4 +130,18 @@ iterion administrator.`, who, d.From, d.To, d.To)
 <p>You now sign in with <b>%s</b>. If you didn't expect this change, contact your iterion administrator.</p>`,
 		template.HTMLEscapeString(who), template.HTMLEscapeString(d.From), template.HTMLEscapeString(d.To), template.HTMLEscapeString(d.To))
 	return Message{To: to, Subject: "Your iterion email address was changed", TextBody: text, HTMLBody: html}
+}
+
+// RenderFactorChanged deliberately knows neither the method nor its material.
+func RenderFactorChanged(to string) Message {
+	const body = "The two-factor sign-in settings on your iterion account have changed. If you did not make this change, contact your iterion administrator immediately."
+	return Message{To: to, Subject: "Your iterion sign-in settings changed", TextBody: body, HTMLBody: "<p>" + body + "</p>"}
+}
+
+// RenderPolicyWarning identifies retries of one owner, setter and due
+// date without sending account, tenant or credential IDs in the message.
+func RenderPolicyWarning(to, user, scope string, due time.Time) Message {
+	key := sha512.Sum384([]byte(fmt.Sprintf("%q/%q/%d", user, scope, due.UnixMilli())))
+	body := "A personal access token on your iterion account will stop working on " + due.UTC().Format("2 January 2006 at 15:04:05 UTC") + ". Sign in, complete the required authentication and replace affected tokens before then."
+	return Message{To: to, MessageID: fmt.Sprintf("mfa-%x@iterion.invalid", key), Subject: "Review your iterion personal access tokens", TextBody: body, HTMLBody: "<p>" + body + "</p>"}
 }

@@ -1,13 +1,13 @@
-# ADR-194 — WEEEK sync v2 narrows the refusals of ADR-193
+# ADR-194 — WEEEK sync v2 narrows the refusals of ADR-203
 
 - **Status**: Accepted — the design of the second version of the WEEEK integration, decided with its specification (the feature folder [`docs/features/weeek-sync-v2/`](../features/weeek-sync-v2/spec/Index.md) holds the full text; this record is the decision list).
 - **Date**: 2026-12-08
-- **Amends**: [ADR-193](193-weeek-board-sync.md)
+- **Amends**: [ADR-203](203-weeek-board-sync.md)
 - **Relates to**: [ADR-097](097-github-projects-v2-board-sync.md) (the GitHub board sync this family follows), [ADR-117](117-server-side-leader-lease-for-idempotent-nets.md) (the leader lease the sync still does not use)
 
 ## Context
 
-[ADR-193](193-weeek-board-sync.md) joins one WEEEK board to the native board and syncs one field, the status. It records three refusals that the operators now ask to lift: *the card gets no labels* (decision 7), *two-way text and label sync — widens the conflict surface to free text* (Rejected), and *pre-filling the map by column names* (Rejected). It also fixes one board per binding, one entry state for every new card and a status map keyed by column id.
+[ADR-203](203-weeek-board-sync.md) joins one WEEEK board to the native board and syncs one field, the status. It records three refusals that the operators now ask to lift: *the card gets no labels* (decision 7), *two-way text and label sync — widens the conflict surface to free text* (Rejected), and *pre-filling the map by column names* (Rejected). It also fixes one board per binding, one entry state for every new card and a status map keyed by column id.
 
 Real WEEEK projects are not one board: a sprint board appears every sprint, a task moves between boards, people tag tasks and discuss them in comments. The operators want the whole project synced, imports chosen by column name, tags and labels kept together, comments carried across, and one broken board not to stop the rest.
 
@@ -18,10 +18,10 @@ Real WEEEK projects are not one board: a sprint board appears every sprint, a ta
 3. **The binding is a project, and names replace ids.** All boards of the project are read; import follows operator rules "column name → state" and an optional assignee filter instead of one entry state; the status map is keyed by column name (compared without case and edge spaces) and a move goes to the column of that name on the board the task is on. Nothing is pre-filled — the operator writes the rows — which is the narrowed form of the second refusal. A name that is missing, or twin on one board, makes only that row or that move inert and shown, never an error.
 4. **A card is linked to a task, not to a board.** The card id comes from the binding key and the task id; the board that decided the state (the *own board* of the link) changes when the task leaves it, and a task on two boards is one card.
 5. **Failure is isolated by level.** A board that cannot be read, a task or a comment that cannot be written does not stop the pass: the outcome is *partial*, the list of what failed is shown and kept, and the next pass repeats it. A refused token, a project that is gone and an unconfirmed write still suspend the binding; a 429 still ends the pass without decisions on unread data.
-6. **Two flags replace two rules.** Forcing a card to `done` when its task is completed (ADR-193 decision 6) and setting the completion flag on `done` (decision 5) are each a switch of the binding.
+6. **Two flags replace two rules.** Forcing a card to `done` when its task is completed (ADR-203 decision 6) and setting the completion flag on `done` (decision 5) are each a switch of the binding.
 7. **The record format is replaced, with no migration.** No v1 binding exists in any store, so there is nothing to convert; a local file of the old version is refused untouched. All new durable state — the record, the label base, the pairs, the cursor of the comment walk — lives in the two stores that already exist, file and Mongo, under their contract suites.
 
-What stays as ADR-193 decided: the integration consumes existing seams and branches nowhere in the engine; one binding per team; the sealed token; every write confirmed by a read; polling only, no webhooks; election per binding with a lease; suspension on hard facts; cards are never deleted; subtasks block their parent; the status conflict rule and the rules for leaving `done` and `blocked`; text copied at creation only.
+What stays as ADR-203 decided: the integration consumes existing seams and branches nowhere in the engine; one binding per team; the sealed token; every write confirmed by a read; polling only, no webhooks; election per binding with a lease; suspension on hard facts; cards are never deleted; subtasks block their parent; the status conflict rule and the rules for leaving `done` and `blocked`; text copied at creation only.
 
 ## Consequences
 

@@ -3,6 +3,7 @@ package operatormcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -389,7 +390,7 @@ func handleLocalRunGet(ctx context.Context, s *Server, raw json.RawMessage) (str
 	if err != nil {
 		return "", false, err
 	}
-	r, err := st.LoadRun(ctx, args.RunID)
+	_, r, err := store.ObserveRunFrom(ctx, st, args.RunID, store.LockFreeObservation())
 	if err != nil {
 		return "", false, err
 	}
@@ -480,7 +481,11 @@ func handleLocalRunEvents(ctx context.Context, s *Server, raw json.RawMessage) (
 	if err != nil {
 		return "", false, err
 	}
-	events, err := st.LoadEventsRange(ctx, args.RunID, args.Since, 0, limit)
+	readCtx, err := doorReadContext(ctx, st, args.RunID)
+	if err != nil {
+		return "", false, err
+	}
+	events, err := st.LoadEventsRange(readCtx, args.RunID, args.Since, 0, limit)
 	if err != nil {
 		return "", false, err
 	}
@@ -489,6 +494,24 @@ func handleLocalRunEvents(ctx context.Context, s *Server, raw json.RawMessage) (
 		return "", false, err
 	}
 	return out, false, nil
+}
+
+// doorReadContext reads the run a local tool is asked about through the read
+// door, for a tool that then reads the run's stream or log: that read is made
+// under the context returned, bound to the run that was read. The tool writes
+// nothing to the run, so the header is observed without the run's write lock
+// (store.LockFreeObservation). A run the store never held keeps the answer
+// its bare read gave (an empty stream, no log yet): the bare context is
+// returned for it. Every other refusal of the door is the tool's own.
+func doorReadContext(ctx context.Context, st store.RunStore, runID string) (context.Context, error) {
+	bound, _, err := store.ObserveRunFrom(ctx, st, runID, store.LockFreeObservation())
+	if err != nil {
+		if errors.Is(err, store.ErrRunNotFound) {
+			return ctx, nil //nolint:nilerr // a run the store never held keeps its bare read's answer
+		}
+		return nil, err
+	}
+	return bound, nil
 }
 
 // localRunLogCap bounds the bytes a single local_run_log call returns so
@@ -518,7 +541,11 @@ func handleLocalRunLog(ctx context.Context, s *Server, raw json.RawMessage) (str
 	if logs == nil {
 		return "", false, fmt.Errorf("run store %s does not persist run logs", s.StoreDir)
 	}
-	size, err := logs.RunLogSize(ctx, args.RunID)
+	readCtx, err := doorReadContext(ctx, st, args.RunID)
+	if err != nil {
+		return "", false, err
+	}
+	size, err := logs.RunLogSize(readCtx, args.RunID)
 	if err != nil {
 		return "", false, err
 	}
@@ -531,7 +558,7 @@ func handleLocalRunLog(ctx context.Context, s *Server, raw json.RawMessage) (str
 	if size > localRunLogCap {
 		from = size - localRunLogCap
 	}
-	data, err := logs.ReadRunLogRange(ctx, args.RunID, from, 0)
+	data, err := logs.ReadRunLogRange(readCtx, args.RunID, from, 0)
 	if err != nil {
 		return "", false, err
 	}
@@ -686,7 +713,7 @@ func handleLocalRun(ctx context.Context, s *Server, raw json.RawMessage) (string
 	for k, v := range args.Vars {
 		inputs[k] = v
 	}
-	if _, err := st.CreateRun(ctx, runID, vres.WorkflowName, inputs); err != nil {
+	if err := birthLocalRun(ctx, st, runID, vres.WorkflowName, inputs); err != nil {
 		return "", false, fmt.Errorf("create run doc: %w", err)
 	}
 
@@ -739,6 +766,37 @@ func handleLocalRun(ctx context.Context, s *Server, raw json.RawMessage) (string
 	return out, false, nil
 }
 
+// ErrLocalRunNotBornExact refuses a local_run on a store whose birth policy
+// births Exact × Incarnation (ADR-181 D3, D5b): the run is executed by a
+// detached `iterion run --background`, whose engine options this server does
+// not build, so it cannot birth the launch preimage that engine's first stamp
+// would find equal. Nothing was written; launch the bot with `iterion run`.
+// It wraps the store's refusal, a store.ErrExplicitBindingRefused.
+var ErrLocalRunNotBornExact = errors.New("operatormcp: the operator MCP's local run is executed by a detached runner whose launch it cannot freeze, and this store births Exact runs only: launch it with `iterion run`")
+
+// birthLocalRun births the run doc a local_run pre-creates through the
+// store's birth port (ADR-181 D3): the doc this tool has always created, its
+// workflow name and inputs, running, frozen with the explicit legacy binding
+// (format 1 × protocol 0) the store's CreateRun gives it, which the detached
+// runner's engine claims, stamps and saves as every legacy start does. The
+// store reads its birth policy under its own lock, at the seal and again at
+// the insert: a store that births Exact × Incarnation refuses the explicit
+// binding (store.ErrExplicitBindingRefused), answered here as
+// ErrLocalRunNotBornExact; every other refusal of the boundary (a censused,
+// applying or unreadable ledger) is returned as the store gave it.
+func birthLocalRun(ctx context.Context, st store.RunStore, runID, workflowName string, inputs map[string]any) error {
+	spec := store.RunCreateSpec{ID: runID, WorkflowName: workflowName, Inputs: inputs, Format: store.LegacyValueFormat, DataProtocol: store.HistoricalRunData}
+	launch, err := store.FreezeRunCreateSpec(ctx, spec, store.Run{ID: runID, WorkflowName: workflowName, Inputs: inputs})
+	if err != nil {
+		return err
+	}
+	_, err = store.PersistLaunchBirth(ctx, st, launch)
+	if errors.Is(err, store.ErrExplicitBindingRefused) {
+		return fmt.Errorf("%w: %w", ErrLocalRunNotBornExact, err)
+	}
+	return err
+}
+
 func handleLocalResume(ctx context.Context, s *Server, raw json.RawMessage) (string, bool, error) {
 	var args struct {
 		RunID    string            `json:"run_id"`
@@ -758,7 +816,10 @@ func handleLocalResume(ctx context.Context, s *Server, raw json.RawMessage) (str
 	if err != nil {
 		return "", false, err
 	}
-	r, err := st.LoadRun(ctx, args.RunID)
+	// The run is read through the read door (store.ObserveRunFrom), without
+	// the run's write lock (store.LockFreeObservation): the resume that
+	// follows is a runner of its own, no write under the binding it observed.
+	_, r, err := store.ObserveRunFrom(ctx, st, args.RunID, store.LockFreeObservation())
 	if err != nil {
 		return "", false, err
 	}
@@ -832,7 +893,9 @@ func handleLocalRunCancel(ctx context.Context, s *Server, raw json.RawMessage) (
 	if err != nil {
 		return "", false, err
 	}
-	r, err := st.LoadRun(ctx, args.RunID)
+	// The run is read through the read door (store.ObserveRunFrom): the
+	// repair below writes the run under the binding that read observed.
+	bound, r, err := store.ObserveRunFrom(ctx, st, args.RunID)
 	if err != nil {
 		return "", false, err
 	}
@@ -884,7 +947,7 @@ func handleLocalRunCancel(ctx context.Context, s *Server, raw json.RawMessage) (
 			}
 		}
 		msg := fmt.Sprintf("runner process (pid %d) died without reaching a terminal status; marked failed_resumable by local_run_cancel", pid)
-		if uerr := st.UpdateRunStatus(ctx, r.ID, store.RunStatusFailedResumable, msg); uerr != nil {
+		if uerr := st.UpdateRunStatus(bound, r.ID, store.RunStatusFailedResumable, msg); uerr != nil {
 			return "", false, fmt.Errorf("mark run %s failed_resumable: %w", r.ID, uerr)
 		}
 		out, err := marshalText(map[string]any{

@@ -481,7 +481,7 @@ func TestTheBackendTableIsADR178sTierA(t *testing.T) {
 }
 
 func TestEveryEntryLinksItsSectionOnTheMigrationPage(t *testing.T) {
-	const want = "https://github.com/SocialGouv/iterion/blob/main/docs/migrations/v8.md#"
+	const want = "https://github.com/iterion-cloud/iterion/blob/main/docs/migrations/v8.md#"
 	all := removed.All()
 	if len(all) == 0 {
 		t.Fatal("the registry declares nothing")

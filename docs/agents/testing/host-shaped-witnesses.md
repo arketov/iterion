@@ -1,6 +1,6 @@
 # When a test measures its host
 
-Re-audit for [#2912](https://github.com/SocialGouv/iterion/issues/2912),
+Re-audit for [#2912](https://github.com/iterion-cloud/iterion/issues/2912),
 2026-11-03, against `9cdd04bae`. The six previously recorded packages and
 the Kubernetes probe are collected here; historical failures and re-check
 dates remain in [the flake register](flakes.md).
@@ -8,7 +8,7 @@ dates remain in [the flake register](flakes.md).
 | Package / witness | What the current witness measures | Remaining dependence |
 |---|---|---|
 | `pkg/lease`: `TestRun_aLeaderWhosePassesFindNothingToDoKeepsItsLease` | Virtual-time lease renewal across four TTLs; no healthy peer may take over | The scenario runs in `synctest`, including its waits |
-| `pkg/dsl/parser`: `TestBrokenListSplicesStayLinear` | Quadrupling input against a 6x ratio of counted stream and stack-replay steps | None: no clock. A median wall-clock ratio read 8.1x on a loaded pod ([#3731](https://github.com/SocialGouv/iterion/issues/3731)) |
+| `pkg/dsl/parser`: `TestBrokenListSplicesStayLinear` | Quadrupling input against a 6x ratio of counted stream and stack-replay steps | None: no clock. A median wall-clock ratio read 8.1x on a loaded pod ([#3731](https://github.com/iterion-cloud/iterion/issues/3731)) |
 | `pkg/dsl/expr`: `TestEvalWorkBudgetCountsNodeEvaluations` | An actual budget-exceeded refusal on 18M node evaluations | A two-minute wall-clock tripwire remains; it is not a virtual-time proof |
 | `pkg/botinstall`: `TestAnInstallTakesTheLockOfEveryFileItWritesOrRemoves` | Named lock refusal and unchanged bytes while an owned lock is held | Two-second lock wait and ten-second watchdog remain |
 | `pkg/backend/delegate`: `TestBackground_ADeliveredResultNoLongerHoldsTheGrace` | Delivered-result notification, wrap-up request and elapsed time | Ten-second ceiling against the configured twenty-second result wait remains |
@@ -37,7 +37,7 @@ a signal, ratio or virtual-time fix; increasing a constant is not the repair.
 `TestBackground_AWrapUpTheCLINeverTakesIsAFastNamedError` exercises a CLI that
 reads the wrap-up but never replays it. In the local full gate on 2026-11-04,
 the correct named timeout fired after 2.18 s while the subprocess had not yet
-logged that read ([PR #3007](https://github.com/SocialGouv/iterion/pull/3007)).
+logged that read ([PR #3007](https://github.com/iterion-cloud/iterion/pull/3007)).
 A FIFO holding the fake CLI before its drain reproduces the same failure.
 
 This scenario now arms the real take timer, then waits for a complete tagged
@@ -50,7 +50,7 @@ witness. Re-check on 2026-11-11 and on changes to the timer or fake CLI.
 ## What the codemode posture bench paid for measuring its host
 
 Five, from [the posture bench](deployment-posture-bench.md)
-([#3155](https://github.com/SocialGouv/iterion/issues/3155)). Each was a green
+([#3155](https://github.com/iterion-cloud/iterion/issues/3155)). Each was a green
 that meant nothing, and each was found by writing the mutant rather than by
 re-reading the code.
 
@@ -80,7 +80,7 @@ re-reading the code.
 
 ## WebSocket fixture shutdown
 
-[#3013](https://github.com/SocialGouv/iterion/issues/3013): original ack witness fails cleanup 5/100 under race; removing the fixture join reproduces it.
+[#3013](https://github.com/iterion-cloud/iterion/issues/3013): original ack witness fails cleanup 5/100 under race; removing the fixture join reproduces it.
 
 Test server owns stream subscriptions: stop admission, cancel, then join event/chunk producers before directory cleanup. An unsubscribe ack alone does not join them. Ack assertions and production behavior unchanged; corrected ack100 and family3 pass.
 
@@ -98,8 +98,23 @@ Re-check: At the next cancellation, with the durations above.
 
 ## Fan-out admission deadline
 
-[#2852](https://github.com/SocialGouv/iterion/issues/2852), [#3013](https://github.com/SocialGouv/iterion/issues/3013): the 2 s guard re-flaked before run creation; a 2.2 s pre-entry delay reproduces it.
+[#2852](https://github.com/iterion-cloud/iterion/issues/2852), [#3013](https://github.com/iterion-cloud/iterion/issues/3013): the 2 s guard re-flaked before run creation; a 2.2 s pre-entry delay reproduces it.
 
 Each scenario uses synctest with the real 2 s context deadline and unchanged 25 ms grace. The outer test owns scratch and grace restoration until every bubble goroutine joins. Deadline Err/Cause, outcome and event assertions remain; cause-only, omitted classification, abandoned-result and producer-release mutations fail.
 
 Re-check: 2026-11-13; fan-out lifecycle changes.
+
+
+## Host suspend
+
+[#4180](https://github.com/iterion-cloud/iterion/issues/4180): each red local gate below spans a deep suspend in the kernel log (local time). On 9 Dec, a run from 01:20 to 09:30 spans a sleep from 01:32 to 09:22. On 12 Dec, runs from 02:01 to 09:05 and from 01:59 to 09:02 span a sleep from 02:09 to 08:48.
+
+- `TestMongoBoundReadsIgnoreANewlineSuffixedTenantKey/f2`: `TransactionExceededLifetimeLimitSeconds`; no isolated rerun on record.
+- `TestNewWarnsOnANonPrimaryReadPreference_Mongo`: `MaxTimeMSExpired` on an index's write concern; alone 10/10.
+- `TestClawAndClaudeSchemaExhaustionHaveSameLifecycle` (pkg/runtime/recovery): alone 5/5.
+
+Go's monotonic timers skip the sleep. A limit timed on a clock that counts it, the wall clock or a peer process's own, can trip at resume.
+
+**No test verdict**: a gate the host slept through is void, whatever it printed. Before reading a red local gate, compare its window with `journalctl -k -g 'PM: suspend'`; on an overlap, rerun it awake. No test change: no bound inside a test can absorb a jump of hours.
+
+Re-check: 2026-12-13, and at the next red local gate that spans a night.

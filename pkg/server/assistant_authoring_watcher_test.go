@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/arketov/iterion/pkg/botregistry"
 	iterlog "github.com/arketov/iterion/pkg/log"
-	"github.com/fsnotify/fsnotify"
 )
 
 func TestAuthoringLocalDelayedWatcherEventsKeepCurrentSourceObservable(t *testing.T) {

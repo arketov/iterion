@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/budgetfloor"
 	"github.com/arketov/iterion/pkg/llmroute"
 	"github.com/arketov/iterion/pkg/platformcfg"
+	"github.com/arketov/iterion/pkg/sandbox/imagepolicy"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/usagecap"
 )
@@ -100,7 +102,7 @@ func (s *Server) registerAdminSettingsFamilyRoutes() {
 	}
 	if s.platformCredsStore != nil {
 		s.mux.Handle("GET /api/admin/settings/platform-credentials", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminGetPlatformCredentials)))
-		s.mux.Handle("PUT /api/admin/settings/platform-credentials", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminPutPlatformCredentials)))
+		s.mux.Handle("PUT /api/admin/settings/platform-credentials", s.requireSuperAdmin(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handleAdminPutPlatformCredentials))))
 	}
 	if s.budgetFloorStore != nil {
 		s.mux.Handle("GET /api/admin/settings/budget-floor", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminGetBudgetFloor)))
@@ -253,7 +255,10 @@ func (s *Server) handleAdminPutBudgetFloor(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if cas, ok := s.budgetFloorStore.(platformcfg.CASStore[budgetfloor.Policy]); ok {
-		wrote, err := cas.PutIfUnchanged(r.Context(), pol, prev)
+		wrote, err, answered := s.platformCAS(w, r, true, "platform-budget", []any{pol, prev}, func(tx context.Context) (bool, error) { return cas.PutIfUnchanged(tx, pol, prev) })
+		if answered {
+			return
+		}
 		if err != nil {
 			s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
 			return
@@ -263,8 +268,7 @@ func (s *Server) handleAdminPutBudgetFloor(w http.ResponseWriter, r *http.Reques
 				"the budget floor changed since it was read — re-read it and re-apply the edit (`iterion remote admin budget-floor` retries this by itself)")
 			return
 		}
-	} else if err := s.budgetFloorStore.Put(r.Context(), pol); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+	} else if !s.platformWrite(w, r, "platform-budget", []any{pol, prev}, func(tx context.Context) error { return s.budgetFloorStore.Put(tx, pol) }) {
 		return
 	}
 	// Reach this replica's own gates now instead of at the TTL — the same
@@ -399,8 +403,7 @@ func (s *Server) handleAdminPutPlatformCredentials(w http.ResponseWriter, r *htt
 		return
 	}
 	rec.UpdatedBy = s.requestUserID(r)
-	if err := s.platformCredsStore.Put(r.Context(), *rec); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+	if !s.platformWrite(w, r, "platform-credentials", patch, func(tx context.Context) error { return s.platformCredsStore.Put(tx, *rec) }) {
 		return
 	}
 	if s.platformCreds != nil {
@@ -478,8 +481,7 @@ func (s *Server) handleAdminPutBotRoles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rec.UpdatedBy = s.requestUserID(r)
-	if err := s.botRolesStore.Put(r.Context(), *rec); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+	if !s.platformWrite(w, r, "platform-bot-roles", patch, func(tx context.Context) error { return s.botRolesStore.Put(tx, *rec) }) {
 		return
 	}
 	s.botRoles.Invalidate()
@@ -500,12 +502,40 @@ func (s *Server) handleAdminGetSandboxSettings(w http.ResponseWriter, r *http.Re
 	if rec != nil && rec.DefaultImage != nil {
 		origin = "db"
 	}
+	warning := rec.DigestWarning()
+	if refusal := s.sandboxDefaultImageRefusal(rec); refusal != nil {
+		// A value stored before the policy existed, or one the allow-list
+		// has since narrowed past: the runner refuses every run it pins.
+		warning = refusal.Error() + " — every `sandbox: auto` run this value reaches is refused at start until it is replaced or cleared"
+	}
 	s.writeJSONFor(w, r, sandboxSettingsView{
 		Stored:                rec,
 		EffectiveDefaultImage: s.effectiveSandboxImageSetting(r.Context()),
 		Origin:                origin,
-		Warning:               rec.DigestWarning(),
+		Warning:               warning,
 	})
+}
+
+// sandboxImagePolicy is the operator's sandbox image policy as this server
+// reads it (pkg/sandbox/imagepolicy): armed in cloud mode, and in local mode
+// once ITERION_SANDBOX_IMAGE_ALLOW is set.
+func (s *Server) sandboxImagePolicy() (imagepolicy.Policy, error) {
+	return imagepolicy.Load(strings.EqualFold(s.cfg.Mode, "cloud"))
+}
+
+// sandboxDefaultImageRefusal is the policy's answer for the stored platform
+// default image, nil when it is unset or admitted. A policy that cannot be
+// read answers as a refusal: the runner refuses on it too.
+func (s *Server) sandboxDefaultImageRefusal(rec *platformcfg.Sandbox) error {
+	ref := rec.EffectiveImage()
+	if ref == "" {
+		return nil
+	}
+	policy, err := s.sandboxImagePolicy()
+	if err != nil {
+		return err
+	}
+	return policy.Check("default_image", ref)
 }
 
 func (s *Server) handleAdminPutSandboxSettings(w http.ResponseWriter, r *http.Request) {
@@ -542,9 +572,16 @@ func (s *Server) handleAdminPutSandboxSettings(w http.ResponseWriter, r *http.Re
 		s.httpErrorFor(w, r, http.StatusBadRequest, "%v", err)
 		return
 	}
+	// The image every `sandbox: auto` run of the platform starts from: the
+	// operator's image policy decides, at the write as at the run start
+	// (pkg/runtime's admitSandboxImagePolicy), so a session holding the
+	// super-admin role cannot point the fleet at an image it built.
+	if err := s.sandboxDefaultImageRefusal(rec); err != nil {
+		s.httpErrorCode(w, r, http.StatusBadRequest, "sandbox_image_refused", "%v", err)
+		return
+	}
 	rec.UpdatedBy = s.requestUserID(r)
-	if err := s.sandboxCfgStore.Put(r.Context(), *rec); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+	if !s.platformWrite(w, r, "platform-sandbox", patch, func(tx context.Context) error { return s.sandboxCfgStore.Put(tx, *rec) }) {
 		return
 	}
 	s.sandboxCfg.Invalidate()
@@ -659,7 +696,10 @@ func (s *Server) handleAdminPutBotVars(w http.ResponseWriter, r *http.Request) {
 	// race is a loud 409 — the operator re-runs the command against the
 	// fresh state.
 	if cas, ok := s.botVarsStore.(platformcfg.CASStore[platformcfg.BotVars]); ok {
-		wrote, err := cas.PutIfUnchanged(r.Context(), *rec, prevUpdatedAt)
+		wrote, err, answered := s.platformCAS(w, r, true, "platform-bot-vars", patch, func(tx context.Context) (bool, error) { return cas.PutIfUnchanged(tx, *rec, prevUpdatedAt) })
+		if answered {
+			return
+		}
 		if err != nil {
 			s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
 			return
@@ -668,8 +708,7 @@ func (s *Server) handleAdminPutBotVars(w http.ResponseWriter, r *http.Request) {
 			s.httpErrorFor(w, r, http.StatusConflict, "bot vars changed concurrently — re-read and retry")
 			return
 		}
-	} else if err := s.botVarsStore.Put(r.Context(), *rec); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+	} else if !s.platformWrite(w, r, "platform-bot-vars", patch, func(tx context.Context) error { return s.botVarsStore.Put(tx, *rec) }) {
 		return
 	}
 	s.botVars.Invalidate()
