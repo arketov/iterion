@@ -1346,7 +1346,7 @@ so a new id-addressed route cannot land unclassified:
 | `GET` | `/api/runs/{id}/attachments/{name}` | viewer | Download an attachment |
 | `GET` | `/api/runs/{id}/attachments/{name}/url` | viewer | Pre-signed S3 URL |
 | `POST` | `/api/runs/{id}/cancel` | member | Cancel a running run |
-| `POST` | `/api/runs/{id}/pause` | member | Pause |
+| `POST` | `/api/runs/{id}/pause` | member | Pause (in-process runs only; `409` for detached, cloud or foreign-process runs — see `pausable` on the run summary) |
 | `POST` | `/api/runs/{id}/resume` | member | Resume (re-publishes through the queue) |
 | `POST` | `/api/runs/{id}/fork` | member | Fork at a prior turn |
 | `POST` | `/api/runs/{id}/merge` | member | Land the run's storage branch on a target branch. For a **repo-targeted** run — whose workspace is gone by the time it returns — the server materialises its own clone of the launch ref, runs the same merge pipeline, and pushes the advanced target back to the forge (never force). The merge is persisted as merged only once the forge has it; a refused push records `merge_status=failed`. A `commit_message` over 65536 bytes or a `merge_into` over 4096 is refused 400 (`merge_request_over_bound`) before any claim. |
