@@ -44,8 +44,10 @@ type Stats struct {
 	// pass it is replaced by the counter `errors` (see the core).
 	Errors int
 	// Skips is the number of moves the status step left out (the readout
-	// `degraded.skips`).
-	Skips int
+	// `degraded.skips`); SkipsAbsent and SkipsAmbiguous are its two reasons.
+	Skips          int
+	SkipsAbsent    int
+	SkipsAmbiguous int
 	// Labels are the numbers of the label step (P8.1).
 	Labels LabelStats
 	// Comments are the numbers of the comment step (P8.2) and of the copies of
@@ -147,9 +149,14 @@ type Pass struct {
 	// P8.2 sets it to the first task it did not process whole, or to zero when
 	// its walk is complete.
 	CommentCursor int64
+	// Positions is where the status step left each task it decided about on its
+	// own board: the written and confirmed values, else the snapshot's. A task
+	// without an entry is where the snapshot read it.
+	Positions map[int64]TaskPosition
 	// UnconfirmedKey is the key of "the same write" (part 5) a step sets
 	// before it returns an unconfirmed-write error; the core counts the
-	// passes in a row by it.
+	// passes in a row by it. A step that goes on to the other tasks records its
+	// unconfirmed writes with noteUnconfirmed instead.
 	UnconfirmedKey string
 	// Confirmed are the keys of the writes of this pass the confirming read
 	// confirmed (or found the task gone after): a counter of unconfirmed writes
@@ -170,6 +177,35 @@ type Pass struct {
 	keepDegraded bool
 	// added are the items of Failures already there, by their key.
 	added map[failureKey]bool
+	// unconfirmed is the unconfirmed write of the pass that counts towards the
+	// suspension: the one of the smallest task. settled are the tasks decided
+	// with no write left unconfirmed.
+	unconfirmed *unconfirmedWrite
+	settled     map[int64]bool
+}
+
+// TaskPosition is where a task lies on its own board: its column and its flag
+// of completion.
+type TaskPosition struct {
+	Column    int64
+	Completed bool
+}
+
+// unconfirmedWrite is a write the confirming read did not confirm: the key of
+// "the same write", its task and the error.
+type unconfirmedWrite struct {
+	key  string
+	task int64
+	err  error
+}
+
+// noteUnconfirmed records an unconfirmed write. Of several in one pass only the
+// one of the smallest task counts (status-sync spec, "Неподтверждённая
+// запись", п. 1).
+func (p *Pass) noteUnconfirmed(key string, task int64, err error) {
+	if p.unconfirmed == nil || task < p.unconfirmed.task {
+		p.unconfirmed = &unconfirmedWrite{key: key, task: task, err: err}
+	}
 }
 
 // StepFunc is one of the steps P4…P8.2. It returns nil when the step is done,

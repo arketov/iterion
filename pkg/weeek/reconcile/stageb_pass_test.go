@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -370,16 +371,31 @@ func unconfirmedHarness(t *testing.T) (*harness, *Reconciler, *weeektest.Rule) {
 	return h, h.reconciler(), rule
 }
 
+// wantFailures requires the items of the failure list of a partial pass to be
+// exactly these, as "<operation>:<task>:<class>".
+func (h *harness) wantFailures(rep Report, want ...string) {
+	h.t.Helper()
+	requireStatus(h.t, rep, StatusPartial)
+	lp := h.get().LastPass
+	var got []string
+	for _, f := range lp.Failures {
+		got = append(got, fmt.Sprintf("%s:%d:%s", f.Operation, f.TaskID, f.Class))
+	}
+	if lp.Outcome != binding.OutcomePartial || strings.Join(got, ",") != strings.Join(want, ",") {
+		h.t.Fatalf("outcome %s, failures = %v, want %v", lp.Outcome, got, want)
+	}
+}
+
 func TestStageB_ASuccessThatChangedNothingIsNotConfirmedAndNothingAdvances(t *testing.T) {
-	// ФТ-18.1: 200 success:true without a change of the task. The pass ends
-	// with the error, the card and the link are as they were, the count of the
-	// series is 1 with the key of the write, and the next tick tries again.
+	// ФТ-18.1: 200 success:true without a change of the task. The card is an
+	// item of a partial pass, the card and the link are as they were, the count
+	// of the series is 1 with the key of the write, and the next tick tries
+	// again.
 	h, r, _ := unconfirmedHarness(t)
 	before := h.fingerprint()
 
 	rep := h.run(r)
-	requireStatus(t, rep, StatusError)
-	requireClass(t, rep, ClassWriteUnconfirmed)
+	h.wantFailures(rep, "confirm_task:5001:write_unconfirmed")
 	wantBuckets(t, rep, Stats{Processed: 1, Errors: 1})
 	if got := h.fingerprint(); got != before {
 		t.Fatalf("the native board changed:\nbefore %s\nafter  %s", before, got)
@@ -389,8 +405,8 @@ func TestStageB_ASuccessThatChangedNothingIsNotConfirmedAndNothingAdvances(t *te
 	if b.Unconfirmed == nil || b.Unconfirmed.Key != "5001:103:-" || b.Unconfirmed.Streak != 1 {
 		t.Fatalf("unconfirmed = %+v", b.Unconfirmed)
 	}
-	if b.LastError == nil || b.LastError.Class != string(ClassWriteUnconfirmed) || b.FailureStreak != 1 || b.SuspendedReason != "" {
-		t.Fatalf("last error %+v, streak %d, suspended %q", b.LastError, b.FailureStreak, b.SuspendedReason)
+	if b.FailureStreak != 0 || !b.RetryNotBefore.IsZero() || b.SuspendedReason != "" {
+		t.Fatalf("streak %d, retry %v, suspended %q: one task is no error of the pass", b.FailureStreak, b.RetryNotBefore, b.SuspendedReason)
 	}
 	if lp := b.LastPass; lp.Counters.Errors != 1 || lp.Counters.Moved != 0 {
 		t.Fatalf("the record's counters = %+v", lp.Counters)
@@ -400,7 +416,7 @@ func TestStageB_ASuccessThatChangedNothingIsNotConfirmedAndNothingAdvances(t *te
 	}
 
 	rep = h.later(r)
-	requireClass(t, rep, ClassWriteUnconfirmed)
+	h.wantFailures(rep, "confirm_task:5001:write_unconfirmed")
 	if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Streak != 2 {
 		t.Fatalf("after the second pass: %+v", b.Unconfirmed)
 	}
@@ -416,7 +432,11 @@ func TestStageB_TheThirdPassInARowWithTheSameUnconfirmedWriteSuspendsTheBinding(
 	var rep Report
 	for i := 1; i <= 3; i++ {
 		rep = h.later(r)
-		requireClass(t, rep, ClassWriteUnconfirmed)
+		if i < 3 {
+			h.wantFailures(rep, "confirm_task:5001:write_unconfirmed")
+		} else {
+			requireClass(t, rep, ClassWriteUnconfirmed)
+		}
 		if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Streak != i {
 			t.Fatalf("pass %d: unconfirmed = %+v", i, b.Unconfirmed)
 		}
@@ -441,7 +461,7 @@ func TestStageB_AConfirmedWriteErasesTheCountOfTheSeries(t *testing.T) {
 	// ФТ-18.2: the third pass would have suspended; the write is confirmed
 	// before it, and the counter is gone.
 	h, r, rule := unconfirmedHarness(t)
-	requireClass(t, h.run(r), ClassWriteUnconfirmed)
+	requireStatus(t, h.run(r), StatusPartial)
 	h.w.CancelRule(rule)
 
 	rep := h.later(r)
@@ -462,15 +482,20 @@ func TestStageB_AConfirmedWriteErasesTheCountEvenWhenTheNextCardFailsTheSamePass
 	}
 	rule := h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/5001/board-column", Action: weeektest.NoChange()})
 	r := h.reconciler()
-	requireClass(t, h.run(r), ClassWriteUnconfirmed)
+	// The card after the unconfirmed one is carried out in the same pass.
+	rep := h.run(r)
+	h.wantFailures(rep, "confirm_task:5001:write_unconfirmed")
+	wantBuckets(t, rep, Stats{Processed: 2, MovedToWeeek: 1, Errors: 1})
+	h.wantTask(5002, colProg, false)
+	h.operatorMove(5002, native.StateReady)
 	if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Key != "5001:103:-" {
 		t.Fatalf("unconfirmed = %+v", b.Unconfirmed)
 	}
 	h.w.CancelRule(rule)
 	h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/5002/board-column", Action: weeektest.Respond(503, "")})
 
-	rep := h.later(r)
-	requireClass(t, rep, ClassUnavailable)
+	rep = h.later(r)
+	h.wantFailures(rep, "move_column:5002:weeek_unavailable")
 	wantBuckets(t, rep, Stats{Processed: 2, MovedToWeeek: 1, Errors: 1})
 	if b := h.get(); b.Unconfirmed != nil {
 		t.Fatalf("the confirmed write left its count: %+v", b.Unconfirmed)
@@ -481,13 +506,13 @@ func TestStageB_ADifferentWriteStartsTheCountAgain(t *testing.T) {
 	// ФТ-18: the key carries the targets; a card moved once more is another
 	// write.
 	h, r, _ := unconfirmedHarness(t)
-	requireClass(t, h.run(r), ClassWriteUnconfirmed)
+	requireStatus(t, h.run(r), StatusPartial)
 	if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Key != "5001:103:-" || b.Unconfirmed.Streak != 1 {
 		t.Fatalf("unconfirmed = %+v", b.Unconfirmed)
 	}
 	h.operatorMove(5001, native.StateDone)
 
-	requireClass(t, h.later(r), ClassWriteUnconfirmed)
+	requireStatus(t, h.later(r), StatusPartial)
 	if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Key != "5001:101:1" || b.Unconfirmed.Streak != 1 {
 		t.Fatalf("unconfirmed = %+v, want the new key with a count of 1", b.Unconfirmed)
 	}
@@ -500,7 +525,7 @@ func TestStageB_AnUnconfirmedFlagIsCountedByItsOwnKey(t *testing.T) {
 	h.operatorMove(5001, native.StateDone)
 	h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/complete", Action: weeektest.NoChange()})
 	rep := h.run(h.reconciler())
-	requireClass(t, rep, ClassWriteUnconfirmed)
+	h.wantFailures(rep, "confirm_task:5001:write_unconfirmed")
 	if b := h.get(); b.Unconfirmed == nil || b.Unconfirmed.Key != "5001:-:1" {
 		t.Fatalf("unconfirmed = %+v", b.Unconfirmed)
 	}
@@ -518,8 +543,7 @@ func TestStageB_AnInterruptionBetweenTheColumnAndTheFlagIsFinishedByTheNextPassW
 	r := h.reconciler()
 
 	rep := h.run(r)
-	requireStatus(t, rep, StatusError)
-	requireClass(t, rep, ClassUnavailable)
+	h.wantFailures(rep, "set_completed:5001:weeek_unavailable")
 	wantBuckets(t, rep, Stats{Processed: 1, Errors: 1})
 	h.wantWrites(0, "5001/board-column", "5001/complete")
 	h.wantTask(5001, colDone, false)
@@ -546,7 +570,7 @@ func TestStageB_AnInterruptionBetweenTheFlagAndTheColumnOfAReopenIsFinishedWithT
 	h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/board-column", Nth: 1, Action: weeektest.Respond(503, "")})
 	r := h.reconciler()
 
-	requireClass(t, h.run(r), ClassUnavailable)
+	h.wantFailures(h.run(r), "move_column:5001:weeek_unavailable")
 	h.wantWrites(0, "5001/un-complete", "5001/board-column")
 	h.wantTask(5001, colDone, false)
 	h.wantLink(5001, native.StateDone, colDone, true)
@@ -566,11 +590,12 @@ func TestStageB_TheFirstErrorOfTheClientEndsTheStageAndTheCardsAfterItAreLeftToT
 		h.pair(id, native.StateReady, colReady, false)
 		h.operatorMove(id, native.StateInProgress)
 	}
-	h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/board-column", Nth: 1, Action: weeektest.Respond(503, "")})
+	h.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/board-column", Nth: 1, Action: weeektest.Respond(429, "")})
 	r := h.reconciler()
 
 	rep := h.run(r)
 	requireStatus(t, rep, StatusError)
+	requireClass(t, rep, ClassRateLimited)
 	wantBuckets(t, rep, Stats{Processed: 1, Errors: 1})
 	h.wantWrites(0, "5001/board-column")
 	h.wantTask(5002, colReady, false)

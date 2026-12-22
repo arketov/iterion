@@ -331,9 +331,18 @@ func TestProjectImport_ASubtaskOnAnotherBoardBlocksItsParent(t *testing.T) {
 
 	moved := at(1, nil, colAll2)
 	h.w.AddTask(moved)
+	// The status writes the new own board of the parent on its link and nothing
+	// else: the card and the blocker stay, and the next pass is at rest.
+	if rep := h.run(r); rep.Status != StatusOK {
+		t.Fatalf("status %s", rep.Status)
+	}
+	h.requireCard(1, "backlog", board2, colAll2)
+	if got := h.blockersOf(1); !equalStrings(got, []string{subID}) || !h.placed(2) {
+		t.Fatalf("after the move of the parent: blockers %v, flag %v", got, h.placed(2))
+	}
 	before := h.fingerprint()
 	if rep := h.run(r); rep.Status != StatusOK || h.fingerprint() != before {
-		t.Fatalf("a move of the parent changed the board (%s)", rep.Status)
+		t.Fatalf("a pass after the move changed the board (%s)", rep.Status)
 	}
 
 	if err := h.board.Delete(parentID); err != nil {

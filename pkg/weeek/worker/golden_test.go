@@ -22,6 +22,22 @@ const goldenPath = "testdata/pass_lines.golden"
 // columnDoing is the column the map of the status passes gives to in_progress.
 const columnDoing = int64(102)
 
+// byNames turns the record of a status pass into its v2 form: the open tasks of
+// "Todo" are imported into backlog, and the map names the columns.
+func byNames(wd *world) binding.Settings {
+	filter := false
+	return binding.Settings{
+		ProjectID: projID, IntervalSeconds: binding.SettingsOf(wd.record(teamOne)).IntervalSeconds,
+		AssigneeFilter: &filter, MarkCompletedOnDone: true,
+		ImportRules: []binding.ImportRule{{State: "backlog", ColumnName: "Todo"}},
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "in_progress", ColumnName: "Doing"},
+			{State: "done", ColumnName: "Finished"},
+		},
+	}
+}
+
 // Г1: the line of the log of a pass, byte for byte, for every outcome the
 // architecture spec gives ("Строка прохода"): ok, cut at each step, partial
 // (cut too), error with its class, suspended, and the repeat of a class
@@ -126,9 +142,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 		// projection of exactly one write, the column (a move to done would
 		// also set the flag, and an applied flag changes the next plan).
 		wd.weeek.AddColumn(weeektest.ColumnSpec{ID: columnDoing, BoardID: boardA, Name: "Doing"})
-		set := binding.SettingsOf(wd.record(teamOne))
-		set.Mapping = append(set.Mapping, binding.MapRow{State: "in_progress", ColumnID: columnDoing})
-		if _, err := wd.a.UpdateSettings(wd.ctx, teamOne, set); err != nil {
+		if _, err := wd.a.UpdateSettings(wd.ctx, teamOne, byNames(wd)); err != nil {
 			t.Fatalf("update the map: %v", err)
 		}
 		r := wd.replica("replica-a", wd.a)

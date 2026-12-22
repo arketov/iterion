@@ -15,8 +15,9 @@
 // advances the link); P8.1 and P8.2 are empty. PassSteps is the assembly. The
 // import works over every board of the project (the survey and the classes of
 // the tasks: survey.go, classes.go; the names of the columns: columns.go; the
-// own board of a task: ownboard.go); until the status of v2 the status steps
-// run over the board of a v1 record (bridge.go).
+// own board of a task: ownboard.go), and so does the status, which carries the
+// state of a card into the column of that name on the own board of its task.
+// The import of a v1 record still works over its one board (bridge.go).
 //
 // The package depends on the client through the interface client.ProjectAPI,
 // on the binding store, on the store of the native board and on the token
@@ -36,6 +37,8 @@ import (
 	"os"
 	"runtime/debug"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/arketov/iterion/pkg/dispatcher/native"
@@ -516,6 +519,18 @@ func (n *run) finish(end ending) Report {
 	}
 	streak := 0
 
+	// The unconfirmed write the pass counts, and how many passes in a row it
+	// has now been unconfirmed: the third ends the pass with it.
+	cand := n.p.unconfirmed
+	count := 0
+	if cand != nil {
+		count = unconfirmedStreak(fresh, cand.key)
+		if count >= failureThreshold && end.kind != endError {
+			end = ending{kind: endError, err: classify(cand.err)}
+			n.p.UnconfirmedKey, n.p.EndedOnCard = cand.key, true
+		}
+	}
+
 	switch end.kind {
 	case endOK, endCut:
 		// A pass that went to its end, or was cut, is no error: the series
@@ -532,7 +547,7 @@ func (n *run) finish(end ending) Report {
 		if end.kind == endOK && res.LastPass.Outcome == binding.OutcomeOK {
 			res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
 		} else {
-			n.clearConfirmed(fresh, &res)
+			n.clearSettled(fresh, &res)
 		}
 	case endError:
 		pe := end.err
@@ -557,14 +572,16 @@ func (n *run) finish(end ending) Report {
 			if key == "" {
 				key = fmt.Sprintf("%d:-:-", pe.taskID)
 			}
-			count := 1
-			if fresh.Unconfirmed != nil && fresh.Unconfirmed.Key == key {
-				count = fresh.Unconfirmed.Streak + 1
-			}
-			res.Unconfirmed = binding.Replace(binding.Unconfirmed{Key: key, Streak: count})
-			if count >= failureThreshold {
+			streakOf := unconfirmedStreak(fresh, key)
+			res.Unconfirmed = binding.Replace(binding.Unconfirmed{Key: key, Streak: streakOf})
+			if streakOf >= failureThreshold {
 				reason = binding.SuspendedWriteUnconfirmed
 			}
+		}
+		// A third unconfirmed write suspends even when another error ended the
+		// pass, unless that error has a suspension of its own.
+		if cand != nil && count >= failureThreshold && reason == "" {
+			reason = binding.SuspendedWriteUnconfirmed
 		}
 		res.Error = &binding.LastError{Class: string(pe.class), Message: pe.text, At: now}
 		// The pause: only when a request went to WEEEK in this pass, and not
@@ -588,8 +605,11 @@ func (n *run) finish(end ending) Report {
 		}
 		counters.Errors = max(e, 1)
 		if res.Unconfirmed.Op == binding.ChangeKeep {
-			n.clearConfirmed(fresh, &res)
+			n.clearSettled(fresh, &res)
 		}
+	}
+	if cand != nil {
+		res.Unconfirmed = binding.Replace(binding.Unconfirmed{Key: cand.key, Streak: count})
 	}
 	res.LastPass.Counters = counters
 	stats.Errors = counters.Errors
@@ -687,18 +707,28 @@ func priorCursor(rec binding.Binding) int64 {
 	return rec.LastPass.CommentCursor
 }
 
-// clearConfirmed erases the counter of unconfirmed writes when this pass
-// confirmed the very write it counts (status-sync spec, "Неподтверждённая
-// запись", п. 3): a pass that ended otherwise, or was cut, still confirmed it.
-func (n *run) clearConfirmed(fresh binding.Binding, res *binding.Result) {
+// unconfirmedStreak is the number of passes in a row the write with the key has
+// been unconfirmed, this one included.
+func unconfirmedStreak(fresh binding.Binding, key string) int {
+	if fresh.Unconfirmed != nil && fresh.Unconfirmed.Key == key {
+		return fresh.Unconfirmed.Streak + 1
+	}
+	return 1
+}
+
+// clearSettled erases the counter of unconfirmed writes when this pass is over
+// with the task it counts (status-sync spec, "Неподтверждённая запись", п. 3):
+// it confirmed the very write, or it decided about the task and left nothing of
+// it unconfirmed. A pass that ended otherwise, or was cut, still did.
+func (n *run) clearSettled(fresh binding.Binding, res *binding.Result) {
 	if fresh.Unconfirmed == nil {
 		return
 	}
-	for _, k := range n.p.Confirmed {
-		if k == fresh.Unconfirmed.Key {
-			res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
-			return
-		}
+	key := fresh.Unconfirmed.Key
+	id, _, _ := strings.Cut(key, ":")
+	task, _ := strconv.ParseInt(id, 10, 64)
+	if slices.Contains(n.p.Confirmed, key) || n.p.settled[task] {
+		res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
 	}
 }
 

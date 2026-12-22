@@ -3,15 +3,21 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
+	"github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // The steps P6, P7 and P8 of the pass. P6 plans the status (status.go: a pure
 // function); P7 carries out the cards whose plan writes nothing to WEEEK (stage
 // A); P8 carries out the rest (stageb.go: stage B).
+//
+// What the status step leaves for the rest of the pass: the moves it skipped
+// (Pass.Degraded.Skips, whole when Pass.SkipsDone), and the place of every task
+// it decided about on its own board (Pass.Positions, for the labels).
 
 // StageBFunc is the executor of stage B: the cards whose plan has a write to
 // WEEEK (stageb.go: RunStageB). It carries the projection out in the order of the
@@ -28,14 +34,18 @@ func StatusSteps(stageB StageBFunc) Steps {
 		stageB = RunStageB
 	}
 	return Steps{
-		P6: onV1Board(stepPlanStatus),
-		P7: onV1Board(stepStageA),
-		P8: onV1Board(func(ctx context.Context, p *Pass) error {
+		P6: stepPlanStatus,
+		P7: stepStageA,
+		P8: func(ctx context.Context, p *Pass) error {
 			if p.Plan == nil {
 				return nil
 			}
-			return stageB(ctx, p, p.Plan.Stage(StageB))
-		}),
+			if err := stageB(ctx, p, p.Plan.Stage(StageB)); err != nil {
+				return err
+			}
+			p.SkipsDone = true // every card of the plan was gone over
+			return nil
+		},
 	}
 }
 
@@ -59,9 +69,9 @@ func (p *Plan) Stage(s Stage) []*Item {
 	return out
 }
 
-// stepPlanStatus is P6: the plan of the status over the snapshot and the cards.
-// The list of the cards is read again only when P5 wrote to the board. It
-// writes nothing.
+// stepPlanStatus is P6: the plan of the status over the snapshot of the project
+// and the cards. The list of the cards is read again only when P5 wrote to the
+// board. It writes nothing.
 func stepPlanStatus(ctx context.Context, p *Pass) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -74,13 +84,24 @@ func stepPlanStatus(ctx context.Context, p *Pass) error {
 		p.Cards = cards
 		p.Stats.Cards = len(cards)
 	}
+	b := p.Binding
 	p.Plan = PlanStatus(PlanInput{
-		Key: p.Binding.TeamID, BoardID: p.Ref.BoardID,
-		Mapping: p.Binding.Mapping, Entry: p.Binding.EntryState,
-		Board: p.Board, Columns: p.Snapshot.Columns, Tasks: p.Snapshot.Tasks,
-		Cards: p.Cards, Now: p.Now(), Prior: p.Binding.Degraded,
+		Key: b.TeamID, Rules: b.ImportRules, StatusMap: b.StatusMap,
+		MarkCompletedOnDone: b.MarkCompletedOnDone, CloseOnCompleted: b.CloseOnCompleted,
+		Board: p.Board, Boards: p.Project.Boards, Cards: p.Cards, Now: p.Now(),
 	})
-	p.Degraded = cloneDegraded(p.Plan.Degraded)
+	// A v1 record has no map by names: its whole degradation is its entry
+	// state, and it stays as it was while its board is not read.
+	if p.Ref.BoardID != 0 {
+		p.Degraded = binding.Degraded{Entry: entryDegradation(p.Board, b.EntryState, b.Degraded, p.ClaimedAt)}
+		p.keepDegraded = p.keepDegraded || !p.v1Read
+	}
+	// The skips are the readout of this pass alone: the cards put theirs back
+	// as they are carried out.
+	p.Degraded.Skips = nil
+	for _, id := range p.Plan.Gone {
+		p.settle(id)
+	}
 	return nil
 }
 
@@ -123,6 +144,11 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 		p.EndedOnCard = true
 		return Native(op, err)
 	}
+	if !it.Write.Writes() {
+		// Nothing is written: the task is where the snapshot read it. Stage B
+		// places a written one after its confirmation.
+		p.place(it.TaskID, it.Task.ColumnID, it.Task.Completed)
+	}
 
 	switch it.Act {
 	case ActMove:
@@ -162,7 +188,7 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 				rf := &native.BoardLinkConflict{
 					From: it.From, To: it.To, ColumnID: it.Task.ColumnID, Reason: ReasonBoardRefusedReopen, At: p.Now(),
 				}
-				link, refusal = makeLink(f, it.From, it.Task.ColumnID, it.Task.Completed, rf)
+				link, refusal = makeLink(f, it.Board, it.From, it.Task.ColumnID, it.Task.Completed, rf)
 				linkChanged = !link.Equal(card.BoardLink)
 			default:
 				return fail("reopen a card", err)
@@ -181,8 +207,51 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 	}
 
 	p.Stats.add(bucket, move)
+	p.settle(it.TaskID)
 	logStageA(p, it, bucket, refusal)
+	if it.Skip != nil {
+		p.addSkip(*it.Skip)
+		p.Log.Warn("weeek sync: team=%s task move skipped card=%s task=%d state=%s board=%d column=%q reason=%s",
+			p.Binding.TeamID, card.ID, it.TaskID, card.State, it.Board, it.Skip.ColumnName, it.Skip.Reason)
+	}
 	return nil
+}
+
+// settle records that the pass decided about a task and left no write of it
+// unconfirmed: a counter of unconfirmed writes of the task is over.
+func (p *Pass) settle(task int64) {
+	if p.settled == nil {
+		p.settled = map[int64]bool{}
+	}
+	p.settled[task] = true
+}
+
+// place records where the status step left a task on its own board, for the
+// step of the labels.
+func (p *Pass) place(task, column int64, completed bool) {
+	if p.Positions == nil {
+		p.Positions = map[int64]TaskPosition{}
+	}
+	p.Positions[task] = TaskPosition{Column: column, Completed: completed}
+}
+
+// addSkip adds a skipped move to the readout of the pass, one per task, by
+// ascending task whatever the stage of the card.
+func (p *Pass) addSkip(s binding.DegradedSkip) {
+	i, found := slices.BinarySearchFunc(p.Degraded.Skips, s.TaskID, func(x binding.DegradedSkip, id int64) int {
+		return compareID(x.TaskID, id)
+	})
+	if found {
+		return
+	}
+	p.Degraded.Skips = slices.Insert(p.Degraded.Skips, i, s)
+	p.Stats.Skips++
+	switch s.Reason {
+	case binding.SkipColumnAbsent:
+		p.Stats.SkipsAbsent++
+	case binding.SkipColumnAmbiguous:
+		p.Stats.SkipsAmbiguous++
+	}
 }
 
 // logStageA writes the lines of a resolved conflict and of a refusal at the
@@ -190,7 +259,7 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 // carry identifiers, states, columns and times; no title, no description, no
 // token.
 func logStageA(p *Pass, it *Item, bucket Bucket, refusal *native.BoardLinkConflict) {
-	team, board := p.Binding.TeamID, p.Ref.BoardID
+	team, board := p.Binding.TeamID, it.Board
 	if d := it.Decision; d != nil {
 		p.Log.Warn("weeek sync: team=%s board=%d conflict resolved card=%s task=%d state=%s agreed_state=%s column=%d task_state=%s card_time=%s task_time=%s winner=%s basis=%s",
 			team, board, it.Card.ID, it.TaskID, it.Card.State, it.Card.BoardLink.State, it.Task.ColumnID,
@@ -233,6 +302,7 @@ func (s *Stats) add(b Bucket, m MoveKind) {
 	s.Conflicts += c.Conflicts
 	s.Refused += c.Refused
 	s.SkippedMachine += c.SkippedMachine
+	s.SkippedColumn += c.SkippedColumn
 	s.Raced += c.Raced
 	s.Errors += c.Errors
 }

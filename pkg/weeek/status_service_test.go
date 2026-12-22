@@ -23,6 +23,19 @@ func TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks(t *testi
 	l := newLocal(t)
 	l.saveToken()
 	l.createBinding(true)
+	// The status works by the names of the columns: the record in its v2 form,
+	// with the rule that imports the column of the task and the flag of done on.
+	filter := false
+	if _, err := l.bindings.UpdateSettings(ctx, binding.LocalKey, binding.Settings{
+		ProjectID: pid, IntervalSeconds: 120, AssigneeFilter: &filter, MarkCompletedOnDone: true,
+		ImportRules: []binding.ImportRule{{State: native.StateBacklog, ColumnName: "Todo"}},
+		StatusMap: []binding.StatusRow{
+			{State: native.StateBacklog, ColumnName: "Todo"},
+			{State: native.StateDone, ColumnName: "Finished"},
+		},
+	}); err != nil {
+		t.Fatalf("set the map by names: %v", err)
+	}
 
 	// The integration at work: the import makes the card of the task.
 	l.runWith(5 * time.Minute)

@@ -181,6 +181,7 @@ func TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker(t *te
 	// ones: no new card, no write, the blockers of the parent as the first pass
 	// left them.
 	h := newStatusHarness(t, mapRows())
+	h.importColumn(colTodo, native.StateBacklog)
 	cb := &countingBoard{BoardStore: h.board}
 	h.native = cb
 	for id := int64(6001); id <= 6005; id++ {

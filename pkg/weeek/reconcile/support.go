@@ -77,9 +77,9 @@ func (n *run) logLine(rep Report, end ending, streak int, cursor int64) {
 	im := s.Import
 	fmt.Fprintf(&b, " created=%d import_candidates=%d import_rule_miss=%d import_filter_miss=%d import_deferred_state=%d import_deferred_tags=%d import_deferred_comments=%d",
 		s.Created, im.Candidates, im.RuleMiss, im.FilterMiss, im.DeferredState, im.DeferredTags, im.DeferredComments)
-	fmt.Fprintf(&b, " processed=%d unchanged=%d moved=%d (to_card=%d to_weeek=%d reopened=%d) forced_done=%d conflicts=%d refused=%d skipped_machine=%d skipped_column=%d raced=%d errors=%d skips=%d",
+	fmt.Fprintf(&b, " processed=%d unchanged=%d moved=%d (to_card=%d to_weeek=%d reopened=%d) forced_done=%d conflicts=%d refused=%d skipped_machine=%d skipped_column=%d raced=%d errors=%d skips=%d (column_absent=%d column_ambiguous=%d)",
 		s.Processed, s.Unchanged, s.Moved(), s.MovedToCard, s.MovedToWeeek, s.Reopened, s.ForcedDone, s.Conflicts,
-		s.Refused, s.SkippedMachine, s.SkippedColumn, s.Raced, s.Errors, s.Skips)
+		s.Refused, s.SkippedMachine, s.SkippedColumn, s.Raced, s.Errors, s.Skips, s.SkipsAbsent, s.SkipsAmbiguous)
 	l := s.Labels
 	fmt.Fprintf(&b, " label_processed=%d label_unchanged=%d label_agreed=%d label_to_card=%d label_to_weeek=%d label_conflicts=%d label_skipped=%d label_errors=%d label_inert_rows=%d",
 		l.Processed, l.Unchanged, l.Agreed, l.ToCard, l.ToWeeek, l.Conflicts, l.Skipped, l.Errors, l.InertRows)

@@ -103,7 +103,7 @@ func TestPass_TheLineOfTheLogFollowsTheSpecAndCarriesNoToken(t *testing.T) {
 	// Every key of the table of "Строка прохода", in its order.
 	want := regexp.MustCompile(`weeek sync: team=team-1 project=10 outcome=ok boards=1/1 tasks=3 cards=0 tags=unused unfit=1` +
 		` created=0 import_candidates=0 import_rule_miss=0 import_filter_miss=0 import_deferred_state=0 import_deferred_tags=0 import_deferred_comments=0` +
-		` processed=0 unchanged=0 moved=0 \(to_card=0 to_weeek=0 reopened=0\) forced_done=0 conflicts=0 refused=0 skipped_machine=0 skipped_column=0 raced=0 errors=0 skips=0` +
+		` processed=0 unchanged=0 moved=0 \(to_card=0 to_weeek=0 reopened=0\) forced_done=0 conflicts=0 refused=0 skipped_machine=0 skipped_column=0 raced=0 errors=0 skips=0 \(column_absent=0 column_ambiguous=0\)` +
 		` label_processed=0 label_unchanged=0 label_agreed=0 label_to_card=0 label_to_weeek=0 label_conflicts=0 label_skipped=0 label_errors=0 label_inert_rows=0` +
 		` comment_tasks=0 comment_to_card=0 comment_to_weeek=0 comment_copied=0 comment_in_flight=0 comment_undelivered=0 comment_no_time=0` +
 		` failed=0 cursor=- requests=structure:4,task:0,comments:0,write:0 took=\d+\.\ds$`)

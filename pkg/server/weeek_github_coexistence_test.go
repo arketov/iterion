@@ -143,12 +143,14 @@ func newCoexRig(t *testing.T, withWeeek bool) *coexRig {
 		t.Fatalf("save token: %v", err)
 	}
 	bindings := binding.NewMemoryStore(binding.WithClock(r.clock.Now))
+	filter := false
 	if _, err := bindings.Create(ctx, coexTeam, binding.Settings{
-		ProjectID: coexProject, BoardID: coexBoard, EntryState: native.StateReady,
-		Mapping: []binding.MapRow{
-			{State: native.StateReady, ColumnID: coexTodo},
-			{State: native.StateInProgress, ColumnID: coexDoing},
-			{State: native.StateDone, ColumnID: coexDone},
+		ProjectID: coexProject, AssigneeFilter: &filter, MarkCompletedOnDone: true,
+		ImportRules: []binding.ImportRule{{State: native.StateReady, ColumnName: "Todo"}},
+		StatusMap: []binding.StatusRow{
+			{State: native.StateReady, ColumnName: "Todo"},
+			{State: native.StateInProgress, ColumnName: "Doing"},
+			{State: native.StateDone, ColumnName: "Finished"},
 		},
 		IntervalSeconds: 120,
 	}); err != nil {

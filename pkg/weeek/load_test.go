@@ -35,7 +35,8 @@ const (
 )
 
 // newLoad is the local world with a board of 1000 open tasks in the first
-// column, a third column and a map of backlog, in_progress and done, and the
+// column, a third column, a rule that imports the first one into backlog and a
+// map of backlog, in_progress and done by the names of the columns, and the
 // binding on; the delay of the fake server is not set yet.
 func newLoad(t *testing.T) *local {
 	t.Helper()
@@ -49,12 +50,14 @@ func newLoad(t *testing.T) *local {
 		})
 	}
 	l.saveToken()
+	filter := false
 	if _, err := l.bindings.Create(ctx, binding.LocalKey, binding.Settings{
-		ProjectID: pid, BoardID: bid,
-		Mapping: []binding.MapRow{
-			{State: native.StateBacklog, ColumnID: colTodo},
-			{State: native.StateInProgress, ColumnID: colDoing},
-			{State: native.StateDone, ColumnID: colDone},
+		ProjectID: pid, AssigneeFilter: &filter, MarkCompletedOnDone: true,
+		ImportRules: []binding.ImportRule{{State: native.StateBacklog, ColumnName: "Todo"}},
+		StatusMap: []binding.StatusRow{
+			{State: native.StateBacklog, ColumnName: "Todo"},
+			{State: native.StateInProgress, ColumnName: "Doing"},
+			{State: native.StateDone, ColumnName: "Finished"},
 		},
 		IntervalSeconds: 120,
 	}); err != nil {

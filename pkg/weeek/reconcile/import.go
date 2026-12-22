@@ -106,8 +106,8 @@ func stepReadCards(ctx context.Context, p *Pass) error {
 	p.imp = plan
 
 	if p.Ref.BoardID != 0 {
-		// The degradation of a v1 record is the status step's (bridge.go);
-		// until it ran, the readout of the record carries over unchanged.
+		// The degradation of a v1 record is the status step's; until it ran,
+		// the readout of the record carries over unchanged.
 		if p.Binding.Degraded != nil {
 			p.Degraded = cloneDegraded(*p.Binding.Degraded)
 		}

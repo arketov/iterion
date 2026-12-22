@@ -2,7 +2,9 @@ package reconcile
 
 import (
 	"context"
+	"time"
 
+	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/weeek/binding"
 	"github.com/arketov/iterion/pkg/weeek/client"
 )
@@ -10,11 +12,11 @@ import (
 // The temporary bridge of a v1 record over the snapshot of the project. A v1
 // record names one board (its transitional field BoardID) and has no rules.
 // The import is the one of the project, over that board alone, and takes every
-// open task of it into the entry state (v1Choice). The status step is still the
-// one of v1: it gets the board in the v1 form, built from the snapshot, and for
-// a v2 record, which names none, does nothing. The status of v2 reads
-// Pass.Project instead and removes this file, with Pass.Snapshot, the v1 field
-// of PassRef and the v1 branches of the import.
+// open task of it into the entry state (v1Choice). The status step has no v1
+// form: it reads Pass.Project and the map by column names of every record, and
+// a v1 record has none, so it carries no column of it. The bridge goes with the
+// last writer of v1 records, with Pass.Snapshot, the v1 field of PassRef and
+// the v1 branches of the import.
 
 // v1Board finds the board of a v1 record in the snapshot of the project: found
 // says it is in the board list, read that its columns and tasks were read.
@@ -63,19 +65,21 @@ func v1Choice(p *Pass, t *surveyTask) (choice, verdict) {
 	return choice{state: entry, board: at.board, column: at.column}, verdictCreate
 }
 
-// onV1Board runs a v1 step only when the pass holds the whole board of a v1
-// record. A step left out for a v1 record computes no degradation, so the
-// record keeps its own.
-func onV1Board(run StepFunc) StepFunc {
-	return func(ctx context.Context, p *Pass) error {
-		if !p.v1Read {
-			if p.Ref.BoardID != 0 {
-				p.keepDegraded = true
-			}
-			return nil
-		}
-		return run(ctx, p)
+// entryDegradation says the entry state of a v1 record is not on the native
+// board, nil when it is; the moment it was first noticed is kept while it is
+// not. It is the whole degradation of a v1 record: its map of column ids no
+// longer acts.
+func entryDegradation(board *native.Board, entry string, prior *binding.Degraded, since time.Time) *binding.DegradedEntry {
+	if entry == "" {
+		entry = binding.DefaultEntryState
 	}
+	if board == nil || board.StateByName(entry) != nil {
+		return nil
+	}
+	if prior != nil && prior.Entry != nil && !prior.Entry.Since.IsZero() {
+		since = prior.Entry.Since
+	}
+	return &binding.DegradedEntry{Reason: binding.DegradedStateMissing, Since: since}
 }
 
 // unlessV1BoardUnread leaves a step out for a v1 record whose board was not
