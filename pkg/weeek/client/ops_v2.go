@@ -53,7 +53,7 @@ type ProjectAPI interface {
 	SetTags(ctx context.Context, taskID int64, tags []int64) error
 	// Confirm is the one confirming read of a task after its group of writes.
 	Confirm(ctx context.Context, taskID, boardID int64, expect Expect) (Confirmation, error)
-	// Comments lists the comments of a task, in the order of the answer.
+	// Comments lists every comment of a task, in the order of the answers.
 	Comments(ctx context.Context, taskID int64) ([]Comment, error)
 	// CreateComment creates a comment from the owner of the token.
 	CreateComment(ctx context.Context, taskID int64, text string) (CommentCreation, error)
@@ -157,26 +157,39 @@ func (c *Client) SetTags(ctx context.Context, taskID int64, tags []int64) error 
 }
 
 // Comments implements ProjectAPI (call 13, GET /tm/tasks/{id}/comments). The
-// comments come in the order of the answer; the text is not changed.
+// list is read page by page until WEEEK says there is no more: one request per
+// CommentPageSize comments. The comments come in the order of the answers; the
+// text is not changed. The answer carries no success flag.
 func (c *Client) Comments(ctx context.Context, taskID int64) ([]Comment, error) {
-	cl := call{method: "GET", path: taskPath(taskID, "/comments"), kind: KindComments, scope: ScopeTask, taskID: taskID}
+	cl := call{method: "GET", path: taskPath(taskID, "/comments"), kind: KindComments, scope: ScopeTask,
+		optionalSuccess: true, taskID: taskID}
 	if e := c.gates.Blocked(CapCommentsRead, cl.name(), taskID); e != nil {
 		return nil, e
 	}
-	var out []Comment
-	err := c.exec(ctx, cl, func(obj map[string]json.RawMessage) (err error) {
-		out, err = parseComments(obj)
-		return err
-	})
-	if err != nil {
-		var ce *Error
-		if errors.As(err, &ce) {
-			c.gates.Observe(CapCommentsRead, ce)
+	var list CommentList
+	for done := false; !done; {
+		cl.query = url.Values{
+			"limit":  {strconv.Itoa(CommentPageSize)},
+			"offset": {strconv.Itoa(list.Offset())},
 		}
-		return nil, err
+		err := c.exec(ctx, cl, func(obj map[string]json.RawMessage) error {
+			page, err := parseCommentPage(obj)
+			if err != nil {
+				return err
+			}
+			done, err = list.Add(page)
+			return err
+		})
+		if err != nil {
+			var ce *Error
+			if errors.As(err, &ce) {
+				c.gates.Observe(CapCommentsRead, ce)
+			}
+			return nil, err
+		}
 	}
 	c.gates.Succeeded(CapCommentsRead)
-	return out, nil
+	return list.Comments(), nil
 }
 
 // CreateComment implements ProjectAPI (call 14, POST /tm/tasks/{id}/comments).
@@ -186,11 +199,11 @@ func (c *Client) Comments(ctx context.Context, taskID int64) ([]Comment, error) 
 // error, and counts as one event of the gate of the comment write.
 func (c *Client) CreateComment(ctx context.Context, taskID int64, text string) (CommentCreation, error) {
 	cl := call{method: "POST", path: taskPath(taskID, "/comments"), kind: KindWrite, scope: ScopeTask,
-		write: true, ack: true, taskID: taskID}
+		write: true, optionalSuccess: true, taskID: taskID}
 	if e := c.gates.Blocked(CapCommentsWrite, cl.name(), taskID); e != nil {
 		return CommentCreation{}, e
 	}
-	body, _ := json.Marshal(map[string]string{"text": text})
+	body, _ := json.Marshal(map[string]string{"markdown": text})
 	cl.body = body
 	var created Comment
 	err := c.exec(ctx, cl, func(obj map[string]json.RawMessage) error {

@@ -149,6 +149,9 @@ type Pass struct {
 	// P8.2 sets it to the first task it did not process whole, or to zero when
 	// its walk is complete.
 	CommentCursor int64
+	// commentsRead are the tasks whose comments the import already read: the
+	// step of the comments does not read them a second time.
+	commentsRead map[int64]bool
 	// Positions is where the status step left each task it decided about on its
 	// own board: the written and confirmed values, else the snapshot's. A task
 	// without an entry is where the snapshot read it.

@@ -190,8 +190,11 @@ func TestComments_AreReturnedInTheOrderOfTheAnswerWithTheTextAsItCame(t *testing
 
 func TestComments_AnUnreadableAnswerIsAContractViolationOfTheCall(t *testing.T) {
 	for _, body := range []string{
-		`{"success":true}`, `{"success":true,"comments":[{"id":1}]}`, `{"success":true,"comments":[{"id":true,"text":"x"}]}`,
-		`{"success":true,"comments":[{"id":1,"text":"x","authorId":7}]}`, `{"success":true,"comments":[{"id":1,"text":"x"}],"hasMore":true}`,
+		`{"success":true}`, `{"hasMore":false,"comments":[{"id":1}]}`, `{"hasMore":false,"comments":[{"id":true,"markdown":"x"}]}`,
+		`{"hasMore":false,"comments":[{"id":1,"markdown":"x","authorId":7}]}`, `{"comments":[{"id":1,"markdown":"x"}],"hasMore":true}`,
+		// The shape the client assumed before the reference gave one, a list
+		// without hasMore and a hasMore that is no boolean.
+		`{"hasMore":false,"comments":[{"id":1,"text":"x"}]}`, `{"comments":[]}`, `{"comments":[],"hasMore":1}`,
 	} {
 		f := commentsFixture(t)
 		f.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/comments", Action: weeektest.Respond(200, body)})
@@ -382,9 +385,9 @@ func TestCreateComment_ReturnsTheStoredFormAndTheAuthorIsTheOwnerOfTheToken(t *t
 	if err != nil || len(read) != 1 || !reflect.DeepEqual(read[0], res.Comment) {
 		t.Fatalf("the read %+v does not match the answer %+v (%v)", read, res.Comment, err)
 	}
-	// The body is {"text": ...} and nothing else.
+	// The body is {"markdown": ...} and nothing else.
 	for _, e := range f.w.Log() {
-		if e.Method == "POST" && e.Body != `{"text":"hello **world**"}` {
+		if e.Method == "POST" && e.Body != `{"markdown":"hello **world**"}` {
 			t.Fatalf("body %s", e.Body)
 		}
 	}
@@ -394,7 +397,7 @@ func TestCreateComment_ATextThatComesBackWrappedIsReturnedInTheStoredForm(t *tes
 	f := commentsFixture(t)
 	f.w.SetContract(client.CapCommentsWrite, weeektest.CommentsWriteWrapped)
 	res, err := f.client().CreateComment(ctx, 1, "plain")
-	if err != nil || !res.Confirmed || res.Comment.Text != "<p>plain</p>" {
+	if err != nil || !res.Confirmed || res.Comment.Text != "**plain**" {
 		t.Fatalf("result %+v, %v", res, err)
 	}
 }
@@ -409,7 +412,7 @@ func TestCreateComment_AnAnswerWithoutARecognisedCommentIsSentNotConfirmedAndThe
 			f.w.AddRule(weeektest.Rule{Method: "POST", Path: "/tm/tasks/{id}/comments", Action: weeektest.Respond(200, "ok")})
 		}},
 		{"a comment without an identifier", func(f *fixture) {
-			f.w.AddRule(weeektest.Rule{Method: "POST", Path: "/tm/tasks/{id}/comments", Action: weeektest.Respond(200, `{"success":true,"comment":{"text":"x"}}`)})
+			f.w.AddRule(weeektest.Rule{Method: "POST", Path: "/tm/tasks/{id}/comments", Action: weeektest.Respond(200, `{"comment":{"markdown":"x"}}`)})
 		}},
 		{"the connection is cut after the server applied the write", func(f *fixture) {
 			f.w.AddRule(weeektest.Rule{Method: "POST", Path: "/tm/tasks/{id}/comments", Action: weeektest.Abort(-1)})

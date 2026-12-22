@@ -13,10 +13,9 @@ import (
 )
 
 // The tests of the fake for the calls 9–14 (testing spec, "Собственная проверка
-// сервера"). The defaults of the calls 9–12 repeat the API reference and the
-// defaults of the calls 13 and 14 repeat the contract ASSUMED by the client
-// spec, not a live observation: the tests say so in their names
-// (TestServerReference_…, TestServerAssumed_…).
+// сервера"). The defaults of all of them repeat the public API reference of
+// WEEEK, not a live observation: the tests say so in their names
+// (TestServerReference_…).
 
 const ownerID = "0000aaaa-0000-4000-8000-00000000000b"
 
@@ -135,39 +134,39 @@ func TestServerReference_TheJournalMarksBodyKeysBesidesTagsAndTheAppliedFlag(t *
 	}
 }
 
-func TestServerAssumed_ACommentIsCreatedByTheOwnerOfTheTokenInTheStoredFormAndTheReadShowsIt(t *testing.T) {
+func TestServerReference_ACommentIsCreatedByTheOwnerOfTheTokenInTheStoredFormAndTheReadShowsIt(t *testing.T) {
 	w, s, tok := newWorldV2(t, 1)
-	status, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"text":"hello"}`)
+	status, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"hello"}`)
 	m := jsonOf(t, body)
 	c, _ := m["comment"].(map[string]any)
-	if status != 200 || m["success"] != true || c["text"] != "hello" || c["authorId"] != ownerID || c["id"] == nil || c["createdAt"] == nil {
+	if status != 200 || m["success"] != nil || c["markdown"] != "hello" || c["authorId"] != ownerID || c["id"] == nil || c["createdAt"] == nil {
 		t.Fatalf("create: %d %s", status, body)
 	}
 	status, body, _ = do(t, s, "GET", "/tm/tasks/1/comments", tok, "")
 	m = jsonOf(t, body)
 	list, _ := m["comments"].([]any)
-	if status != 200 || len(list) != 1 || m["hasMore"] != nil || list[0].(map[string]any)["id"] != c["id"] {
+	if status != 200 || len(list) != 1 || m["hasMore"] != false || list[0].(map[string]any)["id"] != c["id"] {
 		t.Fatalf("read: %d %s", status, body)
 	}
 	// Another token makes another author.
 	tok2 := RandomToken(t)
 	w.AcceptToken(tok2, "new")
 	w.SetTokenOwner(tok2, "second-owner")
-	do(t, s, "POST", "/tm/tasks/1/comments", tok2, `{"text":"two"}`)
+	do(t, s, "POST", "/tm/tasks/1/comments", tok2, `{"markdown":"two"}`)
 	got := w.Comments(1)
 	if len(got) != 2 || got[1].AuthorID != "second-owner" {
 		t.Fatalf("comments = %+v", got)
 	}
 }
 
-func TestServerAssumed_ACommentOfAnEmptyOrNonStringTextIs422AndAMissingTaskIs404(t *testing.T) {
+func TestServerReference_ACommentOfAnEmptyOrNonStringTextIs422AndAMissingTaskIs404(t *testing.T) {
 	w, s, tok := newWorldV2(t, 1)
-	for _, body := range []string{`{"text":""}`, `{"text":5}`, `{}`, `[]`, `nope`} {
+	for _, body := range []string{`{"markdown":""}`, `{"markdown":5}`, `{"text":"x"}`, `{}`, `[]`, `nope`} {
 		if status, _, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, body); status != 422 {
 			t.Fatalf("%s: %d", body, status)
 		}
 	}
-	if status, _, _ := do(t, s, "POST", "/tm/tasks/9/comments", tok, `{"text":"x"}`); status != 404 {
+	if status, _, _ := do(t, s, "POST", "/tm/tasks/9/comments", tok, `{"markdown":"x"}`); status != 404 {
 		t.Fatalf("missing task on create: %d", status)
 	}
 	if status, _, _ := do(t, s, "GET", "/tm/tasks/9/comments", tok, ""); status != 404 {
@@ -178,7 +177,7 @@ func TestServerAssumed_ACommentOfAnEmptyOrNonStringTextIs422AndAMissingTaskIs404
 	}
 }
 
-func TestServerAssumed_CommentsComeInTheOrderOfTheWorldWithTheirTimesAndTypes(t *testing.T) {
+func TestServerReference_CommentsComeInTheOrderOfTheWorldWithTheirTimesAndTypes(t *testing.T) {
 	w, s, tok := newWorldV2(t, 1)
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	w.OperatorAddComment(1, "a", "first", at)
@@ -190,7 +189,7 @@ func TestServerAssumed_CommentsComeInTheOrderOfTheWorldWithTheirTimesAndTypes(t 
 		t.Fatalf("%d comments", len(list))
 	}
 	c0, c1, c2 := list[0].(map[string]any), list[1].(map[string]any), list[2].(map[string]any)
-	if c0["text"] != "first" || c0["createdAt"] != "2026-01-02T03:04:05Z" || c1["id"] != "str-id" || c1["parentId"] != float64(1) || c2["createdAt"] != nil {
+	if c0["markdown"] != "first" || c0["createdAt"] != "2026-01-02T03:04:05Z" || c1["id"] != "str-id" || c1["parentId"] != float64(1) || c2["createdAt"] != nil {
 		t.Fatalf("comments = %v", list)
 	}
 	// An operator edits and deletes.
@@ -215,7 +214,7 @@ func TestServerSwitch_EveryVariantBehavesAsTheTableSays(t *testing.T) {
 	}
 	create := func(wantStatus int, wantBody string, stored int, applied bool) step {
 		return func(t *testing.T, w *World, s *Server, tok string) {
-			status, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"text":"hi"}`)
+			status, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"hi"}`)
 			if status != wantStatus || !strings.Contains(body, wantBody) {
 				t.Fatalf("create: %d %s, want %d containing %q", status, body, wantStatus, wantBody)
 			}
@@ -254,7 +253,7 @@ func TestServerSwitch_EveryVariantBehavesAsTheTableSays(t *testing.T) {
 		{"422 on any text", client.CapCommentsWrite, CommentsWriteRejects, create(422, "Validation failed", 0, false)},
 		{"a 2xx without a recognisable comment", client.CapCommentsWrite, CommentsWriteNoComment, create(200, `{"success":true}`, 1, true)},
 		{"accepted, not shown at the read", client.CapCommentsWrite, CommentsWriteNotShown, create(200, `"comment"`, 1, true)},
-		{"the text comes back in a changed form", client.CapCommentsWrite, CommentsWriteWrapped, create(200, `"text"`, 1, true)},
+		{"the text comes back in a changed form", client.CapCommentsWrite, CommentsWriteWrapped, create(200, `"markdown"`, 1, true)},
 		{"the correct tag write replaces the set", client.CapTagsWrite, ContractOK, tags(200, []int64{5}, "Task 1", true)},
 		{"a side write erases the title", client.CapTagsWrite, TagsWriteSideEffect, tags(200, []int64{5}, "", true)},
 		{"2xx without a change of the set", client.CapTagsWrite, TagsWriteNoChange, tags(200, nil, "Task 1", false)},
@@ -270,14 +269,14 @@ func TestServerSwitch_EveryVariantBehavesAsTheTableSays(t *testing.T) {
 	// "Accepted, not shown": the world holds the comment, the read does not show it.
 	w, s, tok := newWorldV2(t, 1)
 	w.SetContract(client.CapCommentsWrite, CommentsWriteNotShown)
-	do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"text":"ghost"}`)
+	do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"ghost"}`)
 	_, body, _ := do(t, s, "GET", "/tm/tasks/1/comments", tok, "")
 	if list, _ := jsonOf(t, body)["comments"].([]any); len(list) != 0 {
 		t.Fatalf("the hidden comment is shown: %s", body)
 	}
 	// The switch is changed between the passes.
 	w.SetContract(client.CapCommentsWrite, ContractOK)
-	do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"text":"shown"}`)
+	do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"shown"}`)
 	_, body, _ = do(t, s, "GET", "/tm/tasks/1/comments", tok, "")
 	if list, _ := jsonOf(t, body)["comments"].([]any); len(list) != 1 {
 		t.Fatalf("after the contract was confirmed: %s", body)
@@ -291,7 +290,7 @@ func TestServerSwitch_ACutAfterAnAcceptedWriteLeavesItAppliedAndARefusedOneNot(t
 	w.AddRule(Rule{Method: "PUT", Path: "/tm/tasks/{id}", Nth: 2, Action: Respond(500, "")})
 	// The plain client of the test cannot read a cut answer: it is an error.
 	for _, c := range []struct{ method, path, body string }{
-		{"POST", "/tm/tasks/1/comments", `{"text":"x"}`}, {"PUT", "/tm/tasks/1", `{"tags":[2]}`},
+		{"POST", "/tm/tasks/1/comments", `{"markdown":"x"}`}, {"PUT", "/tm/tasks/1", `{"tags":[2]}`},
 	} {
 		resp, err := doRaw(c.method, s.URL()+c.path, tok, c.body)
 		if err == nil {
@@ -322,12 +321,12 @@ func TestServerSwitch_ACutAfterAnAcceptedWriteLeavesItAppliedAndARefusedOneNot(t
 func TestServerSwitch_AWrappedTextIsStoredAndReturnedInTheChangedForm(t *testing.T) {
 	w, s, tok := newWorldV2(t, 1)
 	w.SetContract(client.CapCommentsWrite, CommentsWriteWrapped)
-	_, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"text":"hi"}`)
+	_, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"hi"}`)
 	c, _ := jsonOf(t, body)["comment"].(map[string]any)
-	if c["text"] != "<p>hi</p>" {
-		t.Fatalf("the answer carries %v", c["text"])
+	if c["markdown"] != "**hi**" {
+		t.Fatalf("the answer carries %v", c["markdown"])
 	}
-	if got := w.Comments(1); len(got) != 1 || got[0].Text != "<p>hi</p>" {
+	if got := w.Comments(1); len(got) != 1 || got[0].Text != "**hi**" {
 		t.Fatalf("stored %+v", got)
 	}
 }
@@ -430,9 +429,9 @@ func TestServerJournalV2_KindsFollowTheFiveKindsOfTheClientsCount(t *testing.T) 
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/ws", ""}, {"GET", "/ws/members", ""}, {"GET", "/user/me", ""}, // screen
 		{"GET", "/tm/projects", ""}, {"GET", "/ws/tags", ""}, // structure
-		{"GET", "/tm/tasks/1", ""},                                                                                                    // task
-		{"GET", "/tm/tasks/1/comments", ""},                                                                                           // comments
-		{"POST", "/tm/tasks/1/comments", `{"text":"x"}`}, {"PUT", "/tm/tasks/1", `{"tags":[]}`}, {"POST", "/tm/tasks/1/complete", ""}, // write
+		{"GET", "/tm/tasks/1", ""},                                                                                                        // task
+		{"GET", "/tm/tasks/1/comments", ""},                                                                                               // comments
+		{"POST", "/tm/tasks/1/comments", `{"markdown":"x"}`}, {"PUT", "/tm/tasks/1", `{"tags":[]}`}, {"POST", "/tm/tasks/1/complete", ""}, // write
 	} {
 		do(t, s, c.method, c.path, tok, c.body)
 	}

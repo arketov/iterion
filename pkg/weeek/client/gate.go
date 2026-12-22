@@ -6,7 +6,7 @@ import (
 )
 
 // Capability is a contract capability behind a gate: a part of the API whose
-// contract no source confirms (client spec, "Заслонка контракта").
+// contract no live read has confirmed (client spec, "Заслонка контракта").
 type Capability string
 
 const (

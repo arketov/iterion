@@ -50,8 +50,8 @@ type CommentSpec struct {
 	hidden bool
 }
 
-// ContractVariant is a mode of one of the three capabilities whose contract is
-// not confirmed (testing spec, "Переключатель контракта"). The zero value is
+// ContractVariant is a mode of one of the three capabilities whose contract no
+// live read has confirmed (testing spec, "Переключатель контракта"). The zero value is
 // the correct contract.
 type ContractVariant string
 
@@ -384,7 +384,8 @@ func (w *World) OperatorDeleteComment(taskID int64, id int64) {
 func (w *World) renderComment(c *CommentSpec) json.RawMessage {
 	f := map[string]json.RawMessage{
 		"authorId":  jstr(c.AuthorID),
-		"text":      jstr(c.Text),
+		"markdown":  jstr(c.Text),
+		"parentId":  json.RawMessage("null"),
 		"createdAt": jstr(w.stamp(c.CreatedAt)),
 		// A field the client takes from nowhere: it must be ignored.
 		"updatedAt": jstr(w.stamp(c.CreatedAt)),

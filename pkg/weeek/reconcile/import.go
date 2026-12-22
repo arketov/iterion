@@ -330,7 +330,24 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 		if err := mayWrite(ctx, p); err != nil {
 			return err
 		}
-		if err := createCard(p, plan, t); err != nil {
+		var copies commentCopies
+		if p.Binding.CommentsFromWeeek {
+			var deferred bool
+			var err error
+			copies, deferred, err = p.copyComments(ctx, t.ID)
+			if err != nil {
+				return err
+			}
+			if deferred {
+				p.Stats.Import.DeferredComments++
+				continue // no card without its comments: the next pass tries again
+			}
+			// The read may have waited for the client's limit.
+			if err := mayWrite(ctx, p); err != nil {
+				return err
+			}
+		}
+		if err := createCard(p, plan, t, copies); err != nil {
 			return err
 		}
 	}
@@ -338,9 +355,10 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 }
 
 // createCard creates the card of a candidate in one write, together with its
-// labels, its link and the base of the labels: a card without the link, or with
-// labels and no base, and a failure between the two, cannot happen.
-func createCard(p *Pass, plan *importPlan, t client.Task) error {
+// labels, its link, the base of the labels and the copies of the comments with
+// their pairs: a card without the link, with labels and no base, or with copies
+// and no pairs, and a failure between the two, cannot happen.
+func createCard(p *Pass, plan *importPlan, t client.Task, copies commentCopies) error {
 	ch := plan.choices[t.ID]
 	title := strings.TrimSpace(t.Title)
 	if title == "" {
@@ -352,9 +370,11 @@ func createCard(p *Pass, plan *importPlan, t client.Task) error {
 	}
 	labels, held, pairs := p.creationLabels(t)
 	link.LabelBase = agreedBase(pairs, held)
+	link.CommentPairs = copies.pairs
 	id := CardID(plan.key, t.ID)
 	_, err := p.Native.Create(native.Issue{
 		ID: id, Title: title, Body: t.Description, State: ch.state, Labels: labels, BoardLink: &link,
+		Comments: copies.comments,
 	})
 	if err != nil {
 		// The stores have no typed "the identifier is taken": the card is read.
@@ -363,12 +383,22 @@ func createCard(p *Pass, plan *importPlan, t client.Task) error {
 		if _, gerr := p.Native.Get(id); gerr == nil {
 			return nil
 		}
+		// A card that is too large by its text or its copies says nothing about
+		// the next one: it is listed and waits, the others are created.
+		if documentTooLarge(err) {
+			p.AddFailure(binding.Failure{
+				Kind: binding.FailureTask, Operation: OpWriteCardLink, Class: string(ClassNativeBoardFailed),
+				Message: textCardTooLarge, TaskID: t.ID,
+			})
+			return nil
+		}
 		return Native("create a card", err)
 	}
 	plan.written[t.ID] = link
 	plan.created[t.ID] = true
 	p.Wrote = true
 	p.Stats.Created++
+	p.Stats.Comments.Copied += len(copies.comments)
 	return nil
 }
 
