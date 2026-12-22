@@ -42,10 +42,10 @@ you know it is a decision:
    moved out of *Done* in WEEEK is put back in the card's column on a later pass
    and the refusal is recorded on the card
    ([Conflicts](#9-conflicts-forced-done-and-leaving-done-and-blocked)).
-3. **Unmapped states, columns, tags and labels are inert.** A card in a state
-   the status map has no row for, a task in a column it has no row for, a tag or
-   a label outside the tag map: left alone in both directions. The sync never
-   creates a tag or a column in WEEEK.
+3. **Unmapped states, columns, tags and labels are inert.** A card moved to a
+   state the status map has no row for moves no task, a task moved into a column
+   it has no row for moves no card, and a tag or a label outside the tag map is
+   never read or written. The sync never creates a tag or a column in WEEEK.
 4. **Edits and deletions of comments do not cross**, and a comment is never sent
    back to the side it came from.
 5. **No webhooks.** WEEEK is polled; a change reaches the other side at the next
@@ -68,8 +68,10 @@ consequences you should know before you save it:
   Projects and boards the owner cannot see are not visible to the sync; the
   comments the sync writes to WEEEK appear under the owner's name. The studio and
   the CLI say so beside the token field every time it is shown. Use a token of
-  someone who may edit tasks and write comments in the project — a token that can
-  only read ends in a suspension "WEEEK did not accept the write"
+  someone who may edit tasks and write comments in the project. With a token that
+  can only read, every write WEEEK refuses (403) is listed on each pass, which
+  ends **partial**; a write that is not confirmed otherwise ends, after three
+  passes, in the suspension `write_unconfirmed`
   ([Suspension](#11-suspension-degradation-and-a-partial-pass)).
 - **The token is stored sealed.** It is a team secret named `weeek:token` (id
   `weeek-token:<team>`; locally `weeek-token:local` in the project's secret file),
@@ -114,7 +116,7 @@ later, and a card follows its task when the task moves to another board.
 
 Open **Board → Manage → WEEEK sync…** (the page is `/board/weeek`; it has no
 sidebar entry). The blocks are locked until a token is saved. The page has these
-blocks, top to bottom: **State** (once a binding exists), **Connection**,
+blocks, top to bottom: **Status** (once a binding exists), **Connection**,
 **Import**, **Statuses**, **Tags ↔ labels**, **Comments**, **Actions**.
 
 1. **Connection.** Type the token into the password field and save: it is
@@ -127,7 +129,7 @@ blocks, top to bottom: **State** (once a binding exists), **Connection**,
    ([section 5](#5-statuses-the-map-the-own-board-and-the-two-boxes)).
 4. **Tags ↔ labels** ([section 6](#6-tags-and-labels)) and **Comments**
    ([section 7](#7-comments)).
-5. **Save settings.** The binding is created **off**.
+5. **Create binding.** The binding is created **off**.
 6. **Enable sync.** The first enable asks for confirmation: the first pass
    creates a card for **every open task** that lies in a column of the rules and
    passes the filter ([the first import](#the-first-import)).
@@ -160,7 +162,8 @@ iterion remote weeek show --check || echo "needs attention: $?"
 ```
 
 `iterion weeek …` runs the same commands over the project's own stores with no
-server (`--store-dir`, binding key `local`). The token is never an argument: it
+server (`--store-dir`, binding key `local`); they make no sync pass — the passes
+are made by the worker of a running studio. The token is never an argument: it
 comes from the hidden prompt, from the standard input, or from `--from-env VAR`.
 `update` changes only the settings you name and sends the whole record back; a
 list flag (`--import-rule`, `--status-map`, `--tag-map`, `--assignee`) replaces
@@ -225,8 +228,9 @@ box "From WEEEK to iterion" is on — the task's existing comments, in one write
 The studio asks before it does this, on first enable and when a save widens the
 import (changes the project, turns the filter off, adds a member or a rule with a
 new name); the CLI and REST do not ask — a script that enables a binding has
-decided. Re-enabling later asks nothing: only tasks that are new since then get
-cards.
+decided. The studio also asks before a save that turns "From iterion to WEEEK"
+on. Re-enabling later asks nothing: a pass creates cards only for tasks that have
+none and pass the settings in force.
 
 ---
 
@@ -266,7 +270,7 @@ person put it.
 
 | box | default | when on | when off |
 |---|---|---|---|
-| **Set the completion mark in WEEEK when a card goes to done** | off | a card going to `done` sets the task's *completed* flag, and a reopening clears it | the sync never touches the flag |
+| **Set the completion mark in WEEEK when a card goes to done** | off | a card moved to `done` in iterion sets the task's *completed* flag, and a reopening in iterion clears it; a card that followed its task into `done` sets nothing | the sync never touches the flag |
 | **Close the card when the task is completed in WEEEK** | on | a card that is not in work is force-closed (`done`) when its task is completed in WEEEK; turning it on closes all such cards at the next pass | a task completed in WEEEK leaves its card alone |
 
 Turning **Set the completion mark…** on marks nothing for the cards already in
@@ -328,7 +332,7 @@ read or changed, and the sync never creates a tag in WEEEK.
 
 Writing the tags of a task is the one WEEEK call whose contract is not confirmed
 by a live write (it replaces the whole set of the task's tags). Every such write
-is read back; if WEEEK does not behave as expected twice — or once, when the write
+is read back; if WEEEK does not behave as expected twice in a row — or once, when the write
 changed something else of the task (its title, description, parent, column or
 completed flag) — the sync switches that call off for the rest of the pass and
 lists it ([section 11](#11-suspension-degradation-and-a-partial-pass)). An
@@ -352,7 +356,9 @@ Two boxes in the block *Comments*, **both off** for a new binding:
   existing comments are copied (box "From WEEEK to iterion"), all of them, each
   dated as in WEEEK (the moment of copying when WEEEK's time is unreadable or
   ahead). A card whose task's comments cannot be read is not created in that
-  pass. On the cloud store a card too large for its database document (16 MB)
+  pass, so while WEEEK's comment list cannot be read, the box "From WEEEK to
+  iterion" holds back the whole import; turn it off to import without comments.
+  On the cloud store a card too large for its database document (16 MB)
   is not created either: its task is listed on every pass and the others go on.
   Turning the box off
   erases the moment, and turning it on again sets a new one: what was written in
@@ -371,17 +377,21 @@ Two boxes in the block *Comments*, **both off** for a new binding:
   failed send holds the later comments of that task, so their order is kept.
 - **The prefix.** Every comment sent to WEEEK starts with the *prefix template*.
   Empty means the default `[iterion · {{bot}}] `; the prefix cannot be turned off.
-  Variables: `{{bot}}` (the name of the bot, `human` for a person's comment),
-  `{{author}}` (the author of the comment), `{{state}}` (the card's state when
-  sent); `{{{{` writes a literal pair of braces. A change of the template affects
-  only comments sent later.
+  Variables: `{{bot}}` (the bot's name when the comment is signed `bot` or with
+  the card's assigned bot; `human` for every other author), `{{author}}` (the
+  author of the comment), `{{state}}` (the card's state when sent); `{{{{` writes
+  a literal pair of braces. The template is one line of at most 500 characters
+  and not spaces only. A change of the template affects only comments sent
+  later.
 - **The author's name** on a comment from WEEEK comes from the names of all
   workspace members that the last **save** of the settings read and stored with
   the binding (a pass reads no members). An author who joined the workspace after
   that save is shown as `WEEEK · member <8 characters of the id>` until the next
   save; a member renamed in WEEEK keeps the old name until then. Saving the same
-  settings again refreshes the names. If WEEEK cannot be read during a save, the
-  save still goes through and the old names stay. A change of project or of the
+  settings again refreshes the names. A failed read of the names alone does not
+  fail a save — the old names stay; a save that has to check what it changes (the
+  project, the filter's members, the tags) against WEEEK still fails when WEEEK
+  cannot be read. A change of project or of the
   token does not erase them, and they are shown nowhere else: not in the page, the
   REST, the CLI, the log or the audit.
 - **Edits and deletions** on either side do not cross.
@@ -398,9 +408,9 @@ The calls follow WEEEK's API reference: the text is sent and read as markdown,
 and the list is read in pages of 100 (a task with more comments costs one more
 request per hundred). The reference says a comment with attachments in its
 markdown is refused; such a card comment stays listed and holds the later ones
-of its task. No live write has confirmed these calls: an answer that does not
-read as expected switches the call off for the pass with one line in the list of
-what failed.
+of its task. No live write has confirmed these calls: two answers in a row that
+do not read as expected switch the call off for the pass with one line in the
+list of what failed.
 
 ---
 
@@ -408,7 +418,8 @@ what failed.
 
 There is no fast path: a move reaches the other side at the **next pass of the
 binding**, no later than *one interval + the period of the tick + the time of the
-pass*.
+pass* (a server with several due bindings passes them one after another, so the
+passes ahead of it add to that).
 
 - **The tick** is 10 s with a ±20 % spread, in the server's one worker. A pass
   starts on the first tick after the binding is due.
@@ -436,8 +447,9 @@ pass*.
   enabled changes nothing.
 - **The price of a pass** is reads: the list of projects and of boards, the
   columns of every board, the pages of tasks (100 per page) of every board, the
-  tag list once, and the comments of each linked task **only while a comment box
-  is on**. Writes go only where the sides differ. WEEEK's request limit is
+  tag list once when a tag map is set, and, **only while a comment box is on**,
+  the comments of linked tasks (with only "From iterion to WEEEK", just those
+  with something to send). Writes go only where the sides differ. WEEEK's request limit is
   unknown: a `429` ends the pass without any decision on data it did not read and
   the next pass waits for the time WEEEK named.
 
@@ -459,8 +471,8 @@ their own, above.
 |---|---|---|
 | unchanged | moved to another mapped column | the card follows (`weeek_moved`) |
 | moved by a person or a run's verdict | unchanged | the task is moved to the card's column on its own board (and, if the box is on, the *completed* flag is set or cleared); the write is **confirmed by a read** |
-| both moved, to the same state | | nothing is written |
-| both moved, to different states | | **the later move wins**; a tie, or a WEEEK time that cannot be read, goes to **WEEEK**; the card's time is the last change of its state, wherever it was made; WEEEK's is the task's "updated" time, read only in a conflict. Each resolution is logged at warning with both times |
+| both moved, to the same state | | nothing is written, except the completion mark when its box is on |
+| both moved, to different states | | for a card not in `done` or `blocked` (those follow *Leaving* below) **the later move wins**; a tie, or a WEEEK time that cannot be read, goes to **WEEEK**; the card's time is the last change of its state, wherever it was made; WEEEK's is the task's "updated" time, read only in a conflict. Each resolution is logged at warning with both times |
 | moved by **iterion itself** (a watchdog park, a rename of a column) | | accepted without writing to WEEEK: the roadmap follows people and run verdicts, never the machinery |
 
 **Forced done** (box "Close the card when the task is completed in WEEEK", on by
@@ -468,9 +480,13 @@ default). A card that is **not in work** (`inbox`, `backlog`, `ready`,
 `waiting_deps`) whose task is *completed* in WEEEK is closed: `done`, reason
 `weeek_completed`, **nothing written to WEEEK**. Cards in `in_progress`,
 `awaiting_input`, `review`, `blocked`, `done` and in any state you invented are
-not touched by the rule. It does not depend on the map or on conflicts, and a
-card an operator just reopened is not closed again before the task moves. It goes
-through the board's ordinary closing path, so blockers are satisfied and
+not touched by the rule. "Completed" means the task has its completion mark, or
+it lies in the column named in the map's `done` row. The rule does not depend on
+conflicts. A card an operator reopens stays open only once the task is no longer
+completed: with **Set the completion mark…** on, the next pass clears the mark
+itself (a task left in the `done` column still counts); with it off, a task that
+keeps its mark closes the reopened card again in the same pass — clear the mark in
+WEEEK, or turn the close box off, first. The rule goes through the board's ordinary closing path, so blockers are satisfied and
 dependents promoted. The studio shows a counter **Force-closed**.
 
 **Leaving `done`.** A task moved out of *Done* in WEEEK does **not** reopen the
@@ -481,7 +497,8 @@ the card, a **Refused moves** counter and a banner on the sync page). With the b
 again. Reopen the card in iterion (`iterion remote issues transition <card-id>
 <state>`, or the studio move); the next pass projects the reopening to WEEEK (the
 column mapped to the new state, and the *completed* flag cleared if the box is
-on).
+on). With the box off and the task still completed in WEEEK, see *Forced done*
+above.
 
 **Leaving `blocked`.** A parked card is one its operator parked, and nothing
 consumed that state, so a task moved out of *Blocked* is accepted as the explicit
@@ -524,7 +541,7 @@ taken on data the pass could not read.
 | level | what failed | what the pass does | what you see |
 |---|---|---|---|
 | **binding** | the token is refused (`401`), or `403` on a request that belongs to no board and no task (the lists of projects, boards, tags); the project is gone | the binding is **suspended** | a suspension reason |
-| **pass** | `429`, the deadline before the project was read, the native board could not be read or written | the pass ends, the series grows, a pause is set | *Last pass failed* with a class and a retry time |
+| **pass** | `429`, the list of projects or of boards could not be read, the deadline before the project was read, the native board could not be read or written, the saved token or a client setting cannot be used | the pass ends, the series grows, a pause is set (none when no request went out) | *Last pass failed* with a class |
 | **board** | the columns or the tasks of one board could not be read | the board is "not read": none of its tasks is decided in this pass, the other boards go on | the pass is **partial**; the board is named in the list |
 | **task or comment** | a write for one task, a read or a write of one task's comments | counted, the next task goes on | **partial**; the task is named in the list |
 
@@ -535,13 +552,15 @@ is no automatic resume.
 | reason | what happened | what to do |
 |---|---|---|
 | `token` | WEEEK answered 401 to a request of a pass, or 403 to a request about no board and no task | save a new token — that resumes the binding — or enable it again |
-| `project_unavailable` | a *successful* answer no longer lists the project, or WEEEK says it is not found | change the project, or enable again if access was restored; saving a token does not clear it |
-| `write_unconfirmed` | WEEEK answered "success" to a write but the read-back did not show it, **three passes in a row** for the same write | check that the token's owner may edit tasks in this project, then enable again |
+| `project_unavailable` | a *successful* answer no longer lists the project, or WEEEK says it is not found | change the project **and then resume** (enable) — saving settings does not lift the suspension; or resume if access was restored; saving a token does not clear it |
+| `write_unconfirmed` | the same write was not confirmed **three passes in a row**: WEEEK answered "success" but the read-back did not show it, or it rejected the write with a 4xx other than 401, 403 and 429 | check that the token's owner may edit tasks in this project, then enable again |
 
 Resuming with the cause still there suspends again at the next pass; it shows in
 the status. A 429, a 5xx, a network error or a timeout is **not** a suspension:
-it is an error of that pass (history: `last_error`, `failure_streak`), a retry
-pause, and the binding stays enabled; the neighbouring bindings keep passing. One
+on the lists of projects and boards (and a 429 anywhere) it is an error of that
+pass (history: `last_error`, `failure_streak`) with a retry pause, on one board or
+task it makes the pass partial; the binding stays enabled and the neighbouring
+bindings keep passing. One
 or two unconfirmed writes in a row are failures of that task, not a suspension.
 The sync counts one write at a time: when several writes of a pass are not
 confirmed, the one of the task with the smallest id. The count ends when that
@@ -561,10 +580,11 @@ other comments went, and the failed one is not sent twice. If **no** board could
 be read at all, the pass is still partial with every board listed.
 
 **A call switched off.** WEEEK's contract for writing tags and for comments is
-not confirmed by a live write. After two surprises (a tag write that changed
-something else of its task: after one) the sync closes that
-one call for the rest of the pass and lists it; status, import and the other call
-keep working. The next pass tries again.
+not confirmed by a live write. After two surprises in a row (a tag write that
+changed something else of its task: after one) the sync closes that one call for
+the rest of the pass and lists it; status, import and the other call keep working
+— except that with "From WEEEK to iterion" on, no new card is created while
+comments cannot be read. The next pass tries again.
 
 **Degradation is a level, not an event:** part of the settings is broken and the
 rest works. Every pass recomputes it from WEEEK's successful answers of a fully
@@ -596,8 +616,8 @@ reads the empty binding store once per tick: no request to WEEEK.
 
 **The order we suggest:**
 
-1. Save and check the token, create the binding (it is off), choose the project,
-   write the rules, the maps and the boxes you want.
+1. Save and check the token, choose the project, write the rules, the maps and
+   the boxes you want, and create the binding (it is off).
 2. Read the warning about the bulk creation of cards.
 3. Enable. The first pass starts at the next tick.
 
@@ -611,18 +631,19 @@ never cleans up by itself: the links on cards (removed with the card), an empty
 collection and index, the record of a deleted team, and a token saved without a
 binding (delete it separately).
 
-**Changing the sealing key of the server** makes the saved token unreadable
-("token cannot be opened"): enter it again. There is no key-rotation tool for the
-token or any other secret.
+**Removing the key that sealed the token** from the server's key ring (or
+replacing a single key) makes the saved token unreadable ("the saved WEEEK token
+cannot be opened"): enter it again. No tool re-seals the token under a new key.
 
 ---
 
 ## 13. Troubleshooting
 
 Start with the state: the sync page, `iterion remote weeek show` (or
-`iterion weeek show`), or `GET …/weeek-binding`. The **health** is one of `off`
-(*disabled*), *waiting for a pass*, *synced*, *synced with gaps* (`partial`),
-*last pass failed* (`pass_error`), or *suspended: <reason>*; the page also shows
+`iterion weeek show`), or `GET …/weeek-binding`. The **health** is one of *off*
+(`disabled`), *waiting for a pass* (`waiting`), *synced* (`ok`), *synced with
+gaps* (`partial`), *last pass failed* (`pass_error`), or *suspended: <reason>*
+(`suspended`); the page also shows
 the last pass with its counters, **what was not processed**, the last error with
 its class, the retry time, the degradation, the skipped moves and the cards with
 a refused move.
@@ -632,7 +653,7 @@ a refused move.
 | you see | meaning | do |
 |---|---|---|
 | *Suspended: WEEEK did not accept the token…* | 401 (or 403 about no board) from WEEEK | save a new token |
-| *Suspended: the selected project is no longer…* | project gone for this token | change the project, or enable again if access came back |
+| *Suspended: the selected project is no longer…* | project gone for this token | change the project and then resume, or just resume if access came back |
 | *Suspended: WEEEK confirmed writes but the changes were not visible…* | three unconfirmed writes | check the owner's edit rights; enable again |
 | *Synced with gaps* with a list | a board, a task or a comment did not go | nothing: it repeats by itself; read the class in the list |
 | *Rows without a column or a state: N* | a column was renamed, or a state is missing | fix the row, or rename the column back |
@@ -641,7 +662,9 @@ a refused move.
 | *Skipped «subtask blocks parent» links: N* | a dependency cycle | break the cycle in WEEEK; it clears by itself |
 | *Last pass failed* with a retry time | 429, 5xx, network, timeout | it retries by itself; read the class below |
 | *Waiting for a pass* | enabled, no pass yet | wait a tick; check that the server runs |
-| the chip "WEEEK sync needs attention" on the board | suspended, degraded, partial, a refused move, or no token | open the page |
+| *WEEEK did not confirm a write: attempt N of 3* | a write was not confirmed; the third pass in a row suspends | check the token owner's edit rights |
+| *The binding has no token* | the token was deleted | save a token |
+| the chip "WEEEK sync needs attention" on the board | suspended, last pass failed, degraded, partial, a refused move, or no token | open the page |
 
 **By the class of the last error** (`last_error.class`, `error_code` of a refused
 request)
@@ -650,18 +673,20 @@ request)
 |---|---|
 | `token_rejected` | WEEEK answered 401 (a refused request answers `422`, never `401`, which the studio reads as the end of its session) |
 | `weeek_forbidden`, class `forbidden` | 403: the token's owner lacks the right |
-| `weeek_rate_limited` | 429; the retry waits for `Retry-After` |
-| `weeek_unavailable`, `unavailable` | network, timeout, 5xx of WEEEK, or the pass deadline before the project was read; `retryable` |
-| `weeek_bad_response` | an answer the sync cannot use (not by the contract) |
-| `write_unconfirmed` | the write was not visible on read-back |
+| `weeek_rate_limited`, class `rate_limited` | 429; the retry waits for `Retry-After` |
+| `weeek_unavailable` (code and class) | network, timeout, 5xx of WEEEK, or the pass deadline before the project was read; `retryable` |
+| `weeek_bad_response`; classes `contract_violation`, `request_rejected`, `weeek_refused`, `not_found` | an answer the sync cannot use, or a read WEEEK rejected or did not find |
+| `write_unconfirmed` | a write was not confirmed: rejected, or not visible on read-back |
 | `project_unavailable` | the project is gone (a suspension) |
 | `token_not_set` | no token saved for the team — save one |
-| `token_unreadable` | the saved token does not open (the sealing key changed) — save it again |
+| `token_unreadable` | the saved token does not open (the key that sealed it is gone) — save it again |
 | `api_address_mismatch` | the WEEEK API address differs from the one the token was saved for — save the token again |
 | `client_misconfigured` | an environment variable of the server (`ITERION_WEEEK_API_URL`, `…_REQUEST_TIMEOUT_SECONDS`, `…_READ_CONCURRENCY`, `…_PASS_LEASE_SECONDS`, `…_RETRY_MAX_PAUSE_SECONDS`) is wrong; the message names it |
 | `secrets_unavailable` | the secret store or the sealing mechanism is unavailable (a pass retries at the next ordinary time; no pause) |
 | `native_board_failed` | the native board could not be read or written during the pass |
 | `internal_error` | a bug in a pass, caught: it ended that pass only |
+| `binding_file_unreadable`, `binding_file_busy` | the local binding file cannot be read (another format version) or is locked |
+| `native_board_unavailable`, `store_unavailable` | a save could not read the native board's states, or the binding store |
 
 An element of *what was not processed* has a kind — `board`, `task`, `comments`,
 `capability` (a call switched off), `resource` (the tag list) — and an
@@ -677,7 +702,8 @@ watchdog park); the task's board has no column of that name, or two (*Moves
 skipped*); the write was not confirmed (`write_unconfirmed`); or the binding is
 suspended or paused. **A task has no card.** It is completed, deleted or vanished;
 its column has no import rule, or its name changed; it did not pass the assignee
-filter; the rule's state is missing from the board; its board was not read; it was
+filter; the rule's state is missing from the board; its board was not read; its
+comments could not be read ("From WEEEK to iterion" on); it was
 skipped for a defect (the log names the first one); a tag map is set and the tags
 of the task are not known; or the first pass has not run
 yet. **A tag or a label did not cross.** The row is not in the tag map, or its
@@ -685,7 +711,8 @@ tag is gone from WEEEK (inert); WEEEK also changed the set in the same interval
 (WEEEK wins); or the tag list could not be read. **A comment did not cross.** The
 box of that direction is off, or was turned on after the comment was written; it is
 a service comment of the dispatcher; it is a comment that crossed the other way;
-its time is unreadable; or the call is switched off (see above).
+its time is unreadable; it is listed as not delivered; an earlier comment of the
+same task is still failing; or the call is switched off (see above).
 
 **Nothing is written by an idle binding.** A pass over unchanged sides makes no
 write to WEEEK and none to the native board; the counters `moved`, `forced_done`,
@@ -701,7 +728,7 @@ line.
 | read the state (R1) | team member | everyone |
 | token, lists, create, replace, enable, disable, delete (R2–R3, R5–R12) | team admin or owner | everyone (changing requests pass the `Origin` check) |
 
-**Audit (cloud).** Every successful action writes a team audit row —
+**Audit (cloud).** Every successful change writes a team audit row —
 `weeek.token.saved`, `weeek.token.deleted`, `weeek.binding.created`,
 `weeek.binding.updated`, `weeek.binding.enabled`, `weeek.binding.disabled`,
 `weeek.binding.deleted` — never carrying the token, a name or the text of a
@@ -725,10 +752,12 @@ processed*, and the log writes one warning for each of the first twenty.
 `skips` counts the moves skipped for want of one column (`column_absent`,
 `column_ambiguous`), each with a warning naming the card, the task, the state,
 the board, the column and the reason. A failed
-pass adds `class=` and a short `error=` built from the class, the HTTP status and
-a fixed text — never from the body of WEEEK's answer or a transport error. An
-error that repeats (for instance `token_not_set` every tick) is logged at warning
-the first time and then at info with `repeat=N`. Every conflict resolution is a
+pass adds `class=`, a short `error=` built from the class, the HTTP status and a
+fixed text, and, when there is one, `detail=` for the log only (WEEEK's message
+cut to 200 characters with the token masked, or the underlying cause); a
+suspending pass adds `suspended=`. A setup error that repeats without a request
+(for instance `token_not_set` at every pass) is logged at warning the first time
+and then at info with `repeat=N`. Every conflict resolution is a
 warning with both times and the winner. The line carries no token, no title or
 description of a task, no comment text and no member name; it is written through
 the server's masking logger, which also replaces any known token value in every
