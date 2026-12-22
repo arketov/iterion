@@ -2,8 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,10 +103,9 @@ func str(m map[string]any, keys ...string) any {
 	return cur
 }
 
-// ФТ-2.2: the whole scenario "token → project → board → map → enable" on the
-// real handlers, as the screen drives it, with no CLI and no hand-made request.
-// ФТ-3.1: with a working token the projects, the boards and the columns of the
-// workspace are there. The token is in no answer.
+// The whole setup as the screen drives it, on the real handlers: R2 → R3 → R5 →
+// R11 → R12 → R6 → R8, with no CLI and no hand-made request. The token is in no
+// answer.
 func TestSequence_TokenListsBindEnable_OnTheRealHandlers(t *testing.T) {
 	r := newRig(t, true)
 	var all []reply
@@ -118,8 +121,10 @@ func TestSequence_TokenListsBindEnable_OnTheRealHandlers(t *testing.T) {
 		t.Fatalf("R1 with nothing set: %s", rp.Body)
 	}
 	// The lists need the saved token.
-	if rp := note(r.do("GET", r.base()+"/projects", "")); rp.Status != 409 || rp.code(t) != "token_not_set" {
-		t.Fatalf("R3 without a token: %d %s", rp.Status, rp.Body)
+	for _, p := range []string{"/projects", "/columns?project_id=10", "/members", "/tags"} {
+		if rp := note(r.do("GET", r.base()+p, "")); rp.Status != 409 || rp.code(t) != "token_not_set" {
+			t.Fatalf("%s without a token: %d %s", p, rp.Status, rp.Body)
+		}
 	}
 
 	// R2.
@@ -128,39 +133,38 @@ func TestSequence_TokenListsBindEnable_OnTheRealHandlers(t *testing.T) {
 		t.Fatalf("R2: %d %s", rp.Status, rp.Body)
 	}
 
-	// R3, R4, R5.
-	rp = note(r.do("GET", r.base()+"/projects", ""))
-	if rp.Status != 200 || !strings.Contains(rp.Body, `{"id":10,"name":"Разработка"}`) {
-		t.Fatalf("R3: %d %s", rp.Status, rp.Body)
-	}
-	rp = note(r.do("GET", r.base()+"/boards?project_id=10", ""))
-	if rp.Status != 200 || !strings.Contains(rp.Body, `{"id":20,"name":"Спринт","project_id":10,"is_private":false}`) {
-		t.Fatalf("R4: %d %s", rp.Status, rp.Body)
-	}
-	rp = note(r.do("GET", r.base()+"/columns?board_id=20", ""))
-	if rp.Status != 200 || !strings.Contains(rp.Body, `{"id":100,"name":"Todo","board_id":20}`) {
-		t.Fatalf("R5: %d %s", rp.Status, rp.Body)
+	// R3, R5, R11, R12.
+	for p, want := range map[string]string{
+		"/projects":              `{"id":10,"name":"Разработка"}`,
+		"/columns?project_id=10": `{"name":"Todo","boards":[{"id":20,"name":"Спринт","count":1},{"id":22,"name":"Second board","count":1}],"duplicate":false}`,
+		"/members":               `{"id":"` + memberA + `","name":"Иван Петров","owner":true}`,
+		"/tags":                  `{"id":31,"title":"bug"}`,
+	} {
+		rp = note(r.do("GET", r.base()+p, ""))
+		if rp.Status != 200 || !strings.Contains(rp.Body, want) {
+			t.Fatalf("%s: %d %s", p, rp.Status, rp.Body)
+		}
 	}
 
 	// R6: created disabled, the names recorded from the reads of the check.
 	before := r.requests()
-	rp = note(r.bind(settingsBody))
+	rp = note(r.bind(`{"project_id":10,"import_rules":[{"column_name":"Todo","state":"inbox"}],"tag_map":[{"tag_id":31,"label":"defect"}]}`))
 	if rp.Status != 201 {
 		t.Fatalf("R6: %d %s", rp.Status, rp.Body)
 	}
-	if n := r.requests() - before; n != 3 {
-		t.Fatalf("the check of R6 made %d reads of WEEEK, want 3 (projects, boards, columns)", n)
+	if got := strings.Join(r.paths(before), " "); got != "/tm/projects /ws/members /user/me /ws/tags" {
+		t.Fatalf("R6 read %q", got)
 	}
 	b := rp.json(t)["binding"].(map[string]any)
-	if b["health"] != "disabled" || b["enabled"] != false || b["project_name"] != "Разработка" || b["board_name"] != "Спринт" ||
-		b["interval_seconds"] != float64(120) || b["entry_state"] != "inbox" || b["cards_with_conflict"] != float64(0) {
+	if b["health"] != "disabled" || b["enabled"] != false || b["project_name"] != "Разработка" ||
+		b["interval_seconds"] != float64(120) || b["cards_with_conflict"] != float64(0) {
 		t.Fatalf("R6 document: %s", rp.Body)
 	}
 	if _, has := b["last_pass"]; has {
 		t.Fatalf("a new binding has no last_pass: %s", rp.Body)
 	}
-	if !strings.Contains(rp.Body, `"column_name":"Todo"`) {
-		t.Fatalf("the names of the columns are not recorded: %s", rp.Body)
+	if !strings.Contains(rp.Body, `"name":"Иван Петров"`) || !strings.Contains(rp.Body, `"tag_title":"bug"`) {
+		t.Fatalf("the names of the member and the tag are not recorded: %s", rp.Body)
 	}
 
 	// R8: enabled, waiting for the first pass; WEEEK is not asked.
@@ -217,7 +221,7 @@ func TestR6_TheIntervalDefaultAndTheFloor(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 
-	rp := r.bind(`{"project_id":10,"board_id":20,"interval_seconds":30}`)
+	rp := r.bind(`{"project_id":10,"interval_seconds":30}`)
 	if rp.Status != 400 || rp.code(t) != "validation_failed" {
 		t.Fatalf("30 s: %d %s", rp.Status, rp.Body)
 	}
@@ -225,7 +229,7 @@ func TestR6_TheIntervalDefaultAndTheFloor(t *testing.T) {
 		v["field"] != "interval_seconds" || !strings.Contains(v["message"].(string), "30") || !strings.Contains(v["message"].(string), "60") {
 		t.Fatalf("violation: %v", v)
 	}
-	rp = r.bind(`{"project_id":10,"board_id":20,"interval_seconds":0}`)
+	rp = r.bind(`{"project_id":10,"interval_seconds":0}`)
 	if rp.Status != 400 || !strings.Contains(rp.Body, `"interval_too_short"`) {
 		t.Fatalf("an explicit 0 must be refused as too short: %d %s", rp.Status, rp.Body)
 	}
@@ -234,8 +238,8 @@ func TestR6_TheIntervalDefaultAndTheFloor(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"absent": `{"project_id":10,"board_id":20}`,
-		"null":   `{"project_id":10,"board_id":20,"interval_seconds":null}`,
+		"absent": `{"project_id":10}`,
+		"null":   `{"project_id":10,"interval_seconds":null}`,
 	} {
 		r2 := newRig(t, true)
 		r2.saveToken()
@@ -246,25 +250,31 @@ func TestR6_TheIntervalDefaultAndTheFloor(t *testing.T) {
 	}
 }
 
-// The body is read strictly: an unknown field is refused and named.
+// The body is read strictly, nested objects included: an unknown field is
+// refused and named.
 func TestRequestBodies_AreStrict(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 	before := r.requests()
 	for name, c := range map[string]struct{ body, want string }{
-		"an unknown field":        {`{"project_id":10,"board_id":20,"colour":"red"}`, `"colour"`},
-		"a name of the project":   {`{"project_id":10,"board_id":20,"project_name":"x"}`, `"project_name"`},
-		"enabled is not a field":  {`{"project_id":10,"board_id":20,"enabled":true}`, `"enabled"`},
-		"a string id":             {`{"project_id":"10","board_id":20}`, `"project_id"`},
-		"a fractional id":         {`{"project_id":10.5,"board_id":20}`, `"project_id"`},
-		"a name in a map row":     {`{"project_id":10,"board_id":20,"mapping":[{"state":"done","column_id":101,"column_name":"x"}]}`, `"column_name"`},
-		"a missing project":       {`{"board_id":20}`, "project_id is required"},
-		"a null board":            {`{"project_id":10,"board_id":null}`, "board_id is required"},
-		"an empty body":           {``, "the body is empty"},
-		"not JSON":                {`{"project_id":`, "not valid JSON"},
-		"a second value":          {`{"project_id":10,"board_id":20}{}`, "after the JSON body"},
-		"an array":                {`[]`, "wrong type"},
-		"an id past the integers": {`{"project_id":99999999999999999999,"board_id":20}`, "wrong type"},
+		"an unknown field":          {`{"project_id":10,"colour":"red"}`, `"colour"`},
+		"a name of the project":     {`{"project_id":10,"project_name":"x"}`, `"project_name"`},
+		"enabled is not a field":    {`{"project_id":10,"enabled":true}`, `"enabled"`},
+		"the cache of the names":    {`{"project_id":10,"member_names":[]}`, `"member_names"`},
+		"a moment of a direction":   {`{"project_id":10,"comments_from_weeek_since":"2026-03-01T10:00:00.000Z"}`, `"comments_from_weeek_since"`},
+		"a string id":               {`{"project_id":"10"}`, `"project_id"`},
+		"a fractional id":           {`{"project_id":10.5}`, `"project_id"`},
+		"a name in a member":        {`{"project_id":10,"assignee_members":[{"id":"x","name":"y"}]}`, `"name"`},
+		"a title in a tag row":      {`{"project_id":10,"tag_map":[{"tag_id":31,"label":"x","tag_title":"y"}]}`, `"tag_title"`},
+		"a number in a status row":  {`{"project_id":10,"status_map":[{"state":"done","column_number":1}]}`, `"column_number"`},
+		"a member that is a string": {`{"project_id":10,"assignee_members":["x"]}`, "wrong type"},
+		"a missing project":         {`{}`, "project_id is required"},
+		"a null project":            {`{"project_id":null}`, "project_id is required"},
+		"an empty body":             {``, "the body is empty"},
+		"not JSON":                  {`{"project_id":`, "not valid JSON"},
+		"a second value":            {`{"project_id":10}{}`, "after the JSON body"},
+		"an array":                  {`[]`, "wrong type"},
+		"an id past the integers":   {`{"project_id":99999999999999999999}`, "wrong type"},
 	} {
 		rp := r.bind(c.body)
 		if rp.Status != 400 || rp.code(t) != "invalid_request" || !strings.Contains(rp.json(t)["error"].(string), c.want) {
@@ -277,32 +287,46 @@ func TestRequestBodies_AreStrict(t *testing.T) {
 	if r.requests() != before {
 		t.Fatal("a refused body read WEEEK")
 	}
-	// An explicit null of an optional field is the field absent.
-	rp := r.bind(`{"project_id":10,"board_id":20,"mapping":null,"entry_state":null,"interval_seconds":null}`)
+	// An explicit null of an optional field is the field absent: the defaults,
+	// and the owner of the token as with no list at all.
+	rp := r.bind(`{"project_id":10,"import_rules":null,"assignee_filter":null,"assignee_members":null,"status_map":null,"tag_map":null,` +
+		`"mark_completed_on_done":null,"close_on_completed":null,"comments_from_weeek":null,"comments_to_weeek":null,"comment_prefix":null,"interval_seconds":null}`)
 	if rp.Status != 201 {
 		t.Fatalf("nulls of optional fields: %d %s", rp.Status, rp.Body)
 	}
+	b := rp.json(t)["binding"].(map[string]any)
+	if b["assignee_filter"] != true || b["close_on_completed"] != true || len(b["assignee_members"].([]any)) != 1 {
+		t.Fatalf("defaults: %s", rp.Body)
+	}
 }
 
-// The first layer lists every violation at once, in the order of the record,
-// before any read: no token is needed and nothing is asked of WEEEK.
-func TestR6_TheFirstLayerListsEveryViolationAndReadsNothing(t *testing.T) {
-	r := newRig(t, true)
-	body := `{"project_id":0,"board_id":-3,"interval_seconds":999999999,
-	 "mapping":[{"state":"","column_id":5},{"state":"a","column_id":7},{"state":"a","column_id":7},{"state":"b","column_id":0}]}`
-	rp := r.bind(body)
+// violationsOf is the codes and fields of a refusal with violations.
+func violationsOf(t *testing.T, rp reply) string {
+	t.Helper()
 	if rp.Status != 400 || rp.code(t) != "validation_failed" {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
-	var codes []string
+	var out []string
 	for _, v := range rp.json(t)["violations"].([]any) {
-		codes = append(codes, v.(map[string]any)["code"].(string))
+		m := v.(map[string]any)
+		out = append(out, m["code"].(string)+"@"+m["field"].(string))
 	}
-	want := []string{"project_id_invalid", "board_id_invalid", "interval_too_long", "mapping_state_empty", "state_duplicated", "column_duplicated", "mapping_column_invalid"}
-	if strings.Join(codes, ",") != strings.Join(want, ",") {
-		t.Fatalf("violations %v, want %v", codes, want)
+	return strings.Join(out, " ")
+}
+
+// The first layer lists every violation at once, in the order of the fields of
+// the body, before any read: no token is needed and nothing is asked of WEEEK.
+func TestR6_TheFirstLayerListsEveryViolationAndReadsNothing(t *testing.T) {
+	r := newRig(t, true)
+	rp := r.bind(`{"project_id":0,"interval_seconds":999999999,"import_rules":[{"column_name":"","state":""}],` +
+		`"status_map":[{"state":"a","column_name":"x"},{"state":"a","column_name":"X"}]}`)
+	want := "project_id_invalid@project_id import_rule_state_empty@import_rules[0].state " +
+		"import_rule_column_empty@import_rules[0].column_name status_map_state_duplicated@status_map[1].state " +
+		"status_map_column_duplicated@status_map[1].column_name interval_too_long@interval_seconds"
+	if got := violationsOf(t, rp); got != want {
+		t.Fatalf("violations %s", got)
 	}
-	if !strings.HasPrefix(rp.json(t)["error"].(string), "the settings are invalid: 7 violations") {
+	if !strings.HasPrefix(rp.json(t)["error"].(string), "the settings are invalid: 6 violations") {
 		t.Fatalf("text: %v", rp.json(t)["error"])
 	}
 	if r.requests() != 0 {
@@ -321,30 +345,18 @@ func TestR6_TheSecondLayerFindsWhatIsNotThere(t *testing.T) {
 	}
 	r.saveToken()
 
-	violations := func(rp reply) []string {
-		t.Helper()
-		if rp.Status != 400 || rp.code(t) != "validation_failed" {
-			t.Fatalf("%d %s", rp.Status, rp.Body)
+	for _, c := range []struct{ name, body, want string }{
+		{"a project that is not there", `{"project_id":999}`, "project_not_found@project_id"},
+		{"a member who is not there", `{"project_id":10,"assignee_members":[{"id":"nobody"}]}`, "member_not_found@assignee_members[0].id"},
+		{"a tag that is not there", `{"project_id":10,"tag_map":[{"tag_id":99,"label":"x"}]}`, "tag_not_found@tag_map[0].tag_id"},
+		{"all of them at once", `{"project_id":999,"import_rules":[{"column_name":"Todo","state":"nowhere"}],"assignee_members":[{"id":"GHOST"}],` +
+			`"status_map":[{"state":"made_up","column_name":"Todo"}],"tag_map":[{"tag_id":99,"label":"x"}]}`,
+			"project_not_found@project_id state_not_on_board@import_rules[0].state member_not_found@assignee_members[0].id " +
+				"state_not_on_board@status_map[0].state tag_not_found@tag_map[0].tag_id"},
+	} {
+		if got := violationsOf(t, r.bind(c.body)); got != c.want {
+			t.Errorf("%s: %s", c.name, got)
 		}
-		var out []string
-		for _, v := range rp.json(t)["violations"].([]any) {
-			m := v.(map[string]any)
-			out = append(out, m["code"].(string)+"@"+m["field"].(string))
-		}
-		return out
-	}
-	join := func(v []string) string { return strings.Join(v, " ") }
-
-	if got := join(violations(r.bind(`{"project_id":999,"board_id":20}`))); got != "project_not_found@project_id" {
-		t.Fatalf("a project that is not there: %s", got)
-	}
-	if got := join(violations(r.bind(`{"project_id":10,"board_id":21}`))); got != "board_not_in_project@board_id" {
-		t.Fatalf("a board of another project: %s", got)
-	}
-	got := violations(r.bind(`{"project_id":10,"board_id":20,"entry_state":"nowhere","mapping":[
-	  {"state":"backlog","column_id":100},{"state":"done","column_id":555},{"state":"made_up","column_id":101}]}`))
-	if join(got) != "column_not_on_board@mapping[1].column_id state_not_on_board@mapping[2].state state_not_on_board@entry_state" {
-		t.Fatalf("columns and states: %v", got)
 	}
 	// Nothing was written by any of them.
 	if _, err := r.bindings.Get(bg, r.key()); !errors.Is(err, binding.ErrNotFound) {
@@ -355,6 +367,160 @@ func TestR6_TheSecondLayerFindsWhatIsNotThere(t *testing.T) {
 	r.world.RevokeToken(r.tok)
 	if rp := r.bind(settingsBody); rp.Status != 422 || rp.code(t) != "token_rejected" {
 		t.Fatalf("a revoked token: %d %s", rp.Status, rp.Body)
+	}
+	r.world.AcceptToken(r.tok, "operator token")
+
+	// The names of the columns are not checked: a typing mistake shows in the
+	// first pass as a degraded row.
+	if rp := r.bind(`{"project_id":10,"status_map":[{"state":"done","column_name":"no such column"}]}`); rp.Status != 201 {
+		t.Fatalf("a column name that is not there: %d %s", rp.Status, rp.Body)
+	}
+}
+
+// ФТ-3.1: a new binding takes the owner of the token as the chosen participant,
+// with the filter on; an explicit empty list stays empty; a replacement never
+// substitutes.
+func TestR6_TheOwnerOfTheTokenIsSubstitutedOnlyWhenTheBodyNamesNoList(t *testing.T) {
+	owner := `"assignee_filter":true,"assignee_members":[{"id":"` + memberA + `","name":"Иван Петров"}]`
+	for name, c := range map[string]struct{ body, want, reads string }{
+		"no list":       {`{"project_id":10}`, owner, "/tm/projects /ws/members /user/me"},
+		"a null list":   {`{"project_id":10,"assignee_members":null}`, owner, "/tm/projects /ws/members /user/me"},
+		"an empty list": {`{"project_id":10,"assignee_members":[]}`, `"assignee_members":[]`, "/tm/projects /ws/members"},
+		"the filter off": {`{"project_id":10,"assignee_filter":false}`,
+			`"assignee_filter":false,"assignee_members":[{"id":"` + memberA + `","name":"Иван Петров"}]`, "/tm/projects /ws/members /user/me"},
+		"a chosen member": {`{"project_id":10,"assignee_members":[{"id":"  ` + strings.ToUpper(memberB) + `  "}]}`,
+			`"assignee_members":[{"id":"` + memberB + `","name":"Мария Сидорова"}]`, "/tm/projects /ws/members"},
+	} {
+		r := newRig(t, true)
+		r.saveToken()
+		before := r.requests()
+		rp := r.bind(c.body)
+		if rp.Status != 201 || !strings.Contains(rp.Body, c.want) {
+			t.Errorf("%s: %d %s", name, rp.Status, rp.Body)
+		}
+		// One read of the members per save, the profile only to substitute.
+		if got := strings.Join(r.paths(before), " "); got != c.reads {
+			t.Errorf("%s read %q, want %q", name, got, c.reads)
+		}
+		// A replacement with no list is an empty list.
+		rp = r.do("PUT", r.base(), `{"project_id":10}`)
+		if rp.Status != 200 || !strings.Contains(rp.Body, `"assignee_members":[]`) {
+			t.Errorf("%s, then R7 with no list: %d %s", name, rp.Status, rp.Body)
+		}
+	}
+
+	// The owner of the token is not a participant of the workspace.
+	r := newRig(t, true)
+	r.saveToken()
+	r.world.SetTokenOwner(r.tok, "ffffffff-0000-4000-8000-000000000000")
+	rp := r.bind(`{"project_id":10}`)
+	if got := violationsOf(t, rp); got != "member_not_found@assignee_members" || !strings.Contains(rp.Body, "send an empty list") {
+		t.Fatalf("%s", rp.Body)
+	}
+
+	// The profile cannot be read: an error of the catalog, nothing is written.
+	r = newRig(t, true)
+	r.saveToken()
+	r.world.AddRule(weeektest.Rule{Path: "/user/me", Action: weeektest.Respond(503, "")})
+	if rp := r.bind(`{"project_id":10}`); rp.Status != 502 || rp.code(t) != "weeek_unavailable" {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	if _, err := r.bindings.Get(bg, r.key()); !errors.Is(err, binding.ErrNotFound) {
+		t.Fatalf("a failed creation wrote a binding: %v", err)
+	}
+}
+
+// ФТ-1.1, ФТ-6.4, ФТ-7.4 and ФТ-13.1: a binding is made from the token and the
+// project alone; the mark on done and both directions of the comments are off,
+// closing on completed is on; the record names no board.
+func TestR6_AFreshBindingIsTheTokenTheProjectAndTheDefaults(t *testing.T) {
+	r := newRig(t, true)
+	r.saveToken()
+	rp := r.bind(`{"project_id":10}`)
+	if rp.Status != 201 {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	b := rp.json(t)["binding"].(map[string]any)
+	for key, want := range map[string]any{
+		"mark_completed_on_done": false, "close_on_completed": true, "assignee_filter": true,
+		"comments_from_weeek": false, "comments_to_weeek": false, "interval_seconds": float64(120), "enabled": false,
+	} {
+		if b[key] != want {
+			t.Errorf("%s = %v, want %v", key, b[key], want)
+		}
+	}
+	for _, key := range []string{"import_rules", "status_map", "tag_map"} {
+		if l, ok := b[key].([]any); !ok || len(l) != 0 {
+			t.Errorf("%s = %v, want an empty list", key, b[key])
+		}
+	}
+	for _, key := range []string{"comments_from_weeek_since", "comments_to_weeek_since", "comment_prefix"} {
+		if _, has := b[key]; has {
+			t.Errorf("%s is there with the directions off", key)
+		}
+	}
+	record, err := json.Marshal(r.binding())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"board_id"`, `"entry_state"`, `"column_id"`} {
+		if strings.Contains(string(record), key) {
+			t.Errorf("the record has %s: %s", key, record)
+		}
+	}
+}
+
+// The cache of the names of all participants is written by a save that has a
+// token, from one read; a read that serves the cache alone fails nothing and
+// keeps the old cache; the cache is in no answer.
+func TestSave_TheCacheOfTheNamesOfTheParticipants(t *testing.T) {
+	r := newRig(t, true)
+	r.saveToken()
+	// The same identifier twice in the answer, and a participant with no name.
+	r.world.AddMember(weeektest.MemberSpec{ID: strings.ToUpper(memberB), FirstName: "Другая"})
+	r.world.AddMember(weeektest.MemberSpec{ID: "00000000-0000-4000-8000-000000000001"})
+	rp := r.bind(settingsBody)
+	if rp.Status != 201 {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	want := []binding.Member{{ID: memberA, Name: "Иван Петров"}, {ID: memberB, Name: "Мария Сидорова"}}
+	if got := r.binding().MemberNames; !slices.Equal(got, want) {
+		t.Fatalf("cache %+v", got)
+	}
+	if strings.Contains(rp.Body, "member_names") || strings.Contains(rp.Body, "Мария") {
+		t.Fatalf("the cache is in the answer: %s", rp.Body)
+	}
+
+	// A change that checks nothing reads the participants once, for the cache.
+	r.world.AddMember(weeektest.MemberSpec{ID: "00000000-0000-4000-8000-000000000002", FirstName: "Новый"})
+	body := `{"project_id":10,"interval_seconds":300}`
+	before := r.requests()
+	if rp = r.do("PUT", r.base(), body); rp.Status != 200 {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	if got := strings.Join(r.paths(before), " "); got != "/ws/members" {
+		t.Fatalf("read %q", got)
+	}
+	if got := r.binding().MemberNames; len(got) != 3 {
+		t.Fatalf("the cache was not replaced: %+v", got)
+	}
+
+	// Its failure refuses nothing and keeps the cache.
+	// A read that succeeded now would make the cache four names long.
+	r.world.AddMember(weeektest.MemberSpec{ID: "00000000-0000-4000-8000-000000000003", FirstName: "Ещё"})
+	for name, action := range map[string]weeektest.Action{
+		"unavailable":  weeektest.Respond(503, ""),
+		"no access":    weeektest.Respond(403, ""),
+		"a rate limit": weeektest.Respond(429, ""),
+	} {
+		rule := r.world.AddRule(weeektest.Rule{Path: "/ws/members", Action: action})
+		if rp := r.do("PUT", r.base(), body); rp.Status != 200 {
+			t.Fatalf("%s: %d %s", name, rp.Status, rp.Body)
+		}
+		if got := r.binding().MemberNames; len(got) != 3 {
+			t.Fatalf("%s changed the cache: %+v", name, got)
+		}
+		r.world.CancelRule(rule)
 	}
 }
 
@@ -381,59 +547,62 @@ func TestR6_ANativeBoardThatCannotBeReadRefusesTheSettings(t *testing.T) {
 }
 
 // R7 replaces the settings whole and asks WEEEK and the native board only for
-// what changed.
+// what changed; the participants are read once for the cache of the names.
 func TestR7_ReadsOnlyWhatChanged(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 	if rp := r.bind(settingsBody); rp.Status != 201 {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
-	paths := func(from int) []string {
-		var out []string
-		for _, e := range r.world.Log()[from:] {
-			out = append(out, e.Path)
-		}
-		return out
-	}
-	put := func(body string) reply {
+	const members = `"assignee_members":[{"id":"` + memberA + `"}]`
+	const rules = `"import_rules":[{"column_name":"Todo","state":"inbox"}]`
+	const rows = `{"state":"done","column_name":"Finished"},{"state":"backlog","column_name":"Todo"}`
+	put := func(body, reads string) reply {
 		t.Helper()
+		mark := r.requests()
 		rp := r.do("PUT", r.base(), body)
 		if rp.Status != 200 {
 			t.Fatalf("R7 %s: %d %s", body, rp.Status, rp.Body)
 		}
+		if got := strings.Join(r.paths(mark), " "); got != reads {
+			t.Fatalf("R7 %s read %q, want %q", body, got, reads)
+		}
 		return rp
 	}
 
-	// Only the order of the rows and the interval: no read at all.
-	mark := r.requests()
-	rp := put(`{"project_id":10,"board_id":20,"interval_seconds":300,"mapping":[{"state":"done","column_id":101},{"state":"backlog","column_id":100}]}`)
-	if got := paths(mark); len(got) != 0 {
-		t.Fatalf("a reorder and a new interval read WEEEK: %v", got)
-	}
+	// Only the order of the rows and the interval: nothing is checked.
+	rp := put(`{"project_id":10,"interval_seconds":300,`+rules+`,`+members+`,"status_map":[`+rows+`]}`, "/ws/members")
 	b := rp.json(t)["binding"].(map[string]any)
-	if b["interval_seconds"] != float64(300) || b["mapping"].([]any)[0].(map[string]any)["state"] != "done" {
+	if b["interval_seconds"] != float64(300) || b["status_map"].([]any)[0].(map[string]any)["state"] != "done" {
 		t.Fatalf("not replaced: %s", rp.Body)
 	}
-	// The names of the rows that stayed are kept.
-	if !strings.Contains(rp.Body, `"column_name":"Finished"`) {
-		t.Fatalf("a row that stayed lost its name: %s", rp.Body)
+	// The name of the member who stayed is there.
+	if !strings.Contains(rp.Body, `"name":"Иван Петров"`) {
+		t.Fatalf("a member who stayed lost the name: %s", rp.Body)
 	}
 
-	// A new row: the columns of the board are read, nothing else.
-	mark = r.requests()
-	rp = put(`{"project_id":10,"board_id":20,"interval_seconds":300,"mapping":[{"state":"done","column_id":101},{"state":"backlog","column_id":100},{"state":"review","column_id":102}]}`)
-	if got := paths(mark); strings.Join(got, " ") != "/tm/board-columns" {
-		t.Fatalf("a new row read %v, want the columns of the board only", got)
+	// A new row of the map is checked against the native board alone.
+	full := `{"project_id":10,` + rules + `,` + members + `,"status_map":[` + rows + `,{"state":"review","column_name":"Review"}]`
+	put(full+`}`, "/ws/members")
+	// A new tag: the tags are read, and its title recorded.
+	rp = put(full+`,"tag_map":[{"tag_id":31,"label":"defect"}]}`, "/ws/tags /ws/members")
+	if !strings.Contains(rp.Body, `"tag_title":"bug"`) {
+		t.Fatalf("the title of the new tag: %s", rp.Body)
 	}
-	if !strings.Contains(rp.Body, `"column_name":"Review"`) {
-		t.Fatalf("the name of the new column is not recorded: %s", rp.Body)
+	// Another label of the same tag checks nothing, and the title stays.
+	rp = put(full+`,"tag_map":[{"tag_id":31,"label":"other"}]}`, "/ws/members")
+	if !strings.Contains(rp.Body, `"tag_title":"bug"`) {
+		t.Fatalf("the title of a tag that stayed: %s", rp.Body)
 	}
+	// A new project: the list of projects is read.
+	put(strings.Replace(full, `"project_id":10`, `"project_id":11`, 1)+`}`, "/tm/projects /ws/members")
+
 	// A row that is new and wrong is refused as a list, and nothing changes.
-	rp = r.do("PUT", r.base(), `{"project_id":10,"board_id":20,"mapping":[{"state":"done","column_id":999}]}`)
-	if rp.Status != 400 || !strings.Contains(rp.Body, "column_not_on_board") {
-		t.Fatalf("%d %s", rp.Status, rp.Body)
+	rp = r.do("PUT", r.base(), `{"project_id":11,"status_map":[{"state":"nowhere","column_name":"Todo"}]}`)
+	if got := violationsOf(t, rp); got != "state_not_on_board@status_map[0].state" {
+		t.Fatalf("%s", got)
 	}
-	if got := len(r.binding().Mapping); got != 3 {
+	if got := len(r.binding().StatusMap); got != 3 {
 		t.Fatalf("a refused replacement changed the map: %d rows", got)
 	}
 }
@@ -442,22 +611,35 @@ func TestR7_ReadsOnlyWhatChanged(t *testing.T) {
 func TestR7_ReplacesWholeAndAMissingFieldTakesItsDefault(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
-	if rp := r.bind(`{"project_id":10,"board_id":20,"interval_seconds":600,"entry_state":"backlog","mapping":[{"state":"done","column_id":101}]}`); rp.Status != 201 {
+	if rp := r.bind(`{"project_id":10,"interval_seconds":600,"import_rules":[{"column_name":"Todo","state":"backlog"}],"assignee_filter":false,` +
+		`"status_map":[{"state":"done","column_name":"Finished"}],"tag_map":[{"tag_id":31,"label":"defect"}],"mark_completed_on_done":true,` +
+		`"close_on_completed":false,"comments_from_weeek":true,"comments_to_weeek":true,"comment_prefix":"[{{bot}}] "}`); rp.Status != 201 {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
-	rp := r.do("PUT", r.base(), `{"project_id":10,"board_id":20}`)
+	rp := r.do("PUT", r.base(), `{"project_id":10}`)
 	if rp.Status != 200 {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
 	b := rp.json(t)["binding"].(map[string]any)
-	if b["interval_seconds"] != float64(120) || b["entry_state"] != "inbox" || len(b["mapping"].([]any)) != 0 {
+	if b["interval_seconds"] != float64(120) || b["assignee_filter"] != true || b["close_on_completed"] != true ||
+		b["mark_completed_on_done"] != false || b["comments_from_weeek"] != false || b["comments_to_weeek"] != false {
 		t.Fatalf("a missing field kept the old value: %s", rp.Body)
+	}
+	for _, key := range []string{"import_rules", "assignee_members", "status_map", "tag_map"} {
+		if len(b[key].([]any)) != 0 {
+			t.Fatalf("%s stayed: %s", key, rp.Body)
+		}
+	}
+	for _, key := range []string{"comment_prefix", "comments_from_weeek_since", "comments_to_weeek_since"} {
+		if _, has := b[key]; has {
+			t.Fatalf("%s stayed: %s", key, rp.Body)
+		}
 	}
 }
 
-// R7 without a binding is the coded 404, and a change of the address starts the
-// history of the new board; the project name is kept when only the board moves.
-func TestR7_ANewBoardStartsItsHistoryAndKeepsWhatDidNotChange(t *testing.T) {
+// R7 without a binding is the coded 404, and a change of the project starts the
+// history of the new one.
+func TestR7_ANewProjectStartsItsHistory(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 	if rp := r.do("PUT", r.base(), settingsBody); rp.Status != 404 || rp.code(t) != "binding_not_found" ||
@@ -473,9 +655,8 @@ func TestR7_ANewBoardStartsItsHistoryAndKeepsWhatDidNotChange(t *testing.T) {
 		t.Fatal("setup: no result")
 	}
 
-	// Another board of the same project.
 	mark := r.requests()
-	rp := r.do("PUT", r.base(), `{"project_id":10,"board_id":22,"mapping":[{"state":"ready","column_id":120}]}`)
+	rp := r.do("PUT", r.base(), `{"project_id":11,"status_map":[{"state":"ready","column_name":"Other column"}]}`)
 	if rp.Status != 200 {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
@@ -483,18 +664,20 @@ func TestR7_ANewBoardStartsItsHistoryAndKeepsWhatDidNotChange(t *testing.T) {
 	for _, e := range r.world.Log()[mark:] {
 		seen = append(seen, e.Path)
 	}
-	if strings.Join(seen, " ") != "/tm/boards /tm/board-columns" {
-		t.Fatalf("a change of the board read %v", seen)
+	// The new project is looked up; the members are read for the cache of
+	// their names alone. No column name is checked against WEEEK.
+	if strings.Join(seen, " ") != "/tm/projects /ws/members" {
+		t.Fatalf("a change of the project read %v", seen)
 	}
 	b := rp.json(t)["binding"].(map[string]any)
-	if b["project_name"] != "Разработка" || b["board_name"] != "Second board" || b["enabled"] != true {
-		t.Fatalf("names or flag: %s", rp.Body)
+	if b["project_name"] != "Other" || b["enabled"] != true {
+		t.Fatalf("name or flag: %s", rp.Body)
 	}
 	if _, has := b["last_pass"]; has || b["health"] != "waiting" {
-		t.Fatalf("the history of the old board stayed: %s", rp.Body)
+		t.Fatalf("the history of the old project stayed: %s", rp.Body)
 	}
 	last := r.lines()[len(r.lines())-1]
-	if last.Action != "weeek.binding.updated" || last.Meta["address_changed"] != true || last.Meta["mapping_rows"] != 1 {
+	if last.Action != "weeek.binding.updated" || last.Meta["address_changed"] != true || last.Meta["status_map_rows"] != 1 {
 		t.Fatalf("audit %+v", last)
 	}
 }
@@ -506,11 +689,11 @@ func TestSuspended_R1ShowsItR7KeepsItAndR8Resumes(t *testing.T) {
 	r.saveToken()
 	r.bind(settingsBody)
 	r.do("POST", r.base()+"/enable", "")
-	r.suspend(binding.SuspendedBoardUnavailable)
+	r.suspend(binding.SuspendedProjectUnavailable)
 
 	rp := r.do("GET", r.base(), "")
 	b := rp.json(t)["binding"].(map[string]any)
-	if b["health"] != "suspended" || str(b, "suspended", "reason") != "board_unavailable" {
+	if b["health"] != "suspended" || str(b, "suspended", "reason") != "project_unavailable" {
 		t.Fatalf("R1: %s", rp.Body)
 	}
 	rp = r.do("PUT", r.base(), settingsBody)
@@ -527,7 +710,7 @@ func TestSuspended_R1ShowsItR7KeepsItAndR8Resumes(t *testing.T) {
 		t.Fatalf("the suspension stayed: %s", rp.Body)
 	}
 	last := r.lines()[len(r.lines())-1]
-	if last.Action != "weeek.binding.enabled" || last.Meta["was"] != "suspended" || last.Meta["reason"] != "board_unavailable" {
+	if last.Action != "weeek.binding.enabled" || last.Meta["was"] != "suspended" || last.Meta["reason"] != "project_unavailable" {
 		t.Fatalf("audit %+v", last)
 	}
 }
@@ -760,30 +943,111 @@ func TestR2_ResumesATokenSuspensionAndNothingElse(t *testing.T) {
 	}
 }
 
-// R3, R4, R5: the identifiers of the query are required and strict; WEEEK's
-// answers and the refusals of the token are the catalog's.
+// R5: the project of the query is required and strict; WEEEK's answers and the
+// refusals of the token are the catalog's; there is no list of boards.
 func TestLists_QueryParametersAndRefusals(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 	for _, q := range []string{"", "?project_id=", "?project_id=abc", "?project_id=0", "?project_id=-1", "?project_id=1.5",
-		"?project_id=%205", "?project_id=9007199254740992", "?project_id=%2B5"} {
-		rp := r.do("GET", r.base()+"/boards"+q, "")
-		if rp.Status != 400 || rp.code(t) != "invalid_request" {
-			t.Errorf("boards%s: %d %s", q, rp.Status, rp.Body)
+		"?project_id=%205", "?project_id=9007199254740992", "?project_id=%2B5", "?board_id=20"} {
+		rp := r.do("GET", r.base()+"/columns"+q, "")
+		if rp.Status != 400 || rp.code(t) != "invalid_request" || !strings.Contains(rp.Body, "project_id") {
+			t.Errorf("columns%s: %d %s", q, rp.Status, rp.Body)
 		}
 	}
-	if rp := r.do("GET", r.base()+"/columns", ""); rp.Status != 400 || !strings.Contains(rp.Body, "board_id") {
-		t.Errorf("columns without board_id: %d %s", rp.Status, rp.Body)
-	}
-	if rp := r.do("GET", r.base()+"/boards?project_id=9007199254740991", ""); rp.Status == 400 {
+	if rp := r.do("GET", r.base()+"/columns?project_id=9007199254740991", ""); rp.Status == 400 {
 		t.Errorf("the largest identifier is valid: %s", rp.Body)
 	}
+	// The route of the boards is gone: a 404 with no error_code.
+	if rp := r.do("GET", r.base()+"/boards?project_id=10", ""); rp.Status != 404 || strings.Contains(rp.Body, "error_code") {
+		t.Errorf("boards: %d %s", rp.Status, rp.Body)
+	}
 
-	// WEEEK answering 404: the project or the board is not there.
+	// WEEEK answering 404 to the list of boards: the project is not there.
 	r.world.AddRule(weeektest.Rule{Path: "/tm/boards", Action: weeektest.Respond(404, "")})
-	rp := r.do("GET", r.base()+"/boards?project_id=10", "")
-	if rp.Status != 404 || rp.code(t) != "weeek_not_found" || rp.json(t)["error"] != "WEEEK has no such project or board" {
+	rp := r.do("GET", r.base()+"/columns?project_id=10", "")
+	if rp.Status != 404 || rp.code(t) != "weeek_not_found" || rp.json(t)["error"] != "WEEEK has not found what was asked for" {
 		t.Errorf("%d %s", rp.Status, rp.Body)
+	}
+}
+
+// R5: the columns of one board that are not read do not fail the call; the
+// board is named with the code of its error and the union says it is not
+// complete. A failure of the token or the rate fails the whole call.
+func TestR5_ABoardThatIsNotReadAndAFailureOfTheWholeCall(t *testing.T) {
+	onBoard := func(board string, a weeektest.Action) weeektest.Rule {
+		return weeektest.Rule{Path: "/tm/board-columns", Query: map[string]string{"boardId": board}, Action: a}
+	}
+	for code, action := range map[string]weeektest.Action{
+		"weeek_unavailable":  weeektest.Respond(503, ""),
+		"weeek_forbidden":    weeektest.Respond(403, ""),
+		"weeek_not_found":    weeektest.Respond(404, ""),
+		"weeek_bad_response": weeektest.Respond(200, `{"success":false}`),
+	} {
+		r := newRig(t, true)
+		r.saveToken()
+		r.world.AddRule(onBoard("22", action))
+		rp := r.do("GET", r.base()+"/columns?project_id=10", "")
+		unread := `"complete":false,"unread_boards":[{"id":22,"name":"Second board","error_code":"` + code + `"}]`
+		if rp.Status != 200 || !strings.Contains(rp.Body, unread) || strings.Contains(rp.Body, `"name":"Second"`) {
+			t.Errorf("%s: %d %s", code, rp.Status, rp.Body)
+		}
+	}
+	for code, c := range map[string]struct {
+		status int
+		action weeektest.Action
+	}{
+		"token_rejected":     {422, weeektest.Respond(401, "")},
+		"weeek_rate_limited": {429, weeektest.Respond(429, "")},
+	} {
+		r := newRig(t, true)
+		r.saveToken()
+		r.world.AddRule(onBoard("22", c.action))
+		if rp := r.do("GET", r.base()+"/columns?project_id=10", ""); rp.Status != c.status || rp.code(t) != code {
+			t.Errorf("%s: %d %s", code, rp.Status, rp.Body)
+		}
+	}
+
+	// A project with no board: nothing, and complete.
+	r := newRig(t, true)
+	r.saveToken()
+	r.world.AddProject(weeektest.ProjectSpec{ID: 12, Name: "Empty"})
+	rp := r.do("GET", r.base()+"/columns?project_id=12", "")
+	if rp.Status != 200 || compact(t, rp.Body) != `{"columns":[],"complete":true}` {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+}
+
+// R11: the owner of the token is marked; the middle name is not part of the
+// name; a participant with no name is listed. A failure of either read is an
+// error, never a list without the mark.
+func TestR11_MembersWithTheOwnerOfTheToken(t *testing.T) {
+	r := newRig(t, true)
+	r.saveToken()
+	r.world.AddMember(weeektest.MemberSpec{ID: "00000000-0000-4000-8000-000000000001"})
+	rp := r.do("GET", r.base()+"/members", "")
+	want := `{"members":[{"id":"` + memberA + `","name":"Иван Петров","owner":true},{"id":"` + memberB + `","name":"Мария Сидорова","owner":false},` +
+		`{"id":"00000000-0000-4000-8000-000000000001","name":"","owner":false}]}`
+	if rp.Status != 200 || compact(t, rp.Body) != want {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	for _, personal := range []string{"example.invalid", "position", "Сергеевич"} {
+		if strings.Contains(rp.Body, personal) {
+			t.Errorf("the answer carries %q: %s", personal, rp.Body)
+		}
+	}
+	// The owner is nobody of the list: the list, with no mark.
+	r.world.SetTokenOwner(r.tok, "ffffffff-0000-4000-8000-000000000000")
+	if rp = r.do("GET", r.base()+"/members", ""); rp.Status != 200 || strings.Contains(rp.Body, `"owner":true`) {
+		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	for _, path := range []string{"/ws/members", "/user/me"} {
+		r2 := newRig(t, true)
+		r2.saveToken()
+		r2.world.AddRule(weeektest.Rule{Path: path, Action: weeektest.Respond(503, "")})
+		if rp := r2.do("GET", r2.base()+"/members", ""); rp.Status != 502 || rp.code(t) != "weeek_unavailable" {
+			t.Errorf("%s down: %d %s", path, rp.Status, rp.Body)
+		}
 	}
 }
 
@@ -857,7 +1121,7 @@ func TestR1_ASeamThatFailsIsANullNotAnError(t *testing.T) {
 	rp := r.do("GET", r.base(), "")
 	doc := rp.json(t)
 	b, _ := doc["binding"].(map[string]any)
-	if rp.Status != 200 || doc["token_set"] != nil || b == nil || b["cards_with_conflict"] != nil || b["board_id"] != float64(20) {
+	if rp.Status != 200 || doc["token_set"] != nil || b == nil || b["cards_with_conflict"] != nil || b["project_id"] != float64(10) {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
 	}
 	if !strings.Contains(rp.Body, `"token_set":null`) || !strings.Contains(rp.Body, `"cards_with_conflict":null`) {
@@ -878,9 +1142,9 @@ func TestR1_ASeamThatFailsIsANullNotAnError(t *testing.T) {
 	}
 }
 
-// Cards with a refused move: those of the binding's board whose link carries a
-// conflict, counted at the read.
-func TestR1_CountsTheCardsOfTheBoardWithARefusedMove(t *testing.T) {
+// Cards with a refused move: those whose link of the integration carries a
+// conflict, on whatever board of the project the task is, counted at the read.
+func TestR1_CountsTheCardsWithARefusedMove(t *testing.T) {
 	r := newRig(t, true)
 	r.saveToken()
 	r.bind(settingsBody)
@@ -894,13 +1158,13 @@ func TestR1_CountsTheCardsOfTheBoardWithARefusedMove(t *testing.T) {
 	mk(boardA, conflict)
 	mk(boardA, conflict)
 	mk(boardA, nil)
-	mk(boardB, conflict) // another board's link
+	mk(boardA2, conflict) // a task of another board of the project
 	if _, err := r.board.Create(native.Issue{Title: "plain", State: "ready"}); err != nil {
 		t.Fatal(err)
 	}
 	b := r.do("GET", r.base(), "").json(t)["binding"].(map[string]any)
-	if b["cards_with_conflict"] != float64(2) {
-		t.Fatalf("cards_with_conflict = %v, want 2", b["cards_with_conflict"])
+	if b["cards_with_conflict"] != float64(3) {
+		t.Fatalf("cards_with_conflict = %v, want 3", b["cards_with_conflict"])
 	}
 }
 
@@ -954,8 +1218,9 @@ func TestRights_TheCloudLadder(t *testing.T) {
 		{"R1", "GET", "", ""},
 		{"R2", "PUT", "/token", `{"token":"x"}`},
 		{"R3", "GET", "/projects", ""},
-		{"R4", "GET", "/boards?project_id=10", ""},
-		{"R5", "GET", "/columns?board_id=20", ""},
+		{"R5", "GET", "/columns?project_id=10", ""},
+		{"R11", "GET", "/members", ""},
+		{"R12", "GET", "/tags", ""},
 		{"R6", "POST", "", settingsBody},
 		{"R7", "PUT", "", settingsBody},
 		{"R8", "POST", "/enable", ""},
@@ -992,8 +1257,8 @@ func TestRights_TheCloudLadder(t *testing.T) {
 func TestRights_LocalHasOneKeyAndNoRoles(t *testing.T) {
 	r := newRig(t, true)
 	for _, p := range []struct{ method, path, body string }{
-		{"GET", "", ""}, {"PUT", "/token", `{"token":"x"}`}, {"GET", "/projects", ""}, {"GET", "/boards?project_id=1", ""},
-		{"GET", "/columns?board_id=1", ""}, {"POST", "", settingsBody}, {"PUT", "", settingsBody},
+		{"GET", "", ""}, {"PUT", "/token", `{"token":"x"}`}, {"GET", "/projects", ""}, {"GET", "/members", ""}, {"GET", "/tags", ""},
+		{"GET", "/columns?project_id=1", ""}, {"POST", "", settingsBody}, {"PUT", "", settingsBody},
 		{"POST", "/enable", ""}, {"POST", "/disable", ""}, {"DELETE", "", ""},
 	} {
 		rp := r.do(p.method, "/api/teams/someone/weeek-binding"+p.path, p.body)
@@ -1016,15 +1281,19 @@ func TestAudit_TheActionsAndTheirMeta(t *testing.T) {
 	r := newRig(t, false)
 	r.saveToken()
 	r.bind(settingsBody)
-	r.do("PUT", r.base(), `{"project_id":10,"board_id":20}`)
+	r.do("PUT", r.base(), `{"project_id":10}`)
 	r.do("POST", r.base()+"/enable", "")
 	r.do("POST", r.base()+"/disable", "")
 	r.do("DELETE", r.base(), "")
 
 	want := []auditLine{
 		{Team: teamKey, Action: "weeek.token.saved", Target: "weeek_token", TargetID: teamKey, Meta: map[string]any{"replaced": false, "resumed": false}},
-		{Team: teamKey, Action: "weeek.binding.created", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{"mapping_rows": 2, "entry_state": "inbox", "interval_seconds": 120}},
-		{Team: teamKey, Action: "weeek.binding.updated", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{"address_changed": false, "mapping_rows": 0, "entry_state": "inbox", "interval_seconds": 120}},
+		{Team: teamKey, Action: "weeek.binding.created", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{
+			"import_rules": 1, "status_map_rows": 2, "tag_map_rows": 0, "assignee_members": 1, "assignee_filter": true,
+			"mark_completed_on_done": false, "close_on_completed": true, "comments_from_weeek": false, "comments_to_weeek": false, "interval_seconds": 120}},
+		{Team: teamKey, Action: "weeek.binding.updated", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{
+			"address_changed": false, "import_rules": 0, "status_map_rows": 0, "tag_map_rows": 0, "assignee_members": 0, "assignee_filter": true,
+			"mark_completed_on_done": false, "close_on_completed": true, "comments_from_weeek": false, "comments_to_weeek": false, "interval_seconds": 120}},
 		{Team: teamKey, Action: "weeek.binding.enabled", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{"was": "disabled"}},
 		{Team: teamKey, Action: "weeek.binding.disabled", Target: "weeek_binding", TargetID: teamKey, Meta: map[string]any{"was": "enabled"}},
 		{Team: teamKey, Action: "weeek.token.deleted", Target: "weeek_token", TargetID: teamKey},
@@ -1055,23 +1324,24 @@ func TestAudit_AFailureWritesNothing(t *testing.T) {
 	r := newRig(t, false)
 	r.putToken("has space")
 	r.putToken("wkt_wrong")
-	r.bind(`{"project_id":10,"board_id":20,"interval_seconds":30}`)
+	r.bind(`{"project_id":10,"interval_seconds":30}`)
 	r.do("POST", r.base()+"/enable", "")
 	if got := r.actions(); len(got) != 0 {
 		t.Fatalf("lines %v", got)
 	}
 }
 
-// The handlers mount exactly R1…R10, each with the description of its types for
-// the reference.
-func TestMount_TheTenRoutesWithTheirDescriptions(t *testing.T) {
+// The handlers mount exactly the eleven routes, each with the description of
+// its types for the reference.
+func TestMount_TheElevenRoutesWithTheirDescriptions(t *testing.T) {
 	r := newRig(t, true)
 	want := []string{
 		"GET /api/teams/{id}/weeek-binding",
 		"PUT /api/teams/{id}/weeek-binding/token",
 		"GET /api/teams/{id}/weeek-binding/projects",
-		"GET /api/teams/{id}/weeek-binding/boards",
 		"GET /api/teams/{id}/weeek-binding/columns",
+		"GET /api/teams/{id}/weeek-binding/members",
+		"GET /api/teams/{id}/weeek-binding/tags",
 		"POST /api/teams/{id}/weeek-binding",
 		"PUT /api/teams/{id}/weeek-binding",
 		"POST /api/teams/{id}/weeek-binding/enable",
@@ -1087,16 +1357,163 @@ func TestMount_TheTenRoutesWithTheirDescriptions(t *testing.T) {
 			t.Errorf("%s: no description of the errors: %+v", p, d)
 		}
 	}
-	if q := r.docs["GET /api/teams/{id}/weeek-binding/boards"].Query; len(q) != 1 || q[0].Name != "project_id" || q[0].Type != "integer" {
-		t.Errorf("R4 query: %+v", q)
-	}
-	if q := r.docs["GET /api/teams/{id}/weeek-binding/columns"].Query; len(q) != 1 || q[0].Name != "board_id" {
+	if q := r.docs["GET /api/teams/{id}/weeek-binding/columns"].Query; len(q) != 1 || q[0].Name != "project_id" || q[0].Type != "integer" {
 		t.Errorf("R5 query: %+v", q)
+	}
+	for _, p := range []string{"projects", "members", "tags"} {
+		if q := r.docs["GET /api/teams/{id}/weeek-binding/"+p].Query; len(q) != 0 {
+			t.Errorf("%s takes no query: %+v", p, q)
+		}
 	}
 	if d := r.docs["DELETE /api/teams/{id}/weeek-binding"]; d.ResponseStatus != http.StatusNoContent || d.Response != nil {
 		t.Errorf("R10 is a 204 with no body: %+v", d)
 	}
 	if d := r.docs["POST /api/teams/{id}/weeek-binding"]; d.ResponseStatus != http.StatusCreated {
 		t.Errorf("R6 is a 201: %+v", d)
+	}
+}
+
+// schemaKeys are the JSON keys of a type of the family, nested ones included.
+func schemaKeys(typ reflect.Type, into map[string]bool) {
+	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice {
+		typ = typ.Elem()
+	}
+	if typ.Kind() != reflect.Struct {
+		return
+	}
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		into[name] = true
+		schemaKeys(f.Type, into)
+	}
+}
+
+// ФТ-19.2: the keys of the v1 binding are in no body and no answer of the REST
+// of the binding, and the cache of the names is in none.
+func TestRest_NoKeyOfTheV1BindingAndNoCacheOfTheNames(t *testing.T) {
+	gone := []string{"board_id", "entry_state", "column_id", "member_names"}
+	r := newRig(t, true)
+	keys := map[string]bool{}
+	for _, d := range r.docs {
+		for _, v := range []any{d.Request, d.Response, d.ErrorBody} {
+			if v != nil {
+				schemaKeys(reflect.TypeOf(v), keys)
+			}
+		}
+	}
+	if !keys["status_map"] || !keys["unread_boards"] || !keys["skips"] {
+		t.Fatalf("the walk of the types does not reach the nested keys: %v", keys)
+	}
+	for _, key := range gone {
+		if keys[key] {
+			t.Errorf("a schema has %s", key)
+		}
+	}
+
+	r.saveToken()
+	answers := []reply{r.bind(settingsBody), r.do("PUT", r.base(), settingsBody), r.do("POST", r.base()+"/enable", ""), r.do("GET", r.base(), "")}
+	for _, rp := range answers {
+		for _, key := range gone {
+			if strings.Contains(rp.Body, `"`+key+`"`) {
+				t.Errorf("an answer has %s: %s", key, rp.Body)
+			}
+		}
+	}
+	for _, body := range []string{
+		`{"project_id":10,"board_id":20}`, `{"project_id":10,"entry_state":"inbox"}`,
+		`{"project_id":10,"status_map":[{"state":"done","column_id":101}]}`, `{"project_id":10,"mapping":[]}`,
+	} {
+		if rp := r.do("PUT", r.base(), body); rp.Status != 400 || rp.code(t) != "invalid_request" {
+			t.Errorf("%s: %d %s", body, rp.Status, rp.Body)
+		}
+	}
+}
+
+// ФТ-19.4: the link of a card keeps its board and its column in the REST of the
+// card, and that REST only reads it.
+func TestCardRest_TheLinkKeepsItsBoardAndColumnAndIsReadOnly(t *testing.T) {
+	r := newRig(t, true)
+	card, err := r.board.Create(native.Issue{Title: "linked", State: "ready", BoardLink: &native.BoardLink{
+		Kind: "weeek", BoardID: boardA, TaskID: 4802, State: "ready", ColumnID: colTodo,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	r.board.RegisterRoutes(mux, "/board")
+	call := func(method, body string) reply {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, "/board/issues/"+card.ID, strings.NewReader(body)))
+		return reply{Status: rec.Code, Header: rec.Header(), Body: rec.Body.String()}
+	}
+	link := func(rp reply) {
+		t.Helper()
+		if rp.Status != 200 || !strings.Contains(compact(t, rp.Body), `"board_id":20,"task_id":4802,"state":"ready","column_id":100`) {
+			t.Fatalf("%d %s", rp.Status, rp.Body)
+		}
+	}
+	link(call("GET", ""))
+	call("PATCH", `{"title":"renamed","board_link":null}`)
+	link(call("GET", ""))
+	call("PATCH", `{"board_link":{"kind":"weeek","board_id":99,"task_id":1,"state":"done"}}`)
+	link(call("GET", ""))
+}
+
+// The catalog of errors on every route that reads WEEEK: the same failure gets
+// the same code on each, and nothing is written by a refused save.
+func TestCatalog_EveryRouteThatReadsWEEEKAnswersTheSameFailureTheSameWay(t *testing.T) {
+	routes := []struct{ name, method, path, body, weeek string }{
+		{"R3", "GET", "/projects", "", "/tm/projects"},
+		{"R5", "GET", "/columns?project_id=10", "", "/tm/boards"},
+		{"R11", "GET", "/members", "", "/ws/members"},
+		{"R12", "GET", "/tags", "", "/ws/tags"},
+		{"R6", "POST", "", `{"project_id":10}`, "/tm/projects"},
+		{"R7", "PUT", "", `{"project_id":11}`, "/tm/projects"},
+	}
+	failures := []struct {
+		code   string
+		status int
+		action weeektest.Action
+	}{
+		{"token_rejected", 422, weeektest.Respond(401, "")},
+		{"weeek_forbidden", 422, weeektest.Respond(403, "")},
+		{"weeek_rate_limited", 429, weeektest.Respond(429, "")},
+		{"weeek_unavailable", 502, weeektest.Respond(503, "")},
+		{"weeek_bad_response", 502, weeektest.Respond(200, `{"success":false}`)},
+	}
+	for _, rt := range routes {
+		for _, f := range failures {
+			r := newRig(t, true)
+			r.saveToken()
+			if rt.name == "R7" {
+				if rp := r.bind(settingsBody); rp.Status != 201 {
+					t.Fatalf("setup: %d %s", rp.Status, rp.Body)
+				}
+			}
+			r.world.AddRule(weeektest.Rule{Path: rt.weeek, Action: f.action})
+			rp := r.do(rt.method, r.base()+rt.path, rt.body)
+			if rp.Status != f.status || rp.code(t) != f.code {
+				t.Errorf("%s with %s: %d %s", rt.name, f.code, rp.Status, rp.Body)
+			}
+			r.noTokenIn(rp)
+			switch b, err := r.bindings.Get(bg, r.key()); rt.name {
+			case "R6":
+				if !errors.Is(err, binding.ErrNotFound) {
+					t.Errorf("%s with %s wrote a binding: %v", rt.name, f.code, err)
+				}
+			case "R7":
+				if err != nil || b.ProjectID != projA {
+					t.Errorf("%s with %s changed the binding: %d %v", rt.name, f.code, b.ProjectID, err)
+				}
+			}
+		}
+		// Without a token every one of them says so.
+		if rt.name != "R7" {
+			r := newRig(t, true)
+			if rp := r.do(rt.method, r.base()+rt.path, rt.body); rp.Status != 409 || rp.code(t) != "token_not_set" {
+				t.Errorf("%s without a token: %d %s", rt.name, rp.Status, rp.Body)
+			}
+		}
 	}
 }

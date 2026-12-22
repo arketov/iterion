@@ -41,7 +41,7 @@ const (
 	textUnreadable      = "the saved WEEEK token cannot be opened; save it again"
 	textMismatch        = "the WEEEK API address differs from the one the token was saved for; save the token again"
 	textRateLimited     = "WEEEK rate limit reached; retry later"
-	textNotFound        = "WEEEK has no such project or board"
+	textNotFound        = "WEEEK has not found what was asked for"
 )
 
 // invalid is the 400 of a request that could not be read.

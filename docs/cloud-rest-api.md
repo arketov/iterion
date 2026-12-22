@@ -1033,6 +1033,11 @@ field reads R1 first):
 }
 ```
 
+R6 whose body carries no `assignee_members` (absent or `null`) puts the owner of
+the token into the list, also with `assignee_filter: false`; an owner who is not
+a member of the workspace is `member_not_found` on `assignee_members` (choose
+the members or send an empty list). An explicit empty list stays empty.
+
 `board_id`, `entry_state`, `mapping` and `column_id` are not fields: sent, they
 are unknown fields. The names of the project, of the members and of the tags,
 and the moments when a direction of comments was switched on, are not sent: the

@@ -77,16 +77,19 @@ func compact(t *testing.T, body string) string {
 // document is distinct and known.
 func (r *rig) step() { r.clock.Advance(time.Minute) }
 
-// createG2 creates the binding of the examples of the contract, with names.
+// createG2 creates the binding of the examples of the contract, with the caches
+// of the names a save writes.
 func (r *rig) createG2() {
 	r.t.Helper()
 	if _, err := r.bindings.Create(bg, r.key(), binding.Settings{
-		ProjectID: 101, ProjectName: "Разработка", BoardID: 202, BoardName: "Спринт",
-		Mapping: []binding.MapRow{
-			{State: "backlog", ColumnID: 301, ColumnName: "Backlog"},
-			{State: "done", ColumnID: 304, ColumnName: "Done"},
-		},
-		EntryState: "inbox", IntervalSeconds: 120,
+		ProjectID: 101, ProjectName: "Разработка",
+		ImportRules:       []binding.ImportRule{{ColumnName: "Баги", State: "inbox"}, {ColumnName: "Все задачи", State: "backlog"}},
+		AssigneeMembers:   []binding.Member{{ID: memberA, Name: "Иван Петров"}},
+		MemberNames:       []binding.Member{{ID: memberA, Name: "Иван Петров"}, {ID: memberB, Name: "Мария Сидорова"}},
+		StatusMap:         []binding.StatusRow{{State: "ready", ColumnName: "Ready"}, {State: "done", ColumnName: "Done"}},
+		TagMap:            []binding.TagRow{{TagID: tagBug, TagTitle: "bug", Label: "bug"}},
+		CommentsFromWeeek: true, CommentsToWeeek: true, CommentPrefix: "[iterion · {{bot}}] ",
+		IntervalSeconds: 120,
 	}); err != nil {
 		r.t.Fatalf("create: %v", err)
 	}
@@ -100,34 +103,55 @@ func (r *rig) enableG2() {
 }
 
 // Г2: the JSON of the answer of R1 for each example of the contract, for each of
-// the five readouts and for each reason of the suspension. The bindings are
-// built through the store operations a pass and an operator use, on a clock
-// that moves a minute per step; the expected text was written from the
-// contract ("Документ состояния") before the run. The token is in none of them.
+// the six readouts and for each reason of the suspension, with the failures of a
+// partial pass, the degradation, the skipped moves and the comment cursor. The
+// bindings are built through the store operations a pass and an operator use, on
+// a clock that moves a minute per step; the expected text was written from the
+// contract ("Документ состояния") before the run. The token is in none of them,
+// and neither is the cache of the names of the participants.
 func TestStateDocuments_MatchGoldenG2(t *testing.T) {
 	type tc struct {
 		name  string
 		token bool
 		build func(r *rig)
 	}
+	enabled := func(r *rig) {
+		r.createG2()
+		r.step()
+		r.enableG2()
+		r.step()
+	}
 	okCounters := binding.Counters{Created: 2, Moved: 1}
+	rows := func(at time.Time) []binding.DegradedRow {
+		return []binding.DegradedRow{
+			{List: binding.ListImportRules, State: "inbox", ColumnName: "Баги", Reason: binding.DegradedColumnMissing, Since: at},
+			{List: binding.ListStatusMap, State: "done", ColumnName: "Done", Reason: binding.DegradedStateMissing, Affected: 2, Since: at},
+		}
+	}
+	skips := []binding.DegradedSkip{{TaskID: 4802, BoardTitle: "Спринт 12", ColumnName: "Ready", Reason: binding.SkipColumnAmbiguous}}
 	cases := []tc{
 		{name: "no binding, no token"},
 		{name: "no binding, token set", token: true},
 		{name: "readout disabled", token: true, build: func(r *rig) { r.createG2() }},
 		{name: "readout waiting", token: true, build: func(r *rig) { r.createG2(); r.step(); r.enableG2() }},
 		{name: "readout ok: the example after a pass", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
+			enabled(r)
 			r.pass(binding.OutcomeOK, func(res *binding.Result) { res.LastPass.Counters = okCounters })
 		}},
+		{name: "readout partial: the failures, the comment cursor, the degradation and a skipped move", token: true, build: func(r *rig) {
+			enabled(r)
+			r.pass(binding.OutcomePartial, func(res *binding.Result) {
+				res.LastPass.Counters.Errors = 2
+				res.LastPass.Failures = []binding.Failure{
+					{Kind: binding.FailureBoard, Operation: "read", Class: "unavailable", Message: "WEEEK is unavailable (GET /tm/board-columns, HTTP 503)", BoardTitle: "Спринт 13"},
+					{Kind: binding.FailureTask, Operation: "move", Class: "forbidden", Message: "WEEEK refused the write (HTTP 403)", TaskID: 4802},
+				}
+				res.LastPass.CommentCursor = 4810
+				res.Degraded = binding.Replace(binding.Degraded{Rows: rows(r.clock.Now()), Skips: skips})
+			})
+		}},
 		{name: "readout pass_error: a pause, a streak and an unconfirmed write", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
+			enabled(r)
 			r.pass(binding.OutcomeError, func(res *binding.Result) {
 				res.LastPass.Counters.Errors = 1
 				res.Error = &binding.LastError{Class: "weeek_unavailable", Message: "WEEEK: WEEEK is unavailable (GET /tm/tasks, HTTP 503)", At: r.clock.Now().Add(1500 * time.Millisecond)}
@@ -135,17 +159,11 @@ func TestStateDocuments_MatchGoldenG2(t *testing.T) {
 				res.Unconfirmed = binding.Replace(binding.Unconfirmed{Key: "opaque-key", Streak: 2})
 			})
 		}},
-		{name: "readout suspended, reason token: the example with a degraded row and a refused move", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
+		{name: "readout suspended, reason token: with a refused move", token: true, build: func(r *rig) {
+			enabled(r)
 			r.pass(binding.OutcomeError, func(res *binding.Result) {
 				res.LastPass.Counters.Errors = 1
 				res.Error = &binding.LastError{Class: "token_rejected", Message: "WEEEK did not accept the token (HTTP 401)", At: r.clock.Now().Add(1500 * time.Millisecond)}
-				res.Degraded = binding.Replace(binding.Degraded{Rows: []binding.DegradedRow{
-					{State: "backlog", ColumnID: 301, Reason: binding.DegradedColumnMissing, ColumnName: "Backlog", Affected: 3, Since: r.clock.Now()},
-				}})
 			})
 			r.step()
 			r.suspend(binding.SuspendedToken)
@@ -156,28 +174,22 @@ func TestStateDocuments_MatchGoldenG2(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{name: "readout suspended, reason board_unavailable", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
-			r.suspend(binding.SuspendedBoardUnavailable)
+		{name: "readout suspended, reason project_unavailable", token: true, build: func(r *rig) {
+			enabled(r)
+			r.suspend(binding.SuspendedProjectUnavailable)
 		}},
 		{name: "readout suspended, reason write_unconfirmed", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
+			enabled(r)
 			r.suspend(binding.SuspendedWriteUnconfirmed)
 		}},
-		{name: "readout ok with the skipped blocker links and a degraded entry state", token: true, build: func(r *rig) {
-			r.createG2()
-			r.step()
-			r.enableG2()
-			r.step()
+		{name: "readout ok with the skipped blocker links; a row the lists no longer say is not shown", token: true, build: func(r *rig) {
+			enabled(r)
 			r.pass(binding.OutcomeOK, func(res *binding.Result) {
 				res.LastPass.BlockerSkips = &binding.BlockerSkips{Total: 2, Items: []binding.BlockerSkip{{TaskID: 11, ParentTaskID: 10, Reason: "cycle"}}}
-				res.Degraded = binding.Replace(binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing, Since: r.clock.Now()}})
+				res.Degraded = binding.Replace(binding.Degraded{Rows: []binding.DegradedRow{
+					{List: binding.ListStatusMap, State: "review", ColumnName: "Gone", Reason: binding.DegradedColumnMissing, Since: r.clock.Now()},
+					{List: binding.ListStatusMap, State: "ready", ColumnName: "Ready", Reason: binding.DegradedColumnMissing, Affected: 1, Since: r.clock.Now()},
+				}})
 			})
 		}},
 	}

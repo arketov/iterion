@@ -26,10 +26,10 @@ decoding (the file's JSON, the Mongo document; the memory store has no
 serialized form, so the JSON of the record). The "no v1 key" and "always stored"
 checks read it: a key written and never read back would otherwise go unnoticed.
 
-**Two record shapes, for now.** The sync, the operations, the REST and the CLI
-still speak v1, so `Binding` keeps `board_id`, `board_name`, `mapping` and
-`entry_state` (marked Deprecated, omitted when empty), the reason
-`board_unavailable` and the degradation by column id. A record with none of the
+**Two record shapes, for now.** The operations, the REST and the CLI speak v2.
+`Binding` still keeps `board_id`, `board_name`, `mapping` and `entry_state`
+(marked Deprecated, omitted when empty), the reason `board_unavailable` and the
+degradation by column id. A record with none of the
 four fields is a v2 record: it serializes none of the v1 keys and refuses the v1
 reason and the v1 degradation. A record with any of them is a v1 record and
 behaves as before.

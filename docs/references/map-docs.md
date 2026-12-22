@@ -463,6 +463,8 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/environment-variables.md`](../environment-variables.md) | Environment variables | Operational `ITERION_*` environment variables read directly by the engine | — |
 | [`docs/event-sources.md`](../event-sources.md) | Event sources | An event source is anything that launches a bot: a connector package's | — |
 | [`docs/examples.md`](../examples.md) | 🤖 Bots and examples | Iterion ships a maintained fleet of production bots — a co-CTO, a feature | — |
+| [`docs/features/board-column-add-card/Index.md`](../features/board-column-add-card/Index.md) | Создание карточки из меню колонки канбана | Пункт меню колонки доски студии, создающий карточку задачи сразу в этой… | — |
+| [`docs/features/board-column-add-card/project.md`](../features/board-column-add-card/project.md) | Проектирование: Создание карточки из меню… | Фича добавляет в меню колонки доски студии (кнопка «три точки», подсказка… | — |
 | [`docs/features/board-task-sidebar/Index.md`](../features/board-task-sidebar/Index.md) | Боковая панель задачи на доске | Статус: ТЗ записано целиком: концепция, модель данных, контракты REST и отказа… | — |
 | [`docs/features/board-task-sidebar/architecture.md`](../features/board-task-sidebar/architecture.md) | Архитектура — боковая панель задачи | Статус: архитектура записи исхода эпизода запуска на задачу. | — |
 | [`docs/features/board-task-sidebar/contracts/Index.md`](../features/board-task-sidebar/contracts/Index.md) | Контракты — боковая панель задачи | Статус: записаны контракты REST событий задачи и комментариев и контракт… | — |

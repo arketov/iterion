@@ -112,5 +112,5 @@ func readPrefixVar(s string) (PrefixVar, int, error) {
 			return name, i + 2, nil
 		}
 	}
-	return "", 0, fmt.Errorf("unknown variable %q, the variables are %s, %s and %s", name, PrefixVarBot, PrefixVarAuthor, PrefixVarState)
+	return "", 0, fmt.Errorf("unknown variable %q (allowed: %s, %s, %s)", name, PrefixVarBot, PrefixVarAuthor, PrefixVarState)
 }

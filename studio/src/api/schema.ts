@@ -6732,12 +6732,12 @@ export interface paths {
         get: operations["getTeamsByIdWeeekBinding"];
         /**
          * PUT /api/teams/{id}/weeek-binding
-         * @description Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project or the board ends the history of the old board. The last of two concurrent replacements wins. Manager of the team.
+         * @description Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project ends the history of the old project. The last of two concurrent replacements wins. Manager of the team.
          */
         put: operations["putTeamsByIdWeeekBinding"];
         /**
          * POST /api/teams/{id}/weeek-binding
-         * @description Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A second binding for the team is binding_exists. Manager of the team.
+         * @description Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A body without `assignee_members` takes the owner of the token; an empty list stays empty. A second binding for the team is binding_exists. Manager of the team.
          */
         post: operations["postTeamsByIdWeeekBinding"];
         /**
@@ -6745,28 +6745,6 @@ export interface paths {
          * @description Delete the token, then the binding. It applies when only one of them exists or neither does, and repeating it is harmless: 204 whenever neither is left. Cards and links stay. Manager of the team.
          */
         delete: operations["deleteTeamsByIdWeeekBinding"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/teams/{id}/weeek-binding/boards": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        /**
-         * GET /api/teams/{id}/weeek-binding/boards
-         * @description The boards of a project, read from WEEEK on every call with the saved token. Manager of the team.
-         */
-        get: operations["getTeamsByIdWeeekBindingBoards"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6783,7 +6761,7 @@ export interface paths {
         };
         /**
          * GET /api/teams/{id}/weeek-binding/columns
-         * @description The columns of a board, read from WEEEK on every call with the saved token. Manager of the team.
+         * @description The names of the columns over all boards of a project, read from WEEEK on every call with the saved token. A board that is not read is listed in `unread_boards` and `complete` is false. Manager of the team.
          */
         get: operations["getTeamsByIdWeeekBindingColumns"];
         put?: never;
@@ -6838,6 +6816,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/weeek-binding/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding/members
+         * @description The participants of the WEEEK workspace, the owner of the saved token marked, read from WEEEK on every call. Manager of the team.
+         */
+        get: operations["getTeamsByIdWeeekBindingMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/weeek-binding/projects": {
         parameters: {
             query?: never;
@@ -6852,6 +6852,28 @@ export interface paths {
          * @description The projects of the saved token, read from WEEEK on every call. Manager of the team.
          */
         get: operations["getTeamsByIdWeeekBindingProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/weeek-binding/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/weeek-binding/tags
+         * @description The tags of the WEEEK workspace, read from WEEEK on every call with the saved token. Manager of the team.
+         */
+        get: operations["getTeamsByIdWeeekBindingTags"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10500,24 +10522,39 @@ export interface components {
             updated_at?: string;
             watcher_id?: string;
         };
+        WeeekAssignee: {
+            id: string;
+            name?: string;
+        };
+        WeeekAssigneeInput: {
+            id: string;
+        };
         WeeekBinding: {
-            board_id: number;
-            board_name?: string;
+            assignee_filter: boolean;
+            assignee_members: components["schemas"]["WeeekAssignee"][];
             cards_with_conflict: number;
+            close_on_completed: boolean;
+            comment_prefix?: string;
+            comments_from_weeek: boolean;
+            comments_from_weeek_since?: string;
+            comments_to_weeek: boolean;
+            comments_to_weeek_since?: string;
             created_at: string;
             degraded?: components["schemas"]["WeeekDegraded"];
             enabled: boolean;
-            entry_state: string;
             failure_streak: number;
             health: string;
+            import_rules: components["schemas"]["WeeekImportRule"][];
             interval_seconds: number;
             last_error?: components["schemas"]["WeeekError"];
             last_pass?: components["schemas"]["WeeekPass"];
-            mapping: components["schemas"]["WeeekMapRow"][];
+            mark_completed_on_done: boolean;
             project_id: number;
             project_name?: string;
             retry_not_before?: string;
+            status_map: components["schemas"]["WeeekStatusRow"][];
             suspended?: components["schemas"]["WeeekSuspension"];
+            tag_map: components["schemas"]["WeeekTagRow"][];
             unconfirmed?: components["schemas"]["WeeekUnconfirmed"];
             updated_at: string;
         };
@@ -10530,22 +10567,20 @@ export interface components {
             items?: components["schemas"]["WeeekBlockerSkipRow"][];
             total: number;
         };
-        WeeekBoard: {
-            id: number;
-            is_private: boolean;
-            name: string;
-            project_id: number;
-        };
-        WeeekBoards: {
-            boards: components["schemas"]["WeeekBoard"][];
-        };
         WeeekColumn: {
-            board_id: number;
+            boards: components["schemas"]["WeeekColumnBoard"][];
+            duplicate: boolean;
+            name: string;
+        };
+        WeeekColumnBoard: {
+            count: number;
             id: number;
             name: string;
         };
         WeeekColumns: {
             columns: components["schemas"]["WeeekColumn"][];
+            complete: boolean;
+            unread_boards?: components["schemas"]["WeeekUnreadBoard"][];
         };
         WeeekCounters: {
             conflicts: number;
@@ -10556,20 +10591,22 @@ export interface components {
             refused: number;
         };
         WeeekDegraded: {
-            entry?: components["schemas"]["WeeekDegradedEntry"];
             rows?: components["schemas"]["WeeekDegradedRow"][];
-        };
-        WeeekDegradedEntry: {
-            reason: string;
-            since?: string;
+            skips?: components["schemas"]["WeeekDegradedSkip"][];
         };
         WeeekDegradedRow: {
             affected: number;
-            column_id: number;
-            column_name?: string;
+            column_name: string;
+            list: string;
             reason: string;
             since?: string;
             state: string;
+        };
+        WeeekDegradedSkip: {
+            board_title: string;
+            column_name: string;
+            reason: string;
+            task_id: number;
         };
         WeeekError: {
             at: string;
@@ -10582,18 +10619,31 @@ export interface components {
             retryable?: boolean;
             violations?: components["schemas"]["WeeekViolation"][];
         };
-        WeeekMapRow: {
-            column_id: number;
-            column_name?: string;
+        WeeekFailure: {
+            board_title?: string;
+            class: string;
+            kind: string;
+            message: string;
+            operation: string;
+            task_id?: number;
+        };
+        WeeekImportRule: {
+            column_name: string;
             state: string;
         };
-        WeeekMapRowInput: {
-            column_id: number;
-            state: string;
+        WeeekMember: {
+            id: string;
+            name: string;
+            owner: boolean;
+        };
+        WeeekMembers: {
+            members: components["schemas"]["WeeekMember"][];
         };
         WeeekPass: {
             blocker_skips?: components["schemas"]["WeeekBlockerSkipSet"];
+            comment_cursor?: number;
             counters: components["schemas"]["WeeekCounters"];
+            failures?: components["schemas"]["WeeekFailure"][];
             finished_at: string;
             outcome: string;
             started_at: string;
@@ -10606,25 +10656,57 @@ export interface components {
             projects: components["schemas"]["WeeekProject"][];
         };
         WeeekSettings: {
-            board_id: number;
-            entry_state?: string;
+            assignee_filter?: boolean;
+            assignee_members?: components["schemas"]["WeeekAssigneeInput"][];
+            close_on_completed?: boolean;
+            comment_prefix?: string;
+            comments_from_weeek?: boolean;
+            comments_to_weeek?: boolean;
+            import_rules?: components["schemas"]["WeeekImportRule"][];
             interval_seconds?: number;
-            mapping?: components["schemas"]["WeeekMapRowInput"][];
+            mark_completed_on_done?: boolean;
             project_id: number;
+            status_map?: components["schemas"]["WeeekStatusRow"][];
+            tag_map?: components["schemas"]["WeeekTagRowInput"][];
         };
         WeeekState: {
             binding: components["schemas"]["WeeekBinding"];
             token_set: boolean;
         };
+        WeeekStatusRow: {
+            column_name: string;
+            state: string;
+        };
         WeeekSuspension: {
             reason: string;
             since?: string;
+        };
+        WeeekTag: {
+            id: number;
+            title: string;
+        };
+        WeeekTagRow: {
+            label: string;
+            tag_id: number;
+            tag_title?: string;
+        };
+        WeeekTagRowInput: {
+            label: string;
+            tag_id: number;
+        };
+        WeeekTags: {
+            tags: components["schemas"]["WeeekTag"][];
         };
         WeeekTokenRequest: {
             token: string;
         };
         WeeekUnconfirmed: {
             streak: number;
+        };
+        WeeekUnreadBoard: {
+            error_code: string;
+            id: number;
+            name: string;
         };
         WeeekViolation: {
             code: string;
@@ -24973,108 +25055,11 @@ export interface operations {
             };
         };
     };
-    getTeamsByIdWeeekBindingBoards: {
+    getTeamsByIdWeeekBindingColumns: {
         parameters: {
             query?: {
                 /** @description The WEEEK project, an integer from 1 to 9007199254740991. Required. */
                 project_id?: number;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekBoards"];
-                };
-            };
-            /** @description invalid_request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description not a member, admin or owner required (no error_code) */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description token_not_set */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description weeek_unavailable, weeek_bad_response */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-            /** @description secrets_unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeekErrorBody"];
-                };
-            };
-        };
-    };
-    getTeamsByIdWeeekBindingColumns: {
-        parameters: {
-            query?: {
-                /** @description The WEEEK board, an integer from 1 to 9007199254740991. Required. */
-                board_id?: number;
             };
             header?: never;
             path: {
@@ -25265,6 +25250,91 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdWeeekBindingMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekMembers"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
     getTeamsByIdWeeekBindingProjects: {
         parameters: {
             query?: never;
@@ -25283,6 +25353,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WeeekProjects"];
+                };
+            };
+            /** @description not a member, admin or owner required (no error_code) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_not_set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description weeek_unavailable, weeek_bad_response */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+            /** @description secrets_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekErrorBody"];
+                };
+            };
+        };
+    };
+    getTeamsByIdWeeekBindingTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeekTags"];
                 };
             };
             /** @description not a member, admin or owner required (no error_code) */

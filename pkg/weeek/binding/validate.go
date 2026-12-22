@@ -149,16 +149,16 @@ func (s Settings) Validate(key string) error {
 		add(ViolationTeamRequired, fTeamID, "the binding key is empty")
 	}
 	if !idValid(s.ProjectID) {
-		add(ViolationProjectIDInvalid, fProjectID, "project id %d is not an integer from 1 to %d", s.ProjectID, MaxID)
+		add(ViolationProjectIDInvalid, fProjectID, "project_id must be an integer from 1 to %d", MaxID)
 	}
 	if s.legacy() && !idValid(s.BoardID) {
 		add(ViolationBoardIDInvalid, fBoardID, "board id %d is not an integer from 1 to %d", s.BoardID, MaxID)
 	}
 	if s.IntervalSeconds < MinIntervalSeconds {
-		add(ViolationIntervalTooShort, fIntervalSeconds, "interval %d s is below the minimum of %d s", s.IntervalSeconds, MinIntervalSeconds)
+		add(ViolationIntervalTooShort, fIntervalSeconds, "interval %d s is below the floor of %d s", s.IntervalSeconds, MinIntervalSeconds)
 	}
 	if s.IntervalSeconds > MaxIntervalSeconds {
-		add(ViolationIntervalTooLong, fIntervalSeconds, "interval %d s is above the maximum of %d s", s.IntervalSeconds, MaxIntervalSeconds)
+		add(ViolationIntervalTooLong, fIntervalSeconds, "interval %d s is above the ceiling of %d s", s.IntervalSeconds, MaxIntervalSeconds)
 	}
 	validateMapping(s.Mapping, add)
 	validateImportRules(s.ImportRules, add)
@@ -167,7 +167,7 @@ func (s Settings) Validate(key string) error {
 	validateStatusMap(s.StatusMap, add)
 	validateTagMap(s.TagMap, add)
 	if _, err := ParsePrefixTemplate(s.CommentPrefix); err != nil {
-		add(ViolationCommentPrefixInvalid, fCommentPrefix, "%v", err)
+		add(ViolationCommentPrefixInvalid, fCommentPrefix, "the prefix template is invalid: %v", err)
 	}
 	return violationsError(vs)
 }
@@ -204,17 +204,17 @@ func validateImportRules(rules []ImportRule, add addViolation) {
 	at := make(map[string]int, len(rules))
 	for i, r := range rules {
 		if r.State == "" {
-			add(ViolationImportRuleStateEmpty, indexed(fImportRules, i, "state"), "the state of rule %d is empty", i)
+			add(ViolationImportRuleStateEmpty, indexed(fImportRules, i, "state"), "the state of the import rule is empty")
 		}
 		k := NameKey(r.ColumnName)
 		if k == "" {
-			add(ViolationImportRuleColumnEmpty, indexed(fImportRules, i, "column_name"), "the column name of rule %d is empty", i)
+			add(ViolationImportRuleColumnEmpty, indexed(fImportRules, i, "column_name"), "the column name of the import rule is empty")
 			continue
 		}
 		if j, seen := at[k]; seen {
 			add(ViolationImportRuleColumnDuplicated, indexed(fImportRules, i, "column_name"),
-				"one column name stands in two rules: %q into state %q (rule %d) and %q into state %q (rule %d)",
-				rules[j].ColumnName, rules[j].State, j, r.ColumnName, r.State, i)
+				"column %q repeats the column %q of an earlier import rule (state %q); this rule has state %q",
+				r.ColumnName, rules[j].ColumnName, rules[j].State, r.State)
 			continue
 		}
 		at[k] = i
@@ -228,21 +228,21 @@ func validateStatusMap(rows []StatusRow, add addViolation) {
 	columnAt := make(map[string]int, len(rows))
 	for i, row := range rows {
 		if row.State == "" {
-			add(ViolationStatusMapStateEmpty, indexed(fStatusMap, i, "state"), "the state of row %d is empty", i)
+			add(ViolationStatusMapStateEmpty, indexed(fStatusMap, i, "state"), "the state of the status map row is empty")
 		} else if j, seen := stateAt[row.State]; seen {
 			add(ViolationStatusMapStateDuplicated, indexed(fStatusMap, i, "state"),
-				"state %q is mapped twice: to column %q (row %d) and to column %q (row %d)",
-				row.State, rows[j].ColumnName, j, row.ColumnName, i)
+				"state %q is already mapped to column %q; this row names column %q",
+				row.State, rows[j].ColumnName, row.ColumnName)
 		} else {
 			stateAt[row.State] = i
 		}
 		k := NameKey(row.ColumnName)
 		if k == "" {
-			add(ViolationStatusMapColumnEmpty, indexed(fStatusMap, i, "column_name"), "the column name of row %d is empty", i)
+			add(ViolationStatusMapColumnEmpty, indexed(fStatusMap, i, "column_name"), "the column name of the status map row is empty")
 		} else if j, seen := columnAt[k]; seen {
 			add(ViolationStatusMapColumnDuplicated, indexed(fStatusMap, i, "column_name"),
-				"column %q is mapped twice: to state %q (row %d) and to state %q (row %d)",
-				row.ColumnName, rows[j].State, j, row.State, i)
+				"column %q is already mapped to state %q; this row names state %q",
+				rows[j].ColumnName, rows[j].State, row.State)
 		} else {
 			columnAt[k] = i
 		}
@@ -256,21 +256,21 @@ func validateTagMap(rows []TagRow, add addViolation) {
 	labelAt := make(map[string]int, len(rows))
 	for i, row := range rows {
 		if !idValid(row.TagID) {
-			add(ViolationTagMapTagInvalid, indexed(fTagMap, i, "tag_id"), "tag id %d of row %d is not an integer from 1 to %d", row.TagID, i, MaxID)
+			add(ViolationTagMapTagInvalid, indexed(fTagMap, i, "tag_id"), "tag_id must be an integer from 1 to %d", MaxID)
 		} else if j, seen := tagAt[row.TagID]; seen {
 			add(ViolationTagMapTagDuplicated, indexed(fTagMap, i, "tag_id"),
-				"tag %d is mapped twice: to label %q (row %d) and to label %q (row %d)",
-				row.TagID, rows[j].Label, j, row.Label, i)
+				"tag %d is already mapped to label %q; this row names label %q",
+				row.TagID, rows[j].Label, row.Label)
 		} else {
 			tagAt[row.TagID] = i
 		}
 		label := strings.TrimSpace(row.Label)
 		if label == "" {
-			add(ViolationTagMapLabelEmpty, indexed(fTagMap, i, "label"), "the label of row %d is empty", i)
+			add(ViolationTagMapLabelEmpty, indexed(fTagMap, i, "label"), "the label of the tag map row is empty")
 		} else if j, seen := labelAt[label]; seen {
 			add(ViolationTagMapLabelDuplicated, indexed(fTagMap, i, "label"),
-				"label %q is mapped twice: to tag %d (row %d) and to tag %d (row %d)",
-				label, rows[j].TagID, j, row.TagID, i)
+				"label %q is already mapped to tag %d; this row names tag %d",
+				label, rows[j].TagID, row.TagID)
 		} else {
 			labelAt[label] = i
 		}
@@ -283,9 +283,9 @@ func validateMembers(list []Member, field, invalidCode, duplicatedCode string, a
 	for i, m := range list {
 		id := NormalizeMemberID(m.ID)
 		if id == "" {
-			add(invalidCode, indexed(field, i, "id"), "the identifier of element %d is empty", i)
-		} else if j, seen := at[id]; seen {
-			add(duplicatedCode, indexed(field, i, "id"), "identifier %q stands twice (elements %d and %d)", id, j, i)
+			add(invalidCode, indexed(field, i, "id"), "the member id is empty")
+		} else if _, seen := at[id]; seen {
+			add(duplicatedCode, indexed(field, i, "id"), "member %q is already in the list", id)
 		} else {
 			at[id] = i
 		}

@@ -1,53 +1,78 @@
 == the example of the contract
 WEEEK integration — team local
-Token:        saved
-Binding:      project 101 "Разработка", board 202 "Спринт"
-Health:       ok (enabled), interval 120 s
-Entry state:  inbox
-Map:          backlog -> 301 "Backlog"
-              done -> 304 "Done"
-Last pass:    ok, 2.7 s — created 2, moved 1, forced_done 0, conflicts 0, refused 0, errors 0
-Last error:   none
+Token:         saved
+Binding:       project 101 "Разработка"
+Health:        partial (enabled), interval 120 s
+Import rules:  inbox <- "Баги"
+               backlog <- "Все задачи"
+Assignees:     filter on — Иван Петров (3f0a9c1e)
+Status map:    ready <-> "Ready"
+               done <-> "Done"
+Done mark:     set on done: off; close on completed: on
+Tag map:       tag 31 "bug" <-> label bug
+Comments:      from WEEEK: on; to WEEEK: on; prefix "[iterion · {{bot}}] "
+Last pass:     partial, 2.7 s — created 2, moved 1, forced_done 0, conflicts 0, refused 0, errors 0
+Not processed: board "Спринт 13": <класс ошибки> (<вызов>)
+Last error:    none
+Degraded:      import rule inbox <- "Баги": column is missing, 0 affected
+               task 4802 on board "Спринт 12": column "Ready" is ambiguous
 Cards with a standing conflict: 0
 == suspended, degraded, a standing conflict
 WEEEK integration — team local
-Token:        saved
-Binding:      project 101, board 202
-Health:       suspended — token
-Entry state:  inbox
-Map:          review -> 305 "Review"
-Last pass:    none yet
-Last error:   none
-Degraded:     state review -> column 305 "Review" is missing, 3 cards affected
-Degraded:     entry state inbox -> the state is missing on the native board
+Token:         saved
+Binding:       project 101
+Health:        suspended — project unavailable
+Import rules:  none
+Assignees:     filter off — nobody
+Status map:    none
+Done mark:     set on done: off; close on completed: off
+Tag map:       none
+Comments:      from WEEEK: off; to WEEEK: off
+Last pass:     none yet
+Last error:    none
+Degraded:      status map done <-> "Done": column is missing, 1 affected
+               import rule inbox <- "Bugs": state is missing, 0 affected
+               task 7 on board "B": column "Review" is missing
+               task 8 on board "B": column "Ready" — a_new_reason
 Cards with a standing conflict: 2
 == a pass error with a pause
 WEEEK integration — team local
-Token:        saved
-Binding:      project 101 "P", board 202 "B"
-Health:       pass error (enabled), interval 60 s, failed 3 times in a row
-Retry after:  2026-03-01T10:05:00.000Z
-Entry state:  ready
-Map:          empty
-Last pass:    error, 0.4 s — created 0, moved 0, forced_done 0, conflicts 0, refused 0, errors 1
-Last error:   weeek_unavailable: WEEEK is unavailable (2026-03-01T10:00:00.400Z)
-Unconfirmed:  a write was not confirmed in 2 passes in a row
+Token:         saved
+Binding:       project 101 "P"
+Health:        pass error (enabled), interval 60 s, failed 3 times in a row
+Retry after:   2026-03-01T10:05:00.000Z
+Import rules:  none
+Assignees:     filter on — m-1
+Status map:    none
+Done mark:     set on done: on; close on completed: on
+Tag map:       tag 31 <-> label defect
+Comments:      from WEEEK: on; to WEEEK: off
+Last pass:     error, 0.4 s — created 0, moved 0, forced_done 0, conflicts 0, refused 0, errors 1
+Skipped links: 2 blocker links were not placed
+Not processed: board "Sprint 13": unavailable (read): no answer
+               task 9 on board "B": bad_response (comments): unexpected answer
+Last error:    weeek_unavailable: WEEEK is unavailable (2026-03-01T10:00:00.400Z)
+Unconfirmed:   a write was not confirmed in 2 passes in a row
 Cards with a standing conflict: unknown (the board did not answer)
 == off, never passed
 WEEEK integration — team local
-Token:        saved
-Binding:      project 7, board 8
-Health:       disabled, interval 120 s
-Entry state:  inbox
-Map:          empty
-Last pass:    none yet
-Last error:   none
+Token:         saved
+Binding:       project 7
+Health:        disabled, interval 120 s
+Import rules:  none
+Assignees:     filter on — nobody
+Status map:    none
+Done mark:     set on done: off; close on completed: on
+Tag map:       none
+Comments:      from WEEEK: off; to WEEEK: off
+Last pass:     none yet
+Last error:    none
 Cards with a standing conflict: 0
 == no binding, no token
 WEEEK integration — team local
-Token:        not set
-Binding:      none
+Token:         not set
+Binding:       none
 == no binding, the secret store did not answer
 WEEEK integration — team local
-Token:        unknown (the secret store did not answer)
-Binding:      none
+Token:         unknown (the secret store did not answer)
+Binding:       none

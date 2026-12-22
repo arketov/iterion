@@ -213,6 +213,9 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 	world.AddBoard(weeektest.BoardSpec{ID: 20, ProjectID: 10, Name: "Board"})
 	world.AddColumn(weeektest.ColumnSpec{ID: 100, BoardID: 20, Name: "Todo"})
 	world.AddColumn(weeektest.ColumnSpec{ID: 101, BoardID: 20, Name: "Finished"})
+	const owner = "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13"
+	world.AddMember(weeektest.MemberSpec{ID: owner, FirstName: "Test", LastName: "Owner"})
+	world.SetTokenOwner(tokenT, owner)
 	world.AddTask(weeektest.TaskSpec{ID: 5001, Title: "First", Places: []weeektest.Place{{Board: 20, Column: 100}}})
 	world.AddTask(weeektest.TaskSpec{ID: 5002, Title: "Second", Places: []weeektest.Place{{Board: 20, Column: 100}}})
 	fake := weeektest.NewServer(t, world)
@@ -330,12 +333,13 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 	if err != nil || !strings.Contains(string(secretsFile), token.RecordID(token.LocalKey)) {
 		t.Fatalf("the file of the secrets of the project does not hold the record of the token: %v", err)
 	}
-	for _, p := range []string{"/projects", "/boards?project_id=10", "/columns?board_id=20"} {
+	for _, p := range []string{"/projects", "/columns?project_id=10", "/members", "/tags"} {
 		if rec := call("GET", p, ""); rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: %d %s", p, rec.Code, rec.Body.String())
 		}
 	}
-	if rec := call("POST", "", `{"project_id":10,"board_id":20,"mapping":[{"state":"backlog","column_id":100},{"state":"done","column_id":101}]}`); rec.Code != http.StatusCreated {
+	// The assignee filter is off: the tasks of this scenario have no assignees.
+	if rec := call("POST", "", `{"project_id":10,"assignee_filter":false,"import_rules":[{"column_name":"Todo","state":"inbox"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}]}`); rec.Code != http.StatusCreated {
 		t.Fatalf("R6: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := call("POST", "/enable", ""); rec.Code != http.StatusOK {
