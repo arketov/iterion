@@ -24,6 +24,10 @@ const ClaimLeaseDuration = 15 * time.Minute
 // advances the fence) and the lease is refreshed, since the owner
 // speaking IS the liveness signal.
 func (s *Store) Claim(id, marker string) (tok tracker.ClaimToken, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Claim", &err)
@@ -83,6 +87,10 @@ func (s *Store) ownedIssueLocked(id string, tok tracker.ClaimToken) (*Issue, err
 // stamping either would churn events.jsonl and the sweeps' ordering on
 // every heartbeat of every claimed card.
 func (s *Store) RenewClaim(id string, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("RenewClaim", &err)
@@ -102,6 +110,10 @@ func (s *Store) RenewClaim(id string, tok tracker.ClaimToken) (err error) {
 // and the write share ONE critical section — check-then-call would be
 // the very TOCTOU the fence exists to close.
 func (s *Store) SetLastRunOwned(id, runID, workdir string, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetLastRunOwned", &err)
@@ -114,6 +126,10 @@ func (s *Store) SetLastRunOwned(id, runID, workdir string, tok tracker.ClaimToke
 
 // SetAwaitingInputOwned is SetAwaitingInput fenced on the claim token.
 func (s *Store) SetAwaitingInputOwned(id string, v bool, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetAwaitingInputOwned", &err)
@@ -126,6 +142,10 @@ func (s *Store) SetAwaitingInputOwned(id string, v bool, tok tracker.ClaimToken)
 
 // SetGaveUpOwned is SetGaveUp fenced on the claim token.
 func (s *Store) SetGaveUpOwned(id string, g *GiveUp, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetGaveUpOwned", &err)
@@ -138,6 +158,10 @@ func (s *Store) SetGaveUpOwned(id string, g *GiveUp, tok tracker.ClaimToken) (er
 
 // SetLaunchRefusalOwned — see BoardStore.
 func (s *Store) SetLaunchRefusalOwned(id string, r *LaunchRefusal, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetLaunchRefusalOwned", &err)
@@ -188,6 +212,10 @@ func LaunchRefusalPayload(r *LaunchRefusal) map[string]any {
 // a claim held by ANOTHER epoch or marker refuses — releasing someone
 // else's claim is exactly what the fence forbids.
 func (s *Store) ReleaseOwned(id string, tok tracker.ClaimToken) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ReleaseOwned", &err)
@@ -215,6 +243,10 @@ func (s *Store) ReleaseOwned(id string, tok tracker.ClaimToken) (err error) {
 // so the studio's IssueModal can always link back to the most recent
 // run that touched the issue.
 func (s *Store) SetLastRun(id, runID, workdir string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetLastRun", &err)
@@ -265,6 +297,10 @@ func (s *Store) setLastRunLocked(iss *Issue, runID, workdir string) error {
 // record — the result half of SetLastRun, which only ever recorded the
 // dispatch (see BoardStore.SetRunOutcome and Issue.LastRunStatus).
 func (s *Store) SetRunOutcome(id, runID, status, errMsg, errCode string, at time.Time) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetRunOutcome", &err)
@@ -281,6 +317,12 @@ func (s *Store) setRunOutcomeLocked(iss *Issue, runID, status, errMsg, errCode s
 	// the LAUNCHER writes LastRunID, so "which run does this card report"
 	// is a recorded fact rather than something inferred from timestamps.
 	if iss.LastRunID == "" || iss.LastRunID != runID {
+		return nil
+	}
+	// A late outcome never moves the card's result backwards: the recorded
+	// instant belongs to this same run (setLastRunLocked clears it when the
+	// pointer moves), so an older run.updated_at is a stale write.
+	if iss.LastRunAt != nil && at.Before(*iss.LastRunAt) {
 		return nil
 	}
 	if iss.LastRunStatus == status && iss.LastRunError == errMsg && iss.LastRunErrorCode == errCode {
@@ -310,6 +352,10 @@ func (s *Store) setRunOutcomeLocked(iss *Issue, runID, status, errMsg, errCode s
 // read → set → write → bump UpdatedAt → emit EvtIssueUpdated so tailers
 // (studio) refresh the card badge.
 func (s *Store) SetAwaitingInput(id string, v bool) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetAwaitingInput", &err)
@@ -341,6 +387,10 @@ func (s *Store) setAwaitingInputLocked(iss *Issue, v bool) error {
 // Issue.LaunchFailures). UpdatedAt is left alone: it orders the dispatch
 // queue, and a diagnostic is not an edit of the card.
 func (s *Store) RecordLaunchFailure(id string, f LaunchFailure) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("RecordLaunchFailure", &err)
@@ -371,6 +421,10 @@ func (s *Store) RecordLaunchFailure(id string, f LaunchFailure) (err error) {
 // nobody asked for, and events.jsonl is where an operator reconstructs why a
 // ticket ended where it did.
 func (s *Store) SetGaveUp(id string, g *GiveUp) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetGaveUp", &err)
@@ -471,6 +525,10 @@ func SameGiveUp(a, b *GiveUp) bool {
 // issues/<id>.json and an EvtIssueComment record is emitted so external
 // tailers (studio, webhook bridge) observe new comments.
 func (s *Store) AddComment(id, author, body string) (updated *Issue, comment *Comment, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("AddComment", &err)
@@ -503,9 +561,64 @@ func (s *Store) AddComment(id, author, body string) (updated *Issue, comment *Co
 	return cloneIssue(iss), &c, nil
 }
 
+// AddEpisodeComment is "append if the key is absent" (BoardStore): under the
+// cross-process write lock the issue is read from disk, its comments are
+// checked for the episode key, and the comment is appended only when the key
+// is missing. A key already present writes nothing and emits nothing, so two
+// processes (or a process and a sweep) writing one episode leave one comment.
+func (s *Store) AddEpisodeComment(id, author, body, episode string) (added bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.recoverMutator("AddEpisodeComment", &err)
+	if strings.TrimSpace(body) == "" {
+		return false, errors.New("comment: body required")
+	}
+	if episode == "" {
+		return false, errors.New("comment: episode key required")
+	}
+	iss, err := s.readIssueLocked(id)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range iss.Comments {
+		if c.Episode == episode {
+			return false, nil
+		}
+	}
+	c := Comment{
+		ID:        uuid.NewString(),
+		Author:    author,
+		Body:      body,
+		CreatedAt: time.Now().UTC(),
+		Episode:   episode,
+	}
+	iss.Comments = append(iss.Comments, c)
+	iss.UpdatedAt = c.CreatedAt
+	if err := s.writeIssueLocked(iss); err != nil {
+		return false, err
+	}
+	s.setIndexLocked(iss.ID, cloneIssue(iss))
+	if err := s.emitPostCommitEvent(Event{
+		Type:    EvtIssueComment,
+		IssueID: id,
+		Payload: map[string]any{"comment_id": c.ID, "author": author},
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Release clears the claim if it matches the given marker. Releasing an
 // already-unclaimed issue is a no-op.
 func (s *Store) Release(id, marker string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Release", &err)

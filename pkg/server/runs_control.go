@@ -235,10 +235,11 @@ func (s *Server) handlePauseRun(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, runview.ErrRunNotActive) {
 			// 409 is the right code for "operator pause is meaningless
 			// right now" — either the run is terminal or it's running
-			// in another process (cloud mode). The studio hides the
-			// Pause button in both cases; this is a defensive guard
-			// against double-clicks racing with status changes.
-			s.httpErrorFor(w, r, http.StatusConflict, "run is not active in this process")
+			// in another process (cloud mode) or as a detached runner.
+			// The studio hides the Pause button from the `pausable` flag
+			// of the run summary / snapshot / board card; this guard
+			// covers races with status changes.
+			s.httpErrorFor(w, r, http.StatusConflict, pauseNotPausableMsg)
 			return
 		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pause: %v", err)
@@ -247,6 +248,10 @@ func (s *Server) handlePauseRun(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	s.writeJSONFor(w, r, pauseRunResponse{RunID: id, Status: "pause_requested"})
 }
+
+// pauseNotPausableMsg is the 409 / not_active text of an operator pause
+// this process cannot deliver (HTTP and WS share it).
+const pauseNotPausableMsg = "run is not pausable from this process (it is terminal, detached, or owned by another process)"
 
 // forkRunRequest is the body of POST /api/runs/{id}/fork. Mirrors
 // runview.ForkSpec but kept as a separate type so the HTTP wire shape

@@ -1,7 +1,7 @@
 import { useServerInfoStore } from "@/store/serverInfo";
 import { errorMessage } from "@/lib/errorHints";
 import { useRunCanAct } from "@/hooks/useRunCanAct";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   getRun,
@@ -29,6 +29,12 @@ import { useRunStore } from "@/store/run";
 
 import PauseForm from "../PauseForm";
 import type { StagedPauseSubmission } from "../PauseForm";
+import {
+  answerDraftSignature,
+  clearAnswerDraft,
+  readAnswerDraft,
+  writeAnswerDraft,
+} from "./answerDrafts";
 import GateAttachments from "./GateAttachments";
 import GateInboundPayload from "./GateInboundPayload";
 import MarkdownText from "./MarkdownText";
@@ -75,6 +81,11 @@ interface Props {
   // Purely presentational companion to onStage: the form must not tell an
   // operator it resumes a run when the response is only being prepared.
   deferSubmission?: boolean;
+  // The kanban panel's answer form: what the operator typed is kept in the
+  // page's memory by run id (./answerDrafts) so it survives this form being
+  // torn down — a panel tab switch, another issue, the panel closing — and is
+  // dropped by a successful submit. Run-console callers omit it.
+  rememberAnswers?: boolean;
 }
 
 export interface StagedHumanSubmission {
@@ -121,6 +132,7 @@ export default function HumanPromptForm({
   onResumed,
   onStage,
   deferSubmission = false,
+  rememberAnswers = false,
 }: Props) {
   const setRunStatus = useRunStore((s) => s.setRunStatus);
   const requestWsReconnect = useRunStore((s) => s.requestWsReconnect);
@@ -144,6 +156,21 @@ export default function HumanPromptForm({
     reload: reloadSchema,
   } = useHumanNodeSchema(runId, nodeId);
 
+  // The draft of THIS pause: the waiting node plus the content of its
+  // questions. Read once per pause (the form mounts with it); written on every
+  // edit.
+  const draftSignature = answerDraftSignature(nodeId, questions);
+  const restored = useMemo(
+    () => (rememberAnswers ? readAnswerDraft(runId, draftSignature) : undefined),
+    [rememberAnswers, runId, draftSignature],
+  );
+  const rememberAnswer = useCallback(
+    (answers: FormAnswer) => {
+      if (rememberAnswers) writeAnswerDraft(runId, draftSignature, answers);
+    },
+    [rememberAnswers, runId, draftSignature],
+  );
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -157,6 +184,13 @@ export default function HumanPromptForm({
   // current text. WizardForm emits FormAnswer atomically; we also
   // expose an onChange via a controlled draft pattern.
   const [latestAnswer, setLatestAnswer] = useState<FormAnswer>({});
+  const onWizardAnswer = useCallback(
+    (answers: FormAnswer) => {
+      setLatestAnswer(answers);
+      rememberAnswer(answers);
+    },
+    [rememberAnswer],
+  );
   // Ad-hoc attachments (the 📎 button), independent of any declared
   // `file` field. Already uploaded to staging by the time they land
   // here — only their ids ride the resume.
@@ -222,7 +256,12 @@ export default function HumanPromptForm({
       setLatestAnswer({});
       return;
     }
-    setLatestAnswer(defaultAnswerForSpec(formSpec));
+    // The wizard has just published what it shows (the restored draft, or the
+    // defaults for a new pause); the verdict buttons must read the same.
+    const kept = rememberAnswers ? readAnswerDraft(runId, draftSignature) : undefined;
+    setLatestAnswer({ ...defaultAnswerForSpec(formSpec), ...kept });
+    // runId / draftSignature / rememberAnswers are fixed for a given pause.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodeId, formSpec]);
 
   const canAct = useRunCanAct();
@@ -276,6 +315,7 @@ export default function HumanPromptForm({
         ...(force ? { force: true } : {}),
       });
       setSubmitted(true);
+      if (rememberAnswers) clearAnswerDraft(runId);
       // A board caller isn't viewing this run's canvas — skip the
       // run-console WS machinery entirely and let it refetch its view.
       if (onResumed) {
@@ -519,8 +559,11 @@ export default function HumanPromptForm({
           runId={runId}
           questions={questions}
           sourceOverride={sourceOverride}
+          restoredValues={restored}
+          onValuesChange={rememberAnswer}
           onSubmitted={() => {
             setSubmitted(true);
+            if (rememberAnswers) clearAnswerDraft(runId);
             if (onResumed) onResumed();
           else setRunStatus("running");
         }}
@@ -536,7 +579,8 @@ export default function HumanPromptForm({
               mode={formSpec.mode}
               busy={busy}
               hideSubmit={!!verdictField}
-              onAnswerChange={setLatestAnswer}
+              restoredAnswers={restored}
+              onAnswerChange={onWizardAnswer}
               onSubmit={(answer) => {
                 setLatestAnswer(answer);
                 if (!verdictField) submitFromWizard(answer);

@@ -12,7 +12,7 @@ checkpoint, not `events.jsonl`, is the authoritative execution state.
 | `paused_waiting_human` | A human node, a mid-agent interaction, or a [recovery pause](#recovery-pauses-re-execute-the-node) on a failed node is waiting for answers. | CLI and `POST /api/runs/{id}/resume`; answers are required. |
 | `failed_resumable` | Execution failed after resumable state was captured. | CLI and HTTP resume; the restart node is re-executed. |
 | `cancelled` | The operator interrupted an active run and the checkpoint was preserved. | CLI and HTTP resume; no answers are required. |
-| `paused_operator` | A Studio soft pause, a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. | CLI and HTTP resume through the failure-style path; no answers are required. |
+| `paused_operator` | A Studio soft pause (`POST /api/runs/{id}/pause`), a daily-spend-cap pause, or a declared budget cap whose `on_exceeded:` policy is `pause`. The soft pause reaches only a run held in-process by the server: a detached (`ITERION_RUNS_DETACHED=1`) or cloud run, or one owned by another process, answers `409`, and the `pausable` field of the run summary, snapshot and board card says so beforehand (cross-process pause is not implemented). | CLI and HTTP resume through the failure-style path; no answers are required. |
 | `running` | Execution should still have an owner. | `--force-stale` can promote a provably stale local run after 60 seconds without an event flush. Server startup also reconciles orphans. |
 | `queued` | Cloud queue state. | Internal publisher/runner resume transport; not a user-selected restart state. |
 | `finished`, `failed` | Successful or non-resumable terminal state. | Cannot resume. |
@@ -1338,6 +1338,11 @@ waiting, the dispatcher **does not mint a new run id**.
 | `failed_resumable` / `cancelled` | `Engine.Resume` on the **same** id. |
 | `finished` | Fresh run allowed — dragging the card back to `ready` (or into `in_progress` after the run finished) is the re-queue gesture. A card still in `in_progress` since before the run finished is an unfinished move to `completed_state`: the dispatcher completes it instead of running again. Exception: a card the dispatcher itself returned to an eligible `completed_state` after the clean run (`state_reason = run_finished`) is held until an operator moves it to another column and back — unless the card now names another bot than the one that finished (a hand-off, dispatched as usual). |
 | none, or hard `failed` + ticket explicitly back in `ready` | Fresh run. |
+
+A run whose source names a native board card is also recorded on that
+card, whichever process drives it — the dispatcher, the studio's launch
+service or `iterion resume`: one `iterion` comment per ending or pause,
+and the last-run result on an ending. See [native tracker](native-tracker.md).
 
 `iterion resume --force` (or the studio force-resume) continues **this**
 run after a bot edit. If that resume parks again on a later human node,

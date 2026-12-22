@@ -92,6 +92,7 @@ erDiagram
 - **A projection row names no subscription.** `kind: projection` is owed to the team's bound external board, so `sub_id` is empty. The binding is reached by key (`forge_board_bindings._id` *is* the team id), which is why that edge is solid, not dotted.
 - **A bot id is a slug, resolved at launch, never a foreign key.** The walk is: the team's `bot_sources` row for `(tenant, slug)`, then the platform row (tenant `platform:`), then the baked catalog on the server's own filesystem — so a slug that resolves to nothing is a launch failure, not a dangling reference. The same holds for `issue.bot` and for `scheduled_bots.bot_id`.
 - **The board field names are the lowercased Go names.** The inner documents are `native.Issue` and `native.Event` verbatim with no bson tags, so the stored fields are `issue.claimleaseuntil`, `issue.lastrunid`, `issue.statereason` and `event.issueid` — while the REST API renders the snake_case JSON names.
+- **`board_events` is read two ways.** The trigger poll-tail reads it over `tenant_seq` (`tenant_id`, `event.seq`); one card's history reads it over `tenant_issue_seq` (`tenant_id`, `event.issueid`, `event.seq`).
 
 ## Block B — the two scheduled surfaces, side by side
 
@@ -337,7 +338,7 @@ erDiagram
 | `trigger_effects` | `pkg/trigger` (type), `pkg/dispatcher/boardmongo` (store) | `EffectRow` | `tenant_id` — a team | TTL `done_ttl`, 7 days, partial on `state: "done"` | file `trigger-effects.json` beside the native board |
 | `board_issues` | `pkg/dispatcher/boardmongo` | `issueDoc` wrapping `native.Issue` | `tenant_id` — a team | none unique, none TTL | file `issues/<id>.json` |
 | `board_events` | `pkg/dispatcher/boardmongo` | `eventDoc` wrapping `native.Event` | `tenant_id` — a team | none unique, none TTL | file `events.jsonl` |
-| `board_config` | `pkg/dispatcher/boardmongo` | `configDoc` wrapping `native.Board` | the `_id` is the tenant: `<team>`, `seq:<team>`, `trigger-cursor:<team>` | the `_id` index only | file `board.json` (the seq is recovered from `events.jsonl`; the cursor has no twin) |
+| `board_config` | `pkg/dispatcher/boardmongo` | `configDoc` wrapping `native.Board` | the `_id` is the tenant: `<team>`, `seq:<team>`, `trigger-cursor:<team>` | the `_id` index only | file `board.json` (the seq continues from the last record of `events.jsonl` under the store's write lock; the cursor has no twin) |
 | `scheduled_bots` | `pkg/cloudsched` | `ScheduledBot` | `tenant_id` — a team | none unique, none TTL | none (cloud-only) — the in-process store is test-only; `~/.iterion/schedules.yaml` is the host counterpart |
 | `schedule_launch_intents` | `pkg/cloudsched` | `LaunchIntent` | `schedule.tenant_id` — a team | unique slot `_id`; no TTL | `schedule-intents.json` beside the native board (resident trigger scheduler) |
 | `mfa_role_snapshots` | `pkg/migrate` | `roleSnapshot` | deployment-wide | `_id` only, no TTL | migration file snapshot |

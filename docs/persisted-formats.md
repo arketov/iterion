@@ -34,7 +34,8 @@ With `ITERION_RUNS_DETACHED=1`, a server-launched run executes in a managed
 `iterion run --background` process. `.pid` contains one decimal PID and is
 removed on normal exit. On restart, the server uses the PID plus run locking
 and event freshness to reattach or reconcile an orphan. Absence is valid for
-in-process and historical runs.
+in-process and historical runs. A detached runner has no operator-pause channel,
+so `POST /api/runs/{id}/pause` answers `409` for it (`pausable: false`).
 
 ## `run.json` (`format_version: 1`)
 

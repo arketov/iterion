@@ -25,6 +25,15 @@ const MAX_CARD_LABELS = 3;
 // pkg/dispatcher/native/board.go's NewStore (done + blocked + cancelled).
 const TERMINAL_BOARD_STATES = new Set(["done", "blocked", "cancelled"]);
 
+// isOwnControl: the click landed on one of the card's own buttons or links
+// (label chip, run link, banner buttons…), not on the card or its title: that
+// control does its own thing and the card neither opens nor re-selects.
+function isOwnControl(target: EventTarget): boolean {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest("button, a, input, select, textarea, label");
+  return control !== null && !control.hasAttribute("data-issue-title");
+}
+
 interface IssueCardProps {
   iss: NativeIssue;
   selected: boolean;
@@ -41,8 +50,9 @@ interface IssueCardProps {
   // onClick receives the mouse event so the parent can update the
   // selection (plain click = select; Shift / Ctrl / Meta = multi-select).
   onClick: (e: React.MouseEvent) => void;
-  // onOpen opens the issue modal — triggered by a double-click on the
-  // card or a plain click on the title text (GitHub-style).
+  // onOpen shows the issue in the task panel — a plain click anywhere on the
+  // card that is not one of its own controls, the title (a real button: Enter
+  // and Space reach it as a click), or a double-click.
   onOpen: () => void;
   // onDragStart receives the drag event so the parent can decide
   // whether to drag this card alone or the whole multi-selection
@@ -105,22 +115,32 @@ export function IssueCard({
   const pinnedFields = iss.fields ? pickPinnedFields(iss.fields) : [];
   // The card carries no widget role: it holds the label chips, the run
   // links and the banner buttons, so a role="button" around them is
-  // `nested-interactive` (WCAG 4.1.2) — and a role whose Enter opened the
-  // modal while a click selected the card made the two paths disagree.
-  // The click selects (modified: multi-select), the double-click opens,
-  // and the title button below is the keyboard path to the modal.
+  // `nested-interactive` (WCAG 4.1.2). A plain click anywhere on the card
+  // that is not one of those controls selects it AND opens it in the task
+  // panel; Ctrl/⌘/Shift+click only change the selection; a control of the
+  // card does its own thing and opens nothing. The title button is the
+  // keyboard path (its Enter/Space arrive here as a click).
+  const onCardClick = (e: React.MouseEvent) => {
+    onClick(e);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (isOwnControl(e.target)) return;
+    onOpen();
+  };
   return (
     <div
       draggable
       data-issue-card
+      data-issue-id={iss.id}
       title={hoverTitle}
       onDragStart={(e) => {
         onDragStart(e);
         setDragging(true);
       }}
       onDragEnd={() => setDragging(false)}
-      onClick={onClick}
-      onDoubleClick={onOpen}
+      onClick={onCardClick}
+      onDoubleClick={(e) => {
+        if (!isOwnControl(e.target)) onOpen();
+      }}
       className={`bg-surface-0 border rounded-[var(--radius-md)] p-2 text-sm cursor-grab active:cursor-grabbing shadow-[var(--shadow-sm)] transition-[transform,box-shadow,border-color] duration-[var(--motion-fast)] ease-[var(--motion-ease)] ${
         dragging ? "scale-[1.02] shadow-[var(--shadow-lg)]" : "hover:-translate-y-0.5 hover:shadow-[var(--shadow-md)]"
       } ${
@@ -132,18 +152,14 @@ export function IssueCard({
       <div className="flex items-start gap-2">
         <button
           type="button"
-          // GitHub-style: the title text is the affordance that opens the
-          // modal — a real control, so Enter and Space reach the modal too
-          // and the card itself needs no role. A plain click opens; a
-          // modified click falls through to the card's selection handler
-          // for multi-select. Its accessible name is the title it renders,
-          // which is also the card's only unique text.
+          // The title text is the card's keyboard affordance — a real control,
+          // so Enter and Space reach the panel too and the card itself needs
+          // no role. Its click is the card's click (it bubbles to
+          // onCardClick: select, and open unless modified). Its accessible
+          // name is the title it renders, which is also the card's only
+          // unique text.
+          data-issue-title
           className="text-fg-default flex-1 text-left cursor-pointer hover:underline focus-visible:underline"
-          onClick={(e) => {
-            if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-            e.stopPropagation();
-            onOpen();
-          }}
         >
           {iss.title}
         </button>

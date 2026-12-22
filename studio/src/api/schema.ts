@@ -7495,6 +7495,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/native/issues/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/v1/native/issues/{id}/events */
+        get: operations["getV1NativeIssuesByIdEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pairs": {
         parameters: {
             query?: never;
@@ -8978,6 +8997,16 @@ export interface components {
             new?: components["schemas"]["Spec"];
             old?: components["schemas"]["Spec"];
         };
+        Event: {
+            issue_id?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+            seq: number;
+            /** Format: date-time */
+            timestamp: string;
+            type: string;
+        };
         ExecutionContext: {
             business_stores?: components["schemas"]["ContextRef"][];
             launch_surface?: string;
@@ -9327,6 +9356,9 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        IssueEventsResponse: {
+            events: components["schemas"]["Event"][];
+        };
         LaunchFailure: {
             /** Format: date-time */
             at: string;
@@ -9563,6 +9595,7 @@ export interface components {
             output?: string;
             parent_issue_id?: string;
             parent_title?: string;
+            pausable?: boolean;
             pending_reviews?: components["schemas"]["PipelineBoardPendingReview"][];
             priority?: number;
             queue_position?: number;
@@ -9909,6 +9942,7 @@ export interface components {
             };
             parent_node_id?: string;
             parent_run_id?: string;
+            pausable?: boolean;
             permission_mode?: string;
             pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
@@ -10046,6 +10080,7 @@ export interface components {
             name?: string;
             parent_node_id?: string;
             parent_run_id?: string;
+            pausable: boolean;
             pre_engine_refusal?: components["schemas"]["PreEngineRefusal"];
             project_path?: string;
             queue_position?: number;
@@ -26142,6 +26177,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DependencyGraphResponse"];
+                };
+            };
+        };
+    };
+    getV1NativeIssuesByIdEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueEventsResponse"];
                 };
             };
         };

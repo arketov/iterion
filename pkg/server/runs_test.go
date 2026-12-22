@@ -336,6 +336,27 @@ func TestCancelInactive_ReportsCurrentStatus(t *testing.T) {
 	}
 }
 
+// A running run that no handle of this process holds (a detached runner, a
+// cloud run, a run owned by another process) cannot take an operator pause:
+// the answer is 409 and the message says why, not the bare "not active".
+func TestPause_RunningRunWithoutLocalHandleIs409NotPausable(t *testing.T) {
+	srv, hs := newTestServer(t)
+	seedRun(t, srv, "run-1", "wf", store.RunStatusRunning)
+
+	resp, err := http.Post(hs.URL+"/api/runs/run-1/pause", "application/json", bytes.NewReader(nil))
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "not pausable from this process") {
+		t.Errorf("body = %s, want the not-pausable explanation", body)
+	}
+}
+
 func TestCancel_Missing404(t *testing.T) {
 	_, hs := newTestServer(t)
 	resp, err := http.Post(hs.URL+"/api/runs/ghost/cancel", "application/json", bytes.NewReader(nil))
