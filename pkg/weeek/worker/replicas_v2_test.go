@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/weeek/binding"
 	"github.com/arketov/iterion/pkg/weeek/reconcile"
+	"github.com/arketov/iterion/pkg/weeek/token"
 	"github.com/arketov/iterion/pkg/weeek/weeektest"
 )
 
@@ -83,7 +85,7 @@ func (wd *world) commentReads(mark int) []int64 {
 
 func runReplicaV2Suite(t *testing.T, pair storePair) {
 	t.Run("a pass held on a comments request: no second pass of the binding", func(t *testing.T) { scenarioHeldOnComments(t, pair) })
-	t.Run("429 on a comment creation: no replica takes the binding earlier", func(t *testing.T) { scenarioRateLimitOnAComment(t, pair) })
+	t.Run("429 on each kind of request: no replica takes the binding earlier", func(t *testing.T) { scenarioRateLimitOnEachKind(t, pair) })
 	t.Run("the other replica goes on from the comment cursor", func(t *testing.T) { scenarioCursorAcrossReplicas(t, pair) })
 	t.Run("stopped after the write of a comment: one comment", func(t *testing.T) { scenarioStoppedAfterACommentWrite(t, pair) })
 }
@@ -139,40 +141,161 @@ func scenarioHeldOnComments(t *testing.T, pair storePair) {
 	}
 }
 
-// Scenario 2 (НФТ-4.1): the answer 429 comes to the creation of a comment, late
-// in a pass; nothing more is asked in that pass, and neither replica takes the
-// binding before the hint.
-func scenarioRateLimitOnAComment(t *testing.T, pair storePair) {
-	wd := commentsWorld(t, pair)
-	wd.say(5001, "from the card")
-	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
-	wd.weeek.AddRule(weeektest.Rule{Method: "POST", Path: commentsRoute, Nth: 1, Action: weeektest.Respond(429, ``, "Retry-After", "600")})
+// The nine kinds of request of a pass (Т-4).
+var passRequests = []struct {
+	name, method, path string
+	// read says the request is one of the reads of the snapshot: a pass that
+	// ends on it has read nothing to make a card or change a label from.
+	read bool
+}{
+	{"the list of the projects", "GET", "/tm/projects", true},
+	{"the list of the boards", "GET", "/tm/boards", true},
+	{"the columns", "GET", "/tm/board-columns", true},
+	{"a page of tasks", "GET", "/tm/tasks", true},
+	{"the list of the tags", "GET", "/ws/tags", true},
+	{"a read of comments", "GET", commentsRoute, false},
+	{"a creation of a comment", "POST", commentsRoute, false},
+	{"a write of a column", "POST", "/tm/tasks/{id}/board-column", false},
+	{"a write of a set of tags", "PUT", "/tm/tasks/{id}", false},
+}
 
-	hintAt := wd.clock.Now().Add(600 * time.Second)
-	if got := sum(tickAll(wd.ctx, ra, rb)); got != 1 {
-		t.Fatalf("%d passes on the first tick, want 1", got)
+const (
+	projNeighbour = int64(11)
+	bugTag        = int64(31)
+)
+
+// twoBindings is a world with two bindings, each with its own token and
+// project. The one of teamA has imported its two tasks and has since a pass to
+// make that asks all nine kinds of request: comments in both directions, a card
+// moved in iterion, a label put on a card, and one task that is new.
+func twoBindings(t *testing.T, pair storePair) *world {
+	t.Helper()
+	wd := newWorld(t, pair)
+	wd.weeek.AddTag(weeektest.TagSpec{ID: bugTag, Title: "bug"})
+	wd.weeek.AddProject(weeektest.ProjectSpec{ID: projNeighbour, Name: "Neighbour"})
+	wd.weeek.AddBoard(weeektest.BoardSpec{ID: 30, ProjectID: projNeighbour, Name: "Board"})
+	wd.weeek.AddColumn(weeektest.ColumnSpec{ID: 300, BoardID: 30, Name: "Todo"})
+	wd.weeek.AddColumn(weeektest.ColumnSpec{ID: 301, BoardID: 30, Name: "Finished"})
+	wd.weeek.AddTask(weeektest.TaskSpec{ID: 7001, Title: "Task", Places: []weeektest.Place{{Board: 30, Column: 300}}})
+
+	wd.createBinding(teamA)
+	s := binding.SettingsOf(wd.record(teamA))
+	s.TagMap = []binding.TagRow{{TagID: bugTag, Label: "bug"}}
+	if _, err := wd.a.UpdateSettings(wd.ctx, teamA, s); err != nil {
+		t.Fatalf("map the tag: %v", err)
 	}
-	log := wd.weeek.Log()
-	if last := log[len(log)-1]; last.Method != "POST" || last.Status != 429 {
-		t.Fatalf("a request went after the answer 429: %s %s %d", last.Method, last.Path, last.Status)
+	wd.createBinding(teamB)
+	n := binding.SettingsOf(wd.record(teamB))
+	n.ProjectID = projNeighbour
+	if _, err := wd.a.UpdateSettings(wd.ctx, teamB, n); err != nil {
+		t.Fatalf("point the neighbour at its project: %v", err)
 	}
-	rec := wd.record(teamOne)
-	if !rec.Enabled || rec.LastError == nil || rec.LastError.Class != "rate_limited" || rec.RetryNotBefore.Before(binding.Norm(hintAt)) {
-		t.Fatalf("enabled %v last_error %+v retry_not_before %v, want the hint %v", rec.Enabled, rec.LastError, rec.RetryNotBefore, hintAt)
+	other := weeektest.RandomToken(t)
+	wd.weeek.AcceptToken(other, "token-b")
+	m, err := token.New(wd.secretStore, wd.sealer, teamB)
+	if err != nil {
+		t.Fatalf("token manager: %v", err)
+	}
+	if err := m.Save(wd.ctx, token.SaveInput{Value: other, APIHost: wd.srv.Host()}); err != nil {
+		t.Fatalf("save the token of %s: %v", teamB, err)
 	}
 
-	for _, at := range []time.Time{wd.clock.Now().Add(interval), hintAt.Add(-time.Second)} {
-		wd.clock.Set(at)
-		if got := sum(tickAll(wd.ctx, ra, rb)); got != 0 || len(wd.weeek.Log()) != len(log) {
-			t.Fatalf("at %v: %d passes and %d new requests before the hint", at, got, len(wd.weeek.Log())-len(log))
-		}
+	wd.steps = reconcile.PassSteps()
+	if got := wd.replica("prepare", wd.a).worker.Tick(wd.ctx); got != 2 {
+		t.Fatalf("the preparing tick started %d passes, want 2", got)
 	}
-	wd.clock.Set(hintAt)
-	if got := sum(tickAll(wd.ctx, ra, rb)); got != 1 {
-		t.Fatalf("%d passes at the hint, want 1", got)
+	s = binding.SettingsOf(wd.record(teamA))
+	s.CommentsFromWeeek, s.CommentsToWeeek = true, true
+	if _, err := wd.a.UpdateSettings(wd.ctx, teamA, s); err != nil {
+		t.Fatalf("switch the comments on: %v", err)
 	}
-	if n := len(wd.weeek.Comments(5001)); n != 1 {
-		t.Fatalf("%d comments of the task in WEEEK, want the refused one sent once", n)
+	wd.clock.Advance(interval)
+
+	if _, _, err := wd.board.AddComment(reconcile.CardID(teamA, 5001), "operator", "from the card"); err != nil {
+		t.Fatalf("comment the card: %v", err)
+	}
+	if _, err := wd.board.SetState(reconcile.CardID(teamA, 5001), native.StateDone); err != nil {
+		t.Fatalf("move the card: %v", err)
+	}
+	labels := []string{"bug"}
+	if _, err := wd.board.Update(reconcile.CardID(teamA, 6001), native.Patch{Labels: &labels}); err != nil {
+		t.Fatalf("label the card: %v", err)
+	}
+	wd.weeek.AddTask(weeektest.TaskSpec{ID: 5002, Title: "New", Places: []weeektest.Place{{Board: boardA, Column: 100}}})
+	return wd
+}
+
+// Scenario 2 (Т-4, НФТ-4.1…НФТ-4.3): 429 on each of the nine kinds of request
+// of a pass. Nothing more is asked with that token in the pass, the neighbour
+// passes in the same tick, the binding stays on and no replica takes it before
+// the hint, and the native board goes on serving people. The hint is longer
+// than the interval, so that the refusal to claim is the pause's.
+func scenarioRateLimitOnEachKind(t *testing.T, pair storePair) {
+	for _, kind := range passRequests {
+		t.Run(kind.name, func(t *testing.T) {
+			wd := twoBindings(t, pair)
+			ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
+			wd.weeek.AddRule(weeektest.Rule{Method: kind.method, Path: kind.path, Token: "token", Nth: 1,
+				Action: weeektest.Respond(429, ``, "Retry-After", "600")})
+			mark, cards := len(wd.weeek.Log()), wd.cards()
+
+			answeredAt := wd.clock.Now()
+			if got := sum(tickAll(wd.ctx, ra, rb)); got != 2 {
+				t.Fatalf("%d passes on the tick, want one per binding", got)
+			}
+			limited := false
+			for _, e := range wd.weeek.Log()[mark:] {
+				switch {
+				case e.Token != "token":
+				case limited:
+					t.Fatalf("a request went after the answer 429: %s %s", e.Method, e.Path)
+				case e.Status == 429:
+					limited = true
+				}
+			}
+			if !limited {
+				t.Fatalf("the pass asked no %s %s", kind.method, kind.path)
+			}
+
+			rec := wd.record(teamA)
+			hintAt := binding.Norm(answeredAt.Add(600 * time.Second))
+			if !rec.Enabled || rec.SuspendedReason != "" || rec.LastError == nil || rec.LastError.Class != "rate_limited" || rec.RetryNotBefore.Before(hintAt) {
+				t.Fatalf("enabled %v suspended %q last_error %+v retry_not_before %v, want the hint %v",
+					rec.Enabled, rec.SuspendedReason, rec.LastError, rec.RetryNotBefore, hintAt)
+			}
+			if b := wd.record(teamB); b.LastPass == nil || b.LastPass.Outcome != binding.OutcomeOK {
+				t.Fatalf("the neighbour: %+v (%+v)", b.LastPass, b.LastError)
+			}
+			if kind.read && wd.cards() != cards {
+				t.Fatal("cards were created or changed from data that was not read")
+			}
+			if _, err := wd.board.SetState(reconcile.CardID(teamA, 6001), native.StateInProgress); err != nil {
+				t.Fatalf("move on the native board: %v", err)
+			}
+
+			passes := func() int {
+				n := 0
+				for _, e := range wd.weeek.Log() {
+					if e.Token == "token" && e.Path == "/tm/projects" {
+						n++
+					}
+				}
+				return n
+			}
+			before := passes()
+			for _, at := range []time.Time{wd.clock.Now().Add(interval), rec.RetryNotBefore.Add(-time.Second)} {
+				wd.clock.Set(at)
+				tickAll(wd.ctx, ra, rb)
+				if passes() != before {
+					t.Fatalf("at %v a replica took the binding before the hint", at)
+				}
+			}
+			wd.clock.Set(rec.RetryNotBefore.Add(time.Second))
+			tickAll(wd.ctx, ra, rb)
+			if passes() != before+1 {
+				t.Fatalf("%d passes after the hint, want one", passes()-before)
+			}
+		})
 	}
 }
 
