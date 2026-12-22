@@ -20,7 +20,12 @@ import (
 // Self-hosted mode (NativeTrackerStore != nil) keeps the single-store mount;
 // the two are mutually exclusive, so there is no route conflict.
 func (s *Server) registerCloudBoardRoutes() {
-	api := &native.BoardAPI{Resolve: s.cloudBoardResolve}
+	api := &native.BoardAPI{
+		Resolve: s.cloudBoardResolve,
+		// The author of a REST comment is the caller, never the body field
+		// (ФТ-20): email, else user id, else "operator" — a run note's formula.
+		CommentAuthor: noteAuthorFromContext,
+	}
 	api.RegisterRoutesWithMiddleware(s.mux.ServeMux, "/api/v1/native", s.boardWriteAuth)
 }
 

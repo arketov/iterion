@@ -1,8 +1,4 @@
-import {
-  type NativeBoard,
-  type NativeIssue,
-} from "@/api/native";
-import { LaunchFailureDetails } from "@/components/shared/LaunchFailureDetails";
+import { type NativeBoard } from "@/api/native";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Combobox } from "@/components/ui/Combobox";
 import { Input } from "@/components/ui/Input";
@@ -11,16 +7,9 @@ import { Select } from "@/components/ui/Select";
 import { TagInput } from "@/components/ui/TagInput";
 
 import { Field } from "./Field";
-import { LastRunSection } from "./LastRunSection";
-import { PullRequestsSection } from "./PullRequestsSection";
-import { WeeekCardSection } from "../weeek/boardEntry";
 
 interface TicketTabProps {
   board: NativeBoard;
-  initial: NativeIssue | null;
-  // Fresh copy of the open card; the run / failure / PR / WEEEK sections
-  // read it so they follow the board while the modal stays open.
-  live?: NativeIssue | null;
   title: string;
   setTitle: (v: string) => void;
   body: string;
@@ -36,16 +25,14 @@ interface TicketTabProps {
   allAssignees: string[];
   fields: Record<string, string>;
   setFields: (v: Record<string, string>) => void;
-  // Pre-built repo-first scoping picker/note; IssueModal owns the state
-  // (uses useActiveRepo + issue.external) and passes down a ready node.
+  // Pre-built repo-first scoping picker; IssueModal owns the state
+  // (uses useActiveRepo) and passes down a ready node.
   // Undefined outside cloud mode (or with zero connected repos).
   repositoryField?: React.ReactNode;
 }
 
 export function TicketTab({
   board,
-  initial,
-  live,
   title,
   setTitle,
   body,
@@ -63,7 +50,6 @@ export function TicketTab({
   setFields,
   repositoryField,
 }: TicketTabProps) {
-  const shown = initial ? (live ?? initial) : null;
   return (
     <div className="space-y-3 py-3">
       <Field label="Title" required>
@@ -92,7 +78,6 @@ export function TicketTab({
             value={state}
             onChange={(e) => setState(e.target.value)}
             size="md"
-            disabled={!!initial /* edits go through transition for the audit log */}
           >
             {board.states.map((s) => (
               <option key={s.name} value={s.name}>
@@ -100,11 +85,6 @@ export function TicketTab({
               </option>
             ))}
           </Select>
-          {initial && (
-            <p className="text-xs text-fg-muted mt-1">
-              Drag the card to move between states.
-            </p>
-          )}
         </Field>
         <Field
           label="Priority"
@@ -143,39 +123,6 @@ export function TicketTab({
       </div>
 
       {repositoryField}
-
-      {shown && (shown.launch_failures?.length ?? 0) > 0 && (
-        <div
-          className="rounded border border-danger/40 bg-danger-soft p-2 space-y-2"
-          data-testid="launch-failures-section"
-        >
-          <div className="text-micro uppercase tracking-wide text-danger-fg">
-            Did not start
-          </div>
-          {[...shown.launch_failures!].reverse().map((f, i) => (
-            <div
-              key={`${f.at}-${f.run_id ?? ""}`}
-              className={i > 0 ? "border-t border-danger/20 pt-2" : undefined}
-            >
-              <LaunchFailureDetails failure={f} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {shown &&
-        (shown.runs?.length || shown.last_run_id || shown.last_workdir) && (
-          <LastRunSection
-            runID={shown.last_run_id}
-            workdir={shown.last_workdir}
-            runs={shown.runs}
-            issueID={shown.id}
-          />
-        )}
-
-      {shown && <PullRequestsSection issue={shown} />}
-
-      {shown && <WeeekCardSection link={shown.board_link} />}
 
       {(board.fields ?? []).map((f) => (
         <Field key={f.name} label={(f.display ?? f.name) + ` (${f.type})`}>

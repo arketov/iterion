@@ -793,9 +793,10 @@ it does not contain cloud run outcomes.
 
 The schedule is one of four records that carry this tuple: a trigger
 subscription ([cloud REST API](cloud-rest-api.md#triggers-event-driven-runs))
-and a board card ([native tracker](native-tracker.md)) report the same way,
-written by one spine ([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go))
-and rendered by one studio component.
+and a board card ([native tracker](native-tracker.md)) report the same way: in
+the cloud one spine ([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go))
+writes all four (a local board card is written by the local write points, see
+native tracker) and one studio component renders them.
 
 ## Retention — pair recurring schedules with `iterion runs prune`
 

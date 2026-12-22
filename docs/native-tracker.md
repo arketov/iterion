@@ -106,15 +106,15 @@ document the sync page polls; none of them polls on its own or writes anything:
   studio does not tell an active link from an inert one (the card's identifier
   is not recomputed), and the link's board is not compared with anything: a
   binding has no board.
-- **The "WEEEK" section of the card window** shows only for a card with a WEEEK
-  link. It reads "Linked to WEEEK task N; statuses move on its board #M." (M is
-  the task's own board, which the sync changes when the task moves to another
-  board), lists the labels kept in step with WEEEK tags (`board_link.label_base`)
-  and the number of comments carried between the card and WEEEK
-  (`board_link.comment_pairs` with both halves), and for a refused move names the
-  reason and when the sync noticed it. Labels and comments the sync wrote have
-  no badge of their own: a label is an ordinary label, a comment from WEEEK is
-  signed "WEEEK · name" in its author.
+- **The "WEEEK" section of the card's task panel** (Details tab) shows only for a
+  card with a WEEEK link. It reads "Linked to WEEEK task N; statuses move on its
+  board #M." (M is the task's own board, which the sync changes when the task
+  moves to another board), lists the labels kept in step with WEEEK tags
+  (`board_link.label_base`) and the number of comments carried between the card
+  and WEEEK (`board_link.comment_pairs` with both halves), and for a refused move
+  names the reason and when the sync noticed it. Labels and comments the sync
+  wrote have no badge of their own: a label is an ordinary label, a comment from
+  WEEEK is signed "WEEEK · name" in its author.
   The section is read-only: the link and the refusal are written by the sync
   only, and the refusal is erased when the card is moved or reopened in iterion.
 
@@ -127,7 +127,8 @@ WEEEK page; the GitHub binding there is unchanged.
 <store-dir>/dispatcher/
   board.json                  # column + custom-field schema
   issues/<encoded-id>.json    # one file per issue
-  events.jsonl                # append-only audit log (monotonic Seq)
+  events.jsonl                # append-only audit log
+  issues.lock                 # cross-process write lock (an empty file)
   weeek-binding.json          # WEEEK board sync binding (only once one is created)
   weeek-binding.json.lock     # cross-process lock of that file
 ```
@@ -145,14 +146,23 @@ refuses a file of any other version and never rewrites it; the
 token is never in it. The board never reads or writes it, and the board's
 writes never touch it.
 
-Writes are serialized through a single mutex. Each mutation appends
-one record to `events.jsonl`. The event types are:
+Every write — from any process (the studio, `iterion dispatch`,
+`iterion issue`, `iterion resume`, the board MCP subprocess) and any store
+instance — holds an exclusive OS lock on `issues.lock`: under it the
+writer re-reads the cards it changes from disk, writes them, and appends
+its record(s) to `events.jsonl`, each `seq` one past the log's last record
+([board task panel — data model](features/board-task-sidebar/data-model.md)).
+How long a writer waits for the lock is the `ITERION_NATIVE_LOCK_WAIT`
+setting of the dispatcher reference. A writer that runs out of wait fails as
+busy ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
+The event types are:
 
 `issue_created`, `issue_updated`, `issue_state_changed`,
 `issue_deleted`, `issue_claimed`, `issue_released`,
 `issue_last_run_updated`, `issue_comment_added`,
 `issue_blockers_updated`, `issue_unblocked`, `issue_gave_up`,
-`board_updated`, `label_rename`, `label_merge`, `label_delete`.
+`issue_launch_refused`, `board_updated`, `label_rename`, `label_merge`,
+`label_delete`.
 
 **External board link (`board_link`).** A card may carry one optional,
 additive field that an integration writes to record which task of which
@@ -211,19 +221,27 @@ The dispatcher stamps every issue it processes with `last_run_id`
 (the run that handled it) + `last_workdir` (the worktree path on
 the host) when the run finishes — success, failure, or cancel. The
 cloud board dispatcher stamps `last_run_id` right after the launch
-instead, so the studio can link the run while it executes.
-The studio's Board view surfaces these as a "Last run" panel on the
-issue modal with a link back to `/runs/<id>` and a
-`vscode://file/<path>` shortcut to open the worktree.
+instead, so the studio can link the run while it executes. At the end of each
+attempt the run's episode is also recorded on the card — one comment authored
+`iterion` and, for an ending, the last run result
+([architecture](features/board-task-sidebar/architecture.md)).
+The studio's Board view surfaces these as run records in the Activity tab
+of the card's task panel, each with a link back to `/runs/<id>`; in the
+local studio a record with a worktree also has a `vscode://file/<path>`
+shortcut to open it.
 
 **The pointer is the dispatch; the outcome is a second fact.** A card also
 carries what the run in `last_run_id` turned out to be —
 `last_run_status` (the terminal run status), `last_run_error`,
 `last_run_error_code` (a stable `store.FailureCode`) and `last_run_at` —
-written by the run-outcome spine
-([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go)) and only
-while `last_run_id` still names that run, so a late terminal from a run the
-card was re-dispatched past is dropped. Both error fields are cleared by a
+written, in the cloud, by the run-outcome spine
+([pkg/server/outcome_spine.go](../pkg/server/outcome_spine.go)) and, locally,
+by the write points that end a run's episode (the studio's run service, the
+dispatcher, `iterion resume`, the orphan watchdogs and the one-time reconcile
+at start); only while `last_run_id` still names that run, so a late terminal
+from a run the card was re-dispatched past is dropped, and never with an older
+`last_run_at` than the one stamped ([architecture](features/board-task-sidebar/architecture.md),
+[data model](features/board-task-sidebar/data-model.md)). Both error fields are cleared by a
 successful run: this is a health signal, not an audit trail (`runs` is the
 audit). Without it a card whose run died reads exactly like a card that was
 dispatched and worked. Where it shows:
@@ -233,11 +251,34 @@ dispatched and worked. Where it shows:
 | `iterion issue show` | `Last run` / `Last run result` (status · code · instant) / `Last run error` |
 | `iterion remote issues list` | a `LAST RUN` column (status · code · instant) |
 | studio board grid | the `↪ last run` chip names the status and turns to the warning tone; the cause rides its title |
+| studio task panel, Details tab | the last run result: status, time, link, code, error text; for a card with no `last_run_status` the status is read from the last run's record |
 | `GET /api/v1/native/issues`, the pipeline-board routes | the fields themselves (the `Issue` schema in [openapi.json](../openapi.json)) |
 
 The same tuple is on a cloud schedule ([scheduling](scheduling.md)) and on a
 trigger subscription ([cloud REST API](cloud-rest-api.md#triggers-event-driven-runs)):
-one spine writes it, one studio component renders it.
+in the cloud one spine writes it on all three (on a card, locally, the write
+points above), one studio component renders it.
+
+**Run episode comments.** After every ending (`finished`, `failed`,
+`failed_resumable`, `cancelled`) and every pause (`paused_waiting_human`,
+`paused_operator`) of a run whose source names the card, iterion appends
+exactly one comment authored `iterion`. A comment is
+`{id, author, body, created_at, episode?}`; the episode key lives in the
+comment's `episode` field, which no other comment carries. It works the same in
+both modes: in the cloud the run-outcome spine writes it (for the card alone it
+also listens to `run.paused`; its 60 s sweep re-offers endings of the last 15
+minutes and every `paused_waiting_human` run, and a replica remembers the pauses
+it has confirmed in memory only), locally the write points do. Both stores
+append it as one atomic "append if the key is absent" operation (the file store
+under its cross-process lock, Mongo as one conditional update), and a
+`POST …/comments` body can never carry the key. The write is safe to repeat, and
+the comment never launches a bot. A fork that has not been resumed yet records
+nothing: the fork parks its run in `cancelled` so it can be resumed, but nothing
+has run, so it is not an ending (the data model owns the rule). The texts are the functional requirement
+ФТ-18 ([requirements](features/board-task-sidebar/requirements/functional.md));
+the key and the append rule are in the
+[data model](features/board-task-sidebar/data-model.md); who writes and when is
+in the [architecture](features/board-task-sidebar/architecture.md).
 
 **Why a dispatch did not start.** A dispatch attempt that fails before the
 engine creates the run (a lifecycle hook such as `after_create` exits non-zero)
@@ -250,7 +291,7 @@ last; the list is cleared when a run is next stamped on the card, and when the
 operator reopens the card. Both stores (files and Mongo) carry it (in Mongo a
 record is one atomic append, so concurrent attempts are not lost),
 `UpdatedAt` is not bumped (it orders dispatching), and the studio renders it on
-the board card, in the card's Ticket tab, and in the *Did not start* panel of
+the board card, in the Details tab of the card's task panel, and in the *Did not start* panel of
 the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue).
 
 **A history entry is a run that exists.** The dispatcher stamps a run into
@@ -333,6 +374,42 @@ A state can be both `eligible` and `terminal` — for example a
 `completed` column that triggers a final wrap-up workflow before
 issues leave the board.
 
+### Task panel
+
+Clicking a card on `/board` opens a non-modal task panel on the right
+instead of an *Edit issue* dialog; creating a card stays the *New issue*
+dialog. The panel has two tabs: *Details* (the card's fields, each saved as
+you leave it; the *Bot* block saves with its own **Save**; the column picker,
+blockers and the card's links, the last run result and the *Did not start*
+attempts, and the linked pull requests (cloud)) and *Activity* (the card's
+history in one feed — creation, column moves, runs (with their status, the
+console link, *View diff* and the answer form of a run waiting for input),
+comments including the automatic ones iterion writes after each run outcome,
+the dispatcher's give-ups and launch refusals, blocker changes — the whole
+history on one page, oldest first, scrolled to the newest entry when opened, with
+a *New activity* button when entries arrive while it is scrolled up; what you typed
+into a run's answer form is kept in the page until you send it — and a comment
+field under the feed, outside its scrolling: `Ctrl`/`⌘`+`Enter` or **Send** posts the text
+as typed (a blank text is not sent) with one `POST …/comments` request that carries the `body`
+alone; the answer replaces the card, the draft is kept per card in the page's memory only
+(it survives closing the panel and switching cards, not a reload) and `Esc` in the field
+closes the panel without erasing it; a refusal shows the panel's write-refusal text under the
+field (a busy file store says the comment may have been saved), keeps the draft and re-reads
+the card and its events before anything is sent again; a hint appears while the first
+non-blank, non-quoted line starts with `/` — locally *may launch a bot and move this issue to
+Ready*, in cloud mode *does not launch a bot*). The
+open card is in the address as `/board?issue=<id>`, the panel width is
+remembered in the browser (`board.task-panel-width`, apart from the
+`/pipelines` drawer's own key), and `Esc` closes the panel. While it is open
+the panel re-reads the card every 5 s and each run it shows every period unless
+that run is `finished`, so a resume, rewind or pause done outside the studio
+shows without reopening it; the board without a panel asks for no events and no
+runs of single cards. The rules live in
+[the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
+[the panel frame](features/board-task-sidebar/screens/task-panel.md),
+[the Details tab](features/board-task-sidebar/screens/details-tab.md) and
+[the Activity tab](features/board-task-sidebar/screens/activity-tab.md).
+
 ### Custom fields
 
 A board may carry typed custom fields. Schema is enforced on every
@@ -360,6 +437,15 @@ issue write — unknown fields and bad types are rejected.
 
 Field values are rendered into workflow inputs via
 `{{issue.fields.<name>}}` in the dispatcher's `dispatch.vars` block.
+
+A `PATCH` merges `fields` key by key: a key in the request replaces the stored
+value and a `null` value deletes the key. Every write that carries `fields`
+validates the **merged** set against the board schema, so a required field with
+no value (`required field "<name>" missing`) rejects any write of fields that
+does not supply the missing value, not only a write of that field. The same
+holds for a stored key the board schema no longer defines
+(`unknown field "<name>"`): it rejects every write of fields until a write
+deletes that key with a `null` value; the task panel never sends that deletion.
 
 ## CLI — `iterion issue`
 
@@ -422,6 +508,10 @@ scheduled for the ticket holds its own in-memory pointer, which wins over the
 persisted one for that attempt — for a ticket the dispatcher has **given up**
 on, the retry was dropped at give-up, so the flag takes effect immediately.
 
+A writing subcommand that cannot take the board write lock in time fails with
+`native store busy: …`, exit code 1, nothing written; `list` and `show` never
+wait ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
+
 `iterion issue list` accepts `--json` (the global flag) to emit
 machine-readable output:
 
@@ -461,18 +551,17 @@ routing on an existing card:
 - the capability-gated board tools (`create_issue` and `set_bot` both accept
   `bot` / `bot_args`), exposed over MCP to Claude Code and pi RPC and
   in-process to claw,
-- the studio issue modal,
+- the studio: the *Bot* block of the card's task panel (the New issue
+  dialog when creating a card),
 - or rely on the dispatcher-side `assignee_workflows:` /
   `assignee_dispatch:` mappings keyed on `--assignee` (see
   [docs/dispatcher.md](dispatcher.md)).
 
-The studio issue modal sends a `PATCH` with only the fields the operator
-changed since opening the card, so a bot that rewrote `bot_args`, labels or
-the body meanwhile is not overwritten by a stale form. The open card is
-re-read every 5 s; if a field the operator edited changed on the server in the
-meantime, a warning above the form offers **Keep mine** or **Take new**.
-`bot_args` is still replaced wholesale, so its conflict is judged on the whole
-object.
+The studio's task panel saves each field when the operator leaves it, with a
+`PATCH` that carries only that field, so a bot that rewrote `bot_args`, labels
+or the body meanwhile is not overwritten by a stale form. The open card is
+re-read every 5 s; a field the operator is editing keeps its draft until it is
+saved or reverted. `bot_args` is still replaced wholesale.
 
 ## REST surface
 
@@ -490,11 +579,17 @@ same JWT middleware as `/api/runs/*`.
 | `/api/v1/native/issues/{id}`                 | PATCH  | partial `{title?, body?, labels?, priority?, assignee?, blockers?, fields?, bot?, bot_args?}` |
 | `/api/v1/native/issues/{id}`                 | DELETE | —                                   |
 | `/api/v1/native/issues/{id}/transition`      | POST   | `{to: <state>}`                     |
-| `/api/v1/native/issues/{id}/comments`        | POST   | `{author?, body}` — appends a comment |
+| `/api/v1/native/issues/{id}/comments`        | POST   | `{author?, body, bot?, bot_args?, transition_to?}` — appends a comment; in cloud mode `author` is ignored and the signed-in user (email, else user id) is the author; a leading `/command` launches a bot only on the local board ([contract](features/board-task-sidebar/contracts/comments-api.md)) |
+| `/api/v1/native/issues/{id}/events`          | GET    | — (answers the card's journal events as `{events:[…]}`, in journal order, unfiltered; studio and cloud server — [contract](features/board-task-sidebar/contracts/issue-events-api.md)) |
 | `/api/v1/native/board`                       | GET    | —                                   |
 | `/api/v1/native/board`                       | PUT    | full `Board`                        |
 
 `{id}` accepts the same prefix resolution as the CLI.
+
+A local write that cannot take the board write lock in time answers `503` with
+`error_code: native_store_busy` (no message in the body) and writes nothing;
+every mutating route of this surface answers it the same way, and a read never
+waits for the lock ([contract](features/board-task-sidebar/contracts/file-store-busy.md)).
 
 `bot` (string) and `bot_args` (`map[string,string]`) are
 dedicated typed columns on the native `Issue` record; they are not
@@ -715,8 +810,12 @@ state machine). Projection fields on each card: `blockers` (enriched
 `launch_blocked_reason`, `blocking` (reverse index, computed on read).
 When the last blocker reaches `done` (and labels if required), dependents
 in `waiting_deps` auto-promote to `backlog` (or `ready` if
-`bot_args.auto_ready` is truthy) and emit `issue_unblocked`. Full contract:
-[ADR-076](adr/076-pipeline-hard-blockers-and-waiting-deps.md).
+`bot_args.auto_ready` is truthy) and emit `issue_unblocked`. Both the file
+store and the cloud (Mongo) store emit `issue_unblocked`
+(`{from, to, closed_blocker}`) together with an `issue_state_changed` carrying
+`reason: unblocked`; the file store writes them in that order, the cloud store
+writes the state change first. A reader of the log must accept either order.
+Full contract: [ADR-076](adr/076-pipeline-hard-blockers-and-waiting-deps.md).
 
 ### Ticket contract (`bot_args`)
 

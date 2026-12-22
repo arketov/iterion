@@ -21,6 +21,10 @@ import (
 // board states; if empty, the first state is used. ID is generated if
 // missing.
 func (s *Store) Create(in Issue) (created *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Create", &err)
@@ -35,9 +39,16 @@ func (s *Store) Create(in Issue) (created *Issue, err error) {
 // "#N - " prefix (N≥2) is prepended, kept as a PREFIX so the counter stays
 // visible under title truncation.
 func (s *Store) CreateUniqueTitle(in Issue, normalize func(string) string) (created *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("CreateUniqueTitle", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	in.Title = s.uniqueTitleLocked(strings.TrimSpace(in.Title), normalize)
 	return s.createLocked(in)
 }
@@ -300,6 +311,10 @@ type Patch struct {
 // list of changed top-level fields. State changes are not supported here;
 // use SetState.
 func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Update", &err)
@@ -432,6 +447,10 @@ func (s *Store) Update(id string, p Patch) (updated *Issue, err error) {
 // blockers are now all satisfied are auto-promoted (default → backlog,
 // or → ready when bot_args.auto_ready is set) and emit issue_unblocked.
 func (s *Store) SetState(id, newState string) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetState", &err)
@@ -446,6 +465,10 @@ func (s *Store) SetState(id, newState string) (updated *Issue, err error) {
 // an owning worker performs while it still holds the card (one critical
 // section: check-then-call would reopen the TOCTOU the fence closes).
 func (s *Store) SetStateOwned(id, newState string, tok tracker.ClaimToken) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetStateOwned", &err)
@@ -462,6 +485,10 @@ func (s *Store) SetStateOwned(id, newState string, tok tracker.ClaimToken) (upda
 // so the card's downstream chain fires as it would have for the living
 // owner; its reparks keep the marker-derived machine reason.
 func (s *Store) SetStateOwnedReason(id, newState string, tok tracker.ClaimToken, reason string) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetStateOwnedReason", &err)
@@ -492,6 +519,10 @@ func (s *Store) SetStateOwnedFrom(id, from, to string, tok tracker.ClaimToken) (
 // provenance overriding the marker-derived one (see SetStateOwnedReason).
 // An empty reason is exactly SetStateOwnedFrom.
 func (s *Store) SetStateOwnedFromReason(id, from, to string, tok tracker.ClaimToken, reason string) (updated *Issue, changed bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetStateOwnedFromReason", &err)
@@ -526,9 +557,16 @@ func (s *Store) SetStateOwnedFromReason(id, from, to string, tok tracker.ClaimTo
 // state event (tailers and the trigger spine must see the truth) with a
 // reopened marker.
 func (s *Store) Reopen(id, toState string) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Reopen", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	iss, err := s.readIssueLocked(id)
 	if err != nil {
 		return nil, err
@@ -585,6 +623,10 @@ func (s *Store) SetStateFrom(id, from, to string) (updated *Issue, changed bool,
 // An empty reason is exactly SetStateFrom. The reason is a plain string the
 // store does not interpret.
 func (s *Store) SetStateFromReason(id, from, to, reason string) (updated *Issue, changed bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetStateFromReason", &err)
@@ -625,6 +667,10 @@ func (s *Store) SetStateFromReason(id, from, to, reason string) (updated *Issue,
 // this twin (its other caller, the board deps surface) and the promote
 // lost its reason here while Mongo stamped it.
 func (s *Store) SetStateWithReason(id, newState, reason string) (updated *Issue, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetStateWithReason", &err)
@@ -702,6 +748,10 @@ func (s *Store) releaseIfUnblockedLocked(iss *Issue) *Issue {
 // (issue, true, nil); every other caller returns (nil, false, nil). A ticket
 // that is not in StateReady is not claimable — (nil, false, nil), not an error.
 func (s *Store) ClaimForLaunch(id string) (claimed *Issue, won bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ClaimForLaunch", &err)
@@ -749,6 +799,11 @@ func (s *Store) validateBlockersLocked(id string, blockers []string) error {
 func (s *Store) promoteUnblockedDependentsLocked(closedID string) error {
 	if closedID == "" || s.board.StateByName(StateWaitingDeps) == nil {
 		return nil
+	}
+	// The dependents are found across the whole board: a card another process
+	// wrote since the index was filled may be one of them.
+	if err := s.refreshIndexLocked(); err != nil {
+		return err
 	}
 	// Snapshot IDs first — promote mutates the index.
 	var candidates []string
@@ -832,6 +887,10 @@ func (s *Store) promoteIfUnblockedLocked(id, closedID string) error {
 // blocker's transition to done). Per-card best-effort; the first write error
 // is returned after the walk.
 func (s *Store) PromoteSatisfiedWaitingDeps() (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("PromoteSatisfiedWaitingDeps", &err)
@@ -863,10 +922,26 @@ func (g lockedIssueGetter) Get(id string) (*Issue, error) {
 
 // Delete removes the issue file and emits an issue_deleted event.
 func (s *Store) Delete(id string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("Delete", &err)
-	if _, ok := s.index[id]; !ok {
+	if validateIssueID(id) != nil {
+		return tracker.ErrNotFound // not a card id: nothing to look for, and no path to build from it
+	}
+	if s.writeHeld.Load() {
+		// Under the write lock the disk decides whether the card exists: another
+		// process may have created or deleted it since the index was filled.
+		if _, statErr := os.Stat(s.issuePath(id)); errors.Is(statErr, fs.ErrNotExist) {
+			if _, ok := s.index[id]; ok {
+				s.dropIndexLocked(id)
+			}
+			return tracker.ErrNotFound
+		}
+	} else if _, ok := s.index[id]; !ok {
 		return tracker.ErrNotFound
 	}
 	if err := os.Remove(s.issuePath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -913,7 +988,7 @@ func (s *Store) resolveIndexed(prefix string) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("native store: ambiguous prefix %q matches %d issues", prefix, len(matches))
+		return "", NewAmbiguousPrefixError(fmt.Sprintf("native store: ambiguous prefix %q matches %d issues", prefix, len(matches)))
 	}
 }
 
@@ -1013,10 +1088,14 @@ func expireGiveUp(iss *Issue) {
 	}
 }
 
-// readIssueLocked returns a defensive copy of the indexed issue.
-// Reads after init always hit the in-memory cache; the on-disk files
-// stay authoritative for crash recovery via populateIndex at NewStore.
+// readIssueLocked returns a defensive copy of the issue. A reader serves the
+// in-memory cache; a WRITER (writeHeld) reads the card from disk — what another
+// process wrote since this one last looked is what its change applies to — and
+// brings the cache in line with it.
 func (s *Store) readIssueLocked(id string) (*Issue, error) {
+	if s.writeHeld.Load() {
+		return s.rereadIssueLocked(id)
+	}
 	if iss, ok := s.index[id]; ok {
 		return cloneIssue(iss), nil
 	}
@@ -1046,6 +1125,10 @@ func decodeID(s string) string  { return strings.ReplaceAll(s, "__", ":") }
 
 // ConsumeLabelsForEffect is the filesystem twin of the Mongo receipt CAS.
 func (s *Store) ConsumeLabelsForEffect(id string, labels []string, effectID string) (consumed bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ConsumeLabelsForEffect", &err)
@@ -1089,4 +1172,38 @@ func (s *Store) ConsumeLabelsForEffect(id string, labels []string, effectID stri
 	}
 	s.setIndexLocked(iss.ID, cloneIssue(iss))
 	return true, s.emitPostCommitEvent(Event{Type: EvtIssueUpdated, IssueID: id, Payload: map[string]any{"consumed_labels": labels}})
+}
+
+// rereadIssueLocked is readIssueLocked for a writer under the write lock: the
+// card as its file reads now, the index updated to match. A file that is gone
+// leaves the index and is tracker.ErrNotFound; a file that is there and does
+// not read is an error — a write built on the cache would drop whatever the
+// file holds. Caller holds mu and the write lock.
+func (s *Store) rereadIssueLocked(id string) (*Issue, error) {
+	if validateIssueID(id) != nil {
+		return nil, tracker.ErrNotFound
+	}
+	iss, err := s.readIssueFromDisk(id)
+	if errors.Is(err, tracker.ErrNotFound) {
+		if _, ok := s.index[id]; ok {
+			s.dropIndexLocked(id)
+		}
+		return nil, tracker.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.setIndexLocked(id, iss)
+	return cloneIssue(iss), nil
+}
+
+// refreshIndexLocked brings the whole index in line with the disk, for a write
+// that changes several cards or looks across all of them (a label rename, a
+// column migration, the unblock of dependents, a unique title). It does
+// nothing outside a write holding the lock. Caller holds mu.
+func (s *Store) refreshIndexLocked() error {
+	if !s.writeHeld.Load() {
+		return nil
+	}
+	return s.reconcileLocked()
 }

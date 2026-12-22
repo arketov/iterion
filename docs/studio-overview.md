@@ -43,7 +43,7 @@ the pages your server answers *to your account*: the same rule as the sidebar
 | — | **Editor** | Author a bot: canvas, node inspector, source view and live diagnostics. Its start page lists the project's `.bot` files (built from the same places as the catalog, one row per bundle, capped at 500), **Open…**, **Import copy…** and your recent files. Open tabs fold under the entry. |
 | — | **Runs** | Every run of this project, live and past: status, cost, duration, filters; open one for the run console (live graph, event log, diffs, commits, cost report). A badge counts runs paused for your input. **Insights** (button on this page, `/insights`) shows cost over time and per-workflow run counts, failure rates and durations. |
 | — | **Bots** | The catalog: every bot you can launch, with its origin and *enabled* flag; **New bot** opens the guided builder. |
-| Operate | **Board** | The project's kanban of cards. Cards become runs when a bot is assigned and the card is in a ready column. **Refresh** re-reads every card from disk. The **Manage** menu opens the sub-pages Labels, Fields and **WEEEK sync…** (`/board/weeek`, [native tracker](native-tracker.md)). When a WEEEK binding exists, a status chip sits in the header (neutral *WEEEK sync on* / *off*, warning *needs attention*): it reads the binding state once when the board opens and on **Refresh**, never polls, and stays hidden on any failure. A card whose WEEEK link carries a refused move shows a *WEEEK: move refused* badge, and its window has a read-only **WEEEK** section. |
+| Operate | **Board** | The project's kanban of cards. Cards become runs when a bot is assigned and the card is in a ready column. **Refresh** re-reads every card from disk. Click a card to open its task panel on the right (the address becomes `/board?issue=<id>`); creating a card stays a dialog. The **Manage** menu opens the sub-pages Labels, Fields and **WEEEK sync…** (`/board/weeek`, [native tracker](native-tracker.md)). When a WEEEK binding exists, a status chip sits in the header (neutral *WEEEK sync on* / *off*, warning *needs attention*): it reads the binding state once when the board opens and on **Refresh**, never polls, and stays hidden on any failure. A card whose WEEEK link carries a refused move shows a *WEEEK: move refused* badge, and its task panel has a read-only **WEEEK** section on the Details tab. |
 | Operate | **Pipelines** | A control-center view of *root* runs across all bots in four lanes (Opened, In progress, Needs attention, Closed); pending human reviews can be answered from a card there. Shares the Board's store. |
 | Operate | **Dispatcher** | The loop that turns ready cards into runs: its settings, running issues, retry queue (each row has *Retry now* and *Remove from queue*), the *Won't dispatch* table and a neutral *Queued* block (cards that have a bot and wait for a free slot — not a refusal). Start, pause and stop it here. A *Did not start* panel lists cards whose launch failed before a run existed (for example a failing `after_create` hook). |
 | Operate | **Automations** | Schedules, webhooks and triggers that launch runs without you. |
@@ -119,7 +119,9 @@ Goal: hand a task to a bot through the Board and let the dispatcher run it.
 
 1. **Board → + New issue.** Give it a title and a body (the bot reads both).
 2. **Assign a bot.** Set the **Assignee** (the name of one of your project's
-   bots, such as `my-helper`) or the **Bot** field, then save. *A card with
+   bots, such as `my-helper`) or the **Bot** field — in the New issue dialog, or
+   later in the card's task panel (the fields save when you leave them; the Bot
+   block has its own **Save**). *A card with
    neither is not run*: the zero-config dispatcher refuses to guess, and the card
    shows **⚠ no assignee — won't start**, plus a row in the Dispatcher's *Won't
    dispatch* table. An assignee that is not one of your bots (a person's name, a
@@ -138,9 +140,9 @@ Goal: hand a task to a bot through the Board and let the dispatcher run it.
    error, a link to the run). A run that pauses for a human parks the card in
    *Awaiting input* until you answer.
 
-If the card shows *did not start* instead, the launch failed before a run existed (a lifecycle hook such as `after_create` exited non-zero): the card's Ticket tab and the *Did not start* panel of the Runs and Dispatcher pages show the full error, and there is no run console for it.
+If the card shows *did not start* instead, the launch failed before a run existed (a lifecycle hook such as `after_create` exited non-zero): the Details tab of the card's task panel and the *Did not start* panel of the Runs and Dispatcher pages show the full error, and there is no run console for it.
 
-An open card window follows the board: it re-reads the card every 5 s, shows new *Last run* and *Did not start* records, and Save sends only the fields you changed (if a field you edited was changed meanwhile, a banner offers *Keep mine* / *Take new*).
+An open task panel follows the board: it re-reads the card every 5 s and shows new *Last run* and *Did not start* records, and each field saves on its own when you leave it, sending only that field.
 
 If a card created from the CLI or by an assistant does not show up, press
 **Refresh**. Mechanics and settings: [dispatcher](dispatcher.md),

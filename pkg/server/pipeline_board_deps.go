@@ -249,6 +249,9 @@ func (s *Server) handlePipelineBoardBulkDelete(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if derr := boardStore.Delete(id); derr != nil {
+			if s.refuseStoreBusy(w, r, derr) {
+				return
+			}
 			out.Skipped = append(out.Skipped, id)
 			out.SkippedWhy[id] = derr.Error()
 			continue
@@ -324,6 +327,9 @@ func (s *Server) handlePipelineBoardBulkReady(w http.ResponseWriter, r *http.Req
 			}
 		}
 		if _, err := native.SetStateOrReopen(boardStore, iss.ID, target); err != nil {
+			if s.refuseStoreBusy(w, r, err) {
+				return
+			}
 			out.Skipped = append(out.Skipped, iss.ID)
 			out.SkippedWhy[iss.ID] = err.Error()
 			continue
@@ -431,6 +437,9 @@ func (s *Server) handlePipelineBoardRecomputeDeps(w http.ResponseWriter, r *http
 			id = resolved
 		}
 		if err := native.PromoteUnblockedDependents(boardStore, id); err != nil {
+			if s.refuseStoreBusy(w, r, err) {
+				return
+			}
 			s.httpErrorFor(w, r, http.StatusInternalServerError, "recompute deps: %v", err)
 			return
 		}
@@ -461,6 +470,9 @@ func (s *Server) handlePipelineBoardRecomputeDeps(w http.ResponseWriter, r *http
 				continue
 			}
 			if _, err := boardStore.SetState(iss.ID, target); err != nil {
+				if s.refuseStoreBusy(w, r, err) {
+					return
+				}
 				continue
 			}
 			out.Promoted = append(out.Promoted, iss.ID)
