@@ -8,12 +8,15 @@ import IssueModal, { type IssueDraft } from "../IssueModal";
 export function IssueModalHost({
   board,
   creating,
+  createState,
   allAssignees,
   onCreate,
   onCloseCreate,
 }: {
   board: NativeBoard;
   creating: boolean;
+  /** The column the dialog was opened for; absent or null: the first one. */
+  createState?: string | null;
   allAssignees: string[];
   onCreate: (input: IssueDraft) => Promise<void>;
   onCloseCreate: () => void;
@@ -25,6 +28,7 @@ export function IssueModalHost({
       onSubmit={onCreate}
       onClose={onCloseCreate}
       allAssignees={allAssignees}
+      initialState={createState ?? undefined}
     />
   );
 }

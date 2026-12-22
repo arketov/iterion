@@ -11,6 +11,9 @@ export interface PopoverProps {
   onOpenChange?: (open: boolean) => void;
   contentClassName?: string;
   modal?: boolean;
+  /** Radix close-autofocus hook — call event.preventDefault() to keep the
+   *  focus from returning to the trigger, when the picked item moved it. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function Popover({
@@ -22,6 +25,7 @@ export function Popover({
   onOpenChange,
   contentClassName = "",
   modal = false,
+  onCloseAutoFocus,
 }: PopoverProps) {
   const hidden = useHiddenSubtree();
   return (
@@ -33,6 +37,7 @@ export function Popover({
           side={side}
           align={align}
           sideOffset={6}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={`z-[var(--z-popover)] rounded-md border border-border-default bg-surface-1 text-fg-default shadow-[var(--shadow-popover)] animate-fade-in ${contentClassName}`.trim()}
         >
           {children}

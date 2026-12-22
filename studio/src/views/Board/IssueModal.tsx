@@ -35,15 +35,29 @@ interface Props {
   onClose: () => void;
   // Existing assignees across the board, seeding the assignee autocomplete.
   allAssignees: string[];
+  // The column the new card starts in. A default only: the State picker stays
+  // editable. Absent, or not a column of this board, means the first column.
+  initialState?: string;
 }
 
 // IssueModal is the "New issue" dialog. An existing issue is shown and edited
 // in the board's task panel (views/Board/taskPanel), not here.
-export default function IssueModal({ board, onSubmit, onClose, allAssignees }: Props) {
+export default function IssueModal({
+  board,
+  onSubmit,
+  onClose,
+  allAssignees,
+  initialState,
+}: Props) {
   const [tab, setTab] = useState<"ticket" | "bot">("ticket");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [state, setState] = useState(board.states[0]?.name ?? "");
+  const [state, setState] = useState(
+    () =>
+      board.states.find((s) => s.name === initialState)?.name ??
+      board.states[0]?.name ??
+      "",
+  );
   const [labels, setLabels] = useState<string[]>([]);
   const [priority, setPriority] = useState(0);
   const [assignee, setAssignee] = useState("");
