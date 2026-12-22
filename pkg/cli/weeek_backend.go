@@ -19,7 +19,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// The remote branch: the routes R1…R10 of a server
+// The remote branch: the routes of a server
 // ---------------------------------------------------------------------------
 
 // remoteWeeek is the branch of `iterion remote weeek`. The team comes by the
@@ -76,12 +76,8 @@ func (r *remoteWeeek) Projects(ctx context.Context) ([]byte, error) {
 	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/projects", nil)
 }
 
-func (r *remoteWeeek) Boards(ctx context.Context, projectID int64) ([]byte, error) {
-	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/boards?project_id="+strconv.FormatInt(projectID, 10), nil)
-}
-
-func (r *remoteWeeek) Columns(ctx context.Context, boardID int64) ([]byte, error) {
-	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/columns?board_id="+strconv.FormatInt(boardID, 10), nil)
+func (r *remoteWeeek) Columns(ctx context.Context, projectID int64) ([]byte, error) {
+	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/columns?project_id="+strconv.FormatInt(projectID, 10), nil)
 }
 
 func (r *remoteWeeek) Create(ctx context.Context, s api.WeeekSettings) ([]byte, error) {
@@ -196,47 +192,16 @@ func (l *localWeeek) Projects(ctx context.Context) ([]byte, error) {
 	return answer(out)
 }
 
-func (l *localWeeek) Boards(ctx context.Context, projectID int64) ([]byte, error) {
-	list, err := l.ops.Boards(ctx, api.LocalKey, projectID)
+func (l *localWeeek) Columns(ctx context.Context, projectID int64) ([]byte, error) {
+	union, unread, err := l.ops.Columns(ctx, api.LocalKey, projectID)
 	if err != nil {
 		return nil, l.fail(err, false)
 	}
-	out := api.WeeekBoards{Boards: make([]api.WeeekBoard, 0, len(list))}
-	for _, b := range list {
-		out.Boards = append(out.Boards, api.WeeekBoard{ID: b.ID, Name: b.Name, ProjectID: b.ProjectID, IsPrivate: b.IsPrivate})
-	}
-	return answer(out)
-}
-
-func (l *localWeeek) Columns(ctx context.Context, boardID int64) ([]byte, error) {
-	list, err := l.ops.Columns(ctx, api.LocalKey, boardID)
-	if err != nil {
-		return nil, l.fail(err, false)
-	}
-	out := api.WeeekColumns{Columns: make([]api.WeeekColumn, 0, len(list))}
-	for _, c := range list {
-		out.Columns = append(out.Columns, api.WeeekColumn{ID: c.ID, Name: c.Name, BoardID: c.BoardID})
-	}
-	return answer(out)
-}
-
-// settings reads the request the way the handlers of R6 and R7 do: an absent
-// interval is the default, an explicit 0 stays 0 for the first layer to refuse.
-func localSettings(s api.WeeekSettings) ops.Settings {
-	out := ops.Settings{ProjectID: *s.ProjectID, BoardID: *s.BoardID, EntryState: s.EntryState}
-	if s.IntervalSeconds != nil {
-		out.IntervalSeconds = *s.IntervalSeconds
-	} else {
-		out.IntervalSeconds = binding.DefaultIntervalSeconds
-	}
-	for _, r := range s.Mapping {
-		out.Mapping = append(out.Mapping, ops.MapRow{State: r.State, ColumnID: r.ColumnID})
-	}
-	return out
+	return answer(api.ColumnsAnswer(union, unread))
 }
 
 func (l *localWeeek) Create(ctx context.Context, s api.WeeekSettings) ([]byte, error) {
-	doc, _, err := l.ops.Create(ctx, api.LocalKey, localSettings(s))
+	doc, _, err := l.ops.Create(ctx, api.LocalKey, api.OperationSettings(s))
 	if err != nil {
 		return nil, l.fail(err, false)
 	}
@@ -244,7 +209,7 @@ func (l *localWeeek) Create(ctx context.Context, s api.WeeekSettings) ([]byte, e
 }
 
 func (l *localWeeek) Update(ctx context.Context, s api.WeeekSettings) ([]byte, error) {
-	doc, _, err := l.ops.Update(ctx, api.LocalKey, localSettings(s))
+	doc, _, err := l.ops.Update(ctx, api.LocalKey, api.OperationSettings(s))
 	if err != nil {
 		return nil, l.fail(err, false)
 	}

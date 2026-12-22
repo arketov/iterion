@@ -112,82 +112,55 @@ Examples:
 		},
 	}
 
-	var boardsProject string
-	boards := &cobra.Command{
-		Use:   "boards",
-		Short: "List the boards of a project",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cli.RunWeeekBoards(cmd.Context(), spec.open(), newPrinter(), boardsProject)
-		},
-	}
-	boards.Flags().StringVar(&boardsProject, "project", "", "The WEEEK project id (required)")
-	_ = boards.MarkFlagRequired("project")
-
-	var columnsBoard string
+	var columnsProject string
 	columns := &cobra.Command{
 		Use:   "columns",
-		Short: "List the columns of a board",
+		Short: "List the column names over all boards of a project",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cli.RunWeeekColumns(cmd.Context(), spec.open(), newPrinter(), columnsBoard)
+			return cli.RunWeeekColumns(cmd.Context(), spec.open(), newPrinter(), columnsProject)
 		},
 	}
-	columns.Flags().StringVar(&columnsBoard, "board", "", "The WEEEK board id (required)")
-	_ = columns.MarkFlagRequired("board")
+	columns.Flags().StringVar(&columnsProject, "project", "", "The WEEEK project id (required)")
+	_ = columns.MarkFlagRequired("project")
 
-	var bindF, updF cli.WeeekSettingsFlags
-	var bindProject, bindBoard, bindEntry, bindInterval string
+	var bindProject, bindInterval string
 	bind := &cobra.Command{
 		Use:   "bind",
-		Short: "Create the binding to a WEEEK board (it starts off)",
-		Long: `Create the binding of this team (or of the local project) to a WEEEK board. It is
-created off: nothing is synced until ` + "`enable`" + `.
+		Short: "Create the binding to a WEEEK project (it starts off)",
+		Long: `Create the binding of this team (or of the local project) to a WEEEK project. It
+is created off: nothing is synced until ` + "`enable`" + `.
 
---map STATE=COLUMN_ID repeats, one row of the map each; the column is an
-identifier (` + "`columns`" + ` prints the names with them). --interval is a duration with
-a whole number of seconds, at least a minute (default 2m); switching the sync off
-is ` + "`disable`" + `, not an interval.
+The owner of the token is chosen as the participant whose tasks are imported.
+--interval is a duration with a whole number of seconds, at least a minute
+(default 2m); switching the sync off is ` + "`disable`" + `, not an interval.
 
 Examples:
-  iterion remote weeek bind --project 101 --board 202 --map backlog=301 --map done=304
-  iterion weeek bind --project 101 --board 202 --map ready=301 --map done=304 --interval 5m`,
+  iterion remote weeek bind --project 101
+  iterion weeek bind --project 101 --interval 5m`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			bindF.Project, bindF.Board = flagIfSet(cmd, "project", &bindProject), flagIfSet(cmd, "board", &bindBoard)
-			bindF.EntryState, bindF.Interval = flagIfSet(cmd, "entry-state", &bindEntry), flagIfSet(cmd, "interval", &bindInterval)
-			return cli.RunWeeekBind(cmd.Context(), spec.open(), newPrinter(), bindF)
+			f := cli.WeeekSettingsFlags{Project: flagIfSet(cmd, "project", &bindProject), Interval: flagIfSet(cmd, "interval", &bindInterval)}
+			return cli.RunWeeekBind(cmd.Context(), spec.open(), newPrinter(), f)
 		},
 	}
 	bind.Flags().StringVar(&bindProject, "project", "", "The WEEEK project id (required)")
-	bind.Flags().StringVar(&bindBoard, "board", "", "The WEEEK board id (required)")
-	bind.Flags().StringArrayVar(&bindF.Map, "map", nil, "A row of the map, STATE=COLUMN_ID (repeatable)")
-	bind.Flags().StringVar(&bindEntry, "entry-state", "", "The native state of a card created from a task (default inbox)")
 	bind.Flags().StringVar(&bindInterval, "interval", "", "The polling interval, a duration of whole seconds (default 2m, at least 1m)")
 	_ = bind.MarkFlagRequired("project")
-	_ = bind.MarkFlagRequired("board")
 
-	var updProject, updBoard, updEntry, updInterval string
+	var updProject, updInterval string
 	update := &cobra.Command{
 		Use:   "update",
 		Short: "Replace settings of the binding (only the flags you pass change)",
-		Long: `Read the state, replace the settings the flags name and save all of them.
-
---map replaces the whole map, --no-map clears it; both together are an error.
-Changing the project or the board needs one of them: the map of the previous
-board is not carried over, and it is never dropped silently.`,
+		Long: `Read the state, replace the settings the flags name and save all of them: what no
+flag names stays as it is.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			updF.Project, updF.Board = flagIfSet(cmd, "project", &updProject), flagIfSet(cmd, "board", &updBoard)
-			updF.EntryState, updF.Interval = flagIfSet(cmd, "entry-state", &updEntry), flagIfSet(cmd, "interval", &updInterval)
-			return cli.RunWeeekUpdate(cmd.Context(), spec.open(), newPrinter(), updF)
+			f := cli.WeeekSettingsFlags{Project: flagIfSet(cmd, "project", &updProject), Interval: flagIfSet(cmd, "interval", &updInterval)}
+			return cli.RunWeeekUpdate(cmd.Context(), spec.open(), newPrinter(), f)
 		},
 	}
 	update.Flags().StringVar(&updProject, "project", "", "The WEEEK project id")
-	update.Flags().StringVar(&updBoard, "board", "", "The WEEEK board id")
-	update.Flags().StringArrayVar(&updF.Map, "map", nil, "A row of the new map, STATE=COLUMN_ID (repeatable; replaces the map)")
-	update.Flags().BoolVar(&updF.NoMap, "no-map", false, "Clear the map")
-	update.Flags().StringVar(&updEntry, "entry-state", "", "The native state of a card created from a task")
 	update.Flags().StringVar(&updInterval, "interval", "", "The polling interval, a duration of whole seconds (at least 1m)")
 
 	enable := &cobra.Command{
@@ -220,7 +193,7 @@ command refuses without --yes. Cards and their links stay.`,
 	}
 	unbind.Flags().BoolVar(&yes, "yes", false, "Confirm the deletion")
 
-	root.AddCommand(show, token, projects, boards, columns, bind, update, enable, disable, unbind)
+	root.AddCommand(show, token, projects, columns, bind, update, enable, disable, unbind)
 	return root
 }
 
@@ -229,8 +202,8 @@ func newWeeekCmd() *cobra.Command {
 	var storeDir string
 	return newWeeekTree(weeekTree{
 		use:   "weeek",
-		short: "Sync a WEEEK board with the native board of this project (local, no server)",
-		long: `Bind the native board of this project to one WEEEK board, with no server: the
+		short: "Sync a WEEEK project with the native board of this project (local, no server)",
+		long: `Bind the native board of this project to one WEEEK project, with no server: the
 commands work on the project's own stores (the binding file, the sealed secrets,
 the native board), like ` + "`iterion issue`" + ` and ` + "`iterion secret`" + `. The same operations
 are behind the REST routes of a server and ` + "`iterion remote weeek`" + `.
@@ -239,13 +212,13 @@ The commands do no sync pass: the passes are made by the worker of a running
 studio. The sync is off until ` + "`enable`" + `.
 
 Exit codes: 0 done; 1 any failure (including a flag or an argument that does not
-parse); 2 an input error (an interval, a map row, an identifier, an unbind
-without --yes, an empty token variable); 3 only ` + "`show --check`" + `: the binding
+parse); 2 an input error (an interval, an identifier, an unbind without --yes,
+an empty token variable); 3 only ` + "`show --check`" + `: the binding
 needs attention.
 
 Example:
   iterion weeek token set --from-env WEEEK_TOKEN
-  iterion weeek bind --project 101 --board 202 --map ready=301 --map done=304
+  iterion weeek bind --project 101
   iterion weeek enable
   iterion weeek show --check`,
 		flags: func(root *cobra.Command) {

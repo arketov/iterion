@@ -185,7 +185,7 @@ func TestParsePrefixTemplate_NamesTheBrokenConditionAndThePosition(t *testing.T)
 		tmpl string
 		has  []string
 	}{
-		{"{{who}}", []string{`unknown variable "who"`, "bot, author and state", "position 1"}},
+		{"{{who}}", []string{`unknown variable "who"`, "allowed: bot, author, state", "position 1"}},
 		{"ab {{bot", []string{"not closed", "position 4"}},
 		{"я {{}}", []string{"empty", "position 3"}},
 		{"{{Bot}}", []string{"lowercase", "position 1"}},

@@ -81,7 +81,7 @@ func (o *Ops) deadline(ctx context.Context, err error) error {
 
 // reader runs fn with a client over the saved token of the key, inside the
 // budget of one request.
-func (o *Ops) reader(ctx context.Context, key string, fn func(ctx context.Context, cl client.API) error) error {
+func (o *Ops) reader(ctx context.Context, key string, fn func(ctx context.Context, cl client.ProjectAPI) error) error {
 	tm, err := o.tokens(key)
 	if err != nil {
 		return err
@@ -96,26 +96,8 @@ func (o *Ops) reader(ctx context.Context, key string, fn func(ctx context.Contex
 // Projects lists the projects of the saved token (R3). Every call reads WEEEK;
 // there is no cache.
 func (o *Ops) Projects(ctx context.Context, key string) (out []client.Project, err error) {
-	err = o.reader(ctx, key, func(ctx context.Context, cl client.API) (err error) {
+	err = o.reader(ctx, key, func(ctx context.Context, cl client.ProjectAPI) (err error) {
 		out, err = cl.Projects(ctx)
-		return err
-	})
-	return out, err
-}
-
-// Boards lists the boards of a project (R4).
-func (o *Ops) Boards(ctx context.Context, key string, projectID int64) (out []client.Board, err error) {
-	err = o.reader(ctx, key, func(ctx context.Context, cl client.API) (err error) {
-		out, err = cl.Boards(ctx, projectID)
-		return err
-	})
-	return out, err
-}
-
-// Columns lists the columns of a board (R5).
-func (o *Ops) Columns(ctx context.Context, key string, boardID int64) (out []client.Column, err error) {
-	err = o.reader(ctx, key, func(ctx context.Context, cl client.API) (err error) {
-		out, err = cl.Columns(ctx, boardID)
 		return err
 	})
 	return out, err

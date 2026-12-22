@@ -16,7 +16,7 @@ import (
 	"github.com/arketov/iterion/pkg/weeek/weeektest"
 )
 
-// ---- input: identifiers, map rows, interval ----
+// ---- input: identifiers, interval ----
 
 func TestParseWeeekID_AnIntegerFromOneToTheLargestOfAJSONNumber(t *testing.T) {
 	for raw, want := range map[string]int64{"1": 1, "101": 101, "9007199254740991": 9007199254740991} {
@@ -29,23 +29,6 @@ func TestParseWeeekID_AnIntegerFromOneToTheLargestOfAJSONNumber(t *testing.T) {
 		_, err := parseWeeekID("project", raw)
 		if !errors.Is(err, ErrUserInput) {
 			t.Errorf("%q: %v is not an input error", raw, err)
-		}
-	}
-}
-
-func TestParseWeeekMap_ReadsStateAndColumnAndNamesTheRowOfAMistake(t *testing.T) {
-	rows, err := parseWeeekMap([]string{"backlog=301", " done = 304"})
-	if err != nil || len(rows) != 2 || rows[0] != (api.WeeekMapRowInput{State: "backlog", ColumnID: 301}) || rows[1] != (api.WeeekMapRowInput{State: "done", ColumnID: 304}) {
-		t.Fatalf("%+v %v", rows, err)
-	}
-	// A repeated state or column is the server's refusal, not this parser's.
-	if rows, err := parseWeeekMap([]string{"done=304", "done=305"}); err != nil || len(rows) != 2 {
-		t.Fatalf("a repeat must reach the server: %+v %v", rows, err)
-	}
-	for _, raw := range []string{"done", "=304", "done=", "done=abc", "done=0", "done=-3", "done=1.5"} {
-		_, err := parseWeeekMap([]string{raw})
-		if !errors.Is(err, ErrUserInput) || !strings.Contains(err.Error(), raw) {
-			t.Errorf("%q: %v", raw, err)
 		}
 	}
 }
@@ -207,6 +190,8 @@ type stubWeeek struct {
 	updateErr, setTokErr error
 	team                 string
 
+	columns  []byte
+	asked    []int64
 	setToken string
 	created  []api.WeeekSettings
 	updated  []api.WeeekSettings
@@ -224,11 +209,12 @@ func (s *stubWeeek) SetToken(_ context.Context, v string) ([]byte, error) {
 	return []byte(`{"token_set":true,"binding":null}`), s.setTokErr
 }
 func (s *stubWeeek) Projects(context.Context) ([]byte, error) { return []byte(`{"projects":[]}`), nil }
-func (s *stubWeeek) Boards(context.Context, int64) ([]byte, error) {
-	return []byte(`{"boards":[]}`), nil
-}
-func (s *stubWeeek) Columns(context.Context, int64) ([]byte, error) {
-	return []byte(`{"columns":[]}`), nil
+func (s *stubWeeek) Columns(_ context.Context, project int64) ([]byte, error) {
+	s.asked = append(s.asked, project)
+	if s.columns != nil {
+		return s.columns, nil
+	}
+	return []byte(`{"columns":[],"complete":true}`), nil
 }
 func (s *stubWeeek) Create(_ context.Context, v api.WeeekSettings) ([]byte, error) {
 	s.calls = append(s.calls, "create")
@@ -264,10 +250,34 @@ func printerTo(buf *bytes.Buffer, format OutputFormat) *Printer {
 	return &Printer{W: buf, Format: format}
 }
 
-const boundState = `{"token_set":true,"binding":{"project_id":101,"project_name":"P","board_id":202,"board_name":"B",` +
-	`"mapping":[{"state":"ready","column_id":301,"column_name":"Todo"},{"state":"done","column_id":304,"column_name":"Done"}],` +
-	`"entry_state":"ready","interval_seconds":300,"enabled":true,"health":"ok","failure_streak":0,"cards_with_conflict":0,` +
+const boundState = `{"token_set":true,"binding":{"project_id":101,"project_name":"P",` +
+	`"import_rules":[{"column_name":"Bugs","state":"inbox"}],"assignee_filter":false,` +
+	`"assignee_members":[{"id":"3f0a9c1e-5b7d","name":"Ann Lee"}],` +
+	`"status_map":[{"state":"ready","column_name":"Todo"},{"state":"done","column_name":"Done"}],` +
+	`"tag_map":[{"tag_id":31,"tag_title":"bug","label":"defect"}],"mark_completed_on_done":true,"close_on_completed":false,` +
+	`"comments_from_weeek":true,"comments_to_weeek":false,"comments_from_weeek_since":"2026-03-01T10:00:00.000Z",` +
+	`"comment_prefix":"[{{bot}}] ","interval_seconds":300,"enabled":true,"health":"ok","failure_streak":0,"cards_with_conflict":0,` +
 	`"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}`
+
+// boundSettings is the body that saves boundState as it is, with the project
+// and the interval given.
+func boundSettings(project, interval string) string {
+	return `{"project_id":` + project + `,"import_rules":[{"column_name":"Bugs","state":"inbox"}],"assignee_filter":false,` +
+		`"assignee_members":[{"id":"3f0a9c1e-5b7d"}],` +
+		`"status_map":[{"state":"ready","column_name":"Todo"},{"state":"done","column_name":"Done"}],` +
+		`"tag_map":[{"tag_id":31,"label":"defect"}],"mark_completed_on_done":true,"close_on_completed":false,` +
+		`"comments_from_weeek":true,"comment_prefix":"[{{bot}}] ","interval_seconds":` + interval + `}`
+}
+
+// sent is the body a command handed to the backend, as it goes on the wire.
+func sent(t *testing.T, s api.WeeekSettings) string {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 func ptr(s string) *string { return &s }
 
@@ -323,9 +333,10 @@ func TestRunWeeekShow_CheckSignalsAttentionAfterTheOutputAndOnlyWhenItIsNeeded(t
 		return &stubWeeek{team: "t1", state: []byte(`{"token_set":true,"binding":` + binding + `}`)}
 	}
 	bind := func(health, extra string) string {
-		return `{"project_id":1,"board_id":2,"mapping":[],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"` + health + `","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""` + extra + `}`
+		return `{"project_id":1,"import_rules":[],"status_map":[],"interval_seconds":120,"enabled":true,"health":"` + health + `","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""` + extra + `}`
 	}
-	degraded := `,"degraded":{"entry":{"reason":"state_missing"}}`
+	degraded := `,"degraded":{"rows":[{"list":"status_map","state":"done","column_name":"Done","reason":"column_missing","affected":0}]}`
+	skipped := `,"degraded":{"skips":[{"task_id":4802,"board_title":"B","column_name":"Ready","reason":"column_ambiguous"}]}`
 	for _, tc := range []struct {
 		name      string
 		stub      *stubWeeek
@@ -334,11 +345,12 @@ func TestRunWeeekShow_CheckSignalsAttentionAfterTheOutputAndOnlyWhenItIsNeeded(t
 		{"no binding", doc("null"), false},
 		{"ok", doc(bind("ok", "")), false},
 		{"waiting for a pass", doc(bind("waiting", "")), false},
-		{"disabled", doc(`{"project_id":1,"board_id":2,"mapping":[],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""}`), false},
+		{"disabled", doc(`{"project_id":1,"interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""}`), false},
 		{"a pass error", doc(bind("pass_error", "")), true},
 		{"the last pass was partial", doc(bind("partial", "")), true},
 		{"suspended", doc(bind("suspended", `,"suspended":{"reason":"token"}`)), true},
 		{"degraded though ok", doc(bind("ok", degraded)), true},
+		{"a skipped move though ok", doc(bind("ok", skipped)), true},
 		{"degraded and disabled is history", doc(strings.Replace(bind("disabled", degraded), `"enabled":true`, `"enabled":false`, 1)), false},
 	} {
 		var out bytes.Buffer
@@ -359,61 +371,80 @@ func TestRunWeeekShow_CheckSignalsAttentionAfterTheOutputAndOnlyWhenItIsNeeded(t
 }
 
 func TestRunWeeekUpdate_ReadsTheStateSendsAllTheSettingsAndChangesOnlyWhatIsNamed(t *testing.T) {
-	stub := &stubWeeek{state: []byte(boundState)}
-	flags := WeeekSettingsFlags{Interval: ptr("10m")}
-	if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), flags); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(stub.calls, ",") != "state,update" || len(stub.updated) != 1 {
-		t.Fatalf("calls %v", stub.calls)
-	}
-	s := stub.updated[0]
-	if *s.ProjectID != 101 || *s.BoardID != 202 || s.EntryState != "ready" || *s.IntervalSeconds != 600 {
-		t.Fatalf("settings %+v", s)
-	}
-	if len(s.Mapping) != 2 || s.Mapping[0] != (api.WeeekMapRowInput{State: "ready", ColumnID: 301}) || s.Mapping[1] != (api.WeeekMapRowInput{State: "done", ColumnID: 304}) {
-		t.Fatalf("the map of the binding must stay as it was: %+v", s.Mapping)
-	}
-}
-
-func TestRunWeeekUpdate_AChangeOfTheBoardNeedsAMapOrNoMap(t *testing.T) {
-	// Neither: an input error, and nothing is sent.
-	stub := &stubWeeek{state: []byte(boundState)}
-	err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Board: ptr("203")})
-	if !errors.Is(err, ErrUserInput) || len(stub.updated) != 0 {
-		t.Fatalf("%v, updated %d", err, len(stub.updated))
-	}
-	err = RunWeeekUpdate(context.Background(), (&stubWeeek{state: []byte(boundState)}).open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Project: ptr("102")})
-	if !errors.Is(err, ErrUserInput) {
-		t.Fatalf("a changed project: %v", err)
-	}
-	// The same board named again is not a change.
-	stub = &stubWeeek{state: []byte(boundState)}
-	if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Board: ptr("202")}); err != nil {
-		t.Fatalf("the same board: %v", err)
-	}
-	// --map: the rows of the new board.
-	stub = &stubWeeek{state: []byte(boundState)}
-	if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Board: ptr("203"), Map: []string{"done=400"}}); err != nil {
-		t.Fatal(err)
-	}
-	if s := stub.updated[0]; *s.BoardID != 203 || len(s.Mapping) != 1 || s.Mapping[0].ColumnID != 400 {
-		t.Fatalf("%+v", s)
-	}
-	// --no-map: an empty map.
-	stub = &stubWeeek{state: []byte(boundState)}
-	if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Board: ptr("203"), NoMap: true}); err != nil {
-		t.Fatal(err)
-	}
-	if s := stub.updated[0]; *s.BoardID != 203 || len(s.Mapping) != 0 {
-		t.Fatalf("%+v", s)
+	for name, tc := range map[string]struct {
+		flags WeeekSettingsFlags
+		want  string
+	}{
+		"the interval": {WeeekSettingsFlags{Interval: ptr("10m")}, boundSettings("101", "600")},
+		"the project":  {WeeekSettingsFlags{Project: ptr("102")}, boundSettings("102", "300")},
+		"nothing":      {WeeekSettingsFlags{}, boundSettings("101", "300")},
+	} {
+		stub := &stubWeeek{state: []byte(boundState)}
+		if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), tc.flags); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Join(stub.calls, ",") != "state,update" || len(stub.updated) != 1 {
+			t.Fatalf("%s: calls %v", name, stub.calls)
+		}
+		if got := sent(t, stub.updated[0]); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, tc.want)
+		}
 	}
 }
 
-func TestRunWeeekUpdate_MapAndNoMapTogetherAreRefusedBeforeAnyOpen(t *testing.T) {
-	err := RunWeeekUpdate(context.Background(), neverOpened(t), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Map: []string{"done=1"}, NoMap: true})
-	if !errors.Is(err, ErrUserInput) {
-		t.Fatalf("%v", err)
+// A replacement without the list of members is an empty one and a creation
+// takes the owner: an empty list of the record is sent as an empty list.
+func TestRunWeeekUpdate_AnEmptyListOfMembersIsSentAsEmpty(t *testing.T) {
+	state := strings.Replace(boundState, `"assignee_members":[{"id":"3f0a9c1e-5b7d","name":"Ann Lee"}]`, `"assignee_members":[]`, 1)
+	stub := &stubWeeek{state: []byte(state)}
+	if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Interval: ptr("10m")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(t, stub.updated[0]); !strings.Contains(got, `"assignee_members":[]`) {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestRunWeeekColumns_AsksForTheProjectAndShowsNamesBoardsAndDuplicates(t *testing.T) {
+	body := `{"columns":[{"name":"Bugs","boards":[{"id":202,"name":"Sprint 12","count":2},{"id":203,"name":"Sprint 13","count":1}],"duplicate":true}],"complete":true}`
+	stub := &stubWeeek{columns: []byte(body)}
+	var out bytes.Buffer
+	if err := RunWeeekColumns(context.Background(), stub.open(), printerTo(&out, OutputHuman), "101"); err != nil {
+		t.Fatal(err)
+	}
+	if len(stub.asked) != 1 || stub.asked[0] != 101 {
+		t.Fatalf("asked %v", stub.asked)
+	}
+	for _, want := range []string{"Bugs", "Sprint 12 (2), Sprint 13 (1)", "duplicate on one board"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
+	}
+	if err := RunWeeekColumns(context.Background(), neverOpened(t), printerTo(&out, OutputHuman), "0"); !errors.Is(err, ErrUserInput) {
+		t.Fatalf("a project of zero: %v", err)
+	}
+}
+
+func TestRunWeeekShow_TheHumanFormNamesTheSettingsTheFailuresAndTheSkips(t *testing.T) {
+	state := strings.Replace(boundState, `"cards_with_conflict":0`, `"cards_with_conflict":0,`+
+		`"last_pass":{"started_at":"2026-03-01T10:00:00.000Z","finished_at":"2026-03-01T10:00:02.000Z","outcome":"partial",`+
+		`"counters":{"created":1,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":1},`+
+		`"failures":[{"kind":"board","operation":"read","class":"unavailable","message":"no answer","board_title":"Sprint 13"}]},`+
+		`"degraded":{"rows":[{"list":"import_rules","state":"inbox","column_name":"Bugs","reason":"column_missing","affected":0}],`+
+		`"skips":[{"task_id":4802,"board_title":"Sprint 12","column_name":"Ready","reason":"column_ambiguous"}]}`, 1)
+	var out bytes.Buffer
+	if err := RunWeeekShow(context.Background(), (&stubWeeek{team: "t1", state: []byte(state)}).open(), printerTo(&out, OutputHuman), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`project 101 "P"`, `inbox <- "Bugs"`, "filter off — Ann Lee (3f0a9c1e)", `ready <-> "Todo"`,
+		"set on done: on; close on completed: off", `tag 31 "bug" <-> label defect`, `from WEEEK: on; to WEEEK: off; prefix "[{{bot}}] "`,
+		`board "Sprint 13": unavailable (read): no answer`, `import rule inbox <- "Bugs": the column is missing in WEEEK, 0 cards affected`,
+		`task 4802 on board "Sprint 12": column "Ready" — the column is ambiguous on the board`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
 	}
 }
 
@@ -427,11 +458,10 @@ func TestRunWeeekUpdate_WithoutABindingIsNotAnInputError(t *testing.T) {
 
 func TestRunWeeekBind_InputErrorsComeBeforeAnyOpen(t *testing.T) {
 	for name, f := range map[string]WeeekSettingsFlags{
-		"a project that is not an id": {Project: ptr("abc"), Board: ptr("2")},
-		"a board of zero":             {Project: ptr("1"), Board: ptr("0")},
-		"a map row without a column":  {Project: ptr("1"), Board: ptr("2"), Map: []string{"done"}},
-		"an interval that is off":     {Project: ptr("1"), Board: ptr("2"), Interval: ptr("off")},
-		"no project":                  {Board: ptr("2")},
+		"a project that is not an id": {Project: ptr("abc")},
+		"a project of zero":           {Project: ptr("0")},
+		"an interval that is off":     {Project: ptr("1"), Interval: ptr("off")},
+		"no project":                  {},
 	} {
 		if err := RunWeeekBind(context.Background(), neverOpened(t), printerTo(&bytes.Buffer{}, OutputJSON), f); !errors.Is(err, ErrUserInput) {
 			t.Errorf("%s: %v", name, err)
@@ -445,18 +475,18 @@ func TestRunWeeekBind_TheIntervalGoesToTheServerAsGivenAndZeroIsNotOff(t *testin
 	for raw, want := range map[string]int{"30s": 30, "60": 60, "2m": 120, "0": 0} {
 		stub := &stubWeeek{state: []byte(boundState)}
 		err := RunWeeekBind(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON),
-			WeeekSettingsFlags{Project: ptr("1"), Board: ptr("2"), Interval: ptr(raw)})
+			WeeekSettingsFlags{Project: ptr("1"), Interval: ptr(raw)})
 		if err != nil || len(stub.created) != 1 || stub.created[0].IntervalSeconds == nil || *stub.created[0].IntervalSeconds != want {
 			t.Fatalf("%q: %v %+v", raw, err, stub.created)
 		}
 	}
 	// Absent: the field is not sent, so the server's default applies.
 	stub := &stubWeeek{state: []byte(boundState)}
-	if err := RunWeeekBind(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Project: ptr("1"), Board: ptr("2")}); err != nil {
+	if err := RunWeeekBind(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), WeeekSettingsFlags{Project: ptr("1")}); err != nil {
 		t.Fatal(err)
 	}
-	if stub.created[0].IntervalSeconds != nil || stub.created[0].EntryState != "" {
-		t.Fatalf("an absent flag must not be sent: %+v", stub.created[0])
+	if got := sent(t, stub.created[0]); got != `{"project_id":1}` {
+		t.Fatalf("an absent flag must not be sent: %s", got)
 	}
 }
 
@@ -604,7 +634,7 @@ func TestRunWeeekBindAndUpdate_ARefusalWithViolationsPrintsItsBodyAndIsAlreadyRe
 	for name, run := range map[string]func(stub *stubWeeek, out *bytes.Buffer) error{
 		"bind": func(stub *stubWeeek, out *bytes.Buffer) error {
 			return RunWeeekBind(context.Background(), stub.open(), printerTo(out, OutputJSON),
-				WeeekSettingsFlags{Project: ptr("1"), Board: ptr("2"), Interval: ptr("30s")})
+				WeeekSettingsFlags{Project: ptr("1"), Interval: ptr("30s")})
 		},
 		"update": func(stub *stubWeeek, out *bytes.Buffer) error {
 			return RunWeeekUpdate(context.Background(), stub.open(), printerTo(out, OutputJSON), WeeekSettingsFlags{Interval: ptr("30s")})

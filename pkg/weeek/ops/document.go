@@ -39,16 +39,28 @@ type WeeekState struct {
 	Binding *WeeekBinding `json:"binding" openapi:"required"`
 }
 
-// WeeekBinding is the binding of the state document.
+// WeeekBinding is the binding of the state document: the settings under the
+// keys of the record, without its caches and its owner fields, and the state of
+// the sync. The lists of the settings are always there, empty included.
 type WeeekBinding struct {
-	ProjectID       int64         `json:"project_id"`
-	ProjectName     string        `json:"project_name,omitempty"`
-	BoardID         int64         `json:"board_id"`
-	BoardName       string        `json:"board_name,omitempty"`
-	Mapping         []WeeekMapRow `json:"mapping"`
-	EntryState      string        `json:"entry_state"`
-	IntervalSeconds int           `json:"interval_seconds"`
-	Enabled         bool          `json:"enabled"`
+	ProjectID           int64             `json:"project_id"`
+	ProjectName         string            `json:"project_name,omitempty"`
+	ImportRules         []WeeekImportRule `json:"import_rules"`
+	AssigneeFilter      bool              `json:"assignee_filter"`
+	AssigneeMembers     []WeeekAssignee   `json:"assignee_members"`
+	StatusMap           []WeeekStatusRow  `json:"status_map"`
+	TagMap              []WeeekTagRow     `json:"tag_map"`
+	MarkCompletedOnDone bool              `json:"mark_completed_on_done"`
+	CloseOnCompleted    bool              `json:"close_on_completed"`
+	CommentsFromWeeek   bool              `json:"comments_from_weeek"`
+	CommentsToWeeek     bool              `json:"comments_to_weeek"`
+	// CommentsFromWeeekSince and CommentsToWeeekSince are the moments the
+	// directions were switched on; absent while a direction is off.
+	CommentsFromWeeekSince string `json:"comments_from_weeek_since,omitempty"`
+	CommentsToWeeekSince   string `json:"comments_to_weeek_since,omitempty"`
+	CommentPrefix          string `json:"comment_prefix,omitempty"`
+	IntervalSeconds        int    `json:"interval_seconds"`
+	Enabled                bool   `json:"enabled"`
 	// Health is one of disabled, suspended, waiting, pass_error, partial and ok.
 	Health string `json:"health"`
 	// Suspended is present when Health is suspended.
@@ -67,11 +79,32 @@ type WeeekBinding struct {
 	UpdatedAt         string `json:"updated_at"`
 }
 
-// WeeekMapRow is one row of the map "native state ↔ WEEEK column".
-type WeeekMapRow struct {
+// WeeekImportRule is one import rule: tasks in a column of this name enter the
+// native board in this state.
+type WeeekImportRule struct {
+	ColumnName string `json:"column_name"`
 	State      string `json:"state"`
-	ColumnID   int64  `json:"column_id"`
-	ColumnName string `json:"column_name,omitempty"`
+}
+
+// WeeekAssignee is one chosen participant. Name is absent when the server
+// knows none.
+type WeeekAssignee struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// WeeekStatusRow is one row of the map "native state ↔ name of a WEEEK
+// column".
+type WeeekStatusRow struct {
+	State      string `json:"state"`
+	ColumnName string `json:"column_name"`
+}
+
+// WeeekTagRow is one row of the map "WEEEK tag ↔ native label".
+type WeeekTagRow struct {
+	TagID    int64  `json:"tag_id"`
+	TagTitle string `json:"tag_title,omitempty"`
+	Label    string `json:"label"`
 }
 
 // WeeekSuspension is the suspension of the binding.
@@ -82,13 +115,29 @@ type WeeekSuspension struct {
 	Since  string `json:"since,omitempty"`
 }
 
-// WeeekPass is the result of the last pass.
+// WeeekPass is the result of the last pass. Outcome is ok, partial or error.
 type WeeekPass struct {
 	StartedAt    string               `json:"started_at"`
 	FinishedAt   string               `json:"finished_at"`
 	Outcome      string               `json:"outcome"`
 	Counters     WeeekCounters        `json:"counters"`
 	BlockerSkips *WeeekBlockerSkipSet `json:"blocker_skips,omitempty"`
+	// Failures is what did not work in a partial or failed pass.
+	Failures []WeeekFailure `json:"failures,omitempty"`
+	// CommentCursor is how far the reading of the comments got, for a pass
+	// that did not get through all of them.
+	CommentCursor int64 `json:"comment_cursor,omitempty"`
+}
+
+// WeeekFailure is one line of the list of what did not work: a board, a task,
+// an operation.
+type WeeekFailure struct {
+	Kind       string `json:"kind"`
+	Operation  string `json:"operation"`
+	Class      string `json:"class"`
+	Message    string `json:"message"`
+	TaskID     int64  `json:"task_id,omitempty"`
+	BoardTitle string `json:"board_title,omitempty"`
 }
 
 // WeeekCounters are the six counters of one pass.
@@ -128,26 +177,29 @@ type WeeekUnconfirmed struct {
 	Streak int `json:"streak"`
 }
 
-// WeeekDegraded is the degradation of the map rows and of the entry state.
+// WeeekDegraded is the degradation of the rows of the two lists and the moves
+// a pass skipped.
 type WeeekDegraded struct {
 	Rows  []WeeekDegradedRow  `json:"rows,omitempty"`
-	Entry *WeeekDegradedEntry `json:"entry,omitempty"`
+	Skips []WeeekDegradedSkip `json:"skips,omitempty"`
 }
 
-// WeeekDegradedRow is one degraded row of the map.
+// WeeekDegradedRow is one degraded row. List is import_rules or status_map.
 type WeeekDegradedRow struct {
+	List       string `json:"list"`
 	State      string `json:"state"`
-	ColumnID   int64  `json:"column_id"`
+	ColumnName string `json:"column_name"`
 	Reason     string `json:"reason"`
-	ColumnName string `json:"column_name,omitempty"`
 	Affected   int    `json:"affected"`
 	Since      string `json:"since,omitempty"`
 }
 
-// WeeekDegradedEntry says the entry state is not on the native board.
-type WeeekDegradedEntry struct {
-	Reason string `json:"reason"`
-	Since  string `json:"since,omitempty"`
+// WeeekDegradedSkip is one task whose status was not carried to WEEEK.
+type WeeekDegradedSkip struct {
+	TaskID     int64  `json:"task_id"`
+	BoardTitle string `json:"board_title"`
+	ColumnName string `json:"column_name"`
+	Reason     string `json:"reason"`
 }
 
 // stamp renders an instant the way the contract says: RFC 3339 in UTC with the
@@ -184,19 +236,37 @@ func HealthOf(b binding.Binding) string {
 func view(b binding.Binding, now time.Time, conflicts *int) *WeeekBinding {
 	v := &WeeekBinding{
 		ProjectID: b.ProjectID, ProjectName: b.ProjectName,
-		BoardID: b.BoardID, BoardName: b.BoardName,
-		Mapping:           make([]WeeekMapRow, 0, len(b.Mapping)),
-		EntryState:        b.EntryState,
-		IntervalSeconds:   b.IntervalSeconds,
-		Enabled:           b.Enabled,
-		Health:            HealthOf(b),
-		FailureStreak:     b.FailureStreak,
-		CardsWithConflict: conflicts,
-		CreatedAt:         stamp(b.CreatedAt),
-		UpdatedAt:         stamp(b.UpdatedAt),
+		ImportRules:            make([]WeeekImportRule, 0, len(b.ImportRules)),
+		AssigneeFilter:         b.AssigneeFilter,
+		AssigneeMembers:        make([]WeeekAssignee, 0, len(b.AssigneeMembers)),
+		StatusMap:              make([]WeeekStatusRow, 0, len(b.StatusMap)),
+		TagMap:                 make([]WeeekTagRow, 0, len(b.TagMap)),
+		MarkCompletedOnDone:    b.MarkCompletedOnDone,
+		CloseOnCompleted:       b.CloseOnCompleted,
+		CommentsFromWeeek:      b.CommentsFromWeeek,
+		CommentsToWeeek:        b.CommentsToWeeek,
+		CommentsFromWeeekSince: stamp(b.CommentsFromWeeekSince),
+		CommentsToWeeekSince:   stamp(b.CommentsToWeeekSince),
+		CommentPrefix:          b.CommentPrefix,
+		IntervalSeconds:        b.IntervalSeconds,
+		Enabled:                b.Enabled,
+		Health:                 HealthOf(b),
+		FailureStreak:          b.FailureStreak,
+		CardsWithConflict:      conflicts,
+		CreatedAt:              stamp(b.CreatedAt),
+		UpdatedAt:              stamp(b.UpdatedAt),
 	}
-	for _, r := range b.Mapping {
-		v.Mapping = append(v.Mapping, WeeekMapRow{State: r.State, ColumnID: r.ColumnID, ColumnName: r.ColumnName})
+	for _, r := range b.ImportRules {
+		v.ImportRules = append(v.ImportRules, WeeekImportRule{ColumnName: r.ColumnName, State: r.State})
+	}
+	for _, m := range b.AssigneeMembers {
+		v.AssigneeMembers = append(v.AssigneeMembers, WeeekAssignee{ID: m.ID, Name: m.Name})
+	}
+	for _, r := range b.StatusMap {
+		v.StatusMap = append(v.StatusMap, WeeekStatusRow{State: r.State, ColumnName: r.ColumnName})
+	}
+	for _, r := range b.TagMap {
+		v.TagMap = append(v.TagMap, WeeekTagRow{TagID: r.TagID, TagTitle: r.TagTitle, Label: r.Label})
 	}
 	if b.Suspended() {
 		v.Suspended = &WeeekSuspension{Reason: string(b.SuspendedReason), Since: stamp(b.SuspendedAt)}
@@ -219,6 +289,13 @@ func view(b binding.Binding, now time.Time, conflicts *int) *WeeekBinding {
 			}
 			p.BlockerSkips = set
 		}
+		for _, f := range lp.Failures {
+			p.Failures = append(p.Failures, WeeekFailure{
+				Kind: string(f.Kind), Operation: string(f.Operation), Class: f.Class, Message: f.Message,
+				TaskID: f.TaskID, BoardTitle: f.BoardTitle,
+			})
+		}
+		p.CommentCursor = lp.CommentCursor
 		v.LastPass = p
 	}
 	if le := b.LastError; le != nil {
@@ -227,16 +304,18 @@ func view(b binding.Binding, now time.Time, conflicts *int) *WeeekBinding {
 	if u := b.Unconfirmed; u != nil {
 		v.Unconfirmed = &WeeekUnconfirmed{Streak: u.Streak}
 	}
-	if d := b.Degraded; !d.Empty() {
+	if d := b.CurrentDegraded(); !d.Empty() {
 		out := &WeeekDegraded{}
 		for _, r := range d.Rows {
 			out.Rows = append(out.Rows, WeeekDegradedRow{
-				State: r.State, ColumnID: r.ColumnID, Reason: string(r.Reason), ColumnName: r.ColumnName,
+				List: string(r.List), State: r.State, ColumnName: r.ColumnName, Reason: string(r.Reason),
 				Affected: r.Affected, Since: stamp(r.Since),
 			})
 		}
-		if d.Entry != nil {
-			out.Entry = &WeeekDegradedEntry{Reason: string(d.Entry.Reason), Since: stamp(d.Entry.Since)}
+		for _, sk := range d.Skips {
+			out.Skips = append(out.Skips, WeeekDegradedSkip{
+				TaskID: sk.TaskID, BoardTitle: sk.BoardTitle, ColumnName: sk.ColumnName, Reason: string(sk.Reason),
+			})
 		}
 		v.Degraded = out
 	}
@@ -263,7 +342,7 @@ func (o *Ops) State(ctx context.Context, key string) (WeeekState, error) {
 func (o *Ops) document(ctx context.Context, key string, b *binding.Binding) WeeekState {
 	doc := WeeekState{TokenSet: o.tokenSet(ctx, key)}
 	if b != nil {
-		doc.Binding = view(*b, o.d.Now(), o.cardsWithConflict(key, *b))
+		doc.Binding = view(*b, o.d.Now(), o.cardsWithConflict(key))
 	}
 	return doc
 }
@@ -282,11 +361,12 @@ func (o *Ops) tokenSet(ctx context.Context, key string) *bool {
 	return &set
 }
 
-// cardsWithConflict counts the cards of the board whose link of this binding
-// carries a refused move ("Подсчёт карточек с отказом"); nil when the board
-// did not answer. It is computed at every read: the refusal is visible for as
-// long as it stands on the card.
-func (o *Ops) cardsWithConflict(key string, b binding.Binding) *int {
+// cardsWithConflict counts the cards of the board whose link of the
+// integration carries a refused move ("Подсчёт карточек с отказом"), whatever
+// board of the project the task is on; nil when the native board did not
+// answer. It is computed at every read: the refusal is visible for as long as
+// it stands on the card.
+func (o *Ops) cardsWithConflict(key string) *int {
 	board := o.board(key)
 	if board == nil {
 		return nil
@@ -297,7 +377,7 @@ func (o *Ops) cardsWithConflict(key string, b binding.Binding) *int {
 	}
 	n := 0
 	for _, c := range cards {
-		if l := c.BoardLink; l != nil && l.Kind == linkKind && l.BoardID == b.BoardID && l.Conflict != nil {
+		if l := c.BoardLink; l != nil && l.Kind == linkKind && l.Conflict != nil {
 			n++
 		}
 	}

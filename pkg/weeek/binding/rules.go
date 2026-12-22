@@ -178,6 +178,17 @@ func (b *Binding) applySettings(s Settings, now time.Time) ([]string, error) {
 	return touched, nil
 }
 
+// CurrentDegraded is the degradation a reader shows: what is stored, without
+// the rows and the skips the current lists no longer say (data-model.md,
+// invariant 11 — they wait for the next pass to be recomputed). nil when
+// nothing is left.
+func (b Binding) CurrentDegraded() *Degraded {
+	if b.Degraded == nil {
+		return nil
+	}
+	return b.pruned(*b.Degraded, false)
+}
+
 // pruned keeps of a degradation what the lists of the record still say: a row
 // whose list still has a row with the same state and column name (by its key),
 // a skip whose column name is still in the status map, and, on a v1 record, a

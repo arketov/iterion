@@ -7311,16 +7311,62 @@
         },
         "type": "object"
       },
+      "WeeekAssignee": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "WeeekAssigneeInput": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "WeeekBinding": {
         "properties": {
-          "board_id": {
-            "type": "integer"
+          "assignee_filter": {
+            "type": "boolean"
           },
-          "board_name": {
-            "type": "string"
+          "assignee_members": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekAssignee"
+            },
+            "type": "array"
           },
           "cards_with_conflict": {
             "type": "integer"
+          },
+          "close_on_completed": {
+            "type": "boolean"
+          },
+          "comment_prefix": {
+            "type": "string"
+          },
+          "comments_from_weeek": {
+            "type": "boolean"
+          },
+          "comments_from_weeek_since": {
+            "type": "string"
+          },
+          "comments_to_weeek": {
+            "type": "boolean"
+          },
+          "comments_to_weeek_since": {
+            "type": "string"
           },
           "created_at": {
             "type": "string"
@@ -7331,14 +7377,17 @@
           "enabled": {
             "type": "boolean"
           },
-          "entry_state": {
-            "type": "string"
-          },
           "failure_streak": {
             "type": "integer"
           },
           "health": {
             "type": "string"
+          },
+          "import_rules": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekImportRule"
+            },
+            "type": "array"
           },
           "interval_seconds": {
             "type": "integer"
@@ -7349,11 +7398,8 @@
           "last_pass": {
             "$ref": "#/components/schemas/WeeekPass"
           },
-          "mapping": {
-            "items": {
-              "$ref": "#/components/schemas/WeeekMapRow"
-            },
-            "type": "array"
+          "mark_completed_on_done": {
+            "type": "boolean"
           },
           "project_id": {
             "type": "integer"
@@ -7364,8 +7410,20 @@
           "retry_not_before": {
             "type": "string"
           },
+          "status_map": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekStatusRow"
+            },
+            "type": "array"
+          },
           "suspended": {
             "$ref": "#/components/schemas/WeeekSuspension"
+          },
+          "tag_map": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekTagRow"
+            },
+            "type": "array"
           },
           "unconfirmed": {
             "$ref": "#/components/schemas/WeeekUnconfirmed"
@@ -7376,9 +7434,15 @@
         },
         "required": [
           "project_id",
-          "board_id",
-          "mapping",
-          "entry_state",
+          "import_rules",
+          "assignee_filter",
+          "assignee_members",
+          "status_map",
+          "tag_map",
+          "mark_completed_on_done",
+          "close_on_completed",
+          "comments_from_weeek",
+          "comments_to_weeek",
           "interval_seconds",
           "enabled",
           "health",
@@ -7425,46 +7489,31 @@
         ],
         "type": "object"
       },
-      "WeeekBoard": {
+      "WeeekColumn": {
         "properties": {
-          "id": {
-            "type": "integer"
+          "boards": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekColumnBoard"
+            },
+            "type": "array"
           },
-          "is_private": {
+          "duplicate": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
-          },
-          "project_id": {
-            "type": "integer"
           }
         },
         "required": [
-          "id",
           "name",
-          "project_id",
-          "is_private"
+          "boards",
+          "duplicate"
         ],
         "type": "object"
       },
-      "WeeekBoards": {
+      "WeeekColumnBoard": {
         "properties": {
-          "boards": {
-            "items": {
-              "$ref": "#/components/schemas/WeeekBoard"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "boards"
-        ],
-        "type": "object"
-      },
-      "WeeekColumn": {
-        "properties": {
-          "board_id": {
+          "count": {
             "type": "integer"
           },
           "id": {
@@ -7477,7 +7526,7 @@
         "required": [
           "id",
           "name",
-          "board_id"
+          "count"
         ],
         "type": "object"
       },
@@ -7488,10 +7537,20 @@
               "$ref": "#/components/schemas/WeeekColumn"
             },
             "type": "array"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "unread_boards": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekUnreadBoard"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "columns"
+          "columns",
+          "complete"
         ],
         "type": "object"
       },
@@ -7528,30 +7587,19 @@
       },
       "WeeekDegraded": {
         "properties": {
-          "entry": {
-            "$ref": "#/components/schemas/WeeekDegradedEntry"
-          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/WeeekDegradedRow"
             },
             "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "WeeekDegradedEntry": {
-        "properties": {
-          "reason": {
-            "type": "string"
           },
-          "since": {
-            "type": "string"
+          "skips": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekDegradedSkip"
+            },
+            "type": "array"
           }
         },
-        "required": [
-          "reason"
-        ],
         "type": "object"
       },
       "WeeekDegradedRow": {
@@ -7559,10 +7607,10 @@
           "affected": {
             "type": "integer"
           },
-          "column_id": {
-            "type": "integer"
-          },
           "column_name": {
+            "type": "string"
+          },
+          "list": {
             "type": "string"
           },
           "reason": {
@@ -7576,10 +7624,34 @@
           }
         },
         "required": [
+          "list",
           "state",
-          "column_id",
+          "column_name",
           "reason",
           "affected"
+        ],
+        "type": "object"
+      },
+      "WeeekDegradedSkip": {
+        "properties": {
+          "board_title": {
+            "type": "string"
+          },
+          "column_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "board_title",
+          "column_name",
+          "reason"
         ],
         "type": "object"
       },
@@ -7625,11 +7697,37 @@
         ],
         "type": "object"
       },
-      "WeeekMapRow": {
+      "WeeekFailure": {
         "properties": {
-          "column_id": {
-            "type": "integer"
+          "board_title": {
+            "type": "string"
           },
+          "class": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "operation",
+          "class",
+          "message"
+        ],
+        "type": "object"
+      },
+      "WeeekImportRule": {
+        "properties": {
           "column_name": {
             "type": "string"
           },
@@ -7638,23 +7736,41 @@
           }
         },
         "required": [
-          "state",
-          "column_id"
+          "column_name",
+          "state"
         ],
         "type": "object"
       },
-      "WeeekMapRowInput": {
+      "WeeekMember": {
         "properties": {
-          "column_id": {
-            "type": "integer"
-          },
-          "state": {
+          "id": {
             "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "boolean"
           }
         },
         "required": [
-          "state",
-          "column_id"
+          "id",
+          "name",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "WeeekMembers": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekMember"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "members"
         ],
         "type": "object"
       },
@@ -7663,8 +7779,17 @@
           "blocker_skips": {
             "$ref": "#/components/schemas/WeeekBlockerSkipSet"
           },
+          "comment_cursor": {
+            "type": "integer"
+          },
           "counters": {
             "$ref": "#/components/schemas/WeeekCounters"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekFailure"
+            },
+            "type": "array"
           },
           "finished_at": {
             "type": "string"
@@ -7715,28 +7840,57 @@
       },
       "WeeekSettings": {
         "properties": {
-          "board_id": {
-            "type": "integer"
+          "assignee_filter": {
+            "type": "boolean"
           },
-          "entry_state": {
+          "assignee_members": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekAssigneeInput"
+            },
+            "type": "array"
+          },
+          "close_on_completed": {
+            "type": "boolean"
+          },
+          "comment_prefix": {
             "type": "string"
+          },
+          "comments_from_weeek": {
+            "type": "boolean"
+          },
+          "comments_to_weeek": {
+            "type": "boolean"
+          },
+          "import_rules": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekImportRule"
+            },
+            "type": "array"
           },
           "interval_seconds": {
             "type": "integer"
           },
-          "mapping": {
-            "items": {
-              "$ref": "#/components/schemas/WeeekMapRowInput"
-            },
-            "type": "array"
+          "mark_completed_on_done": {
+            "type": "boolean"
           },
           "project_id": {
             "type": "integer"
+          },
+          "status_map": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekStatusRow"
+            },
+            "type": "array"
+          },
+          "tag_map": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekTagRowInput"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "project_id",
-          "board_id"
+          "project_id"
         ],
         "type": "object"
       },
@@ -7755,6 +7909,21 @@
         ],
         "type": "object"
       },
+      "WeeekStatusRow": {
+        "properties": {
+          "column_name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "column_name"
+        ],
+        "type": "object"
+      },
       "WeeekSuspension": {
         "properties": {
           "reason": {
@@ -7766,6 +7935,68 @@
         },
         "required": [
           "reason"
+        ],
+        "type": "object"
+      },
+      "WeeekTag": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "WeeekTagRow": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tag_id": {
+            "type": "integer"
+          },
+          "tag_title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "WeeekTagRowInput": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tag_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tag_id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "WeeekTags": {
+        "properties": {
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/WeeekTag"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
         ],
         "type": "object"
       },
@@ -7788,6 +8019,25 @@
         },
         "required": [
           "streak"
+        ],
+        "type": "object"
+      },
+      "WeeekUnreadBoard": {
+        "properties": {
+          "error_code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "error_code"
         ],
         "type": "object"
       },
@@ -26040,7 +26290,7 @@
         }
       ],
       "post": {
-        "description": "Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A second binding for the team is binding_exists. Manager of the team.",
+        "description": "Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A body without `assignee_members` takes the owner of the token; an empty list stays empty. A second binding for the team is binding_exists. Manager of the team.",
         "operationId": "postTeamsByIdWeeekBinding",
         "requestBody": {
           "content": {
@@ -26150,7 +26400,7 @@
         ]
       },
       "put": {
-        "description": "Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project or the board ends the history of the old board. The last of two concurrent replacements wins. Manager of the team.",
+        "description": "Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project ends the history of the old project. The last of two concurrent replacements wins. Manager of the team.",
         "operationId": "putTeamsByIdWeeekBinding",
         "requestBody": {
           "content": {
@@ -26260,138 +26510,15 @@
         ]
       }
     },
-    "/api/teams/{id}/weeek-binding/boards": {
+    "/api/teams/{id}/weeek-binding/columns": {
       "get": {
-        "description": "The boards of a project, read from WEEEK on every call with the saved token. Manager of the team.",
-        "operationId": "getTeamsByIdWeeekBindingBoards",
+        "description": "The names of the columns over all boards of a project, read from WEEEK on every call with the saved token. A board that is not read is listed in `unread_boards` and `complete` is false. Manager of the team.",
+        "operationId": "getTeamsByIdWeeekBindingColumns",
         "parameters": [
           {
             "description": "The WEEEK project, an integer from 1 to 9007199254740991. Required.",
             "in": "query",
             "name": "project_id",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekBoards"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "invalid_request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "not a member, admin or owner required (no error_code)"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "token_not_set"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "weeek_unavailable, weeek_bad_response"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeekErrorBody"
-                }
-              }
-            },
-            "description": "secrets_unavailable"
-          }
-        },
-        "summary": "GET /api/teams/{id}/weeek-binding/boards",
-        "tags": [
-          "teams"
-        ]
-      },
-      "parameters": [
-        {
-          "in": "path",
-          "name": "id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
-    "/api/teams/{id}/weeek-binding/columns": {
-      "get": {
-        "description": "The columns of a board, read from WEEEK on every call with the saved token. Manager of the team.",
-        "operationId": "getTeamsByIdWeeekBindingColumns",
-        "parameters": [
-          {
-            "description": "The WEEEK board, an integer from 1 to 9007199254740991. Required.",
-            "in": "query",
-            "name": "board_id",
             "required": false,
             "schema": {
               "type": "integer"
@@ -26630,6 +26757,108 @@
         ]
       }
     },
+    "/api/teams/{id}/weeek-binding/members": {
+      "get": {
+        "description": "The participants of the WEEEK workspace, the owner of the saved token marked, read from WEEEK on every call. Manager of the team.",
+        "operationId": "getTeamsByIdWeeekBindingMembers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekMembers"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "not a member, admin or owner required (no error_code)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "token_not_set"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "weeek_unavailable, weeek_bad_response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "secrets_unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/weeek-binding/members",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/teams/{id}/weeek-binding/projects": {
       "get": {
         "description": "The projects of the saved token, read from WEEEK on every call. Manager of the team.",
@@ -26717,6 +26946,108 @@
           }
         },
         "summary": "GET /api/teams/{id}/weeek-binding/projects",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/weeek-binding/tags": {
+      "get": {
+        "description": "The tags of the WEEEK workspace, read from WEEEK on every call with the saved token. Manager of the team.",
+        "operationId": "getTeamsByIdWeeekBindingTags",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekTags"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "not a member, admin or owner required (no error_code)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "unknown_team (local mode); no error_code: the route is not on this server or the team does not exist; weeek_not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "token_not_set"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "token_rejected, weeek_forbidden, token_unreadable, api_address_mismatch"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "weeek_rate_limited; Retry-After carries the hint of WEEEK when it named one"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "weeek_unavailable, weeek_bad_response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeekErrorBody"
+                }
+              }
+            },
+            "description": "secrets_unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/weeek-binding/tags",
         "tags": [
           "teams"
         ]

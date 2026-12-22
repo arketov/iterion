@@ -25,28 +25,92 @@ import { ApiError, request } from "./client";
 type Schemas = components["schemas"];
 
 export type WeeekViolation = Schemas["WeeekViolation"];
-export type WeeekMapRow = Schemas["WeeekMapRow"];
-export type WeeekMapRowInput = Schemas["WeeekMapRowInput"];
 export type WeeekPass = Schemas["WeeekPass"];
 export type WeeekCounters = Schemas["WeeekCounters"];
 export type WeeekError = Schemas["WeeekError"];
-export type WeeekDegraded = Schemas["WeeekDegraded"];
-export type WeeekDegradedRow = Schemas["WeeekDegradedRow"];
 export type WeeekBlockerSkipSet = Schemas["WeeekBlockerSkipSet"];
-export type WeeekSettings = Schemas["WeeekSettings"];
 export type WeeekProject = Schemas["WeeekProject"];
-export type WeeekBoard = Schemas["WeeekBoard"];
-export type WeeekColumn = Schemas["WeeekColumn"];
 export type WeeekErrorBody = Schemas["WeeekErrorBody"];
 
+// ---------------------------------------------------------------------------
+// TEMPORARY: the shapes of the first format of the binding (one board, a map by
+// column number), written by hand while the screen still speaks it. The server
+// serves the second format (./schema: import rules, status map by column name,
+// no list of boards); the change that moves the screen to it removes this block
+// and takes these names from ./schema again.
+// ---------------------------------------------------------------------------
+
+export interface WeeekMapRow {
+  state: string;
+  column_id: number;
+  column_name?: string;
+}
+
+export interface WeeekMapRowInput {
+  state: string;
+  column_id: number;
+}
+
+export interface WeeekDegradedRow {
+  state: string;
+  column_id: number;
+  column_name?: string;
+  reason: string;
+  affected: number;
+  since?: string;
+}
+
+export interface WeeekDegraded {
+  entry?: { reason: string; since?: string };
+  rows?: WeeekDegradedRow[];
+}
+
+export interface WeeekSettings {
+  project_id: number;
+  board_id: number;
+  mapping?: WeeekMapRowInput[];
+  entry_state?: string;
+  interval_seconds?: number;
+}
+
+export interface WeeekBoard {
+  id: number;
+  name: string;
+  project_id: number;
+  is_private: boolean;
+}
+
+export interface WeeekColumn {
+  id: number;
+  board_id: number;
+  name: string;
+}
+
 /**
- * The binding as the state document carries it. The generated schema cannot
- * express a nullable number, but `cards_with_conflict` is `null` when the
+ * The binding as the screen reads it. `cards_with_conflict` is `null` when the
  * native board did not answer ("unknown", never "zero").
  */
-export type WeeekBinding = Omit<Schemas["WeeekBinding"], "cards_with_conflict"> & {
+export interface WeeekBinding {
+  project_id: number;
+  project_name?: string;
+  board_id: number;
+  board_name?: string;
+  mapping: WeeekMapRow[];
+  entry_state: string;
+  interval_seconds: number;
+  enabled: boolean;
+  health: string;
+  suspended?: Schemas["WeeekSuspension"];
+  retry_not_before?: string;
+  failure_streak: number;
+  last_pass?: WeeekPass;
+  last_error?: WeeekError;
+  unconfirmed?: Schemas["WeeekUnconfirmed"];
+  degraded?: WeeekDegraded;
   cards_with_conflict: number | null;
-};
+  created_at: string;
+  updated_at: string;
+}
 
 /**
  * The state document (R1, R2, R6–R9). The generated schema types `binding`
