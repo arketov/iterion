@@ -10,7 +10,8 @@ title: Источники — свойство workspace_tracking
 
 ### Существующие элементы контрактов
 
-- `ITERION_WORKSPACE_TRACK` со значениями, отключающими версионирование, → [environment-variables.md](../../environment-variables.md), «Runtime and runner».
+- `ITERION_WORKSPACE_TRACK` со значениями, отключающими версионирование run'ов без изолированного worktree, → [environment-variables.md](../../environment-variables.md), «Runtime and runner».
+- Панель файлов run'а в студии строится по git-запросам → [ADR-007](../../adr/007-runview-files-combined-default.md), «Context».
 - Цепочка слепков и метки границ → [workspace-versioning.md](../../workspace-versioning.md), «Layout».
 - Цена захвата: полное хеширование на первом слепке, обход папки на следующих → [workspace-versioning.md](../../workspace-versioning.md), «Cost».
 - `iterion rewind`, `--list-snapshots`, `--restore-snapshot` и сохранение копии перед восстановлением → [workspace-versioning.md](../../workspace-versioning.md), «Recovering from a restore».
