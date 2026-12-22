@@ -87,7 +87,7 @@ func (h *harness) addTask(id, col int64, done bool) {
 func (h *harness) linkCard(task int64, state string, col int64, done bool) {
 	h.t.Helper()
 	_, err := h.board.Create(native.Issue{
-		ID: CardID(teamKey, bid, task), Title: fmt.Sprintf("Card %d", task), State: state,
+		ID: CardID(teamKey, task), Title: fmt.Sprintf("Card %d", task), State: state,
 		BoardLink: &native.BoardLink{Kind: LinkKind, BoardID: bid, TaskID: task, State: state, ColumnID: col, Completed: done},
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func (h *harness) pair(task int64, state string, col int64, done bool) {
 // operatorMove is a person moving the card on the native board.
 func (h *harness) operatorMove(task int64, to string) {
 	h.t.Helper()
-	if _, err := h.board.SetState(CardID(teamKey, bid, task), to); err != nil {
+	if _, err := h.board.SetState(CardID(teamKey, task), to); err != nil {
 		h.t.Fatalf("move the card of task %d to %s: %v", task, to, err)
 	}
 }
@@ -113,7 +113,7 @@ func (h *harness) operatorMove(task int64, to string) {
 // operatorReopen is a person reopening a card on the native board.
 func (h *harness) operatorReopen(task int64, to string) {
 	h.t.Helper()
-	if _, err := h.board.Reopen(CardID(teamKey, bid, task), to); err != nil {
+	if _, err := h.board.Reopen(CardID(teamKey, task), to); err != nil {
 		h.t.Fatalf("reopen the card of task %d to %s: %v", task, to, err)
 	}
 }
@@ -121,7 +121,7 @@ func (h *harness) operatorReopen(task int64, to string) {
 // moveWithReason is a writer of the board moving a card with a reason.
 func (h *harness) moveWithReason(task int64, from, to, reason string) {
 	h.t.Helper()
-	if _, ok, err := h.board.SetStateFromReason(CardID(teamKey, bid, task), from, to, reason); err != nil || !ok {
+	if _, ok, err := h.board.SetStateFromReason(CardID(teamKey, task), from, to, reason); err != nil || !ok {
 		h.t.Fatalf("move the card of task %d %s → %s with %q: changed=%v err=%v", task, from, to, reason, ok, err)
 	}
 }
@@ -207,7 +207,7 @@ func TestStatus_AStateWithoutNewDivergencesWritesNothingToEitherBoard(t *testing
 
 	h.w.OperatorRename(5001, "Renamed in WEEEK")
 	title := "Retitled on the card"
-	if _, err := h.board.Update(CardID(teamKey, bid, 5002), native.Patch{Title: &title}); err != nil {
+	if _, err := h.board.Update(CardID(teamKey, 5002), native.Patch{Title: &title}); err != nil {
 		t.Fatalf("retitle: %v", err)
 	}
 	before = h.fingerprint()
@@ -379,7 +379,7 @@ func TestStatus_S5_ACardCloseByATaskMoveStillClosesThroughTheCommonPath(t *testi
 	// promoted, ФТ-19).
 	h := newStatusHarness(t, mapRows())
 	h.pair(5001, native.StateInProgress, colProg, false)
-	dep, err := h.board.Create(native.Issue{Title: "dependent", State: native.StateWaitingDeps, Blockers: []string{CardID(teamKey, bid, 5001)}})
+	dep, err := h.board.Create(native.Issue{Title: "dependent", State: native.StateWaitingDeps, Blockers: []string{CardID(teamKey, 5001)}})
 	if err != nil {
 		t.Fatalf("create the dependent: %v", err)
 	}

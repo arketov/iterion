@@ -77,7 +77,7 @@ func (h *harness) later(r *Reconciler) Report {
 // cardOf is the card of a task of the binding board, nil when there is none.
 func (h *harness) cardOf(task int64) *native.Issue {
 	h.t.Helper()
-	c, err := h.board.Get(CardID(teamKey, bid, task))
+	c, err := h.board.Get(CardID(teamKey, task))
 	if err != nil {
 		return nil
 	}
@@ -177,7 +177,7 @@ func (h *harness) recorded() *recBoard {
 func ids(task ...int64) []string {
 	out := make([]string, len(task))
 	for i, id := range task {
-		out[i] = CardID(teamKey, bid, id)
+		out[i] = CardID(teamKey, id)
 	}
 	return out
 }
@@ -195,21 +195,22 @@ func equalStrings(a, b []string) bool {
 }
 
 // The formula and the namespace are a stored data format: the values below
-// were computed independently of the code (RFC 4122 version 5).
-func TestCardID_IsTheUUIDv5OfTheKeyTheBoardAndTheTask(t *testing.T) {
+// were computed independently of the code (RFC 4122 version 5). ФТ-21: the
+// board takes no part.
+func TestCardID_IsTheUUIDv5OfTheKeyAndTheTask(t *testing.T) {
 	for _, c := range []struct {
-		key         string
-		board, task int64
-		want        string
+		key  string
+		task int64
+		want string
 	}{
-		{"local", 202, 5001, "native:550f3eb7-8f35-5040-8f45-3a12a9391b2f"},
-		{"team-1", 20, 5001, "native:3d23d1cc-ecdf-5cad-ab88-c062e7332fc7"},
-		{"team-1", 21, 5001, "native:6282c62f-1c4b-5611-b15d-0f7089ca6be8"},
-		{"team-2", 20, 5001, "native:46b80013-9ab5-55cc-a8db-8225d096d1b3"},
-		{"team-1", 20, 9007199254740991, "native:082605db-1084-5922-86be-ead3a8f672d4"},
+		{"local", 5001, "native:e209e008-e45e-5a3b-9c6b-5ffd53274622"},
+		{"team-1", 5001, "native:466838e9-f282-5202-b10a-c440dc35118f"},
+		{"team-1", 5002, "native:05553012-b158-52e5-96a4-5314ccee64a6"},
+		{"team-2", 5001, "native:de172c0c-7f33-5998-85a2-9e870bdbf27a"},
+		{"team-1", 9007199254740991, "native:430bc4e6-2feb-581f-b735-f18626120ed2"},
 	} {
-		if got := CardID(c.key, c.board, c.task); got != c.want {
-			t.Errorf("CardID(%q, %d, %d) = %s, want %s", c.key, c.board, c.task, got, c.want)
+		if got := CardID(c.key, c.task); got != c.want {
+			t.Errorf("CardID(%q, %d) = %s, want %s", c.key, c.task, got, c.want)
 		}
 	}
 }
@@ -601,15 +602,15 @@ func TestImport_ACardTheOperatorDeletedComesBackWhileTheTaskIsOpen(t *testing.T)
 	h := newImportHarness(t, open(1), open(2), open(3))
 	r := h.reconciler()
 	h.pass(r)
-	id := CardID(teamKey, bid, 1)
+	id := CardID(teamKey, 1)
 	if err := h.board.Delete(id); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.board.Delete(CardID(teamKey, bid, 2)); err != nil {
+	if err := h.board.Delete(CardID(teamKey, 2)); err != nil {
 		t.Fatal(err)
 	}
 	h.w.OperatorComplete(2)
-	if err := h.board.Delete(CardID(teamKey, bid, 3)); err != nil {
+	if err := h.board.Delete(CardID(teamKey, 3)); err != nil {
 		t.Fatal(err)
 	}
 	h.w.OperatorDelete(3)
@@ -644,7 +645,7 @@ func TestImport_ALostLinkIsRestoredWithoutADuplicateAndWithoutAWriteToWEEEK(t *t
 		task  int64
 		state string
 	}{{1, "ready"}, {2, "review"}, {3, "inbox"}, {4, "inbox"}} {
-		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, bid, c.task), Title: "kept title", State: c.state}); err != nil {
+		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, c.task), Title: "kept title", State: c.state}); err != nil {
 			t.Fatalf("create a card without a link: %v", err)
 		}
 	}
@@ -702,16 +703,16 @@ func mustCards(t *testing.T, b native.BoardStore) []*native.Issue {
 	return l
 }
 
-// A card with the computed identifier whose link is of another kind or points
-// to another board or task is not touched, no duplicate is created, and the log
-// carries a warning.
+// A card with the computed identifier whose link is of another kind or names
+// another task is not active: it is not touched, no duplicate is created, and
+// the log carries a warning. The board of a link takes no part in this.
 func TestImport_ACardWithAForeignLinkOnAComputedIdentifierIsSkippedWithAWarning(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	for task, link := range map[int64]*native.BoardLink{
 		1: {Kind: "other", BoardID: bid, TaskID: 1, State: "inbox"},
-		2: {Kind: "weeek", BoardID: bid + 5, TaskID: 2, State: "inbox"},
+		2: {Kind: "weeek", BoardID: bid, TaskID: 99, State: "inbox"},
 	} {
-		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, bid, task), Title: "strange", State: "inbox", BoardLink: link}); err != nil {
+		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, task), Title: "strange", State: "inbox", BoardLink: link}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -767,7 +768,7 @@ func TestImport_TheFlagsOfTheSubtasksOfARecreatedParentAreDroppedBeforeItsCardIs
 	h := newImportHarness(t, open(10), sub(11, 10), sub(12, 10), sub(13, 99), sub(14, 10))
 	mk := func(task, parent int64, placed bool) {
 		if _, err := h.board.Create(native.Issue{
-			ID: CardID(teamKey, bid, task), Title: "sub", State: "inbox",
+			ID: CardID(teamKey, task), Title: "sub", State: "inbox",
 			BoardLink: &native.BoardLink{Kind: "weeek", BoardID: bid, TaskID: task, State: "inbox", ColumnID: colTodo, ParentTaskID: parent, BlockerPlaced: placed},
 		}); err != nil {
 			t.Fatal(err)
@@ -786,8 +787,8 @@ func TestImport_TheFlagsOfTheSubtasksOfARecreatedParentAreDroppedBeforeItsCardIs
 	// The flags drop first, the parent is created, and only then the blockers of
 	// the new card are written and the subtasks are flagged again.
 	want := []string{
-		"update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "create:" + CardID(teamKey, bid, 10),
-		"update:" + CardID(teamKey, bid, 10), "update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "update:" + CardID(teamKey, bid, 14),
+		"update:" + CardID(teamKey, 11), "update:" + CardID(teamKey, 12), "create:" + CardID(teamKey, 10),
+		"update:" + CardID(teamKey, 10), "update:" + CardID(teamKey, 11), "update:" + CardID(teamKey, 12), "update:" + CardID(teamKey, 14),
 	}
 	if !equalStrings(rb.ops, want) {
 		t.Fatalf("writes:\n got  %v\n want %v", rb.ops, want)
@@ -845,24 +846,32 @@ func TestImport_TheFirstRefusalOfTheBoardEndsTheCreationAndTheNextPassGoesOn(t *
 	}
 }
 
-// An identifier that is taken (the card appeared between the read of the
-// list and the creation: the other pass of a lost lease) refuses the creation,
-// and the pass is an error; the next pass sees the card.
-func TestImport_ACreationRefusedBecauseTheIdentifierIsTakenIsAnErrorAndCreatesNoDuplicate(t *testing.T) {
+// Two replicas (spec, "Две реплики и занятый идентификатор"): a creation
+// refused because the card of the computed identifier is there is not an error
+// of the pass. The task is skipped, `created` does not count it, nothing of the
+// card of the other pass is written over, and the rest of the tasks are
+// created; the next pass sees a card with a link.
+func TestImport_ACreationRefusedBecauseTheIdentifierIsTakenIsSkippedWithoutAnErrorAndCreatesNoDuplicate(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	rb := h.recorded()
 	// The other pass wins the creation of task 1 right after our list was read.
 	taken := false
-	h.native = &takeBefore{recBoard: rb, id: CardID(teamKey, bid, 1), board: h.board, taken: &taken}
+	h.native = &takeBefore{recBoard: rb, id: CardID(teamKey, 1), board: h.board, taken: &taken}
 	r := h.reconciler()
 	rep := h.pass(r)
 
-	if rep.Status != StatusError || rep.Class != ClassNativeBoardFailed || rep.Stats.Created != 0 {
-		t.Fatalf("status %s class %s created %d", rep.Status, rep.Class, rep.Stats.Created)
+	if rep.Status != StatusOK || rep.Stats.Created != 1 || rep.Err != nil {
+		t.Fatalf("status %s created %d err %v", rep.Status, rep.Stats.Created, rep.Err)
 	}
-	rep = h.later(r)
-	if rep.Status != StatusOK || rep.Stats.Created != 1 || len(h.linked()) != 2 {
-		t.Fatalf("the pass after: status %s created %d, %d linked", rep.Status, rep.Stats.Created, len(h.linked()))
+	if c := h.cardOf(1); c == nil || c.Title != "the other pass" {
+		t.Fatalf("the card of the other pass was written over: %+v", c)
+	}
+	if n := len(h.linked()); n != 2 {
+		t.Fatalf("%d cards with a link, want 2", n)
+	}
+	before := h.fingerprint()
+	if rep = h.later(r); rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
+		t.Fatalf("the pass after: status %s created %d", rep.Status, rep.Stats.Created)
 	}
 }
 
@@ -949,12 +958,11 @@ func TestImport_ATaskCompletedAfterTheSnapshotStillGetsItsCard(t *testing.T) {
 	}
 }
 
-// A change of the board of the binding: the cards of the old board stay as
-// they are and their links are inert; the first pass on the new board creates a
-// card for each of its open tasks, a task that is on both boards gets a second
-// card; the way back finds the old cards by their computed identifiers, makes
-// no duplicate and touches nothing.
-func TestImport_ChangingTheBoardLeavesTheOldCardsInertAndTheWayBackMakesNoDuplicates(t *testing.T) {
+// A change of the board of a v1 record: a task keeps its one card whatever board
+// it is read on (ФТ-21), so the first pass on the new board creates a card only
+// for the tasks that have none; the cards of the old board stay as they are;
+// the way back makes no duplicate and touches nothing.
+func TestImport_ChangingTheBoardKeepsOneCardPerTaskAndTheWayBackMakesNoDuplicates(t *testing.T) {
 	h := newImportHarness(t)
 	h.w.AddBoard(weeektest.BoardSpec{ID: boardB, ProjectID: pid, Name: "Board B"})
 	h.w.AddColumn(weeektest.ColumnSpec{ID: colB, BoardID: boardB, Name: "Todo B"})
@@ -974,21 +982,20 @@ func TestImport_ChangingTheBoardLeavesTheOldCardsInertAndTheWayBackMakesNoDuplic
 
 	h.changeBoard(boardB)
 	rep := h.run(r)
-	if rep.Status != StatusOK || rep.Stats.Created != 2 {
-		t.Fatalf("board B: status %s created %d, want 2 (every open task of the new board)", rep.Status, rep.Stats.Created)
+	if rep.Status != StatusOK || rep.Stats.Created != 1 {
+		t.Fatalf("board B: status %s created %d, want 1 (only the task without a card)", rep.Status, rep.Stats.Created)
 	}
-	if n := len(h.linked()); n != 4 {
-		t.Fatalf("%d cards with a link, want 4: the task on both boards has two cards", n)
+	if n := len(h.linked()); n != 3 {
+		t.Fatalf("%d cards with a link, want 3: the task on both boards has one card", n)
 	}
 	for task, old := range oldCards {
 		now := h.cardOf(task)
-		if now.BoardLink.BoardID != bid || !now.UpdatedAt.Equal(old.UpdatedAt) || now.State != old.State {
+		if now.ID != old.ID || now.BoardLink.BoardID != bid || !now.UpdatedAt.Equal(old.UpdatedAt) || now.State != old.State {
 			t.Errorf("the old card of task %d changed: %+v", task, now)
 		}
 	}
-	b1, err := h.board.Get(CardID(teamKey, boardB, 1))
-	if err != nil || b1.BoardLink.BoardID != boardB || b1.BoardLink.ColumnID != colB || b1.ID == oldCards[1].ID {
-		t.Fatalf("the card of task 1 on board B: %+v (%v)", b1, err)
+	if c := h.cardOf(2); c == nil || c.BoardLink.BoardID != boardB || c.BoardLink.ColumnID != colB {
+		t.Fatalf("the card of task 2 on board B: %+v", c)
 	}
 
 	before := h.fingerprint()

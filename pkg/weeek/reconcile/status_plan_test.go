@@ -118,7 +118,7 @@ func cardOfPair(task int64, c cd, l lk) *native.Issue {
 		Conflict: l.conflict,
 	}
 	return &native.Issue{
-		ID: CardID(teamKey, bid, task), Title: "card", State: c.s, StateReason: c.reason, StateAt: c.at, BoardLink: link,
+		ID: CardID(teamKey, task), Title: "card", State: c.s, StateReason: c.reason, StateAt: c.at, BoardLink: link,
 	}
 }
 

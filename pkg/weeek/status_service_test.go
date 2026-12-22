@@ -26,7 +26,7 @@ func TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks(t *testi
 
 	// The integration at work: the import makes the card of the task.
 	l.runWith(5 * time.Minute)
-	id := reconcile.CardID(binding.LocalKey, bid, 5001)
+	id := reconcile.CardID(binding.LocalKey, 5001)
 	card, err := l.board.Get(id)
 	if err != nil || card.BoardLink == nil || card.BoardLink.TaskID != 5001 {
 		t.Fatalf("the import did not link the card of the task: %+v (%v)", card, err)

@@ -105,7 +105,7 @@ func newCoexRig(t *testing.T, withWeeek bool) *coexRig {
 	seedCard(t, r.board, coexLonely, native.StateReady)
 	r.ghClient = &fakeBoardClient{project: testProject()}
 	r.opts = &ProjectImportOptions{Binding: testBinding(), Now: r.clock.Now}
-	r.weeekID = reconcile.CardID(coexTeam, coexBoard, coexTask)
+	r.weeekID = reconcile.CardID(coexTeam, coexTask)
 	r.gh = &sharedBoard{
 		BoardStore: r.board, weeekID: r.weeekID,
 		githubID: forgeCardID(forge.ProviderGitHub, coexRepo, coexIssue),

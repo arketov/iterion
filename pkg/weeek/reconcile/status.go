@@ -334,8 +334,9 @@ func (p *Plan) Counts() Counts {
 
 // PlanInput is everything the plan is a function of.
 type PlanInput struct {
-	// Key is the binding key and BoardID the board of the binding: the
-	// identifier of the card of a task is computed from them.
+	// Key is the binding key, the identifier of the card of a task is computed
+	// from it; BoardID is the board of the v1 record: only the cards whose own
+	// board it is are planned.
 	Key     string
 	BoardID int64
 	// Mapping is the map of the binding and Entry its entry state.
@@ -431,7 +432,7 @@ func PlanStatus(in PlanInput) *Plan {
 	sort.SliceStable(cards, func(i, j int) bool { return linkTask(cards[i]) < linkTask(cards[j]) })
 	for _, c := range cards {
 		l := c.BoardLink
-		if l == nil || l.Kind != LinkKind || l.BoardID != in.BoardID || c.ID != CardID(in.Key, in.BoardID, l.TaskID) {
+		if l == nil || l.BoardID != in.BoardID || !activeLink(in.Key, c) {
 			continue // no link, a link of another board or kind: not a card of the pass
 		}
 		t, ok := tasks[l.TaskID]

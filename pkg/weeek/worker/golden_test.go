@@ -161,7 +161,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	// The card of the task of the first pass, moved to in_progress in iterion.
 	moveToDoing := func(wd *world) {
 		t.Helper()
-		if _, err := wd.board.SetState(reconcile.CardID(teamOne, boardA, 5001), "in_progress"); err != nil {
+		if _, err := wd.board.SetState(reconcile.CardID(teamOne, 5001), "in_progress"); err != nil {
 			t.Fatalf("move the card to in_progress: %v", err)
 		}
 	}

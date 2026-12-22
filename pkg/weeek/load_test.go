@@ -146,7 +146,7 @@ func TestLoadNFT7_APassOver1000LinkedCardsWith100MovesMakes213Requests(t *testin
 	for i := 0; i < loadTasks; i++ {
 		task := loadFirstTask + int64(i)
 		_, err := l.board.Create(native.Issue{
-			ID: reconcile.CardID(binding.LocalKey, bid, task), Title: fmt.Sprintf("Synthetic card %d", i), State: native.StateBacklog,
+			ID: reconcile.CardID(binding.LocalKey, task), Title: fmt.Sprintf("Synthetic card %d", i), State: native.StateBacklog,
 			BoardLink: &native.BoardLink{Kind: reconcile.LinkKind, BoardID: bid, TaskID: task, State: native.StateBacklog, ColumnID: colTodo},
 		})
 		if err != nil {
@@ -154,7 +154,7 @@ func TestLoadNFT7_APassOver1000LinkedCardsWith100MovesMakes213Requests(t *testin
 		}
 	}
 	for i := 0; i < moves; i++ {
-		if _, err := l.board.SetState(reconcile.CardID(binding.LocalKey, bid, loadFirstTask+int64(i)), native.StateInProgress); err != nil {
+		if _, err := l.board.SetState(reconcile.CardID(binding.LocalKey, loadFirstTask+int64(i)), native.StateInProgress); err != nil {
 			t.Fatalf("move card %d: %v", i, err)
 		}
 	}
