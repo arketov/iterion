@@ -5,7 +5,8 @@
 # the gate).
 #
 # Syncs the embedded dispatcher bot catalogue, pkg/cli/templates/dispatch_bots/,
-# from bots/. The copies are generated and never committed (templates:dispatch-bots:check): git ships the directory
+# from bots/. The copies are generated and
+# never committed (templates:dispatch-bots:check): git ships the directory
 # empty, holding only .gitkeep, so the `all:` embed pattern compiles on a clean
 # checkout. pkg/cli's catalogue tests need it populated; under CI they fail on
 # an empty one rather than skip (skipIfCatalogueEmpty).
