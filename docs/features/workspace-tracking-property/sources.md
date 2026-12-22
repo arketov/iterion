@@ -45,3 +45,20 @@ title: Источники — свойство workspace_tracking
 - На старте движок спрашивает у git состояние репозитория, в котором лежит `.bot` → пакет `pkg/runtime`.
 - Бенчмарк и сухой прогон не подключают трекер → пакеты `pkg/benchmark`, `pkg/dryrun`.
 - Бот review объявляет `sandbox: none`, его папка не в git → `C:/itterion-test/bots/review/`, вне репозитория iterion.
+
+## Часть 3 — контракт DSL
+
+### Существующие элементы контрактов
+
+- Свойство `workspace_checkpoint` со значениями `on`, `off` и диагностика `C139` → [dsl.md](../../dsl.md), «The mid-run safety net».
+- Позиция диагностики о значении свойства, поля `property`, `end_line`, `end_column`, строка `fix:` → [diagnostics.md](../../references/diagnostics.md), вступление.
+- Коды разбора `E002` и `E012` → пакет `pkg/dsl/parser`.
+- `task dsl:gen`, `task dsl:check` и реестр свойств → [dsl-backend-execution.md](../../agents/engine/dsl-backend-execution.md), запись `spec/`.
+
+### Утверждения о нынешнем поведении
+
+- Код `C901` свободен: старший объявленный код — `C361`, кодов `C9xx` нет → пакеты `pkg/dsl/ir`, `pkg/bundlelint`.
+- Значение `workspace_checkpoint` проверяется без учёта регистра и хранится как написано → пакет `pkg/dsl/ir`.
+- Повторная строка свойства workflow молча заменяет прежнюю; `true` и `false` читаются как слова → пакет `pkg/dsl/parser`.
+- Ключевое слово остаётся допустимым именем, строка со стрелкой читается как ребро → пакет `pkg/dsl/parser`.
+- Грамматика EBNF пишется вручную и сверяется тестом с реестром; образцы author-документа обязаны писать каждое свойство → пакет `pkg/dsl/spec`.
