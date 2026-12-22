@@ -84,3 +84,23 @@ title: Источники — свойство workspace_tracking
 - Review-гейт (`interaction: review`) записывает гейт при старте узла, а его пауза не несёт `review_gate_seq` → пакет `pkg/runtime`.
 - Чтение журнала пропускает одиночную испорченную строку и отдаёт ошибку при массовой порче → пакет `pkg/store`.
 - Студия показывает `reason` панели гейта и изменений узла и опрашивает панель каждые 5 секунд, пока диапазона нет → `studio/src`.
+
+## Часть 5 — выкатка и приёмка
+
+### Существующие элементы контрактов
+
+- `requires.iterion` в манифесте, проверка минимальной версии и несравнимая сборка `dev` → [bundles.md](../../bundles.md), «`requires:` — the engine contract».
+- Минимум `>= next` и его замена номером при выпуске релиза → [release.md](../../agents/workflow/release.md), «Release and changelog».
+- `engine_version` и `engine_commit` в данных `run_started` → [persisted-formats.md](../../persisted-formats.md), «events.jsonl».
+- `iterion validate` и `iterion rewind --list-snapshots` → [cli-reference.md](../../cli-reference.md).
+- Предупреждение лога run'а `workspace capture` о слишком больших для слепка путях → пакет `pkg/runtime`.
+
+### Утверждения о нынешнем поведении
+
+- Грант на запуск workflow выдаёт только тик расписания облачного сервера → [forge-integrations.md](../../forge-integrations.md), «Configuration (cloud)», и пакет `pkg/server`.
+- Грант `security_alerts`, без которого `security-posture` не работает, выдаётся только расписанию, привязанному к репозиторию → [forge-security-alerts.md](../../forge-security-alerts.md), «The grant».
+- Запуск компилирует `.bot` и читает манифест с диска → пакет `pkg/runview`.
+- `review.js` пишет в папку только журнал гейта проверки, доску меняет через HTTP API; записи `janitor` и `stats` → `C:/itterion-test/botlib/`, вне репозитория iterion.
+- Состояние `vuln-watch`, `prod-watch`, `feed-watch` лежит в папке, у `security-posture` — в git-ветке → `bots/`.
+- Триггер доски и keepalive стенда исполняет desktop-приложение, CLI `bin/iterion.exe` — отдельная сборка с версией `dev`; сборка desktop берёт номер из `package.json` и запущенную копию не заменяет → `C:/itterion-test/build-desktop.ps1` и процессы стенда.
+- У run'ов review стенда без свойства задержка старта — десятки секунд и больше, в `run.log` есть предупреждение о слишком больших путях → store стенда.
