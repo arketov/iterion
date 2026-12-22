@@ -1012,6 +1012,11 @@ an operator clicking "add") uses the **same** contract:
   of the binding's last pass. The parent's state is never changed by the link;
   parking it in `waiting_deps` and moving it back stays the board's own rule.
 
+An operator is not limited to that column: on the ungrouped studio board each
+column's **Column options** menu has **New issue here…**, which opens the New
+issue dialog with that column preselected and sends it as `state`. A create
+without `state` still lands in the first column.
+
 ## Programmatic access
 
 The Go package is exported:
