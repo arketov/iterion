@@ -236,7 +236,8 @@ cards.
 **column name**. A card moved in iterion moves its task to the column of that name
 **on the board the task is on**; a task moved by a person into a column named in
 the map changes the card's state. A state or a name may appear in one row only;
-an empty map is valid (nothing moves between columns, the rest still works).
+an empty map is valid: no column moves in either direction, and both boxes below
+still act. A row whose state is not on the native board is inert.
 
 **The own board.** A card is linked to a *task*, not to a board. The *own board*
 of a link is the board that decided the card's state: the board of the import
@@ -249,9 +250,17 @@ on two boards moves on its own board only. If the own board could not be read in
 a pass, nothing is decided from its absence.
 
 **A move that is skipped.** If the task's board has **no** column of the map's
-name, or **two**, the move of that task is skipped and listed in the block
-**Statuses** ("Moves skipped"); import by that name still works. Add the column
-or rename the extra one; the next pass moves the task.
+name, or **two** (and the task stands in neither), the move of that task is
+skipped and listed in the block **Statuses** ("Moves skipped"); import by that
+name still works. It is a degradation, not a failure: the pass is not *partial*,
+and a task nothing was written for is counted in `skipped_column`. The card's
+move stays undecided on the WEEEK side and is taken again at every pass, so adding
+the column or renaming the extra one is enough. The completion mark does not wait
+for the column: with its box on, it is written at once. One move is not retried:
+when the sync refuses a task leaving `done` or `blocked`
+([section 9](#9-conflicts-forced-done-and-leaving-done-and-blocked)) and the board
+cannot take it back, the refusal is recorded once and the task stays where the
+person put it.
 
 **The two boxes**, both in the block *Statuses*:
 
@@ -260,7 +269,9 @@ or rename the extra one; the next pass moves the task.
 | **Set the completion mark in WEEEK when a card goes to done** | off | a card going to `done` sets the task's *completed* flag, and a reopening clears it | the sync never touches the flag |
 | **Close the card when the task is completed in WEEEK** | on | a card that is not in work is force-closed (`done`) when its task is completed in WEEEK; turning it on closes all such cards at the next pass | a task completed in WEEEK leaves its card alone |
 
-Moving the task by the map does not depend on either box. The rules for leaving
+Turning **Set the completion mark…** on marks nothing for the cards already in
+`done`: the mark is written when a card moves. Moving the task by the map does
+not depend on either box. The rules for leaving
 `done` and `blocked` are the same as ever
 ([section 9](#9-conflicts-forced-done-and-leaving-done-and-blocked)).
 
@@ -486,6 +497,10 @@ the status. A 429, a 5xx, a network error or a timeout is **not** a suspension:
 it is an error of that pass (history: `last_error`, `failure_streak`), a retry
 pause, and the binding stays enabled; the neighbouring bindings keep passing. One
 or two unconfirmed writes in a row are failures of that task, not a suspension.
+The sync counts one write at a time: when several writes of a pass are not
+confirmed, the one of the task with the smallest id. The count ends when that
+write is confirmed or the task has nothing left to write; the third suspends the
+binding even if another error ended that pass.
 
 **A partial pass.** A pass that reached its end with something unprocessed ends
 **partial** ("Synced with gaps"): the page and `show` list **what was not
@@ -650,6 +665,7 @@ order. Abridged example of a partial pass cut by its deadline:
 ```
 weeek sync: team=t_123 project=101 outcome=partial cut=comments boards=29/30 tasks=2950 cards=1000 \
   created=0 processed=1000 unchanged=994 moved=3 forced_done=0 conflicts=0 refused=0 skipped_column=1 errors=2 \
+  skips=1 (column_absent=1 column_ambiguous=0) \
   label_processed=1000 label_to_weeek=1 label_errors=1 comment_tasks=612 comment_to_card=7 comment_to_weeek=3 \
   failed=4 cursor=48213 requests=structure:93,task:3,comments:612,write:12 took=233.9s
 ```
@@ -657,7 +673,10 @@ weeek sync: team=t_123 project=101 outcome=partial cut=comments boards=29/30 tas
 `outcome` is `ok`, `partial`, `error` or `suspended`; `cut` appears when the pass
 hit its deadline (not an error, the next pass goes on, `cursor` says where the
 comments walk will resume); `failed` counts the elements of *what was not
-processed*, and the log writes one warning for each of the first twenty. A failed
+processed*, and the log writes one warning for each of the first twenty.
+`skips` counts the moves skipped for want of one column (`column_absent`,
+`column_ambiguous`), each with a warning naming the card, the task, the state,
+the board, the column and the reason. A failed
 pass adds `class=` and a short `error=` built from the class, the HTTP status and
 a fixed text — never from the body of WEEEK's answer or a transport error. An
 error that repeats (for instance `token_not_set` every tick) is logged at warning
