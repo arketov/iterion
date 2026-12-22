@@ -289,6 +289,7 @@ erDiagram
 ```
 
 - The binding's `_id` IS the team id, so one board per team needs no unique index.
+- While the sync, the REST and the CLI still speak v1, a record saved through them also carries the v1 fields `board_id`, `board_name`, `mapping` and `entry_state`; a record without them (the diagram above) has none of those keys.
 - `weeek_board_bindings` is the WEEEK board sync's twin of it: one document per team (`_id` is the team id), no tenant field, no unique index, and no credential — the WEEEK token is a sealed record in `generic_secrets`, which this collection never reads. The numeric identifiers (project, tags, tasks, the comment cursor) are always int64 and the participants' ids are strings; times are BSON dates (milliseconds); the stores write single fields with `$set`/`$unset`, never the whole document, so a field a newer build added survives.
 - An approval row exists while the decision is pending.
 
