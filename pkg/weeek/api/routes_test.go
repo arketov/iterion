@@ -655,9 +655,19 @@ func TestR7_ANewProjectStartsItsHistory(t *testing.T) {
 		t.Fatal("setup: no result")
 	}
 
+	mark := r.requests()
 	rp := r.do("PUT", r.base(), `{"project_id":11,"status_map":[{"state":"ready","column_name":"Other column"}]}`)
 	if rp.Status != 200 {
 		t.Fatalf("%d %s", rp.Status, rp.Body)
+	}
+	var seen []string
+	for _, e := range r.world.Log()[mark:] {
+		seen = append(seen, e.Path)
+	}
+	// The new project is looked up; the members are read for the cache of
+	// their names alone. No column name is checked against WEEEK.
+	if strings.Join(seen, " ") != "/tm/projects /ws/members" {
+		t.Fatalf("a change of the project read %v", seen)
 	}
 	b := rp.json(t)["binding"].(map[string]any)
 	if b["project_name"] != "Other" || b["enabled"] != true {
