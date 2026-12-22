@@ -48,6 +48,9 @@ func projectSnapLines(s client.ProjectSnapshot, err error) []string {
 		if b.Err != nil {
 			out = append(out, "  not read: "+errLineV2(b.Err))
 		}
+		for _, c := range b.Columns {
+			out = append(out, fmt.Sprintf("  column %d %s board=%d", c.ID, c.Name, c.BoardID))
+		}
 		for _, t := range b.Tasks {
 			out = append(out, "  "+taskLineV2(t))
 		}

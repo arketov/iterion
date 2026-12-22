@@ -138,14 +138,12 @@ func TestClassSet_IsTheClosedListOfTheArchitectureSpec(t *testing.T) {
 		"token_not_set", "token_unreadable", "secrets_unavailable", "native_board_failed", "internal_error",
 		// v2: an item of the failure list only, and the reason of the project.
 		"contract_unconfirmed", "project_unavailable",
-		// v1 records only, gone with the bridge of the v1 steps.
-		"board_unavailable",
 	}
 	got := []Class{
 		ClassTokenRejected, ClassForbidden, ClassUnavailable, ClassRateLimited, ClassNotFound, ClassRequestRejected,
 		ClassRefused, ClassContractViolation, ClassWriteUnconfirmed, ClassMisconfigured,
 		ClassTokenNotSet, ClassTokenUnreadable, ClassSecretsUnavailable, ClassNativeBoardFailed, ClassInternal,
-		ClassContractUnconfirmed, ClassProjectUnavailable, ClassBoardUnavailable,
+		ClassContractUnconfirmed, ClassProjectUnavailable,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("classes = %v, want %v", got, want)

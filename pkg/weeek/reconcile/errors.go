@@ -40,11 +40,6 @@ const (
 	// list, or the board list of the project answers 404 (the pass suspends
 	// the binding).
 	ClassProjectUnavailable Class = "project_unavailable"
-	// ClassBoardUnavailable: the board of a v1 record is absent from a
-	// successful board list (the pass suspends the binding).
-	//
-	// Deprecated: v1 only, gone with the bridge (bridge.go).
-	ClassBoardUnavailable Class = "board_unavailable"
 	// ClassTokenNotSet, ClassTokenUnreadable and ClassSecretsUnavailable are
 	// the token refusals (token spec, "Отказы"): no request left.
 	ClassTokenNotSet        Class = Class(token.CodeNotSet)
@@ -62,7 +57,6 @@ const (
 // path, a card or a task title never enter them (rule З2 of the token spec).
 const (
 	textProjectMissing   = "the WEEEK project of the binding is not in the project list of the token"
-	textBoardMissing     = "the WEEEK board of the binding is not in the board list of the project"
 	textNativeBoard      = "the native board failed"
 	textCardTooLarge     = "the card of the task does not fit in its document"
 	textInternal         = "internal error in the pass"

@@ -21,6 +21,9 @@ import (
 const (
 	boardB = int64(21)
 	colB   = int64(110)
+	colB2  = int64(111)
+	// colNoRule is a column of the first board no rule names.
+	colNoRule = int64(106)
 )
 
 // newImportHarness is a world whose board has exactly the given tasks, with
@@ -74,7 +77,7 @@ func (h *harness) later(r *Reconciler) Report {
 	return h.pass(r)
 }
 
-// cardOf is the card of a task of the binding board, nil when there is none.
+// cardOf is the card of a task, nil when there is none.
 func (h *harness) cardOf(task int64) *native.Issue {
 	h.t.Helper()
 	c, err := h.board.Get(CardID(teamKey, task))
@@ -101,24 +104,16 @@ func (h *harness) linked() []*native.Issue {
 	return out
 }
 
-// setEntry changes the entry state of the binding the way the operator does.
-func (h *harness) setEntry(state string) {
+// setImportState changes the state of every import rule the way the operator
+// does.
+func (h *harness) setImportState(state string) {
 	h.t.Helper()
 	s := binding.SettingsOf(h.get())
-	s.EntryState = state
+	for i := range s.ImportRules {
+		s.ImportRules[i].State = state
+	}
 	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
 		h.t.Fatalf("update settings: %v", err)
-	}
-}
-
-// changeBoard moves the binding to another board of the project with an empty
-// map, as an operator who picked another board does.
-func (h *harness) changeBoard(board int64) {
-	h.t.Helper()
-	s := binding.SettingsOf(h.get())
-	s.BoardID, s.Mapping = board, nil
-	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
-		h.t.Fatalf("change board: %v", err)
 	}
 }
 
@@ -336,9 +331,9 @@ func TestImport_APassOverAnUnchangedStateWritesNothingAnywhere(t *testing.T) {
 	}
 }
 
-// ФТ-5, third line: a change of the entry state between passes applies only to
-// the cards created after it.
-func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *testing.T) {
+// ФТ-5, third line: a change of the state of the rules between passes applies
+// only to the cards created after it.
+func TestImport_AChangeOfTheStateOfARuleBetweenPassesAppliesOnlyToNewCards(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	r := h.reconciler()
 	h.pass(r)
@@ -349,7 +344,7 @@ func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *test
 	}
 	old1, old2 := h.cardOf(1), h.cardOf(2)
 
-	h.setEntry("backlog")
+	h.setImportState("backlog")
 	h.w.OperatorCreate(open(3))
 	rep := h.run(r)
 	if rep.Stats.Created != 1 {
@@ -366,19 +361,19 @@ func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *test
 	}
 }
 
-// An entry state that is not on the native board: no card is created, the
+// A state of a rule that is not on the native board: no card is created, the
 // other work goes on, and the pass is not an error; the next pass after the
 // operator picks an existing state creates what has piled up.
-func TestImport_NoEntryStateOnTheBoardCreatesNoCardAndIsNotAnError(t *testing.T) {
+func TestImport_ARuleWhoseStateIsNotOnTheBoardCreatesNoCardAndIsNotAnError(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
-	h.setEntry("no_such_state")
+	h.setImportState("no_such_state")
 	r := h.reconciler()
 	rep := h.pass(r)
 
 	if rep.Status != StatusOK || rep.Stats.Created != 0 || len(h.linked()) != 0 {
 		t.Fatalf("status %s created %d linked %d err %v", rep.Status, rep.Stats.Created, len(h.linked()), rep.Err)
 	}
-	h.setEntry("backlog")
+	h.setImportState("backlog")
 	if rep := h.run(r); rep.Stats.Created != 2 {
 		t.Fatalf("after the state was chosen: created %d, want 2", rep.Stats.Created)
 	}
@@ -529,23 +524,31 @@ func TestCreationOrder_ParentsFirstThenAscendingAndACycleGoesByAscendingIdentifi
 	}
 }
 
-// A task without a column and a task in a column the map does not know are
-// imported like the others (ФТ-4 concerns moves, not the import); the link
-// carries the column the task is in, and none when it has none.
-func TestImport_ATaskInAnUnmappedColumnOrWithoutAColumnIsImportedWithItsColumnInTheLink(t *testing.T) {
+// A task in a column no rule names and a task without a column match no rule
+// and get no card (ФТ-2); the card of the others carries the column its task is
+// in.
+func TestImport_ATaskInAColumnOfNoRuleOrWithoutAColumnGetsNoCard(t *testing.T) {
 	noCol := open(2)
 	noCol.Places = []weeektest.Place{{Board: bid, Column: 0}}
-	other := open(3)
-	other.Places = []weeektest.Place{{Board: bid, Column: colDone}}
-	h := newImportHarness(t, open(1), noCol, other)
-	h.pass(h.reconciler())
+	done := open(3)
+	done.Places = []weeektest.Place{{Board: bid, Column: colDone}}
+	unruled := open(4)
+	unruled.Places = []weeektest.Place{{Board: bid, Column: colNoRule}}
+	h := newImportHarness(t, open(1), noCol, done, unruled)
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colNoRule, BoardID: bid, Name: "Misc"})
+	rep := h.pass(h.reconciler())
 
-	for id, col := range map[int64]int64{1: colTodo, 2: 0, 3: colDone} {
+	requireStatus(t, rep, StatusOK)
+	if rep.Stats.Created != 2 || rep.Stats.Import.RuleMiss != 2 {
+		t.Fatalf("created %d, import %+v", rep.Stats.Created, rep.Stats.Import)
+	}
+	for id, col := range map[int64]int64{1: colTodo, 3: colDone} {
 		c := h.cardOf(id)
 		if c == nil || c.BoardLink.ColumnID != col || c.State != "inbox" {
 			t.Errorf("task %d: %+v", id, c)
 		}
 	}
+	h.requireNoCard(2, 4)
 }
 
 // ФТ-11 and the classes: a deleted task gets no card, and neither a deleted
@@ -958,14 +961,14 @@ func TestImport_ATaskCompletedAfterTheSnapshotStillGetsItsCard(t *testing.T) {
 	}
 }
 
-// A change of the board of a v1 record: a task keeps its one card whatever board
-// it is read on (ФТ-21), so the first pass on the new board creates a card only
-// for the tasks that have none; the cards of the old board stay as they are;
-// the way back makes no duplicate and touches nothing.
-func TestImport_ChangingTheBoardKeepsOneCardPerTaskAndTheWayBackMakesNoDuplicates(t *testing.T) {
+// ФТ-21: a task keeps its one card whatever board of the project it is read
+// on: a task on two boards, a move of tasks to the other board and the way back
+// create nothing and leave the cards as they are.
+func TestImport_ATaskOnTwoBoardsKeepsOneCardAndAMoveBetweenBoardsMakesNoDuplicates(t *testing.T) {
 	h := newImportHarness(t)
 	h.w.AddBoard(weeektest.BoardSpec{ID: boardB, ProjectID: pid, Name: "Board B"})
-	h.w.AddColumn(weeektest.ColumnSpec{ID: colB, BoardID: boardB, Name: "Todo B"})
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colB, BoardID: boardB, Name: "Todo"})
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colB2, BoardID: boardB, Name: "Finished"})
 	both := open(1)
 	both.Places = []weeektest.Place{{Board: bid, Column: colTodo}, {Board: boardB, Column: colB}}
 	onlyB := open(2)
@@ -975,31 +978,23 @@ func TestImport_ChangingTheBoardKeepsOneCardPerTaskAndTheWayBackMakesNoDuplicate
 	h.w.AddTask(open(3)) // only on A
 	r := h.reconciler()
 
-	if rep := h.pass(r); rep.Stats.Created != 2 {
-		t.Fatalf("board A: created %d, want 2", rep.Stats.Created)
+	rep := h.pass(r)
+	if rep.Stats.Created != 3 || len(h.linked()) != 3 {
+		t.Fatalf("created %d, %d linked: the task on both boards has one card", rep.Stats.Created, len(h.linked()))
 	}
-	oldCards := map[int64]*native.Issue{1: h.cardOf(1), 3: h.cardOf(3)}
-
-	h.changeBoard(boardB)
-	rep := h.run(r)
-	if rep.Status != StatusOK || rep.Stats.Created != 1 {
-		t.Fatalf("board B: status %s created %d, want 1 (only the task without a card)", rep.Status, rep.Stats.Created)
-	}
-	if n := len(h.linked()); n != 3 {
-		t.Fatalf("%d cards with a link, want 3: the task on both boards has one card", n)
-	}
-	for task, old := range oldCards {
-		now := h.cardOf(task)
-		if now.ID != old.ID || now.BoardLink.BoardID != bid || !now.UpdatedAt.Equal(old.UpdatedAt) || now.State != old.State {
-			t.Errorf("the old card of task %d changed: %+v", task, now)
-		}
-	}
-	if c := h.cardOf(2); c == nil || c.BoardLink.BoardID != boardB || c.BoardLink.ColumnID != colB {
-		t.Fatalf("the card of task 2 on board B: %+v", c)
-	}
-
 	before := h.fingerprint()
-	h.changeBoard(bid)
+
+	moved := open(3)
+	moved.Places = []weeektest.Place{{Board: boardB, Column: colB}}
+	h.w.AddTask(moved)
+	h.w.AddTask(open(2)) // from B to A
+	rep = h.run(r)
+	if rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
+		t.Fatalf("after the moves: status %s created %d", rep.Status, rep.Stats.Created)
+	}
+
+	h.w.AddTask(open(3))
+	h.w.AddTask(onlyB)
 	rep = h.run(r)
 	if rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
 		t.Fatalf("the way back: status %s created %d", rep.Status, rep.Stats.Created)
@@ -1040,15 +1035,23 @@ func TestImport_FirstPassOverAThousandTasksCosts13RequestsAndCreatesAThousandCar
 	}
 }
 
-// The import keeps the readout of the degradation of the record as it was: the
-// computation of it is not the import's (part 5), and a pass that reads the
-// cards must not wipe it.
-func TestImport_ThePassKeepsTheDegradationOfTheRecordUntilStatusComputesIt(t *testing.T) {
+// The skips of moves are computed by the status step, not by the import: a pass
+// that runs no status step keeps the ones of the record, while the rows are
+// computed anew from the whole read.
+func TestImport_ThePassKeepsTheSkipsOfTheRecordUntilStatusComputesThem(t *testing.T) {
 	h := newImportHarness(t, open(1))
-	seedDegraded(h)
+	skip := binding.DegradedSkip{TaskID: 1, ColumnName: "Finished", Reason: binding.SkipColumnAbsent}
+	h.seed(binding.Result{Degraded: binding.Replace(binding.Degraded{
+		Rows:  []binding.DegradedRow{{List: binding.ListImportRules, State: "inbox", ColumnName: "Gone", Reason: binding.DegradedColumnMissing, Since: t0}},
+		Skips: []binding.DegradedSkip{skip},
+	})})
 	h.clock.Advance(3 * time.Minute)
-	h.pass(h.reconciler())
-	requireDegradedKept(t, h)
+	requireStatus(t, h.pass(h.reconciler()), StatusOK)
+
+	d := h.get().Degraded
+	if d == nil || len(d.Rows) != 0 || len(d.Skips) != 1 || d.Skips[0] != skip {
+		t.Fatalf("degraded = %+v, want the skip alone", d)
+	}
 }
 
 // A P5 that runs without P4 is an error of the pass, not a panic and not a

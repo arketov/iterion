@@ -79,137 +79,6 @@ func (c *Client) Columns(ctx context.Context, boardID int64) ([]Column, error) {
 	return out, err
 }
 
-// Snapshot reads the board of a binding for a pass: the project list, the
-// board list of the project, the column list of the board and the full task
-// list, one request after another. A project or a board that is not in a
-// successfully read list is an outcome, not an error; an unreadable list
-// (any error, 404 and 403 included) is an error and never an outcome.
-func (c *Client) Snapshot(ctx context.Context, projectID, boardID int64) (Snapshot, error) {
-	projects, err := c.Projects(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	found := false
-	var projectName, boardName string
-	for _, p := range projects {
-		if p.ID == projectID {
-			found, projectName = true, p.Name
-			break
-		}
-	}
-	if !found {
-		return Snapshot{Outcome: SnapshotProjectMissing}, nil
-	}
-	boards, err := c.Boards(ctx, projectID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	found = false
-	for _, b := range boards {
-		if b.ID == boardID {
-			found, boardName = true, b.Name
-			break
-		}
-	}
-	if !found {
-		return Snapshot{Outcome: SnapshotBoardMissing}, nil
-	}
-	columns, err := c.Columns(ctx, boardID)
-	if err != nil {
-		return Snapshot{}, c.latchV1(err)
-	}
-	tasks, skipped, err := c.walkTasks(ctx, boardID)
-	if err != nil {
-		return Snapshot{}, c.latchV1(err)
-	}
-	return Snapshot{Outcome: SnapshotOK, ProjectName: projectName, BoardName: boardName, Columns: columns, Tasks: tasks, Skipped: skipped}, nil
-}
-
-// latchV1 keeps the rule of the board snapshot of v1: a failure to read the one
-// board of the binding ends the pass, so the client takes no further call. The
-// project snapshot (ProjectSnapshot) isolates a board instead. It goes away
-// with the board snapshot.
-func (c *Client) latchV1(err error) error {
-	var ce *Error
-	if errors.As(err, &ce) {
-		c.latch(ce)
-	}
-	return err
-}
-
-// walkTasks reads the tasks of a board page by page (call 5, GET /tm/tasks).
-// The result is the full list or an error and no tasks. The next offset is
-// the previous one plus the number of tasks the page really held; a page
-// that announces more and brings no task not seen before ends the walk with
-// a contract violation, which keeps every walk finite. The same id on two
-// pages is one task, the later copy winning.
-func (c *Client) walkTasks(ctx context.Context, boardID int64) ([]Task, []SkippedTask, error) {
-	var (
-		tasks   []Task
-		skipped []SkippedTask
-		index   = map[int64]int{}
-		seen    = map[int64]bool{}
-		offset  int
-	)
-	for {
-		var (
-			items   int
-			hasMore bool
-			fresh   bool
-		)
-		err := c.exec(ctx, call{method: "GET", path: pathTasks, kind: KindStructure, scope: ScopeBoardRead, query: url.Values{
-			"boardId": {idText(boardID)},
-			"perPage": {strconv.Itoa(c.pageSize)},
-			"offset":  {strconv.Itoa(offset)},
-		}}, func(obj map[string]json.RawMessage) error {
-			list, err := parseList(obj, "tasks")
-			if err != nil {
-				return err
-			}
-			rawMore, ok := obj["hasMore"]
-			if !ok {
-				return badResponse("the task page has no hasMore")
-			}
-			if hasMore, ok = parseBool(rawMore); !ok || strings.TrimSpace(string(rawMore)) == "1" || strings.TrimSpace(string(rawMore)) == "0" {
-				return badResponse("hasMore is not a boolean")
-			}
-			items = len(list)
-			for _, it := range list {
-				t, _, reason := parseTask(it, boardID)
-				if reason != "" {
-					skipped = append(skipped, SkippedTask{ID: t.ID, Reason: reason})
-					if t.ID != 0 && !seen[t.ID] {
-						seen[t.ID], fresh = true, true
-					}
-					continue
-				}
-				if i, dup := index[t.ID]; dup {
-					tasks[i] = t
-					continue
-				}
-				index[t.ID], seen[t.ID], fresh = len(tasks), true, true
-				tasks = append(tasks, t)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		if !hasMore {
-			return tasks, skipped, nil
-		}
-		if !fresh {
-			return nil, nil, c.contract(call{method: "GET", path: pathTasks, scope: ScopeBoardRead}, "a page announces more and brings no task not seen before")
-		}
-		offset += items
-	}
-}
-
-// contract latches a contract violation found outside decode.
-func (c *Client) contract(cl call, reason string) error {
-	return c.fail(cl, &Error{Class: ClassContractViolation, Call: cl.name(), Reason: reason})
-}
-
 // MoveToColumn moves a task to a column of its board (call 7).
 func (c *Client) MoveToColumn(ctx context.Context, taskID, columnID int64) error {
 	body, _ := json.Marshal(map[string]int64{"boardColumnId": columnID})
@@ -318,7 +187,7 @@ func ObserveTagConfirmation(g *Gates, ce *Error) {
 // confirmed"); the same task with isDeleted = true is the outcome "gone", not
 // an error; a tag write that moved a field of the guard is a side write
 // ("contract not confirmed", the gate of the tag write closes at once).
-// placed tells whether the task has a place on the binding board.
+// placed tells whether the task has a place on the board of the read.
 func JudgeConfirmation(call string, taskID int64, writes []string, t Task, placed bool, expect Expect) (Confirmation, error) {
 	mismatch := func(why, actual string) error {
 		return &Error{Class: ClassWriteUnconfirmed, Call: call, TaskID: taskID, Status: 200,

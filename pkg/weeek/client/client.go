@@ -134,54 +134,6 @@ type Confirmation struct {
 	Task Task
 }
 
-// SnapshotOutcome tells what a board snapshot found.
-type SnapshotOutcome int
-
-const (
-	// SnapshotOK: the project and the board are there; columns and tasks are
-	// filled.
-	SnapshotOK SnapshotOutcome = iota
-	// SnapshotProjectMissing: the project list was read and the project is
-	// not in it.
-	SnapshotProjectMissing
-	// SnapshotBoardMissing: the board list was read and the board is not in
-	// it.
-	SnapshotBoardMissing
-)
-
-// Snapshot is the result of one read of the board for a pass.
-type Snapshot struct {
-	Outcome SnapshotOutcome
-	// ProjectName and BoardName are the names of the project and of the board
-	// as the successful list answers gave them (a display cache; the pass
-	// refreshes the names of the binding from them). Empty unless Outcome is
-	// SnapshotOK.
-	ProjectName string
-	BoardName   string
-	Columns     []Column
-	Tasks       []Task
-	Skipped     []SkippedTask
-}
-
-// API is the set of operations the pass and the settings screen depend on
-// (client spec, "Интерфейс подмены"): the working implementation is *Client,
-// the in-memory twin lives in weeektest. Every operation but Counters may
-// return an error of any class.
-type API interface {
-	// CheckToken checks a candidate token before it is saved.
-	CheckToken(ctx context.Context, candidate string) (Workspace, error)
-	Projects(ctx context.Context) ([]Project, error)
-	Boards(ctx context.Context, projectID int64) ([]Board, error)
-	Columns(ctx context.Context, boardID int64) ([]Column, error)
-	Snapshot(ctx context.Context, projectID, boardID int64) (Snapshot, error)
-	MoveToColumn(ctx context.Context, taskID, columnID int64) error
-	Complete(ctx context.Context, taskID int64) error
-	Uncomplete(ctx context.Context, taskID int64) error
-	// Confirm is the one confirming read of a task after its group of writes.
-	Confirm(ctx context.Context, taskID, boardID int64, expect Expect) (Confirmation, error)
-	Counters() Counters
-}
-
 // Options tunes a Client. The zero value is the production configuration.
 type Options struct {
 	// Env reads the environment; os.Getenv by default (tests).
@@ -227,7 +179,6 @@ type Client struct {
 }
 
 var (
-	_ API        = (*Client)(nil)
 	_ ProjectAPI = (*Client)(nil)
 	_ Reader     = (*Client)(nil)
 )

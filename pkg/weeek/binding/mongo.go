@@ -72,7 +72,7 @@ func (s *MongoStore) EnsureSchema(ctx context.Context) error {
 // allFields lists the fields of a record in the order a new document gets
 // them; `_id` first.
 var allFields = []string{
-	fProjectID, fProjectName, fBoardID, fBoardName, fMapping, fEntryState,
+	fProjectID, fProjectName,
 	fImportRules, fAssigneeFilter, fAssigneeMembers, fMemberNames, fStatusMap, fTagMap,
 	fMarkCompletedOnDone, fCloseOnCompleted, fCommentsFromWeeek, fCommentsToWeeek, fCommentPrefix,
 	fCommentsFromWeeekSince, fCommentsToWeeekSince, fIntervalSeconds,
@@ -89,14 +89,6 @@ func mongoValue(b *Binding, name string) (any, bool) {
 		return b.ProjectID, true
 	case fProjectName:
 		return b.ProjectName, b.ProjectName != ""
-	case fBoardID:
-		return b.BoardID, b.BoardID != 0
-	case fBoardName:
-		return b.BoardName, b.BoardName != ""
-	case fMapping:
-		return b.Mapping, len(b.Mapping) > 0
-	case fEntryState:
-		return b.EntryState, b.EntryState != ""
 	case fImportRules:
 		return b.ImportRules, len(b.ImportRules) > 0
 	case fAssigneeFilter:
@@ -255,11 +247,10 @@ func (s *MongoStore) cas(ctx context.Context, key string, reads []string, fn fun
 }
 
 func (s *MongoStore) UpdateSettings(ctx context.Context, key string, settings Settings) (Binding, error) {
-	// The decision reads the address (a change erases the history), the
-	// degradation (it is pruned against the new lists and entry state) and the
-	// two comment flags with their moments (a flag that goes on is stamped, one
+	// The decision reads the project (a change erases the history), the
+	// degradation (it is pruned against the new lists) and the two comment flags with their moments (a flag that goes on is stamped, one
 	// that stays on keeps its moment).
-	return s.cas(ctx, key, []string{fProjectID, fBoardID, fEntryState, fDegraded,
+	return s.cas(ctx, key, []string{fProjectID, fDegraded,
 		fCommentsFromWeeek, fCommentsToWeeek, fCommentsFromWeeekSince, fCommentsToWeeekSince},
 		func(b *Binding) ([]string, error) { return b.applySettings(settings, s.now()) })
 }
@@ -368,7 +359,7 @@ func (s *MongoStore) Suspend(ctx context.Context, key string, pass PassRef, reas
 		return false, err
 	}
 	applied := false
-	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fBoardID, fEnabled, fSuspendedReason},
+	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fEnabled, fSuspendedReason},
 		func(b *Binding) ([]string, error) {
 			if err := b.checkPass(pass); err != nil {
 				return nil, err
@@ -381,7 +372,7 @@ func (s *MongoStore) Suspend(ctx context.Context, key string, pass PassRef, reas
 }
 
 func (s *MongoStore) RecordResult(ctx context.Context, key string, pass PassRef, r Result) error {
-	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fBoardID, fMapping, fTagMap, fFailureStreak},
+	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fTagMap, fFailureStreak},
 		func(b *Binding) ([]string, error) {
 			if err := b.checkPass(pass); err != nil {
 				return nil, err

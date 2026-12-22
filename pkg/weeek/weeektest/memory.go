@@ -43,7 +43,6 @@ type Memory struct {
 }
 
 var (
-	_ client.API        = (*Memory)(nil)
 	_ client.ProjectAPI = (*Memory)(nil)
 	_ client.Reader     = (*Memory)(nil)
 )
@@ -138,7 +137,7 @@ func (m *Memory) fail(scope client.Scope, e *client.Error) error {
 
 func idq(key string, id int64) url.Values { return url.Values{key: {strconv.FormatInt(id, 10)}} }
 
-// CheckToken implements client.API.
+// CheckToken implements client.ProjectAPI.
 func (m *Memory) CheckToken(ctx context.Context, candidate string) (client.Workspace, error) {
 	rp, err := m.do(ctx, client.ScopeScreen, client.KindScreen, "GET", "/ws", nil, nil, 0, candidate)
 	if err != nil {
@@ -147,7 +146,7 @@ func (m *Memory) CheckToken(ctx context.Context, candidate string) (client.Works
 	return rp.Typed.(client.Workspace), nil
 }
 
-// Projects implements client.API.
+// Projects implements client.ProjectAPI.
 func (m *Memory) Projects(ctx context.Context) ([]client.Project, error) {
 	rp, err := m.do(ctx, client.ScopeProjects, client.KindStructure, "GET", "/tm/projects", nil, nil, 0, m.token)
 	if err != nil {
@@ -156,7 +155,7 @@ func (m *Memory) Projects(ctx context.Context) ([]client.Project, error) {
 	return rp.Typed.([]client.Project), nil
 }
 
-// Boards implements client.API.
+// Boards implements client.ProjectAPI.
 func (m *Memory) Boards(ctx context.Context, projectID int64) ([]client.Board, error) {
 	rp, err := m.do(ctx, client.ScopeBoards, client.KindStructure, "GET", "/tm/boards", idq("projectId", projectID), nil, 0, m.token)
 	if err != nil {
@@ -165,7 +164,7 @@ func (m *Memory) Boards(ctx context.Context, projectID int64) ([]client.Board, e
 	return rp.Typed.([]client.Board), nil
 }
 
-// Columns implements client.API.
+// Columns implements client.ProjectAPI.
 func (m *Memory) Columns(ctx context.Context, boardID int64) ([]client.Column, error) {
 	rp, err := m.do(ctx, client.ScopeBoardRead, client.KindStructure, "GET", "/tm/board-columns", idq("boardId", boardID), nil, 0, m.token)
 	if err != nil {
@@ -220,67 +219,6 @@ func (m *Memory) ProjectSnapshot(ctx context.Context, projectID int64, withTags 
 	return client.ReadProject(ctx, m, projectID, withTags, 1)
 }
 
-// Snapshot implements client.API: the same four reads in the same order as
-// the client.
-func (m *Memory) Snapshot(ctx context.Context, projectID, boardID int64) (client.Snapshot, error) {
-	projects, err := m.Projects(ctx)
-	if err != nil {
-		return client.Snapshot{}, err
-	}
-	projectName, ok := projectNameOf(projects, projectID)
-	if !ok {
-		return client.Snapshot{Outcome: client.SnapshotProjectMissing}, nil
-	}
-	boards, err := m.Boards(ctx, projectID)
-	if err != nil {
-		return client.Snapshot{}, err
-	}
-	boardName, ok := boardNameOf(boards, boardID)
-	if !ok {
-		return client.Snapshot{Outcome: client.SnapshotBoardMissing}, nil
-	}
-	columns, err := m.Columns(ctx, boardID)
-	if err != nil {
-		return client.Snapshot{}, m.latchV1(err)
-	}
-	tasks, skipped, err := client.WalkTasks(ctx, m, boardID)
-	if err != nil {
-		return client.Snapshot{}, m.latchV1(err)
-	}
-	return client.Snapshot{Outcome: client.SnapshotOK, ProjectName: projectName, BoardName: boardName, Columns: columns, Tasks: tasks, Skipped: skipped}, nil
-}
-
-// latchV1 is the rule of the board snapshot of v1 (see Client.latchV1).
-func (m *Memory) latchV1(err error) error {
-	var ce *client.Error
-	if errors.As(err, &ce) {
-		m.mu.Lock()
-		if m.failed == nil {
-			m.failed = ce
-		}
-		m.mu.Unlock()
-	}
-	return err
-}
-
-func projectNameOf(ps []client.Project, id int64) (string, bool) {
-	for _, p := range ps {
-		if p.ID == id {
-			return p.Name, true
-		}
-	}
-	return "", false
-}
-
-func boardNameOf(bs []client.Board, id int64) (string, bool) {
-	for _, b := range bs {
-		if b.ID == id {
-			return b.Name, true
-		}
-	}
-	return "", false
-}
-
 func (m *Memory) write(ctx context.Context, taskID int64, suffix string, body []byte) error {
 	_, err := m.do(ctx, client.ScopeTask, client.KindWrite, "POST", "/tm/tasks/"+strconv.FormatInt(taskID, 10)+"/"+suffix, nil, body, taskID, m.token)
 	if err != nil {
@@ -296,18 +234,18 @@ func (m *Memory) noteWrite(taskID int64, what string) {
 	m.mu.Unlock()
 }
 
-// MoveToColumn implements client.API.
+// MoveToColumn implements client.ProjectAPI.
 func (m *Memory) MoveToColumn(ctx context.Context, taskID, columnID int64) error {
 	body, _ := json.Marshal(map[string]int64{"boardColumnId": columnID})
 	return m.write(ctx, taskID, WriteBoardColumn, body)
 }
 
-// Complete implements client.API.
+// Complete implements client.ProjectAPI.
 func (m *Memory) Complete(ctx context.Context, taskID int64) error {
 	return m.write(ctx, taskID, WriteComplete, nil)
 }
 
-// Uncomplete implements client.API.
+// Uncomplete implements client.ProjectAPI.
 func (m *Memory) Uncomplete(ctx context.Context, taskID int64) error {
 	return m.write(ctx, taskID, WriteUncomplete, nil)
 }
@@ -330,7 +268,7 @@ func (m *Memory) SetTags(ctx context.Context, taskID int64, tags []int64) error 
 	return nil
 }
 
-// Confirm implements client.API and client.ProjectAPI with the rule of the
+// Confirm implements client.ProjectAPI with the rule of the
 // client (client.JudgeConfirmation).
 func (m *Memory) Confirm(ctx context.Context, taskID, boardID int64, expect client.Expect) (client.Confirmation, error) {
 	m.mu.Lock()

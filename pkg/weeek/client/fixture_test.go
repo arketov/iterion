@@ -145,6 +145,31 @@ func (f *fixture) clientWith(opener token.Opener, extraEnv map[string]string, mo
 	return c
 }
 
+// oneBoard leaves the project with the board of the binding alone: the tests
+// that count requests or script the answers of a task list read a project of
+// one board.
+func (f *fixture) oneBoard() { f.w.OperatorRemoveBoard(bid2) }
+
+// readBoard reads the project and returns the board of the id. The error is the
+// one that ended the read of the project, else the one that left the board
+// unread; an unread board carries no columns and no tasks.
+func readBoard(cl client.ProjectAPI, id int64) (client.BoardSnapshot, error) {
+	snap, err := cl.ProjectSnapshot(ctx, pid, false)
+	if err != nil {
+		return client.BoardSnapshot{}, err
+	}
+	for _, b := range snap.Boards {
+		if b.Board.ID != id {
+			continue
+		}
+		if b.Err != nil {
+			return b, b.Err
+		}
+		return b, nil
+	}
+	return client.BoardSnapshot{}, fmt.Errorf("the project has no board %d", id)
+}
+
 // taskQueries returns the queries of the task-list requests in the journal.
 func (f *fixture) taskQueries() []weeektest.Entry {
 	var out []weeektest.Entry

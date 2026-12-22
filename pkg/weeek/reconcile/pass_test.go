@@ -80,11 +80,9 @@ func TestPass_EmptyStepsWriteNothingToWEEEKAndNothingToTheNativeBoard(t *testing
 	if b.SuspendedReason != "" || !b.Enabled {
 		t.Fatalf("enabled=%v suspended=%q", b.Enabled, b.SuspendedReason)
 	}
-	// The names are the cache of the whole snapshot: the project, the board
-	// and the columns that are still in the map.
-	if b.ProjectName != "Project A" || b.BoardName != "Board A" ||
-		b.Mapping[0].ColumnName != "Todo" || b.Mapping[1].ColumnName != "Finished" {
-		t.Fatalf("names were not refreshed: %q %q %+v", b.ProjectName, b.BoardName, b.Mapping)
+	// The name of the project is the cache of the whole snapshot.
+	if b.ProjectName != "Project A" {
+		t.Fatalf("the name was not refreshed: %q", b.ProjectName)
 	}
 	if !b.LastSyncedAt.Equal(t0) {
 		t.Fatalf("the watermark is %v, the claim was %v", b.LastSyncedAt, t0)
@@ -124,7 +122,11 @@ func TestPass_StepsP4ToP8RunInTheFixedOrderOverTheWholeSnapshot(t *testing.T) {
 	mk := func(name string) StepFunc {
 		return func(c context.Context, p *Pass) error {
 			order = append(order, name)
-			if p.Board == nil || len(p.Snapshot.Tasks) != 3 || p.WEEEK == nil || p.Native == nil {
+			tasks := 0
+			for _, b := range p.Project.Boards {
+				tasks += len(b.Tasks)
+			}
+			if p.Board == nil || tasks != 3 || p.WEEEK == nil || p.Native == nil {
 				t.Errorf("%s: the pass has no declaration, snapshot or stores: %+v", name, p)
 			}
 			if p.Ref.Owner == "" || p.Binding.TeamID != teamKey || !p.ClaimedAt.Equal(t0) || !p.Deadline.Equal(t0.Add(PassBudget)) {
@@ -235,8 +237,8 @@ func TestPass_503IsWEEEKUnavailableAndDoesNotSuspend(t *testing.T) {
 		t.Fatalf("last_error = %+v: a fixed template with the class and the status, not the message of WEEEK", b.LastError)
 	}
 	// The snapshot was not read: the names stay as they were.
-	if b.ProjectName != "stale project" || b.Mapping[0].ColumnName != "stale todo" {
-		t.Fatalf("names changed without a snapshot: %q %+v", b.ProjectName, b.Mapping)
+	if b.ProjectName != "stale project" {
+		t.Fatalf("the name changed without a snapshot: %q", b.ProjectName)
 	}
 	// Level: an outside fault is a warning, not an event of the error tracker.
 	hooked := h.logs.hooked()
@@ -248,7 +250,7 @@ func TestPass_503IsWEEEKUnavailableAndDoesNotSuspend(t *testing.T) {
 func TestPass_AnErrorBeforeTheWholeSnapshotKeepsTheDegradationAndTheUnconfirmedCount(t *testing.T) {
 	h := newHarness(t)
 	h.seed(binding.Result{
-		Degraded:    binding.Replace(binding.Degraded{Rows: []binding.DegradedRow{{State: "done", ColumnID: colDone, Reason: binding.DegradedColumnMissing, Since: t0}}}),
+		Degraded:    binding.Replace(binding.Degraded{Rows: []binding.DegradedRow{{List: binding.ListStatusMap, State: "done", ColumnName: "Finished", Reason: binding.DegradedColumnMissing, Since: t0}}}),
 		Unconfirmed: binding.Replace(binding.Unconfirmed{Key: "5001:101:1", Streak: 2}),
 	})
 	h.w.AddRule(weeektest.Rule{Path: "/tm/boards", Action: weeektest.Respond(500, ``)})
@@ -266,7 +268,7 @@ func TestPass_AnErrorAfterTheWholeSnapshotReplacesTheDegradationAndTheNames(t *t
 	h := newHarness(t)
 	h.steps = Steps{
 		P4: func(_ context.Context, p *Pass) error {
-			p.Degraded = binding.Degraded{Rows: []binding.DegradedRow{{State: "done", ColumnID: colDone, Reason: binding.DegradedStateMissing, Affected: 2, Since: t0}}}
+			p.Degraded = binding.Degraded{Rows: []binding.DegradedRow{{List: binding.ListStatusMap, State: "done", ColumnName: "Finished", Reason: binding.DegradedStateMissing, Affected: 2, Since: t0}}}
 			return nil
 		},
 		P6: func(context.Context, *Pass) error { return Native("plan", errors.New("disk")) },
@@ -283,7 +285,7 @@ func TestPass_AnErrorAfterTheWholeSnapshotReplacesTheDegradationAndTheNames(t *t
 
 func seedDegraded(h *harness) {
 	h.seed(binding.Result{Degraded: binding.Replace(binding.Degraded{
-		Rows: []binding.DegradedRow{{State: "done", ColumnID: colDone, Reason: binding.DegradedColumnMissing, Affected: 3, Since: t0}},
+		Rows: []binding.DegradedRow{{List: binding.ListStatusMap, State: "done", ColumnName: "Finished", Reason: binding.DegradedColumnMissing, Affected: 3, Since: t0}},
 	})})
 }
 
@@ -321,62 +323,61 @@ func TestPass_ADeadlineBeforeTheEndOfP4KeepsTheDegradationOfTheRecord(t *testing
 	requireDegradedKept(t, h)
 }
 
-// The project (or the board of a v1 record) is absent from a successful
-// answer: a suspension.
-func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		remove   func(*weeektest.World)
-		requests int
-		text     string
-		class    Class
-		reason   binding.SuspendedReason
-	}{
-		{"board", func(w *weeektest.World) { w.OperatorRemoveBoard(bid) }, 2, textBoardMissing,
-			ClassBoardUnavailable, binding.SuspendedBoardUnavailable},
-		{"project", func(w *weeektest.World) { w.OperatorRemoveProject(pid) }, 1, textProjectMissing,
-			ClassProjectUnavailable, binding.SuspendedProjectUnavailable},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t)
-			c.remove(h.w)
-			before := h.fingerprint()
-			rep := h.pass(h.reconciler())
+// The project is absent from a successful answer: a suspension.
+func TestPass_AMissingProjectSuspendsTheBindingAndWritesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.w.OperatorRemoveProject(pid)
+	before := h.fingerprint()
+	rep := h.pass(h.reconciler())
 
-			requireStatus(t, rep, StatusSuspended)
-			requireClass(t, rep, c.class)
-			if !rep.SuspendApplied || rep.Suspension != c.reason {
-				t.Fatalf("report = %+v", rep)
-			}
-			requireNothingWritten(t, h, before)
-			if s, _, _ := h.requests(); s != c.requests {
-				t.Fatalf("structure requests = %d, want %d (the pass stops at the missing object)", s, c.requests)
-			}
-			b := h.get()
-			if !b.Enabled || b.SuspendedReason != c.reason || b.SuspendedAt.IsZero() {
-				t.Fatalf("enabled=%v suspended=%q at %v", b.Enabled, b.SuspendedReason, b.SuspendedAt)
-			}
-			if b.FailureStreak != 1 || b.LastPass.Outcome != binding.OutcomeError ||
-				b.LastError.Class != string(c.class) || b.LastError.Message != c.text {
-				t.Fatalf("streak %d, last_pass %+v, last_error %+v", b.FailureStreak, b.LastPass, b.LastError)
-			}
-			if !b.RetryNotBefore.IsZero() {
-				t.Fatalf("a suspended binding has a pause: %v", b.RetryNotBefore)
-			}
-			if b.ProjectName != "stale project" {
-				t.Fatalf("the names changed on a pass without a whole snapshot: %q", b.ProjectName)
-			}
-			// A suspended binding is not taken again by the scan.
-			due, err := h.store.Due(ctx, h.clock.Now().Add(24*time.Hour))
-			if err != nil || len(due) != 0 {
-				t.Fatalf("due after a suspension: %v %v", due, err)
-			}
-			if lines := h.logs.hooked(); len(lines) != 1 || lines[0].level != log.LevelWarn ||
-				!strings.Contains(lines[0].msg, "outcome=suspended") ||
-				!strings.Contains(lines[0].msg, "class="+string(c.class)+" suspended="+string(c.reason)) {
-				t.Fatalf("hooked = %+v", lines)
-			}
-		})
+	requireStatus(t, rep, StatusSuspended)
+	requireClass(t, rep, ClassProjectUnavailable)
+	reason := binding.SuspendedProjectUnavailable
+	if !rep.SuspendApplied || rep.Suspension != reason {
+		t.Fatalf("report = %+v", rep)
+	}
+	requireNothingWritten(t, h, before)
+	if s, _, _ := h.requests(); s != 1 {
+		t.Fatalf("structure requests = %d, want 1 (the pass stops at the missing project)", s)
+	}
+	b := h.get()
+	if !b.Enabled || b.SuspendedReason != reason || b.SuspendedAt.IsZero() {
+		t.Fatalf("enabled=%v suspended=%q at %v", b.Enabled, b.SuspendedReason, b.SuspendedAt)
+	}
+	if b.FailureStreak != 1 || b.LastPass.Outcome != binding.OutcomeError ||
+		b.LastError.Class != string(ClassProjectUnavailable) || b.LastError.Message != textProjectMissing {
+		t.Fatalf("streak %d, last_pass %+v, last_error %+v", b.FailureStreak, b.LastPass, b.LastError)
+	}
+	if !b.RetryNotBefore.IsZero() {
+		t.Fatalf("a suspended binding has a pause: %v", b.RetryNotBefore)
+	}
+	if b.ProjectName != "stale project" {
+		t.Fatalf("the name changed on a pass without a whole snapshot: %q", b.ProjectName)
+	}
+	// A suspended binding is not taken again by the scan.
+	due, err := h.store.Due(ctx, h.clock.Now().Add(24*time.Hour))
+	if err != nil || len(due) != 0 {
+		t.Fatalf("due after a suspension: %v %v", due, err)
+	}
+	if lines := h.logs.hooked(); len(lines) != 1 || lines[0].level != log.LevelWarn ||
+		!strings.Contains(lines[0].msg, "outcome=suspended") ||
+		!strings.Contains(lines[0].msg, "class="+string(ClassProjectUnavailable)+" suspended="+string(reason)) {
+		t.Fatalf("hooked = %+v", lines)
+	}
+}
+
+// The binding names no board: a board that is gone from the project is not a
+// suspension, the pass reads what the project has and writes nothing.
+func TestPass_ABoardThatIsGoneFromTheProjectIsNotASuspension(t *testing.T) {
+	h := newHarness(t)
+	h.w.OperatorRemoveBoard(bid)
+	before := h.fingerprint()
+	rep := h.pass(h.reconciler())
+
+	requireStatus(t, rep, StatusOK)
+	requireNothingWritten(t, h, before)
+	if b := h.get(); b.SuspendedReason != "" || !b.Enabled || b.FailureStreak != 0 || b.ProjectName != "Project A" {
+		t.Fatalf("the record after a board was removed: %+v", b)
 	}
 }
 

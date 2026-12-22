@@ -37,13 +37,21 @@ var (
 	tNew = time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC)
 )
 
+// mapRow is a row of the status map of the tests, written by the id of the
+// column; ColumnName overrides the name colName gives the id.
+type mapRow struct {
+	State      string
+	ColumnID   int64
+	ColumnName string
+}
+
 // scene is the settings of a plan: the board, the map, the columns of the
 // WEEEK board and the two switches. The map is written here by the ids of the
 // columns; input gives the plan the same map by their names (colName), which
 // is how a binding keeps it.
 type scene struct {
 	board   *native.Board
-	mapping []binding.MapRow
+	mapping []mapRow
 	columns []int64
 	// names are the columns named otherwise than colName names them.
 	names map[int64]string
@@ -59,7 +67,7 @@ func colName(id int64) string { return fmt.Sprintf("column %d", id) }
 func newScene() *scene {
 	return &scene{
 		board: native.DefaultBoard(),
-		mapping: []binding.MapRow{
+		mapping: []mapRow{
 			{State: native.StateBacklog, ColumnID: cBacklog},
 			{State: native.StateReady, ColumnID: cReady},
 			{State: native.StateInProgress, ColumnID: cProg},
@@ -73,7 +81,7 @@ func newScene() *scene {
 
 // without drops the row of a state from the map.
 func (sc *scene) without(states ...string) *scene {
-	var out []binding.MapRow
+	var out []mapRow
 	for _, r := range sc.mapping {
 		keep := true
 		for _, s := range states {
@@ -837,7 +845,7 @@ func TestPlan_S10_AStateThatIsGoneFromTheBoardMapsNothing(t *testing.T) {
 		}
 	}
 	sc.board.States = states
-	sc.mapping = append(sc.mapping, binding.MapRow{State: native.StateReview, ColumnID: cNone})
+	sc.mapping = append(sc.mapping, mapRow{State: native.StateReview, ColumnID: cNone})
 	// A task lying in the column of the deleted state expresses nothing.
 	it := sc.one(t, cd{s: native.StateReady}, lk{s: native.StateReady, col: cReady}, tk{col: cNone})
 	wantRows(t, it, Row3)
@@ -1193,7 +1201,7 @@ func TestPlan_ANewMapRowDoesNotAlignWhatLiesAlready(t *testing.T) {
 	it := sc.one(t, cd{s: native.StateReview}, lk{s: native.StateReview, col: cNone}, tk{col: cNone})
 	wantRows(t, it, Row3)
 	wantWrite(t, it, 0, FlagKeep)
-	sc.mapping = append(sc.mapping, binding.MapRow{State: native.StateReview, ColumnID: cNone})
+	sc.mapping = append(sc.mapping, mapRow{State: native.StateReview, ColumnID: cNone})
 	it = sc.one(t, cd{s: native.StateReview}, lk{s: native.StateReview, col: cNone}, tk{col: cNone})
 	wantRows(t, it, Row3)
 	wantWrite(t, it, 0, FlagKeep)
@@ -1257,22 +1265,6 @@ func TestPlan_DegradationOfARowWhoseStateIsGoneCountsTheTasksInItsColumn(t *test
 	rows := sc.degraded(cards, tasks, nil, sc.now)
 	if len(rows) != 1 || rows[0].Reason != binding.DegradedStateMissing || rows[0].Affected != 1 {
 		t.Fatalf("degraded = %+v", rows)
-	}
-}
-
-func TestPlan_DegradationOfTheEntryStateMissingFromTheBoard(t *testing.T) {
-	// The entry state is a setting of a v1 record only (bridge.go).
-	sc := newScene()
-	e := entryDegradation(sc.board, "qa", nil, sc.now)
-	if e == nil || e.Reason != binding.DegradedStateMissing || !e.Since.Equal(sc.now) {
-		t.Fatalf("entry = %+v", e)
-	}
-	prior := &binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing, Since: tOld}}
-	if again := entryDegradation(sc.board, "qa", prior, sc.now); again == nil || !again.Since.Equal(tOld) {
-		t.Fatalf("since = %+v, want the first %v", again, tOld)
-	}
-	if e := entryDegradation(sc.board, "", nil, sc.now); e != nil {
-		t.Fatalf("the default entry state is on the board: %+v", e)
 	}
 }
 

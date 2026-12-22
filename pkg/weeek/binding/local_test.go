@@ -145,7 +145,7 @@ func TestFileStore_DataSurvivesReopening(t *testing.T) {
 	if _, err := s.Enable(ctx, LocalKey); err != nil {
 		t.Fatal(err)
 	}
-	pass := PassRef{Owner: "o", ProjectID: 101, BoardID: 202}
+	pass := PassRef{Owner: "o", ProjectID: 101}
 	if _, ok, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), pass.Owner, LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
@@ -224,13 +224,13 @@ func TestFileStore_FileHoldsOnlyKnownFieldsAndNoToken(t *testing.T) {
 	if _, err := s.Enable(ctx, LocalKey); err != nil {
 		t.Fatal(err)
 	}
-	pass := PassRef{Owner: "o", ProjectID: 101, BoardID: 202}
+	pass := PassRef{Owner: "o", ProjectID: 101}
 	if _, _, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), "o", LeaseTTL); err != nil {
 		t.Fatal(err)
 	}
 	r := errResult(clk.Now())
 	r.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 1})
-	r.Degraded = Replace(Degraded{Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: clk.Now()}})
+	r.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Done", Reason: SkipColumnAbsent}}})
 	if err := s.RecordResult(ctx, LocalKey, pass, r); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestFileStore_FileHoldsOnlyKnownFieldsAndNoToken(t *testing.T) {
 			t.Errorf("the file record has a field %q outside the specified list", k)
 		}
 	}
-	for _, must := range []string{"team_id", "project_id", "board_id", "entry_state", "interval_seconds", "enabled", "failure_streak", "created_at", "updated_at"} {
+	for _, must := range []string{"team_id", "project_id", "assignee_filter", "close_on_completed", "interval_seconds", "enabled", "failure_streak", "created_at", "updated_at"} {
 		if _, ok := doc.Bindings[0][must]; !ok {
 			t.Errorf("a required field %q is not written", must)
 		}
@@ -322,19 +322,19 @@ func TestFileStore_CorruptFileIsRefusedByDescriptionAndLeftAlone(t *testing.T) {
 		"not an object":             `[1,2,3]`,
 		"no version":                `{"bindings": []}`,
 		"version zero":              `{"version": 0, "bindings": []}`,
-		"fractional id":             `{"version":2,"bindings":[{"team_id":"a","project_id":101.5,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"exponent in id":            `{"version":2,"bindings":[{"team_id":"a","project_id":1e2,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"interval below the bound":  `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":5,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"suspended but disabled":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"suspended_reason":"token","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"lease without an owner":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"sync_lease_until":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"fractional id":             `{"version":2,"bindings":[{"team_id":"a","project_id":101.5,"interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"exponent in id":            `{"version":2,"bindings":[{"team_id":"a","project_id":1e2,"interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"interval below the bound":  `{"version":2,"bindings":[{"team_id":"a","project_id":1,"interval_seconds":5,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"suspended but disabled":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"interval_seconds":120,"enabled":false,"suspended_reason":"token","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"lease without an owner":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"interval_seconds":120,"enabled":true,"sync_lease_until":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
 		"duplicate key":             `{"version":2,"bindings":[` + oneRecord("a") + `,` + oneRecord("a") + `]}`,
-		"unknown suspension reason": `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"suspended_reason":"mystery","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"unknown suspension reason": `{"version":2,"bindings":[{"team_id":"a","project_id":1,"interval_seconds":120,"enabled":true,"suspended_reason":"mystery","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, path, clk := fileStore(t)
 			writeRaw(t, path, content)
 			before := readRaw(t, path)
-			pass := PassRef{Owner: "o", ProjectID: 1, BoardID: 2}
+			pass := PassRef{Owner: "o", ProjectID: 1}
 			ops := map[string]func() error{
 				"Get":    func() error { _, err := s.Get(ctx, "a"); return err },
 				"List":   func() error { _, err := s.List(ctx); return err },
@@ -374,7 +374,7 @@ func TestFileStore_CorruptFileIsRefusedByDescriptionAndLeftAlone(t *testing.T) {
 }
 
 func oneRecord(key string) string {
-	return `{"team_id":"` + key + `","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
+	return `{"team_id":"` + key + `","project_id":1,"interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
 }
 
 func TestFileStore_FileFromANewerVersionIsRefusedByName(t *testing.T) {
@@ -433,14 +433,15 @@ func TestFileStore_RepairedFileWorksWithoutRestart(t *testing.T) {
 func TestFileStore_BiggestIdentifiersAreReadWithoutLoss(t *testing.T) {
 	ctx := context.Background()
 	s, path, _ := fileStore(t)
-	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":9007199254740991,"board_id":9007199254740990,
-		"mapping":[{"state":"done","column_id":9007199254740989}],"entry_state":"inbox","interval_seconds":120,
+	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":9007199254740991,
+		"tag_map":[{"tag_id":9007199254740990,"label":"l"}],"interval_seconds":120,
+		"last_pass":{"started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:00:00Z","outcome":"ok","counters":{},"comment_cursor":9007199254740989},
 		"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`)
 	b, err := s.Get(ctx, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.ProjectID != 9007199254740991 || b.BoardID != 9007199254740990 || b.Mapping[0].ColumnID != 9007199254740989 {
+	if b.ProjectID != 9007199254740991 || b.TagMap[0].TagID != 9007199254740990 || b.LastPass.CommentCursor != 9007199254740989 {
 		t.Fatalf("identifiers lost precision: %+v", b)
 	}
 	// And a write keeps them whole.
@@ -455,13 +456,13 @@ func TestFileStore_BiggestIdentifiersAreReadWithoutLoss(t *testing.T) {
 func TestFileStore_FieldsOfALaterBuildSurviveARewrite(t *testing.T) {
 	ctx := context.Background()
 	s, path, _ := fileStore(t)
-	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,
+	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":1,"interval_seconds":120,
 		"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
 		"added_by_a_later_build":{"x":[1,2,3]}}]}`)
 	if _, err := s.Enable(ctx, "a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateSettings(ctx, "a", Settings{ProjectID: 1, BoardID: 2}); err != nil {
+	if _, err := s.UpdateSettings(ctx, "a", Settings{ProjectID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	raw := string(readRaw(t, path))

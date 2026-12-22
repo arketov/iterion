@@ -43,8 +43,8 @@ const (
 	teamA    = "team-a"
 	teamB    = "team-b"
 	projID   = int64(10)
-	boardA   = int64(20) // the board of team-1 and team-a
-	boardB   = int64(21) // the board of team-b
+	boardA   = int64(20) // the first board of the project
+	boardB   = int64(21) // the second board of the project
 	interval = 60 * time.Second
 )
 
@@ -155,17 +155,23 @@ func newWorld(t *testing.T, pair storePair) *world {
 	}
 }
 
-// createBinding creates and enables a binding of a team over a board, with the
-// team's token saved.
-func (wd *world) createBinding(key string, board int64) {
+// createBinding creates and enables a binding of a team over the project, with
+// the team's token saved: the open tasks of "Todo" and "Finished" are imported
+// into inbox, and the two columns carry backlog and done.
+func (wd *world) createBinding(key string) {
 	wd.t.Helper()
-	todo, done := int64(100), int64(101) // the columns of boardA
-	if board == boardB {
-		todo, done = 110, 111
-	}
+	off := false
 	if _, err := wd.a.Create(wd.ctx, key, binding.Settings{
-		ProjectID: projID, BoardID: board,
-		Mapping:         []binding.MapRow{{State: "backlog", ColumnID: todo}, {State: "done", ColumnID: done}},
+		ProjectID: projID,
+		ImportRules: []binding.ImportRule{
+			{State: "inbox", ColumnName: "Todo"},
+			{State: "inbox", ColumnName: "Finished"},
+		},
+		AssigneeFilter: &off,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
+		},
 		IntervalSeconds: int(interval / time.Second),
 	}); err != nil {
 		wd.t.Fatalf("create binding %s: %v", key, err)
@@ -340,7 +346,7 @@ func TestReplicas_Mongo(t *testing.T) { runReplicaSuite(t, mongoPair) }
 // fake server, and never a second pass inside an interval.
 func scenarioTenIntervals(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 
 	for k := 1; k <= 10; k++ {
@@ -378,7 +384,7 @@ func scenarioTenIntervals(t *testing.T, pair storePair) {
 // Scenario 2: N workers on one tick, one claim wins.
 func scenarioOneTickManyWorkers(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	var reps []*replica
 	for i, name := range []string{"r1", "r2", "r3", "r4", "r5", "r6"} {
 		st := wd.a
@@ -408,7 +414,7 @@ func scenarioOneTickManyWorkers(t *testing.T, pair storePair) {
 // moving the watermark; after the release the next claim goes through.
 func scenarioPassLongerThanInterval(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 
 	started, release := make(chan struct{}), make(chan struct{})
@@ -466,7 +472,7 @@ func (c *crashStore) Release(context.Context, string, string) error {
 // one replica does; the cards are not duplicated or touched.
 func scenarioReplicaDies(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	crash := &crashStore{Store: wd.a}
 	ra, rb := wd.replica("replica-a", crash), wd.replica("replica-b", wd.b)
 	before := wd.cards()
@@ -519,7 +525,7 @@ func scenarioReplicaDies(t *testing.T, pair storePair) {
 // before it.
 func scenarioRateLimitHint(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Nth: 1, Action: weeektest.Respond(429, ``, "Retry-After", "600")})
 
@@ -557,7 +563,7 @@ func scenarioRateLimitHint(t *testing.T, pair storePair) {
 // early.
 func scenarioGrowingPause(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Action: weeektest.Respond(503, ``)})
 
@@ -592,8 +598,8 @@ func scenarioGrowingPause(t *testing.T, pair storePair) {
 // reads every board of its project.
 func scenarioNeighbourPasses(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamA, boardA)
-	wd.createBinding(teamB, boardB)
+	wd.createBinding(teamA)
+	wd.createBinding(teamB)
 	other := weeektest.RandomToken(t)
 	wd.weeek.AcceptToken(other, "token-b")
 	m, err := token.New(wd.secretStore, wd.sealer, teamB)

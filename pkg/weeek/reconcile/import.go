@@ -84,7 +84,7 @@ type restoreItem struct {
 // ImportSteps returns the steps P4 and P5 of the import. The assembly adds
 // the steps of the other parts to them.
 func ImportSteps() Steps {
-	return Steps{P4: unlessV1BoardUnread(stepReadCards), P5: unlessV1BoardUnread(stepImport)}
+	return Steps{P4: stepReadCards, P5: stepImport}
 }
 
 // stepReadCards is P4: the cards of the board in one list, the class of every
@@ -101,7 +101,7 @@ func stepReadCards(ctx context.Context, p *Pass) error {
 	p.Cards = cards
 	p.Stats.Cards = len(cards)
 
-	sv := surveyProject(importBoards(p))
+	sv := surveyProject(p.Project.Boards)
 	for _, s := range sv.skipped {
 		p.Log.Warn("weeek sync: team=%s project=%d board=%d task %d is skipped as a whole: %s",
 			p.Binding.TeamID, p.Ref.ProjectID, s.board, s.task.ID, s.task.Reason)
@@ -109,14 +109,6 @@ func stepReadCards(ctx context.Context, p *Pass) error {
 	plan, waiting := planImport(p, sv, cards)
 	p.imp = plan
 
-	if p.Ref.BoardID != 0 {
-		// The degradation of a v1 record is the status step's; until it ran,
-		// the readout of the record carries over unchanged.
-		if p.Binding.Degraded != nil {
-			p.Degraded = cloneDegraded(*p.Binding.Degraded)
-		}
-		return nil
-	}
 	p.Degraded = binding.Degraded{Rows: degradedRows(degradedInput{
 		rules: p.Binding.ImportRules, statusMap: p.Binding.StatusMap, union: UnionColumns(sv.snapshots()),
 		board: p.Board, sv: sv, waiting: waiting, linked: plan.active,
@@ -148,23 +140,16 @@ func planImport(p *Pass, sv *survey, cards []*native.Issue) (plan *importPlan, w
 		card := byID[CardID(key, id)]
 		switch classOf(key, sv, id, card) {
 		case classCandidate:
-			var ch choice
-			var v verdict
-			if p.Ref.BoardID != 0 {
-				ch, v = v1Choice(p, t)
-			} else {
-				var row int
-				ch, row, v = ruleLadder(p.Binding, p.Board, t)
-				numbers.Candidates++
-				switch v {
-				case verdictRuleMiss:
-					numbers.RuleMiss++
-				case verdictFilterMiss:
-					numbers.FilterMiss++
-				case verdictStateMissing:
-					numbers.DeferredState++
-					waiting[row]++
-				}
+			ch, row, v := ruleLadder(p.Binding, p.Board, t)
+			numbers.Candidates++
+			switch v {
+			case verdictRuleMiss:
+				numbers.RuleMiss++
+			case verdictFilterMiss:
+				numbers.FilterMiss++
+			case verdictStateMissing:
+				numbers.DeferredState++
+				waiting[row]++
 			}
 			if v == verdictCreate && !tagsKnown(p, t.task) {
 				v = verdictTagsUnknown

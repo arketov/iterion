@@ -22,8 +22,8 @@ const goldenPath = "testdata/pass_lines.golden"
 // columnDoing is the column the map of the status passes gives to in_progress.
 const columnDoing = int64(102)
 
-// byNames turns the record of a status pass into its v2 form: the open tasks of
-// "Todo" are imported into backlog, and the map names the columns.
+// byNames is the settings of the status passes: the open tasks of "Todo" are
+// imported into backlog, and the map names a third column too.
 func byNames(wd *world) binding.Settings {
 	filter := false
 	return binding.Settings{
@@ -64,7 +64,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	onePass := func(name string, setup func(wd *world)) {
 		t.Helper()
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		if setup != nil {
 			setup(wd)
 		}
@@ -111,7 +111,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	// class is Info with `repeat=2`.
 	{
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		m, err := token.New(wd.secretStore, wd.sealer, teamOne)
 		if err != nil {
 			t.Fatal(err)
@@ -136,7 +136,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	multi := func(passes int, picks map[int]string, between func(wd *world, done int)) {
 		t.Helper()
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		wd.steps = reconcile.PassSteps()
 		// A third column, mapped to in_progress: a card moved there is a
 		// projection of exactly one write, the column (a move to done would

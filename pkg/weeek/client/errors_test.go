@@ -51,7 +51,7 @@ func TestErrors_TheClassFollowsTheStatusAndTheClientStopsAfterTheFirstError(t *t
 			if _, err2 := cl.Projects(ctx); err2 != err {
 				t.Fatalf("the second call answered %v", err2)
 			}
-			if _, err2 := cl.Snapshot(ctx, pid, bid); err2 != err {
+			if _, err2 := cl.ProjectSnapshot(ctx, pid, false); err2 != err {
 				t.Fatalf("the snapshot answered %v", err2)
 			}
 			if n := len(f.w.Log()); n != 1 {
@@ -225,7 +225,7 @@ func TestTimeout_TheEnvironmentOverrideIsReadByTheClient(t *testing.T) {
 					t.Fatalf("call %d: %v", i, err)
 				}
 			}
-			if _, err := cl.Snapshot(ctx, pid, bid); client.ErrorClass(err) != client.ClassMisconfigured {
+			if _, err := cl.ProjectSnapshot(ctx, pid, false); client.ErrorClass(err) != client.ClassMisconfigured {
 				t.Fatalf("snapshot: %v", err)
 			}
 			if len(f.w.Log()) != 0 || cl.Counters().Total() != 0 {
@@ -410,7 +410,7 @@ func TestToken_ATokenTheServerDoesNotKnowIsRejectedOnTheFirstCall(t *testing.T) 
 	f := newFixture(t, 1)
 	f.w.RevokeToken(f.tok)
 	cl := f.client()
-	_, err := cl.Snapshot(ctx, pid, bid)
+	_, err := cl.ProjectSnapshot(ctx, pid, false)
 	requireClass(t, err, client.ClassTokenRejected)
 	if n := len(f.w.Log()); n != 1 {
 		t.Fatalf("%d requests after the 401", n)
@@ -514,11 +514,12 @@ func TestCounters_TheClientTheProcessAndTheServerAgree(t *testing.T) {
 	f := newFixture(t, 120)
 	f.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/complete", Nth: 1, Action: weeektest.Abort(-1)})
 	f.w.AddRule(weeektest.Rule{Path: "/tm/projects", Nth: 2, Action: weeektest.Abort(-1)})
+	f.oneBoard()
 	cl := f.client()
 	if got := client.ProcessCounters(); got != before {
 		t.Fatalf("creating a client counted requests: %+v -> %+v", before, got)
 	}
-	if _, err := cl.Snapshot(ctx, pid, bid); err != nil {
+	if _, err := cl.ProjectSnapshot(ctx, pid, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := cl.MoveToColumn(ctx, 1, colDone); err != nil {

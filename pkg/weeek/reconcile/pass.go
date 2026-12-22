@@ -82,7 +82,7 @@ func (s Stats) Moved() int { return s.MovedToCard + s.MovedToWeeek + s.Reopened 
 // fields it owns; nothing in it survives the pass.
 type Pass struct {
 	// Binding is the record the pass read at P1: the settings the pass works
-	// by (map, entry state, interval).
+	// by (rules, maps, switches, interval).
 	Binding binding.Binding
 	// Ref is the owner and the address the pass holds since its claim.
 	Ref binding.PassRef
@@ -103,10 +103,6 @@ type Pass struct {
 	// read with its reason, and the tags when the binding has a tag map. No
 	// decision is made about a task of a board that was not read.
 	Project client.ProjectSnapshot
-	// Snapshot is the board of a v1 record in the v1 form, built from Project.
-	//
-	// Deprecated: the bridge of the v1 steps (bridge.go); empty on a v2 record.
-	Snapshot client.Snapshot
 
 	// Now is the clock of the replica.
 	Now func() time.Time
@@ -184,11 +180,6 @@ type Pass struct {
 
 	// step is the name of the step that runs (the dedupe of Failures).
 	step string
-	// v1Read says Snapshot holds the whole board of a v1 record, and
-	// keepDegraded that a v1 step was left out, so the degradation of the record
-	// stays (bridge.go).
-	v1Read       bool
-	keepDegraded bool
 	// added are the items of Failures already there, by their key.
 	added map[failureKey]bool
 	// unconfirmed is the unconfirmed write of the pass that counts towards the

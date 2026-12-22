@@ -297,7 +297,7 @@ func suspend(t *testing.T, s binding.Store, reason binding.SuspendedReason) {
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
-	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID, BoardID: claimed.BoardID}
+	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID}
 	if applied, err := s.Suspend(ctx, api.LocalKey, pass, reason, time.Now()); err != nil || !applied {
 		t.Fatalf("suspend: %v %v", applied, err)
 	}

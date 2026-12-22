@@ -62,7 +62,7 @@ func stepComments(ctx context.Context, p *Pass) error {
 // order is that of the task identifiers, from the first one not below the cursor
 // and round to it.
 func (p *Pass) commentCards() []*native.Issue {
-	sv := surveyProject(importBoards(p))
+	sv := surveyProject(p.Project.Boards)
 	var out []*native.Issue
 	for _, c := range p.Cards {
 		card := p.current(c)

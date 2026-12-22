@@ -88,12 +88,10 @@ type newHarness func(t *testing.T) *harness
 func validSettings() Settings {
 	return Settings{
 		ProjectID: 101, ProjectName: "Development",
-		BoardID: 202, BoardName: "Sprint",
-		Mapping: []MapRow{
-			{State: "backlog", ColumnID: 301, ColumnName: "Backlog"},
-			{State: "done", ColumnID: 304, ColumnName: "Done"},
+		StatusMap: []StatusRow{
+			{State: "backlog", ColumnName: "Backlog"},
+			{State: "done", ColumnName: "Done"},
 		},
-		EntryState:      "inbox",
 		IntervalSeconds: 120,
 	}
 }
@@ -152,7 +150,7 @@ func (h *harness) mustClaim(t *testing.T, key, owner string, at time.Time) PassR
 	if !ok {
 		t.Fatalf("Claim(%q) at %v was not won", key, at)
 	}
-	return PassRef{Owner: owner, ProjectID: b.ProjectID, BoardID: b.BoardID}
+	return PassRef{Owner: owner, ProjectID: b.ProjectID}
 }
 
 func (h *harness) release(t *testing.T, key, owner string) {
@@ -238,9 +236,6 @@ func allTimes(b Binding) []time.Time {
 	if b.Degraded != nil {
 		for _, r := range b.Degraded.Rows {
 			ts = append(ts, r.Since)
-		}
-		if b.Degraded.Entry != nil {
-			ts = append(ts, b.Degraded.Entry.Since)
 		}
 	}
 	return ts

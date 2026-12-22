@@ -53,7 +53,7 @@ type claimCall struct {
 func newScript(keys ...string) *script {
 	s := &script{lost: map[string]bool{}, claimEr: map[string]error{}, relErr: map[string]error{}, owners: map[string]string{}}
 	for _, k := range keys {
-		s.due = append(s.due, binding.Binding{TeamID: k, BoardID: 20, LastSyncedAt: t0.Add(-time.Hour)})
+		s.due = append(s.due, binding.Binding{TeamID: k, ProjectID: 10, LastSyncedAt: t0.Add(-time.Hour)})
 	}
 	return s
 }
@@ -85,7 +85,7 @@ func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner 
 		return binding.Binding{}, false, nil
 	}
 	s.owners[key] = owner
-	return binding.Binding{TeamID: key, BoardID: 20, LastSyncedAt: at, SyncLeaseOwner: owner}, true, nil
+	return binding.Binding{TeamID: key, ProjectID: 10, LastSyncedAt: at, SyncLeaseOwner: owner}, true, nil
 }
 
 func (s *script) Release(c context.Context, key, owner string) error {

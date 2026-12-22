@@ -55,7 +55,7 @@ type Task struct {
 	// UpdatedAt is the modification time; zero when WEEEK gave none or one
 	// that is not RFC 3339 ("time unknown").
 	UpdatedAt time.Time
-	// ColumnID is the column of the task on the binding board; 0 means the
+	// ColumnID is the column of the task on the board of the read; 0 means the
 	// task is on the board without a column.
 	ColumnID int64
 	// AssigneesKnown is false when the answer had no assignees key ("no data
@@ -387,8 +387,8 @@ func parseTask(raw json.RawMessage, boardID int64) (t Task, placed bool, skip st
 }
 
 // taskColumn applies the placement rule: the entry of locations for the
-// binding board wins; else the top-level boardId/boardColumnId when boardId
-// is the binding board; else the task is not on the board.
+// board of the read wins; else the top-level boardId/boardColumnId when boardId
+// is that board; else the task is not on the board.
 func taskColumn(m map[string]json.RawMessage, boardID int64) (col int64, placed bool, why string) {
 	if raw, present := m["locations"]; present && !isNull(raw) {
 		var locs []json.RawMessage

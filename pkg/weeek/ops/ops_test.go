@@ -28,7 +28,7 @@ func TestHealthOf_TheFirstConditionThatHoldsTopToBottom(t *testing.T) {
 	}{
 		"off":                           {binding.Binding{}, HealthDisabled},
 		"off wins over a suspension":    {binding.Binding{SuspendedReason: binding.SuspendedToken}, HealthDisabled},
-		"suspended":                     {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedBoardUnavailable, LastSyncedAt: t0, LastPass: pass}, HealthSuspended},
+		"suspended":                     {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedProjectUnavailable, LastSyncedAt: t0, LastPass: pass}, HealthSuspended},
 		"suspended wins over an error":  {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedToken, FailureStreak: 3}, HealthSuspended},
 		"never passed":                  {binding.Binding{Enabled: true}, HealthWaiting},
 		"watermark never, old result":   {binding.Binding{Enabled: true, LastPass: pass}, HealthWaiting},
@@ -38,7 +38,7 @@ func TestHealthOf_TheFirstConditionThatHoldsTopToBottom(t *testing.T) {
 		"ok":                            {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass}, HealthOK},
 		"partial":                       {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}}, HealthPartial},
 		"a streak wins over partial":    {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}, FailureStreak: 1}, HealthPassError},
-		"a degradation is not a health": {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, Degraded: &binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing}}}, HealthOK},
+		"a degradation is not a health": {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, Degraded: &binding.Degraded{Rows: []binding.DegradedRow{{List: binding.ListImportRules, State: "inbox", ColumnName: "Todo", Reason: binding.DegradedStateMissing}}}}, HealthOK},
 	} {
 		if got := HealthOf(c.b); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

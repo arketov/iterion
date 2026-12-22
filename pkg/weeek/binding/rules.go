@@ -38,8 +38,6 @@ func Clear[T any]() Change[T] { return Change[T]{Op: ChangeClear} }
 type PassRef struct {
 	Owner     string
 	ProjectID int64
-	// Deprecated: the board of a v1 record; 0 for a v2 record.
-	BoardID int64
 }
 
 // Names is the refreshed cache of the names a pass read: the project and the
@@ -48,10 +46,6 @@ type PassRef struct {
 type Names struct {
 	ProjectName string
 	Tags        map[int64]string
-	// Deprecated: v1 only; ignored on a v2 record.
-	BoardName string
-	// Deprecated: v1 only; the names of the columns of the v1 map.
-	Columns map[int64]string
 }
 
 // Result is what a pass writes at its end. LastPass is always replaced whole.
@@ -72,7 +66,7 @@ type Result struct {
 // these and nothing else.
 var (
 	touchedSettings = []string{
-		fProjectID, fProjectName, fBoardID, fBoardName, fMapping, fEntryState,
+		fProjectID, fProjectName,
 		fImportRules, fAssigneeFilter, fAssigneeMembers, fMemberNames, fStatusMap, fTagMap,
 		fMarkCompletedOnDone, fCloseOnCompleted, fCommentsFromWeeek, fCommentsToWeeek, fCommentPrefix,
 		fCommentsFromWeeekSince, fCommentsToWeeekSince, fIntervalSeconds, fUpdatedAt,
@@ -114,9 +108,6 @@ func (b *Binding) putSettings(s Settings, now time.Time) {
 	b.CommentsToWeeekSince = moment(b.CommentsToWeeek, s.CommentsToWeeek, b.CommentsToWeeekSince, now)
 
 	b.ProjectID, b.ProjectName = s.ProjectID, s.ProjectName
-	b.BoardID, b.BoardName = s.BoardID, s.BoardName
-	b.Mapping = s.Mapping
-	b.EntryState = s.EntryState
 	b.ImportRules = s.ImportRules
 	b.AssigneeFilter = *s.AssigneeFilter
 	b.AssigneeMembers = s.AssigneeMembers
@@ -145,8 +136,7 @@ func moment(was, is bool, since, now time.Time) time.Time {
 // "Создание и правка настроек") and stamps or erases the moments of the
 // comment directions. It returns the names of the fields it wrote.
 //
-// A change of the project (of the board, on a v1 record) starts the history of
-// the new one from scratch: the result with its failures and comment cursor,
+// A change of the project starts the history of the new one from scratch: the result with its failures and comment cursor,
 // the error, the streak, the pause, the unconfirmed writes and the degradation
 // are erased and the watermark becomes "never", so the first pass does not
 // wait for an interval. The flag `enabled`, the suspension, the lease and the
@@ -157,8 +147,7 @@ func (b *Binding) applySettings(s Settings, now time.Time) ([]string, error) {
 	if err := s.Validate(b.TeamID); err != nil {
 		return nil, err
 	}
-	addressChanged := s.ProjectID != b.ProjectID || s.BoardID != b.BoardID
-	entryChanged := s.EntryState != b.EntryState
+	addressChanged := s.ProjectID != b.ProjectID
 	touched := append([]string(nil), touchedSettings...)
 
 	b.putSettings(s, now)
@@ -171,7 +160,7 @@ func (b *Binding) applySettings(s Settings, now time.Time) ([]string, error) {
 		b.LastSyncedAt = time.Time{}
 		touched = append(touched, touchedHistory...)
 	} else if b.Degraded != nil {
-		b.Degraded = b.pruned(*b.Degraded, entryChanged)
+		b.Degraded = b.pruned(*b.Degraded)
 		touched = append(touched, fDegraded)
 	}
 	b.normalize()
@@ -186,16 +175,14 @@ func (b Binding) CurrentDegraded() *Degraded {
 	if b.Degraded == nil {
 		return nil
 	}
-	return b.pruned(*b.Degraded, false)
+	return b.pruned(*b.Degraded)
 }
 
 // pruned keeps of a degradation what the lists of the record still say: a row
-// whose list still has a row with the same state and column name (by its key),
-// a skip whose column name is still in the status map, and, on a v1 record, a
-// row whose state and column id are still in the v1 map and the entry state if
-// it did not change. The rest waits to be recomputed by the next pass. nil when
-// nothing is left.
-func (b *Binding) pruned(d Degraded, entryChanged bool) *Degraded {
+// whose list still has a row with the same state and column name (by its key)
+// and a skip whose column name is still in the status map. The rest waits to be
+// recomputed by the next pass. nil when nothing is left.
+func (b *Binding) pruned(d Degraded) *Degraded {
 	kept := &Degraded{}
 	for _, row := range d.Rows {
 		var stays bool
@@ -209,8 +196,6 @@ func (b *Binding) pruned(d Degraded, entryChanged bool) *Degraded {
 			stays = slices.ContainsFunc(b.StatusMap, func(r StatusRow) bool {
 				return r.State == row.State && NameKey(r.ColumnName) == key
 			})
-		default:
-			stays = mapsRow(b.Mapping, row.State, row.ColumnID)
 		}
 		if stays {
 			kept.Rows = append(kept.Rows, row)
@@ -222,23 +207,10 @@ func (b *Binding) pruned(d Degraded, entryChanged bool) *Degraded {
 			kept.Skips = append(kept.Skips, skip)
 		}
 	}
-	if !entryChanged && d.Entry != nil {
-		e := *d.Entry
-		kept.Entry = &e
-	}
 	if kept.Empty() {
 		return nil
 	}
 	return kept
-}
-
-func mapsRow(m []MapRow, state string, column int64) bool {
-	for _, r := range m {
-		if r.State == state && r.ColumnID == column {
-			return true
-		}
-	}
-	return false
 }
 
 // clearFailureState erases the suspension, the streak, the pause and the
@@ -328,28 +300,22 @@ func (b *Binding) claim(seen, at time.Time, owner string, lease time.Duration) (
 // checkPass is the one atomic condition of the operations of a pass: the lease
 // owner equals the recorded one and the address the pass holds equals the
 // record's. The owner is checked first (a pass that lost its lease has no
-// standing to be told anything about the board).
+// standing to be told anything about the project).
 func (b *Binding) checkPass(p PassRef) error {
 	if p.Owner == "" || b.SyncLeaseOwner != p.Owner {
 		return ErrLeaseLost
 	}
-	if b.ProjectID != p.ProjectID || b.BoardID != p.BoardID {
+	if b.ProjectID != p.ProjectID {
 		return ErrAddressChanged
 	}
 	return nil
 }
 
-// takesReason reports whether the record may be suspended for the reason: the
-// v1 reason belongs to a v1 record only.
-func (b *Binding) takesReason(r SuspendedReason) bool {
-	return r.Valid() && (r != SuspendedBoardUnavailable || b.legacy())
-}
-
 // suspend puts the suspension on an enabled binding that is not suspended yet;
-// the first reason stays. applied reports whether it took effect. A reason the
-// record does not take is a violation.
+// the first reason stays. applied reports whether it took effect. A value that
+// is not a reason is a violation.
 func (b *Binding) suspend(reason SuspendedReason, at time.Time) (touched []string, applied bool, err error) {
-	if !b.takesReason(reason) {
+	if !reason.Valid() {
 		return nil, false, reasonError(reason)
 	}
 	if !b.Enabled || b.Suspended() {
@@ -372,7 +338,7 @@ func (b *Binding) release(owner string) ([]string, error) {
 // applyResult writes the result of a pass. It does not move `updated_at` and
 // does not touch the settings, the flag, the suspension or the lease.
 func (b *Binding) applyResult(r Result) ([]string, error) {
-	if err := r.validate(b.legacy()); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	touched := append([]string(nil), touchedResult...)
@@ -438,8 +404,7 @@ func storedPass(in LastPass) *LastPass {
 	return &lp
 }
 
-// applyNames refreshes the caches of names and returns the fields it wrote. A
-// v1 record also takes the board name and the column names of its map.
+// applyNames refreshes the caches of names and returns the fields it wrote.
 func (b *Binding) applyNames(n Names) []string {
 	b.ProjectName = cutRunes(n.ProjectName, MaxNameLen)
 	touched := []string{fProjectName}
@@ -453,29 +418,12 @@ func (b *Binding) applyNames(n Names) []string {
 		b.TagMap = rows
 		touched = append(touched, fTagMap)
 	}
-	if !b.legacy() {
-		return touched
-	}
-	b.BoardName = cutRunes(n.BoardName, MaxNameLen)
-	touched = append(touched, fBoardName)
-	if len(b.Mapping) > 0 {
-		rows := slices.Clone(b.Mapping)
-		for i := range rows {
-			if name, ok := n.Columns[rows[i].ColumnID]; ok {
-				rows[i].ColumnName = cutRunes(name, MaxNameLen)
-			}
-		}
-		b.Mapping = rows
-		touched = append(touched, fMapping)
-	}
 	return touched
 }
 
 // validate checks the structure of a result: the values the specification
-// bounds. Text that is only a display cache is cut, never refused. legacy says
-// the record is a v1 one: only it takes a degraded row by column id and a
-// degraded entry state.
-func (r Result) validate(legacy bool) error {
+// bounds. Text that is only a display cache is cut, never refused.
+func (r Result) validate() error {
 	var vs []Violation
 	add := collect(&vs)
 	lp := r.LastPass
@@ -521,7 +469,7 @@ func (r Result) validate(legacy bool) error {
 		}
 	}
 	if r.Degraded.Op == ChangeReplace {
-		validateDegraded(r.Degraded.Value, legacy, add)
+		validateDegraded(r.Degraded.Value, add)
 	}
 	return violationsError(vs)
 }
@@ -554,21 +502,14 @@ func validateFailures(list []Failure, add addViolation) {
 	}
 }
 
-func validateDegraded(d Degraded, legacy bool, add addViolation) {
+func validateDegraded(d Degraded, add addViolation) {
 	for i, row := range d.Rows {
 		field := func(name string) string { return indexed("degraded.rows", i, name) }
 		if row.State == "" {
 			add(ViolationDegradedInvalid, field("state"), "the state is empty")
 		}
-		switch {
-		case row.List == "" && legacy:
-			if !idValid(row.ColumnID) {
-				add(ViolationDegradedInvalid, field("column_id"), "column id %d is not an integer from 1 to %d", row.ColumnID, MaxID)
-			}
-		case row.List == ListImportRules || row.List == ListStatusMap:
-			if row.ColumnID != 0 {
-				add(ViolationDegradedInvalid, field("column_id"), "a row of %s is known by its column name, it has no column id", row.List)
-			}
+		switch row.List {
+		case ListImportRules, ListStatusMap:
 			if NameKey(row.ColumnName) == "" {
 				add(ViolationDegradedInvalid, field("column_name"), "the column name is empty")
 			}
@@ -594,16 +535,9 @@ func validateDegraded(d Degraded, legacy bool, add addViolation) {
 			add(ViolationDegradedInvalid, field("reason"), "reason %q is neither %q nor %q", skip.Reason, SkipColumnAbsent, SkipColumnAmbiguous)
 		}
 	}
-	if d.Entry != nil {
-		if !legacy {
-			add(ViolationDegradedInvalid, "degraded.entry", "a binding without an entry state has no degraded entry state")
-		} else if d.Entry.Reason != DegradedStateMissing {
-			add(ViolationDegradedInvalid, "degraded.entry.reason", "reason %q is not %q", d.Entry.Reason, DegradedStateMissing)
-		}
-	}
 }
 
-// reasonError is the violation of a suspension reason the record does not take.
+// reasonError is the violation of a value that is not a suspension reason.
 func reasonError(r SuspendedReason) error {
 	return violationsError([]Violation{{
 		Code: ViolationReasonInvalid, Field: fSuspendedReason,
@@ -611,7 +545,7 @@ func reasonError(r SuspendedReason) error {
 	}})
 }
 
-// checkReason rejects a suspension reason no record takes.
+// checkReason rejects a value that is not a suspension reason.
 func checkReason(r SuspendedReason) error {
 	if r.Valid() {
 		return nil

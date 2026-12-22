@@ -35,8 +35,8 @@ func addBoards(h *harness) {
 	}
 }
 
-// makeV2 turns the binding of the harness into a v2 record: no board, the
-// settings of the change applied, enabled.
+// makeV2 replaces the settings of the binding of the harness: the project and
+// the interval, plus what the change sets.
 func (h *harness) makeV2(change func(*binding.Settings)) {
 	h.t.Helper()
 	s := binding.Settings{ProjectID: pid, IntervalSeconds: 120}
@@ -44,10 +44,7 @@ func (h *harness) makeV2(change func(*binding.Settings)) {
 		change(&s)
 	}
 	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
-		h.t.Fatalf("make a v2 record: %v", err)
-	}
-	if b := h.get(); b.BoardID != 0 || len(b.Mapping) != 0 {
-		h.t.Fatalf("not a v2 record: %+v", b)
+		h.t.Fatalf("replace the settings: %v", err)
 	}
 }
 
@@ -167,9 +164,9 @@ func TestOutcome_EveryBoardUnreadIsPartialWithAnItemPerBoardAndNoPause(t *testin
 	}
 }
 
-// A v1 record whose own board cannot be read: its steps decide nothing about
+// The only board of the project cannot be read: the steps decide nothing about
 // it, and the degradation of the record stays.
-func TestOutcome_AV1RecordWithItsBoardUnreadRunsNoV1StepAndKeepsItsDegradation(t *testing.T) {
+func TestOutcome_APassWithTheOnlyBoardUnreadWritesNothingAndKeepsTheDegradation(t *testing.T) {
 	h := newHarness(t)
 	seedDegraded(h)
 	h.clock.Advance(3 * time.Minute)

@@ -20,7 +20,6 @@
 // the tasks: survey.go, classes.go; the names of the columns: columns.go; the
 // own board of a task: ownboard.go), and so does the status, which carries the
 // state of a card into the column of that name on the own board of its task.
-// The import of a v1 record still works over its one board (bridge.go).
 //
 // The package depends on the client through the interface client.ProjectAPI,
 // on the binding store, on the store of the native board and on the token
@@ -178,9 +177,8 @@ const (
 	StatusSkipped Status = "skipped"
 	// StatusGone: the binding was deleted; nothing is written.
 	StatusGone Status = "gone"
-	// StatusAddressChanged: the operator changed the project (or the board of
-	// a v1 record);
-	// the result and the suspension of the pass are not written.
+	// StatusAddressChanged: the operator changed the project; the result and
+	// the suspension of the pass are not written.
 	StatusAddressChanged Status = "address_changed"
 	// StatusLeaseLost: another owner holds the lease; nothing is written.
 	StatusLeaseLost Status = "lease_lost"
@@ -232,7 +230,7 @@ type Report struct {
 func (r *Reconciler) Run(ctx context.Context, claimed binding.Binding) (rep Report) {
 	n := &run{
 		r: r, parent: ctx, began: r.now(), claimed: claimed,
-		ref: binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID, BoardID: claimed.BoardID},
+		ref: binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID},
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -311,8 +309,8 @@ func (n *run) execute() Report {
 	case !rec.Enabled || rec.Suspended():
 		r.log.Info("weeek sync: team=%s project=%d the binding is off or suspended since the claim; nothing is written", key, n.claimed.ProjectID)
 		return Report{Status: StatusSkipped}
-	case rec.ProjectID != n.ref.ProjectID || rec.BoardID != n.ref.BoardID:
-		r.log.Info("weeek sync: team=%s project=%d the project or the board changed since the claim; nothing is written", key, n.claimed.ProjectID)
+	case rec.ProjectID != n.ref.ProjectID:
+		r.log.Info("weeek sync: team=%s project=%d the project changed since the claim; nothing is written", key, n.claimed.ProjectID)
 		return Report{Status: StatusAddressChanged}
 	}
 	n.rec = rec
@@ -379,14 +377,6 @@ func (n *run) steps() ending {
 		return ending{kind: endError, err: &passError{class: ClassProjectUnavailable, text: textProjectMissing}}
 	}
 	n.p.Project = snap
-	if n.ref.BoardID != 0 {
-		// The bridge of the v1 steps (bridge.go).
-		v1, found, read := v1Board(snap, n.ref.BoardID)
-		if !found {
-			return ending{kind: endError, err: &passError{class: ClassBoardUnavailable, text: textBoardMissing}}
-		}
-		n.p.Snapshot, n.p.v1Read = v1, read
-	}
 	n.snapshotComplete = true
 	n.p.snapshotFailures(withTags)
 
@@ -568,8 +558,6 @@ func (n *run) finish(end ending) Report {
 			}
 		case ClassProjectUnavailable:
 			reason = binding.SuspendedProjectUnavailable
-		case ClassBoardUnavailable:
-			reason = binding.SuspendedBoardUnavailable
 		case ClassWriteUnconfirmed:
 			key := n.p.UnconfirmedKey
 			if key == "" {
@@ -622,11 +610,11 @@ func (n *run) finish(end ending) Report {
 		res.Names = n.names()
 	}
 	// The degradation is computed by P4 from the whole snapshot and the cards:
-	// a pass that did not get through P4, or did not read every board it works
-	// over, has nothing to replace it with, and the block stays as it is. The
-	// skips are the readout of a whole pass: a status step that did not go over
-	// every card leaves the ones of the record.
-	if n.p4Ran && !n.p.keepDegraded && n.boardsRead() {
+	// a pass that did not get through P4, or did not read every board of the
+	// project, has nothing to replace it with, and the block stays as it is.
+	// The skips are the readout of a whole pass: a status step that did not go
+	// over every card leaves the ones of the record.
+	if n.p4Ran && n.boardsRead() {
 		d := cloneDegraded(n.p.Degraded)
 		if !n.p.SkipsDone && fresh.Degraded != nil {
 			d.Skips = slices.Clone(fresh.Degraded.Skips)
@@ -692,12 +680,8 @@ func (n *run) finish(end ending) Report {
 	return rep
 }
 
-// boardsRead says the pass read every board it works over: the board of a v1
-// record, else every board of the project.
+// boardsRead says the pass read every board of the project.
 func (n *run) boardsRead() bool {
-	if n.ref.BoardID != 0 {
-		return n.p.v1Read
-	}
 	return n.snapshotComplete && !slices.ContainsFunc(n.p.Project.Boards, func(b client.BoardSnapshot) bool { return !b.Read })
 }
 
@@ -778,8 +762,7 @@ func (n *run) tokenVerdict(ctx context.Context, pe *passError) (*passError, bind
 }
 
 // names is the refresh of the cache of the names, from the snapshot of the
-// project: the project and, when they were read, the tags of the workspace; on
-// a v1 record also its board and, when the board was read, its columns.
+// project: the project and, when they were read, the tags of the workspace.
 func (n *run) names() *binding.Names {
 	out := &binding.Names{ProjectName: n.p.Project.ProjectName}
 	if n.p.Project.TagsRead {
@@ -788,27 +771,12 @@ func (n *run) names() *binding.Names {
 			out.Tags[t.ID] = t.Title
 		}
 	}
-	if n.ref.BoardID == 0 {
-		return out
-	}
-	out.BoardName = n.p.Snapshot.BoardName
-	if n.p.v1Read {
-		out.Columns = make(map[int64]string, len(n.p.Snapshot.Columns))
-		for _, c := range n.p.Snapshot.Columns {
-			out.Columns[c.ID] = c.Name
-		}
-	}
 	return out
 }
 
 func cloneDegraded(d binding.Degraded) binding.Degraded {
-	out := binding.Degraded{
+	return binding.Degraded{
 		Rows:  append([]binding.DegradedRow(nil), d.Rows...),
 		Skips: append([]binding.DegradedSkip(nil), d.Skips...),
 	}
-	if d.Entry != nil {
-		e := *d.Entry
-		out.Entry = &e
-	}
-	return out
 }

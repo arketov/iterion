@@ -198,9 +198,15 @@ func (l *local) saveToken() {
 
 func (l *local) createBinding(enabled bool) {
 	l.t.Helper()
+	filter := false
 	if _, err := l.bindings.Create(ctx, binding.LocalKey, binding.Settings{
-		ProjectID: pid, BoardID: bid,
-		Mapping:         []binding.MapRow{{State: "backlog", ColumnID: colTodo}, {State: "done", ColumnID: colDone}},
+		ProjectID:      pid,
+		ImportRules:    []binding.ImportRule{{State: "inbox", ColumnName: "Todo"}},
+		AssigneeFilter: &filter,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
+		},
 		IntervalSeconds: 120,
 	}); err != nil {
 		l.t.Fatalf("create binding: %v", err)

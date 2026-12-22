@@ -92,9 +92,15 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	if err := tm.Save(c, token.SaveInput{Value: tok, APIHost: srv.Host()}); err != nil {
 		t.Fatalf("save token: %v", err)
 	}
+	filter := false
 	if _, err := bindings.Create(c, team, binding.Settings{
-		ProjectID: pid, BoardID: bid,
-		Mapping:         []binding.MapRow{{State: "backlog", ColumnID: colTodo}, {State: "done", ColumnID: colDone}},
+		ProjectID:      pid,
+		ImportRules:    []binding.ImportRule{{State: "inbox", ColumnName: "Todo"}},
+		AssigneeFilter: &filter,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
+		},
 		IntervalSeconds: 120,
 	}); err != nil {
 		t.Fatalf("create: %v", err)

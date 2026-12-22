@@ -109,8 +109,7 @@ type WeeekTagRow struct {
 
 // WeeekSuspension is the suspension of the binding.
 type WeeekSuspension struct {
-	// Reason is token, project_unavailable, write_unconfirmed or, on a v1
-	// record, board_unavailable.
+	// Reason is token, project_unavailable or write_unconfirmed.
 	Reason string `json:"reason"`
 	Since  string `json:"since,omitempty"`
 }

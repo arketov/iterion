@@ -844,8 +844,6 @@ func suspensionName(reason string) string {
 	switch reason {
 	case "token":
 		return "token"
-	case "board_unavailable":
-		return "project or board unavailable"
 	case "project_unavailable":
 		return "project unavailable"
 	case "write_unconfirmed":

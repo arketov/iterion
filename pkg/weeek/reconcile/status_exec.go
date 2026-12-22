@@ -92,12 +92,6 @@ func stepPlanStatus(ctx context.Context, p *Pass) error {
 		MarkCompletedOnDone: b.MarkCompletedOnDone, CloseOnCompleted: b.CloseOnCompleted,
 		Board: p.Board, Boards: p.Project.Boards, Cards: p.Cards, Now: p.Now(),
 	})
-	// A v1 record has no map by names: its whole degradation is its entry
-	// state, and it stays as it was while its board is not read.
-	if p.Ref.BoardID != 0 {
-		p.Degraded = binding.Degraded{Entry: entryDegradation(p.Board, b.EntryState, b.Degraded, p.ClaimedAt)}
-		p.keepDegraded = p.keepDegraded || !p.v1Read
-	}
 	// The skips are the readout of this pass alone: the cards put theirs back
 	// as they are carried out.
 	p.Degraded.Skips = nil

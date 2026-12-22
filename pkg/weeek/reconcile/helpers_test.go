@@ -154,11 +154,16 @@ func newHarness(t *testing.T) *harness {
 
 	clock := &fakeClock{t: t0}
 	store := binding.NewMemoryStore(binding.WithClock(clock.Now))
+	// Every open task of the two columns is imported into inbox, whoever it is
+	// assigned to; the two columns also carry backlog and done.
+	off := false
 	if _, err := store.Create(ctx, teamKey, binding.Settings{
-		ProjectID: pid, ProjectName: "stale project", BoardID: bid, BoardName: "stale board",
-		Mapping: []binding.MapRow{
-			{State: "backlog", ColumnID: colTodo, ColumnName: "stale todo"},
-			{State: "done", ColumnID: colDone},
+		ProjectID: pid, ProjectName: "stale project",
+		ImportRules:    rules("Todo", "inbox", "Finished", "inbox"),
+		AssigneeFilter: &off,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
 		},
 		IntervalSeconds: 120,
 	}); err != nil {
@@ -249,7 +254,7 @@ func (h *harness) get() binding.Binding {
 func (h *harness) seed(res binding.Result) {
 	h.t.Helper()
 	claimed := h.claim()
-	ref := binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID, BoardID: claimed.BoardID}
+	ref := binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID}
 	if res.LastPass.Outcome == "" {
 		res.LastPass.Outcome = binding.OutcomeError
 	}

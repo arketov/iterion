@@ -13,9 +13,10 @@ import (
 // The contract suite of the binding store (layer К, row НФТ-3.1): ONE set of
 // checks run by the memory store, the file store in a temporary directory, two
 // file instances over one file and Mongo. The concurrency checks use real
-// goroutines. The checks below are the ones of the v1 record, kept while its
-// consumers live (numbered as in the v1 data-model.md); runSuiteV2 holds the
-// checks of the v2 list.
+// goroutines. The checks below are the ones of the first format, carried over
+// onto the record of the second (guard О11: the data is replaced, the
+// expectations are not weakened; numbered as in the v1 data-model.md);
+// runSuiteV2 holds the checks of the v2 list.
 func runSuite(t *testing.T, mk newHarness) {
 	t.Helper()
 	checks := []struct {
@@ -61,7 +62,7 @@ func runSuite(t *testing.T, mk newHarness) {
 func check01AbsentBinding(t *testing.T, h *harness) {
 	ctx, s := h.ctx, h.store
 	now := h.clock.Now()
-	pass := PassRef{Owner: "o", ProjectID: 101, BoardID: 202}
+	pass := PassRef{Owner: "o", ProjectID: 101}
 	ops := map[string]func() error{
 		"Get":             func() error { _, err := s.Get(ctx, "nope"); return err },
 		"UpdateSettings":  func() error { _, err := s.UpdateSettings(ctx, "nope", validSettings()); return err },
@@ -83,10 +84,9 @@ func check01AbsentBinding(t *testing.T, h *harness) {
 func check02CreateAndRead(t *testing.T, h *harness) {
 	in := Settings{
 		ProjectID: 1<<31 + 5, ProjectName: "P",
-		BoardID: MaxID, BoardName: "B",
-		Mapping: []MapRow{
-			{State: "backlog", ColumnID: 1 << 40, ColumnName: "Backlog"},
-			{State: "done", ColumnID: MaxID},
+		TagMap: []TagRow{
+			{TagID: 1 << 40, TagTitle: "bug", Label: "bug"},
+			{TagID: MaxID, Label: "ui"},
 		},
 	}
 	created, err := h.store.Create(h.ctx, "team-a", in)
@@ -95,17 +95,17 @@ func check02CreateAndRead(t *testing.T, h *harness) {
 	}
 	got := h.get(t, "team-a")
 	sameRecord(t, got, created, "the record read back")
-	if got.ProjectID != 1<<31+5 || got.BoardID != MaxID {
-		t.Fatalf("ids lost: project %d board %d", got.ProjectID, got.BoardID)
+	if got.ProjectID != 1<<31+5 {
+		t.Fatalf("ids lost: project %d", got.ProjectID)
 	}
-	if got.Mapping[0].ColumnID != 1<<40 || got.Mapping[1].ColumnID != MaxID {
-		t.Fatalf("column ids lost: %+v", got.Mapping)
+	if got.TagMap[0].TagID != 1<<40 || got.TagMap[1].TagID != MaxID {
+		t.Fatalf("tag ids lost: %+v", got.TagMap)
 	}
 	if got.Enabled || got.Suspended() {
 		t.Fatalf("a new binding must be disabled: %+v", got)
 	}
-	if got.IntervalSeconds != DefaultIntervalSeconds || got.EntryState != DefaultEntryState {
-		t.Fatalf("defaults: interval %d, entry %q", got.IntervalSeconds, got.EntryState)
+	if got.IntervalSeconds != DefaultIntervalSeconds || !got.AssigneeFilter || !got.CloseOnCompleted {
+		t.Fatalf("defaults: interval %d, filter %v, close %v", got.IntervalSeconds, got.AssigneeFilter, got.CloseOnCompleted)
 	}
 	want := Norm(h.clock.Now())
 	if !got.CreatedAt.Equal(want) || !got.UpdatedAt.Equal(want) {
@@ -183,20 +183,20 @@ func check05Copies(t *testing.T, h *harness) {
 	pass := h.mustClaim(t, "a", "o", h.clock.Now())
 	r := errResult(h.clock.Now())
 	r.Degraded = Replace(Degraded{
-		Rows:  []DegradedRow{{State: "done", ColumnID: 304, Reason: DegradedColumnMissing, Affected: 1, Since: h.clock.Now()}},
-		Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: h.clock.Now()},
+		Rows:  []DegradedRow{{List: ListStatusMap, State: "done", ColumnName: "Done", Reason: DegradedColumnMissing, Affected: 1, Since: h.clock.Now()}},
+		Skips: []DegradedSkip{{TaskID: 7, BoardTitle: "Sprint", ColumnName: "Done", Reason: SkipColumnAbsent}},
 	})
 	r.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 1})
 	h.record(t, "a", pass, r)
 	want := h.get(t, "a")
 
 	got := h.get(t, "a")
-	got.Mapping[0].State = "changed"
+	got.StatusMap[0].State = "changed"
 	got.LastPass.Counters.Created = 77
 	got.LastError.Message = "changed"
 	got.Unconfirmed.Streak = 77
 	got.Degraded.Rows[0].State = "changed"
-	got.Degraded.Entry.Reason = "changed"
+	got.Degraded.Skips[0].BoardTitle = "changed"
 	got.ProjectName = "changed"
 	sameRecord(t, h.get(t, "a"), want, "the stored record after the change of a returned one")
 
@@ -204,7 +204,7 @@ func check05Copies(t *testing.T, h *harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list[0].Mapping[0].State = "changed"
+	list[0].StatusMap[0].State = "changed"
 	list[0].Degraded.Rows[0].State = "changed"
 	sameRecord(t, h.get(t, "a"), want, "the stored record after the change of a listed one")
 }
@@ -212,7 +212,7 @@ func check05Copies(t *testing.T, h *harness) {
 // 6.
 func check06FieldList(t *testing.T, h *harness) {
 	want := []string{
-		"team_id", "project_id", "project_name", "board_id", "board_name", "mapping", "entry_state",
+		"team_id", "project_id", "project_name",
 		"import_rules", "assignee_filter", "assignee_members", "member_names", "status_map", "tag_map",
 		"mark_completed_on_done", "close_on_completed", "comments_from_weeek", "comments_to_weeek",
 		"comment_prefix", "comments_from_weeek_since", "comments_to_weeek_since",
@@ -235,9 +235,12 @@ func check06FieldList(t *testing.T, h *harness) {
 // 7.
 func check07Violations(t *testing.T, h *harness) {
 	dupState := validSettings()
-	dupState.Mapping = []MapRow{{State: "ready", ColumnID: 11}, {State: "ready", ColumnID: 12}}
+	dupState.StatusMap = []StatusRow{{State: "ready", ColumnName: "Eleven"}, {State: "ready", ColumnName: "Twelve"}}
 	dupColumn := validSettings()
-	dupColumn.Mapping = []MapRow{{State: "ready", ColumnID: 11}, {State: "done", ColumnID: 11}}
+	dupColumn.StatusMap = []StatusRow{{State: "ready", ColumnName: "Eleven"}, {State: "done", ColumnName: "eleven"}}
+	tag := func(id int64) func(s *Settings) {
+		return func(s *Settings) { s.TagMap = []TagRow{{TagID: id, Label: "l"}} }
+	}
 	cases := []struct {
 		name  string
 		key   string
@@ -251,17 +254,17 @@ func check07Violations(t *testing.T, h *harness) {
 		{name: "project id 0", key: "k", edit: func(s *Settings) { s.ProjectID = 0 }, code: ViolationProjectIDInvalid, field: "project_id"},
 		{name: "project id negative", key: "k", edit: func(s *Settings) { s.ProjectID = -3 }, code: ViolationProjectIDInvalid, field: "project_id"},
 		{name: "project id above 2^53-1", key: "k", edit: func(s *Settings) { s.ProjectID = MaxID + 1 }, code: ViolationProjectIDInvalid, field: "project_id"},
-		{name: "board id 0", key: "k", edit: func(s *Settings) { s.BoardID = 0 }, code: ViolationBoardIDInvalid, field: "board_id"},
-		{name: "board id negative", key: "k", edit: func(s *Settings) { s.BoardID = -1 }, code: ViolationBoardIDInvalid, field: "board_id"},
-		{name: "board id above 2^53-1", key: "k", edit: func(s *Settings) { s.BoardID = MaxID + 1 }, code: ViolationBoardIDInvalid, field: "board_id"},
+		{name: "tag id 0", key: "k", edit: tag(0), code: ViolationTagMapTagInvalid, field: "tag_map[0].tag_id"},
+		{name: "tag id negative", key: "k", edit: tag(-1), code: ViolationTagMapTagInvalid, field: "tag_map[0].tag_id"},
+		{name: "tag id above 2^53-1", key: "k", edit: tag(MaxID + 1), code: ViolationTagMapTagInvalid, field: "tag_map[0].tag_id"},
 		{name: "interval 59", key: "k", edit: func(s *Settings) { s.IntervalSeconds = 59 }, code: ViolationIntervalTooShort, field: "interval_seconds", has: []string{"59", "60"}},
 		{name: "interval negative", key: "k", edit: func(s *Settings) { s.IntervalSeconds = -1 }, code: ViolationIntervalTooShort, field: "interval_seconds"},
 		{name: "interval 315360001", key: "k", edit: func(s *Settings) { s.IntervalSeconds = 315360001 }, code: ViolationIntervalTooLong, field: "interval_seconds", has: []string{"315360001"}},
-		{name: "empty row state", key: "k", edit: func(s *Settings) { s.Mapping[0].State = "" }, code: ViolationMappingStateEmpty, field: "mapping[0].state"},
-		{name: "column id 0", key: "k", edit: func(s *Settings) { s.Mapping[1].ColumnID = 0 }, code: ViolationMappingColumnInvalid, field: "mapping[1].column_id"},
-		{name: "column id above 2^53-1", key: "k", edit: func(s *Settings) { s.Mapping[1].ColumnID = MaxID + 1 }, code: ViolationMappingColumnInvalid, field: "mapping[1].column_id"},
-		{name: "one state in two rows", key: "k", set: &dupState, code: ViolationStateDuplicated, field: "mapping[1].state", has: []string{"ready", "11", "12"}},
-		{name: "one column in two rows", key: "k", set: &dupColumn, code: ViolationColumnDuplicated, field: "mapping[1].column_id", has: []string{"11", "ready", "done"}},
+		{name: "empty row state", key: "k", edit: func(s *Settings) { s.StatusMap[0].State = "" }, code: ViolationStatusMapStateEmpty, field: "status_map[0].state"},
+		{name: "empty column name", key: "k", edit: func(s *Settings) { s.StatusMap[1].ColumnName = "" }, code: ViolationStatusMapColumnEmpty, field: "status_map[1].column_name"},
+		{name: "blank column name", key: "k", edit: func(s *Settings) { s.StatusMap[1].ColumnName = "  " }, code: ViolationStatusMapColumnEmpty, field: "status_map[1].column_name"},
+		{name: "one state in two rows", key: "k", set: &dupState, code: ViolationStatusMapStateDuplicated, field: "status_map[1].state", has: []string{"ready", "Eleven", "Twelve"}},
+		{name: "one column in two rows", key: "k", set: &dupColumn, code: ViolationStatusMapColumnDuplicated, field: "status_map[1].column_name", has: []string{"Eleven", "ready", "done"}},
 	}
 	for _, c := range cases {
 		s := validSettings()
@@ -312,35 +315,36 @@ func check08Boundaries(t *testing.T, h *harness) {
 			t.Fatal(err)
 		}
 	}
-	empty := Settings{ProjectID: MaxID, BoardID: MaxID}
+	empty := Settings{ProjectID: MaxID}
 	b, err := h.store.Create(h.ctx, "empty", empty)
 	if err != nil {
 		t.Fatalf("empty map and the biggest id: %v", err)
 	}
-	if len(b.Mapping) != 0 || b.ProjectID != MaxID {
+	if len(b.StatusMap) != 0 || b.ProjectID != MaxID {
 		t.Fatalf("empty map: %+v", b)
 	}
 	if b.IntervalSeconds != DefaultIntervalSeconds {
 		t.Fatalf("interval 0 became %d, want %d", b.IntervalSeconds, DefaultIntervalSeconds)
 	}
-	if b.EntryState != DefaultEntryState {
-		t.Fatalf("empty entry state became %q, want %q", b.EntryState, DefaultEntryState)
+	if !b.AssigneeFilter || !b.CloseOnCompleted {
+		t.Fatalf("switches that are on by default: filter %v, close %v", b.AssigneeFilter, b.CloseOnCompleted)
 	}
 	// The defaults apply to an edit too.
-	e, err := h.store.UpdateSettings(h.ctx, "empty", Settings{ProjectID: 5, BoardID: 6})
-	if err != nil || e.IntervalSeconds != DefaultIntervalSeconds || e.EntryState != DefaultEntryState {
+	e, err := h.store.UpdateSettings(h.ctx, "empty", Settings{ProjectID: 5})
+	if err != nil || e.IntervalSeconds != DefaultIntervalSeconds || !e.AssigneeFilter || !e.CloseOnCompleted {
 		t.Fatalf("edit defaults: %+v, %v", e, err)
 	}
 	// Names are a display cache: too long a name is cut, never refused.
 	long := strings.Repeat("я", MaxNameLen+50)
 	s := validSettings()
-	s.ProjectName, s.BoardName = long, long
-	s.Mapping[0].ColumnName = long
+	s.ProjectName = long
+	s.TagMap = []TagRow{{TagID: 1, TagTitle: long, Label: "l"}}
+	s.AssigneeMembers = []Member{{ID: "m", Name: long}}
 	n, err := h.store.Create(h.ctx, "long", s)
 	if err != nil {
 		t.Fatalf("long names: %v", err)
 	}
-	if len([]rune(n.ProjectName)) != MaxNameLen || len([]rune(n.BoardName)) != MaxNameLen || len([]rune(n.Mapping[0].ColumnName)) != MaxNameLen {
+	if len([]rune(n.ProjectName)) != MaxNameLen || len([]rune(n.TagMap[0].TagTitle)) != MaxNameLen || len([]rune(n.AssigneeMembers[0].Name)) != MaxNameLen {
 		t.Fatalf("names not cut to %d characters", MaxNameLen)
 	}
 }
@@ -348,8 +352,9 @@ func check08Boundaries(t *testing.T, h *harness) {
 // 9.
 func check09ManyViolations(t *testing.T, h *harness) {
 	s := Settings{
-		ProjectID: 0, BoardID: -1, IntervalSeconds: 59,
-		Mapping: []MapRow{{State: "", ColumnID: 0}, {State: "a", ColumnID: 5}, {State: "a", ColumnID: 5}},
+		ProjectID: 0, IntervalSeconds: 59,
+		StatusMap: []StatusRow{{State: "", ColumnName: ""}, {State: "a", ColumnName: "Five"}, {State: "a", ColumnName: "Five"}},
+		TagMap:    []TagRow{{TagID: 0, Label: "l"}},
 	}
 	_, err := h.store.Create(h.ctx, "", s)
 	var ve *ValidationError
@@ -357,8 +362,8 @@ func check09ManyViolations(t *testing.T, h *harness) {
 		t.Fatalf("error = %v, want a *ValidationError", err)
 	}
 	for _, code := range []string{
-		ViolationTeamRequired, ViolationProjectIDInvalid, ViolationBoardIDInvalid, ViolationIntervalTooShort,
-		ViolationMappingStateEmpty, ViolationMappingColumnInvalid, ViolationStateDuplicated, ViolationColumnDuplicated,
+		ViolationTeamRequired, ViolationProjectIDInvalid, ViolationTagMapTagInvalid, ViolationIntervalTooShort,
+		ViolationStatusMapStateEmpty, ViolationStatusMapColumnEmpty, ViolationStatusMapStateDuplicated, ViolationStatusMapColumnDuplicated,
 	} {
 		if !ve.Has(code) {
 			t.Errorf("the list lacks %s: %+v", code, ve.Violations)
@@ -378,17 +383,17 @@ func check10EditSettings(t *testing.T, h *harness) {
 
 	h.clock.Advance(time.Hour)
 	next := Settings{
-		ProjectID: 101, ProjectName: "Dev 2", BoardID: 202, BoardName: "Sprint 2",
-		Mapping:         []MapRow{{State: "review", ColumnID: 777, ColumnName: "Review"}},
-		EntryState:      "backlog",
+		ProjectID: 101, ProjectName: "Dev 2",
+		StatusMap:       []StatusRow{{State: "review", ColumnName: "Review"}},
+		CommentPrefix:   "[{{bot}}] ",
 		IntervalSeconds: 600,
 	}
 	got, err := h.store.UpdateSettings(h.ctx, "a", next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ProjectName != "Dev 2" || got.BoardName != "Sprint 2" || got.EntryState != "backlog" || got.IntervalSeconds != 600 ||
-		len(got.Mapping) != 1 || got.Mapping[0].State != "review" || got.Mapping[0].ColumnID != 777 {
+	if got.ProjectName != "Dev 2" || got.CommentPrefix != "[{{bot}}] " || got.IntervalSeconds != 600 ||
+		len(got.StatusMap) != 1 || got.StatusMap[0].State != "review" || got.StatusMap[0].ColumnName != "Review" {
 		t.Fatalf("settings were not replaced whole: %+v", got)
 	}
 	if !got.UpdatedAt.After(before.UpdatedAt) {
@@ -399,8 +404,8 @@ func check10EditSettings(t *testing.T, h *harness) {
 	}
 	// Everything that is not a setting stays.
 	want := before
-	want.ProjectName, want.BoardName, want.EntryState, want.IntervalSeconds = got.ProjectName, got.BoardName, got.EntryState, got.IntervalSeconds
-	want.Mapping, want.UpdatedAt = got.Mapping, got.UpdatedAt
+	want.ProjectName, want.CommentPrefix, want.IntervalSeconds = got.ProjectName, got.CommentPrefix, got.IntervalSeconds
+	want.StatusMap, want.UpdatedAt = got.StatusMap, got.UpdatedAt
 	sameRecord(t, got, want, "the record after the edit")
 	sameRecord(t, h.get(t, "a"), got, "the record read after the edit")
 	if !got.Enabled || got.LastPass == nil || got.FailureStreak != 1 || got.LastError == nil || got.SyncLeaseOwner != "o" || got.LastSyncedAt.IsZero() {
@@ -411,84 +416,88 @@ func check10EditSettings(t *testing.T, h *harness) {
 // 11.
 func check11EditHistory(t *testing.T, h *harness) {
 	now := h.clock.Now()
+	// The degradation of the seed: a row of the import rules, a row of the
+	// status map and a skip of a column of the status map.
+	base := func() Settings {
+		s := validSettings()
+		s.ImportRules = []ImportRule{{ColumnName: "All", State: "backlog"}}
+		return s
+	}
 	setup := func(key string) PassRef {
 		pass := h.start(t, key, "o", now)
+		if _, err := h.store.UpdateSettings(h.ctx, key, base()); err != nil {
+			t.Fatal(err)
+		}
 		r := errResult(now)
 		r.RetryNotBefore = now.Add(time.Minute)
 		r.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 2})
 		r.Degraded = Replace(Degraded{
 			Rows: []DegradedRow{
-				{State: "backlog", ColumnID: 301, Reason: DegradedColumnMissing, Affected: 2, Since: now},
-				{State: "done", ColumnID: 304, Reason: DegradedStateMissing, Affected: 1, Since: now},
+				{List: ListImportRules, State: "backlog", ColumnName: "All", Reason: DegradedColumnMissing, Affected: 2, Since: now},
+				{List: ListStatusMap, State: "done", ColumnName: "Done", Reason: DegradedStateMissing, Affected: 1, Since: now},
 			},
-			Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: now},
+			Skips: []DegradedSkip{{TaskID: 1, BoardTitle: "Sprint", ColumnName: "Backlog", Reason: SkipColumnAbsent}},
 		})
 		h.record(t, key, pass, r)
 		return pass
 	}
 
-	// Same address: only the rows that stay (same state and column) and the
-	// unchanged entry state keep their degradation.
+	// Same address: only the rows that stay (same state and column name) and
+	// the skip of a column the map still names keep their degradation.
 	setup("same")
-	s := validSettings()
-	s.Mapping = []MapRow{{State: "backlog", ColumnID: 301}, {State: "done", ColumnID: 999}}
+	s := base()
+	s.StatusMap = []StatusRow{{State: "backlog", ColumnName: "Backlog"}, {State: "done", ColumnName: "Elsewhere"}}
 	got, err := h.store.UpdateSettings(h.ctx, "same", s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Degraded == nil || len(got.Degraded.Rows) != 1 || got.Degraded.Rows[0].State != "backlog" || got.Degraded.Entry == nil {
-		t.Fatalf("degradation after an edit that keeps one row and the entry state: %+v", got.Degraded)
+	if got.Degraded == nil || len(got.Degraded.Rows) != 1 || got.Degraded.Rows[0].State != "backlog" || len(got.Degraded.Skips) != 1 {
+		t.Fatalf("degradation after an edit that keeps one row and the column of the skip: %+v", got.Degraded)
 	}
 	if got.LastPass == nil || got.FailureStreak != 1 || got.RetryNotBefore.IsZero() || got.Unconfirmed == nil {
 		t.Fatalf("an edit without an address change erased the history: %+v", got)
 	}
-	s.EntryState = "ready"
+	s.StatusMap = []StatusRow{{State: "backlog", ColumnName: "Ready"}}
 	got, err = h.store.UpdateSettings(h.ctx, "same", s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Degraded == nil || got.Degraded.Entry != nil || len(got.Degraded.Rows) != 1 {
-		t.Fatalf("a changed entry state keeps its degradation: %+v", got.Degraded)
+	if got.Degraded == nil || len(got.Degraded.Skips) != 0 || len(got.Degraded.Rows) != 1 {
+		t.Fatalf("a column that left the map keeps its skip: %+v", got.Degraded)
 	}
-	s.Mapping = nil
+	s.StatusMap, s.ImportRules = nil, nil
 	got, err = h.store.UpdateSettings(h.ctx, "same", s)
 	if err != nil || got.Degraded != nil {
 		t.Fatalf("no row left, so no degradation: %+v, %v", got.Degraded, err)
 	}
 
-	// A different board, then a different project: the history starts over.
-	for name, edit := range map[string]func(s *Settings){
-		"board":   func(s *Settings) { s.BoardID = 999 },
-		"project": func(s *Settings) { s.ProjectID = 999 },
-	} {
-		key := "addr-" + name
-		pass := setup(key)
-		s := validSettings()
-		edit(&s)
-		got, err := h.store.UpdateSettings(h.ctx, key, s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.LastPass != nil || got.LastError != nil || got.FailureStreak != 0 || !got.RetryNotBefore.IsZero() ||
-			got.Unconfirmed != nil || got.Degraded != nil || !got.LastSyncedAt.IsZero() {
-			t.Fatalf("%s change kept the history of the previous board: %+v", name, got)
-		}
-		if !got.Enabled || got.SyncLeaseOwner != pass.Owner || got.SyncLeaseUntil.IsZero() {
-			t.Fatalf("%s change lost `enabled` or the lease: %+v", name, got)
-		}
-		sameRecord(t, h.get(t, key), got, name+" change read back")
+	// A different project: the history starts over.
+	pass := setup("addr")
+	s = base()
+	s.ProjectID = 999
+	got, err = h.store.UpdateSettings(h.ctx, "addr", s)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if got.LastPass != nil || got.LastError != nil || got.FailureStreak != 0 || !got.RetryNotBefore.IsZero() ||
+		got.Unconfirmed != nil || got.Degraded != nil || !got.LastSyncedAt.IsZero() {
+		t.Fatalf("a change of the project kept the history of the previous one: %+v", got)
+	}
+	if !got.Enabled || got.SyncLeaseOwner != pass.Owner || got.SyncLeaseUntil.IsZero() {
+		t.Fatalf("a change of the project lost `enabled` or the lease: %+v", got)
+	}
+	sameRecord(t, h.get(t, "addr"), got, "the change of the project read back")
 
 	// The suspension stays through a change of the address.
-	pass := setup("susp")
-	if ok, err := h.store.Suspend(h.ctx, "susp", pass, SuspendedBoardUnavailable, now); err != nil || !ok {
+	pass = setup("susp")
+	if ok, err := h.store.Suspend(h.ctx, "susp", pass, SuspendedProjectUnavailable, now); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
 	s = validSettings()
-	s.BoardID = 4242
+	s.ProjectID = 4242
 	got, err = h.store.UpdateSettings(h.ctx, "susp", s)
-	if err != nil || got.SuspendedReason != SuspendedBoardUnavailable || !got.Enabled {
-		t.Fatalf("suspension after a change of the board: %+v, %v", got, err)
+	if err != nil || got.SuspendedReason != SuspendedProjectUnavailable || !got.Enabled {
+		t.Fatalf("suspension after a change of the project: %+v, %v", got, err)
 	}
 }
 
@@ -517,7 +526,7 @@ func check12EnableDisable(t *testing.T, h *harness) {
 	r := errResult(now)
 	r.RetryNotBefore = now.Add(10 * time.Minute)
 	r.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 2})
-	r.Degraded = Replace(Degraded{Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: now}})
+	r.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Done", Reason: SkipColumnAbsent}}})
 	h.record(t, "a", pass, r)
 	h.release(t, "a", "o")
 	kept, err := h.store.Enable(h.ctx, "a")
@@ -556,7 +565,7 @@ func check12EnableDisable(t *testing.T, h *harness) {
 	}
 
 	// Enabling a suspended binding lifts the suspension, whatever the reason.
-	for _, reason := range []SuspendedReason{SuspendedToken, SuspendedBoardUnavailable, SuspendedWriteUnconfirmed} {
+	for _, reason := range []SuspendedReason{SuspendedToken, SuspendedProjectUnavailable, SuspendedWriteUnconfirmed} {
 		key := "s-" + string(reason)
 		pass := h.start(t, key, "o", now)
 		h.record(t, key, pass, errResult(now))
@@ -582,7 +591,7 @@ func check13ClearSuspension(t *testing.T, h *harness) {
 	h.release(t, "a", "o")
 
 	before := h.get(t, "a")
-	got, applied, err := h.store.ClearSuspension(h.ctx, "a", SuspendedBoardUnavailable)
+	got, applied, err := h.store.ClearSuspension(h.ctx, "a", SuspendedProjectUnavailable)
 	if err != nil || applied {
 		t.Fatalf("a non-matching reason: applied %v, %v", applied, err)
 	}
@@ -690,8 +699,8 @@ func check15ClaimCAS(t *testing.T, h *harness) {
 	// The returned record carries the address the pass holds.
 	h.release(t, "a", b.SyncLeaseOwner)
 	got, ok, err := h.store.Claim(h.ctx, "a", b.LastSyncedAt, at.Add(time.Hour), "next", LeaseTTL)
-	if err != nil || !ok || got.ProjectID != 101 || got.BoardID != 202 {
-		t.Fatalf("claim returned %+v ok=%v err=%v, want the address 101/202", got, ok, err)
+	if err != nil || !ok || got.ProjectID != 101 {
+		t.Fatalf("claim returned %+v ok=%v err=%v, want the project 101", got, ok, err)
 	}
 
 	// An owner is required.
@@ -905,7 +914,7 @@ func check21Suspend(t *testing.T, h *harness) {
 		t.Fatalf("after the suspension: %+v", b)
 	}
 	// The first reason stays.
-	ok, err = h.store.Suspend(h.ctx, "a", pass, SuspendedBoardUnavailable, at.Add(time.Minute))
+	ok, err = h.store.Suspend(h.ctx, "a", pass, SuspendedProjectUnavailable, at.Add(time.Minute))
 	if err != nil || ok {
 		t.Fatalf("a second suspension: applied=%v err=%v", ok, err)
 	}
@@ -926,7 +935,7 @@ func check21Suspend(t *testing.T, h *harness) {
 
 	// A caller that does not own the lease.
 	pass2 := h.start(t, "b", "owner", at)
-	_, err = h.store.Suspend(h.ctx, "b", PassRef{Owner: "stranger", ProjectID: pass2.ProjectID, BoardID: pass2.BoardID}, SuspendedToken, at)
+	_, err = h.store.Suspend(h.ctx, "b", PassRef{Owner: "stranger", ProjectID: pass2.ProjectID}, SuspendedToken, at)
 	wantErr(t, err, ErrLeaseLost, "suspension by a non-owner")
 	if h.get(t, "b").Suspended() {
 		t.Fatal("a refused suspension was written")
@@ -961,8 +970,8 @@ func check22RecordResult(t *testing.T, h *harness) {
 		RetryNotBefore: t0.Add(time.Minute),
 		Unconfirmed:    Replace(Unconfirmed{Key: "move:5", Streak: 1}),
 		Degraded: Replace(Degraded{
-			Rows:  []DegradedRow{{State: "done", ColumnID: 304, Reason: DegradedColumnMissing, ColumnName: "Done", Affected: 3, Since: t0}},
-			Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: t0},
+			Rows:  []DegradedRow{{List: ListStatusMap, State: "done", ColumnName: "Done", Reason: DegradedColumnMissing, Affected: 3, Since: t0}},
+			Skips: []DegradedSkip{{TaskID: 7, BoardTitle: "Sprint", ColumnName: "Done", Reason: SkipColumnAbsent}},
 		}),
 	}
 	h.record(t, "a", pass, first)
@@ -974,7 +983,7 @@ func check22RecordResult(t *testing.T, h *harness) {
 	if b.FailureStreak != 1 || b.LastError == nil || b.LastError.Class != "weeek_rate_limited" || !b.RetryNotBefore.Equal(Norm(t0.Add(time.Minute))) {
 		t.Fatalf("streak, error or pause: %+v", b)
 	}
-	if b.Unconfirmed == nil || b.Unconfirmed.Streak != 1 || b.Degraded == nil || len(b.Degraded.Rows) != 1 || b.Degraded.Entry == nil {
+	if b.Unconfirmed == nil || b.Unconfirmed.Streak != 1 || b.Degraded == nil || len(b.Degraded.Rows) != 1 || len(b.Degraded.Skips) != 1 {
 		t.Fatalf("unconfirmed or degraded: %+v", b)
 	}
 	if !b.UpdatedAt.Equal(settings.UpdatedAt) {
@@ -1022,7 +1031,7 @@ func check22RecordResult(t *testing.T, h *harness) {
 
 	// A write that is not the owner's, or has an invalid body, writes nothing.
 	before := h.get(t, "a")
-	err := h.store.RecordResult(h.ctx, "a", PassRef{Owner: "stranger", ProjectID: pass.ProjectID, BoardID: pass.BoardID}, errResult(t0))
+	err := h.store.RecordResult(h.ctx, "a", PassRef{Owner: "stranger", ProjectID: pass.ProjectID}, errResult(t0))
 	wantErr(t, err, ErrLeaseLost, "result of a non-owner")
 	bad := okResult(t0)
 	bad.LastPass.Outcome = "maybe"
@@ -1034,8 +1043,8 @@ func check22RecordResult(t *testing.T, h *harness) {
 	bad.Unconfirmed = Replace(Unconfirmed{Key: "", Streak: 0})
 	wantViolation(t, h.store.RecordResult(h.ctx, "a", pass, bad), ViolationResultInvalid, "unconfirmed.key")
 	bad = okResult(t0)
-	bad.Degraded = Replace(Degraded{Entry: &DegradedEntry{Reason: "nonsense"}})
-	wantViolation(t, h.store.RecordResult(h.ctx, "a", pass, bad), ViolationDegradedInvalid, "degraded.entry.reason")
+	bad.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Done", Reason: "nonsense"}}})
+	wantViolation(t, h.store.RecordResult(h.ctx, "a", pass, bad), ViolationDegradedInvalid, "degraded.skips[0].reason")
 	sameRecord(t, h.get(t, "a"), before, "the record after refused results")
 
 	// After the lease is lost nothing is written.
@@ -1048,7 +1057,7 @@ func check22RecordResult(t *testing.T, h *harness) {
 func check23Names(t *testing.T, h *harness) {
 	t0 := h.clock.Now()
 	s := validSettings()
-	s.Mapping = []MapRow{{State: "backlog", ColumnID: 301, ColumnName: "Backlog"}, {State: "done", ColumnID: 304, ColumnName: "Done"}}
+	s.TagMap = []TagRow{{TagID: 301, TagTitle: "Backlog", Label: "one"}, {TagID: 304, TagTitle: "Done", Label: "two"}}
 	h.create(t, "a")
 	if _, err := h.store.UpdateSettings(h.ctx, "a", s); err != nil {
 		t.Fatal(err)
@@ -1057,23 +1066,28 @@ func check23Names(t *testing.T, h *harness) {
 		t.Fatal(err)
 	}
 	pass := h.mustClaim(t, "a", "o", t0)
+	statusMap := h.get(t, "a").StatusMap
 	r := okResult(t0)
 	r.Names = &Names{
-		ProjectName: "New project", BoardName: "New board",
-		Columns: map[int64]string{301: "Renamed backlog", 999: "A column that is not in the map"},
+		ProjectName: "New project",
+		Tags:        map[int64]string{301: "Renamed backlog", 999: "A tag that is not in the map"},
 	}
 	h.record(t, "a", pass, r)
 	b := h.get(t, "a")
-	if b.ProjectName != "New project" || b.BoardName != "New board" {
-		t.Fatalf("names: %q %q", b.ProjectName, b.BoardName)
+	if b.ProjectName != "New project" {
+		t.Fatalf("name: %q", b.ProjectName)
 	}
-	want := []MapRow{{State: "backlog", ColumnID: 301, ColumnName: "Renamed backlog"}, {State: "done", ColumnID: 304, ColumnName: "Done"}}
-	if !reflect.DeepEqual(b.Mapping, want) {
-		t.Fatalf("map after the names refresh:\n got  %+v\n want %+v", b.Mapping, want)
+	want := []TagRow{{TagID: 301, TagTitle: "Renamed backlog", Label: "one"}, {TagID: 304, TagTitle: "Done", Label: "two"}}
+	if !reflect.DeepEqual(b.TagMap, want) {
+		t.Fatalf("map after the names refresh:\n got  %+v\n want %+v", b.TagMap, want)
+	}
+	// The states and the column names of the status map are the operator's.
+	if !reflect.DeepEqual(b.StatusMap, statusMap) {
+		t.Fatalf("the names refresh touched the status map: %+v", b.StatusMap)
 	}
 	// Without Names the cache is left alone.
 	h.record(t, "a", pass, okResult(t0.Add(time.Minute)))
-	if got := h.get(t, "a"); got.ProjectName != "New project" || !reflect.DeepEqual(got.Mapping, want) {
+	if got := h.get(t, "a"); got.ProjectName != "New project" || !reflect.DeepEqual(got.TagMap, want) {
 		t.Fatalf("a result without names changed the cache: %+v", got)
 	}
 }
@@ -1090,7 +1104,8 @@ func check24EditVsResult(t *testing.T, h *harness) {
 		for i := 1; i <= n; i++ {
 			s := validSettings()
 			s.IntervalSeconds = 60 + i
-			s.Mapping[0].ColumnName = "name-" + string(rune('a'+i%26))
+			s.StatusMap[0].ColumnName = "name-" + string(rune('a'+i%26))
+			s.TagMap = []TagRow{{TagID: 31, Label: "bug"}}
 			if _, err := h.store.UpdateSettings(h.ctx, "a", s); err != nil {
 				t.Errorf("edit %d: %v", i, err)
 				return
@@ -1102,7 +1117,7 @@ func check24EditVsResult(t *testing.T, h *harness) {
 		for i := 1; i <= n; i++ {
 			r := okResult(t0)
 			r.LastPass.Counters.Created = i
-			r.Names = &Names{ProjectName: "project-" + string(rune('a'+i%26)), Columns: map[int64]string{301: "col-" + string(rune('a'+i%26))}}
+			r.Names = &Names{ProjectName: "project-" + string(rune('a'+i%26)), Tags: map[int64]string{31: "tag-" + string(rune('a'+i%26))}}
 			if err := h.store.RecordResult(h.ctx, "a", pass, r); err != nil {
 				t.Errorf("result %d: %v", i, err)
 				return
@@ -1117,8 +1132,9 @@ func check24EditVsResult(t *testing.T, h *harness) {
 	if b.LastPass == nil || b.LastPass.Counters.Created != n {
 		t.Fatalf("last_pass %+v, want the last result's: a result was lost", b.LastPass)
 	}
-	if len(b.Mapping) != 2 || b.Mapping[0].ColumnID != 301 || b.Mapping[1].ColumnID != 304 || b.Mapping[0].State != "backlog" {
-		t.Fatalf("the map was damaged: %+v", b.Mapping)
+	if len(b.StatusMap) != 2 || b.StatusMap[0].State != "backlog" || b.StatusMap[1].ColumnName != "Done" ||
+		len(b.TagMap) != 1 || b.TagMap[0].TagID != 31 || b.TagMap[0].Label != "bug" {
+		t.Fatalf("the maps were damaged: %+v %+v", b.StatusMap, b.TagMap)
 	}
 	if !b.Enabled || b.SyncLeaseOwner != "o" {
 		t.Fatalf("flag or lease lost: %+v", b)
@@ -1133,10 +1149,10 @@ func check24EditVsResult(t *testing.T, h *harness) {
 	seed.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 2})
 	seed.Degraded = Replace(Degraded{
 		Rows: []DegradedRow{
-			{State: "backlog", ColumnID: 301, Reason: DegradedColumnMissing, Affected: 1, Since: t0},
-			{State: "done", ColumnID: 304, Reason: DegradedColumnMissing, Affected: 2, Since: t0},
+			{List: ListStatusMap, State: "backlog", ColumnName: "Backlog", Reason: DegradedColumnMissing, Affected: 1, Since: t0},
+			{List: ListStatusMap, State: "done", ColumnName: "Done", Reason: DegradedColumnMissing, Affected: 2, Since: t0},
 		},
-		Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: t0},
+		Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Backlog", Reason: SkipColumnAbsent}},
 	})
 	h.record(t, "b", passB, seed)
 	wg.Add(2)
@@ -1145,7 +1161,7 @@ func check24EditVsResult(t *testing.T, h *harness) {
 		for i := 1; i <= n; i++ {
 			s := validSettings()
 			s.ProjectName = "edited-" + string(rune('a'+i%26))
-			s.Mapping = s.Mapping[:1]
+			s.StatusMap = s.StatusMap[:1]
 			if _, err := h.store.UpdateSettings(h.ctx, "b", s); err != nil {
 				t.Errorf("edit %d of b: %v", i, err)
 				return
@@ -1168,14 +1184,14 @@ func check24EditVsResult(t *testing.T, h *harness) {
 	if bb.ProjectName != "edited-"+string(rune('a'+n%26)) {
 		t.Fatalf("project_name %q, want the last edit's: a result rolled the name back", bb.ProjectName)
 	}
-	if bb.Degraded == nil || len(bb.Degraded.Rows) != 1 || bb.Degraded.Rows[0].ColumnID != 301 || bb.Degraded.Entry == nil {
-		t.Fatalf("degradation %+v, want only the row that stayed in the map (and the entry state): a result put the pruned row back", bb.Degraded)
+	if bb.Degraded == nil || len(bb.Degraded.Rows) != 1 || bb.Degraded.Rows[0].ColumnName != "Backlog" || len(bb.Degraded.Skips) != 1 {
+		t.Fatalf("degradation %+v, want only the row that stayed in the map (and the skip of its column): a result put the pruned row back", bb.Degraded)
 	}
 	if bb.Unconfirmed == nil || bb.Unconfirmed.Streak != 2 {
 		t.Fatalf("unconfirmed %+v: \"keep\" erased or changed it", bb.Unconfirmed)
 	}
-	if bb.LastPass == nil || bb.LastPass.Counters.Created != n || len(bb.Mapping) != 1 {
-		t.Fatalf("last_pass %+v or map %+v lost", bb.LastPass, bb.Mapping)
+	if bb.LastPass == nil || bb.LastPass.Counters.Created != n || len(bb.StatusMap) != 1 {
+		t.Fatalf("last_pass %+v or map %+v lost", bb.LastPass, bb.StatusMap)
 	}
 }
 
@@ -1242,8 +1258,7 @@ func check27Times(t *testing.T, h *harness) {
 	r := errResult(at)
 	r.RetryNotBefore = at.Add(time.Minute + 111*time.Nanosecond)
 	r.Degraded = Replace(Degraded{
-		Rows:  []DegradedRow{{State: "done", ColumnID: 304, Reason: DegradedStateMissing, Since: at.Add(7 * time.Nanosecond)}},
-		Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: at.Add(9 * time.Nanosecond)},
+		Rows: []DegradedRow{{List: ListStatusMap, State: "done", ColumnName: "Done", Reason: DegradedStateMissing, Since: at.Add(7 * time.Nanosecond)}},
 	})
 	h.record(t, "a", pass, r)
 	if ok, err := h.store.Suspend(h.ctx, "a", pass, SuspendedToken, at.Add(13*time.Nanosecond)); err != nil || !ok {
@@ -1276,52 +1291,52 @@ func check28AddressChanged(t *testing.T, h *harness) {
 	t0 := h.clock.Now()
 	pass := h.start(t, "a", "o", t0)
 
-	// The operator changes the board while the pass runs.
+	// The operator changes the project while the pass runs.
 	s := validSettings()
-	s.BoardID, s.BoardName = 909, "Another board"
-	s.ProjectName = "Another project"
+	s.ProjectID, s.ProjectName = 909, "Another project"
+	s.TagMap = []TagRow{{TagID: 31, TagTitle: "bug", Label: "bug"}}
 	if _, err := h.store.UpdateSettings(h.ctx, "a", s); err != nil {
 		t.Fatal(err)
 	}
 	before := h.get(t, "a")
 	if !before.LastSyncedAt.IsZero() || before.LastPass != nil || before.FailureStreak != 0 {
-		t.Fatalf("the change of the board did not start the history over: %+v", before)
+		t.Fatalf("the change of the project did not start the history over: %+v", before)
 	}
 
 	r := errResult(t0)
 	r.RetryNotBefore = t0.Add(time.Hour)
 	r.Unconfirmed = Replace(Unconfirmed{Key: "k", Streak: 3})
-	r.Degraded = Replace(Degraded{Entry: &DegradedEntry{Reason: DegradedStateMissing, Since: t0}})
-	r.Names = &Names{ProjectName: "Old project", BoardName: "Old board", Columns: map[int64]string{301: "Old name"}}
+	r.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Done", Reason: SkipColumnAbsent}}})
+	r.Names = &Names{ProjectName: "Old project", Tags: map[int64]string{31: "Old name"}}
 	err := h.store.RecordResult(h.ctx, "a", pass, r)
-	wantErr(t, err, ErrAddressChanged, "result of the previous board")
-	sameRecord(t, h.get(t, "a"), before, "the record after a rejected result (project_name, board_name, streak, pause, unconfirmed, degraded among the fields)")
+	wantErr(t, err, ErrAddressChanged, "result of the previous project")
+	sameRecord(t, h.get(t, "a"), before, "the record after a rejected result (project_name, tag titles, streak, pause, unconfirmed, degraded among the fields)")
 
 	ok, err := h.store.Suspend(h.ctx, "a", pass, SuspendedToken, t0)
-	wantErr(t, err, ErrAddressChanged, "suspension by the previous board's pass")
+	wantErr(t, err, ErrAddressChanged, "suspension by the previous project's pass")
 	if ok || h.get(t, "a").Suspended() {
-		t.Fatal("a suspension of the previous board was written")
+		t.Fatal("a suspension of the previous project was written")
 	}
 
-	// The release by the same owner works; the new board is claimable at once.
+	// The release by the same owner works; the new project is claimable at once.
 	h.release(t, "a", "o")
 	got, claimed := h.claim(t, "a", "o2", t0.Add(time.Second))
-	if !claimed || got.BoardID != 909 {
-		t.Fatalf("the new board was not claimable right after the release: %+v claimed=%v", got, claimed)
+	if !claimed || got.ProjectID != 909 {
+		t.Fatalf("the new project was not claimable right after the release: %+v claimed=%v", got, claimed)
 	}
 
 	// A change of the map or the interval only (same address) does not reject
 	// the pass.
-	pass2 := PassRef{Owner: "o2", ProjectID: got.ProjectID, BoardID: got.BoardID}
+	pass2 := PassRef{Owner: "o2", ProjectID: got.ProjectID}
 	s2 := validSettings()
-	s2.BoardID = 909
+	s2.ProjectID = 909
 	s2.IntervalSeconds = 777
-	s2.Mapping = []MapRow{{State: "ready", ColumnID: 55}}
+	s2.StatusMap = []StatusRow{{State: "ready", ColumnName: "Ready"}}
 	if _, err := h.store.UpdateSettings(h.ctx, "a", s2); err != nil {
 		t.Fatal(err)
 	}
 	h.record(t, "a", pass2, okResult(t0))
-	if ok, err := h.store.Suspend(h.ctx, "a", pass2, SuspendedBoardUnavailable, t0); err != nil || !ok {
+	if ok, err := h.store.Suspend(h.ctx, "a", pass2, SuspendedProjectUnavailable, t0); err != nil || !ok {
 		t.Fatalf("suspension after a change of the map and the interval: %v %v", ok, err)
 	}
 }

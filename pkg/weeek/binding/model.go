@@ -11,12 +11,8 @@
 // (validate.go); the contract suite in the tests runs one set of checks on
 // the memory store, the file store and Mongo.
 //
-// The record is in transition from v1 (one WEEEK board, a map of column ids)
-// to v2 (a project, rules and maps by column name). The v1 fields and values
-// are marked Deprecated and are kept only until the sync, the operations, the
-// REST and the CLI have moved over. A record that carries none of the v1
-// fields is a v2 record and follows the v2 rules alone: it serializes no v1
-// key, and it refuses v1 values (see legacy).
+// The record names one WEEEK project and addresses its columns by name: the
+// import rules and the status map carry column names, never column ids.
 //
 // The package never touches the WEEEK token: the record holds no token, part
 // of it, reference to it or token-check data, and no operation reads the
@@ -45,9 +41,6 @@ const (
 	// overflowing; it is not a policy.
 	MaxIntervalSeconds = 315360000
 
-	// DefaultEntryState replaces an empty entry state on write.
-	DefaultEntryState = "inbox"
-
 	// LeaseTTL is the default lifetime of the pass lease; the caller of a claim
 	// may ask for another one. There is no renewal: the release at the end of
 	// a pass is the normal path and the expiry only serves a replica that died
@@ -66,22 +59,19 @@ const (
 const LocalKey = "local"
 
 // Suspended is the value of the `suspended_reason` field (data-model.md,
-// "Перечни значений"). A v2 record knows `token`, `project_unavailable` and
-// `write_unconfirmed`.
+// "Перечни значений"): `token`, `project_unavailable` or `write_unconfirmed`.
 type SuspendedReason string
 
 const (
 	SuspendedToken              SuspendedReason = "token"
 	SuspendedProjectUnavailable SuspendedReason = "project_unavailable"
 	SuspendedWriteUnconfirmed   SuspendedReason = "write_unconfirmed"
-	// Deprecated: the v1 reason; only a v1 record takes it.
-	SuspendedBoardUnavailable SuspendedReason = "board_unavailable"
 )
 
-// Valid reports whether r is a reason some record takes.
+// Valid reports whether r is one of the reasons.
 func (r SuspendedReason) Valid() bool {
 	switch r {
-	case SuspendedToken, SuspendedProjectUnavailable, SuspendedWriteUnconfirmed, SuspendedBoardUnavailable:
+	case SuspendedToken, SuspendedProjectUnavailable, SuspendedWriteUnconfirmed:
 		return true
 	}
 	return false
@@ -98,7 +88,7 @@ const (
 	OutcomePartial Outcome = "partial"
 )
 
-// DegradedReason says what a degraded row (or the entry state) lacks.
+// DegradedReason says what a degraded row lacks.
 type DegradedReason string
 
 const (
@@ -173,16 +163,6 @@ type TagRow struct {
 	Label    string `json:"label" bson:"label"`
 }
 
-// MapRow is one row of the "native state ↔ WEEEK column" map. The order of
-// the rows is the operator's; the store never reorders them.
-//
-// Deprecated: the v1 map by column id; StatusRow replaces it.
-type MapRow struct {
-	State      string `json:"state" bson:"state"`
-	ColumnID   int64  `json:"column_id" bson:"column_id"`
-	ColumnName string `json:"column_name,omitempty" bson:"column_name,omitempty"`
-}
-
 // Counters are the six counters of one pass: the result of the last pass, not
 // an accumulation.
 type Counters struct {
@@ -253,10 +233,8 @@ type Unconfirmed struct {
 // DegradedRow is one degraded row of the import rules or of the status map,
 // known by the list, the state and the column name.
 type DegradedRow struct {
-	List  DegradedList `json:"list,omitempty" bson:"list,omitempty"`
-	State string       `json:"state" bson:"state"`
-	// Deprecated: the column id of a v1 row; a v2 row has none.
-	ColumnID   int64          `json:"column_id,omitempty" bson:"column_id,omitempty"`
+	List       DegradedList   `json:"list,omitempty" bson:"list,omitempty"`
+	State      string         `json:"state" bson:"state"`
 	Reason     DegradedReason `json:"reason" bson:"reason"`
 	ColumnName string         `json:"column_name,omitempty" bson:"column_name,omitempty"`
 	Affected   int            `json:"affected" bson:"affected"`
@@ -271,26 +249,16 @@ type DegradedSkip struct {
 	Reason     SkipReason `json:"reason" bson:"reason"`
 }
 
-// DegradedEntry says the entry state is not on the native board.
-//
-// Deprecated: v1 only; a v2 record has no entry state.
-type DegradedEntry struct {
-	Reason DegradedReason `json:"reason" bson:"reason"`
-	Since  time.Time      `json:"since" bson:"since"`
-}
-
 // Degraded is the degradation level the pass recomputes from every fully read
 // snapshot.
 type Degraded struct {
 	Rows  []DegradedRow  `json:"rows,omitempty" bson:"rows,omitempty"`
 	Skips []DegradedSkip `json:"skips,omitempty" bson:"skips,omitempty"`
-	// Deprecated: v1 only.
-	Entry *DegradedEntry `json:"entry,omitempty" bson:"entry,omitempty"`
 }
 
 // Empty reports whether the readout says nothing.
 func (d *Degraded) Empty() bool {
-	return d == nil || (len(d.Rows) == 0 && len(d.Skips) == 0 && d.Entry == nil)
+	return d == nil || (len(d.Rows) == 0 && len(d.Skips) == 0)
 }
 
 // Binding is the binding record. JSON and BSON names are the same; in Mongo
@@ -302,14 +270,6 @@ type Binding struct {
 	TeamID      string `json:"team_id" bson:"_id"`
 	ProjectID   int64  `json:"project_id" bson:"project_id"`
 	ProjectName string `json:"project_name,omitempty" bson:"project_name,omitempty"`
-	// Deprecated: v1 only.
-	BoardID int64 `json:"board_id,omitempty" bson:"board_id,omitempty"`
-	// Deprecated: v1 only.
-	BoardName string `json:"board_name,omitempty" bson:"board_name,omitempty"`
-	// Deprecated: v1 only; StatusMap replaces it.
-	Mapping []MapRow `json:"mapping,omitempty" bson:"mapping,omitempty"`
-	// Deprecated: v1 only; ImportRules replace it.
-	EntryState string `json:"entry_state,omitempty" bson:"entry_state,omitempty"`
 
 	ImportRules         []ImportRule `json:"import_rules,omitempty" bson:"import_rules,omitempty"`
 	AssigneeFilter      bool         `json:"assignee_filter" bson:"assignee_filter"`
@@ -345,18 +305,6 @@ type Binding struct {
 	UpdatedAt       time.Time       `json:"updated_at" bson:"updated_at"`
 }
 
-// legacyShape says the values carry at least one field of v1. A v1 record
-// always has a board id; a v2 record has none of the four.
-func legacyShape(boardID int64, boardName, entryState string, mapping []MapRow) bool {
-	return boardID != 0 || boardName != "" || entryState != "" || len(mapping) > 0
-}
-
-// legacy reports whether the record is a v1 record: the only kind that takes
-// the v1 suspension reason and the v1 shape of a degradation.
-func (b *Binding) legacy() bool {
-	return legacyShape(b.BoardID, b.BoardName, b.EntryState, b.Mapping)
-}
-
 // NameKey is the comparison key of a WEEEK column name: the edge white space
 // removed, then Unicode simple case folding (every letter is replaced by the
 // smallest rune of its folding orbit). Inner spaces, punctuation and
@@ -384,10 +332,6 @@ const (
 	fTeamID                 = "team_id"
 	fProjectID              = "project_id"
 	fProjectName            = "project_name"
-	fBoardID                = "board_id"
-	fBoardName              = "board_name"
-	fMapping                = "mapping"
-	fEntryState             = "entry_state"
 	fImportRules            = "import_rules"
 	fAssigneeFilter         = "assignee_filter"
 	fAssigneeMembers        = "assignee_members"
@@ -448,7 +392,6 @@ func Norm(t time.Time) time.Time {
 // record never changes the stored one.
 func (b Binding) Clone() Binding {
 	c := b
-	c.Mapping = slices.Clone(b.Mapping)
 	c.ImportRules = slices.Clone(b.ImportRules)
 	c.AssigneeMembers = slices.Clone(b.AssigneeMembers)
 	c.MemberNames = slices.Clone(b.MemberNames)
@@ -482,12 +425,7 @@ func (d *Degraded) clone() *Degraded {
 	if d == nil {
 		return nil
 	}
-	c := &Degraded{Rows: slices.Clone(d.Rows), Skips: slices.Clone(d.Skips)}
-	if d.Entry != nil {
-		e := *d.Entry
-		c.Entry = &e
-	}
-	return c
+	return &Degraded{Rows: slices.Clone(d.Rows), Skips: slices.Clone(d.Skips)}
 }
 
 // normalize puts every instant of the record into the stored form and drops
@@ -501,7 +439,6 @@ func (b *Binding) normalize() {
 	b.UpdatedAt = Norm(b.UpdatedAt)
 	b.CommentsFromWeeekSince = Norm(b.CommentsFromWeeekSince)
 	b.CommentsToWeeekSince = Norm(b.CommentsToWeeekSince)
-	b.Mapping = nilIfEmpty(b.Mapping)
 	b.ImportRules = nilIfEmpty(b.ImportRules)
 	b.AssigneeMembers = nilIfEmpty(b.AssigneeMembers)
 	b.MemberNames = nilIfEmpty(b.MemberNames)
@@ -526,9 +463,6 @@ func (b *Binding) normalize() {
 			b.Degraded.Skips = nilIfEmpty(b.Degraded.Skips)
 			for i := range b.Degraded.Rows {
 				b.Degraded.Rows[i].Since = Norm(b.Degraded.Rows[i].Since)
-			}
-			if b.Degraded.Entry != nil {
-				b.Degraded.Entry.Since = Norm(b.Degraded.Entry.Since)
 			}
 		}
 	}

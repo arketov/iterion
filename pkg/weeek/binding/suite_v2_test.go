@@ -297,8 +297,7 @@ func v2Check04IsolationAndCopies(t *testing.T, h *harness) {
 
 // 5.
 func v2Check05Fields(t *testing.T, h *harness) {
-	// The fields of the specification; the v1 ones are still in the structure
-	// until the consumers have moved over, and no v2 record serializes them.
+	// The fields of the specification: none of the first format is left.
 	spec := []string{
 		"team_id", "project_id", "project_name", "import_rules", "assignee_filter", "assignee_members",
 		"member_names", "status_map", "tag_map", "mark_completed_on_done", "close_on_completed",
@@ -307,7 +306,7 @@ func v2Check05Fields(t *testing.T, h *harness) {
 		"last_synced_at", "sync_lease_until", "sync_lease_owner", "retry_not_before", "failure_streak",
 		"last_pass", "last_error", "unconfirmed", "degraded", "created_at", "updated_at",
 	}
-	got := slices.DeleteFunc(FieldNames(), func(f string) bool { return slices.Contains(v1Keys, f) })
+	got := FieldNames()
 	if !reflect.DeepEqual(got, spec) {
 		t.Fatalf("record fields:\n got  %v\n want %v", got, spec)
 	}
@@ -324,9 +323,9 @@ func v2Check05Fields(t *testing.T, h *harness) {
 	h.record(t, "a", pass, fullResult(now))
 	requireNoV1Keys(t, h, "a", "after a result")
 	r := fullResult(now)
-	r.Names = &Names{ProjectName: "P", BoardName: "a v1 name", Columns: map[int64]string{1: "a v1 column"}, Tags: map[int64]string{31: "t"}}
+	r.Names = &Names{ProjectName: "P", Tags: map[int64]string{31: "t"}}
 	h.record(t, "a", pass, r)
-	requireNoV1Keys(t, h, "a", "after a result with v1 names")
+	requireNoV1Keys(t, h, "a", "after a result with names")
 	if ok, err := h.store.Suspend(h.ctx, "a", pass, SuspendedProjectUnavailable, now); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
@@ -996,7 +995,7 @@ func v2Check21Suspend(t *testing.T, h *harness) {
 		}
 	}
 	pass := h.startV2(t, "a", "o", at)
-	for _, reason := range []SuspendedReason{SuspendedBoardUnavailable, "made_up", ""} {
+	for _, reason := range []SuspendedReason{"board_unavailable", "made_up", ""} {
 		ok, err := h.store.Suspend(h.ctx, "a", pass, reason, at)
 		wantViolation(t, err, ViolationReasonInvalid, "suspended_reason")
 		if ok || h.get(t, "a").Suspended() {
@@ -1112,12 +1111,14 @@ func v2Check22Result(t *testing.T, h *harness) {
 			r.LastPass.Outcome, r.LastPass.Failures = OutcomePartial, []Failure{{Kind: FailureBoard, Operation: "o", Class: "c", Message: "m"}}
 		}},
 		"a negative cursor": {ViolationResultInvalid, "last_pass.comment_cursor", func(r *Result) { r.LastPass.CommentCursor = -1 }},
-		"a degraded row by column id": {ViolationDegradedInvalid, "degraded.rows[0].list", func(r *Result) {
-			r.Degraded = Replace(Degraded{Rows: []DegradedRow{{State: "done", ColumnID: 3, Reason: DegradedColumnMissing}}})
-		}},
-		"a column id beside a name": {ViolationDegradedInvalid, "degraded.rows[0].column_id", func(r *Result) {
+		"a degraded row of no list": {ViolationDegradedInvalid, "degraded.rows[0].list", func(r *Result) {
 			x := row
-			x.ColumnID = 3
+			x.List = ""
+			r.Degraded = Replace(Degraded{Rows: []DegradedRow{x}})
+		}},
+		"a degraded row without a column name": {ViolationDegradedInvalid, "degraded.rows[0].column_name", func(r *Result) {
+			x := row
+			x.ColumnName = " "
 			r.Degraded = Replace(Degraded{Rows: []DegradedRow{x}})
 		}},
 		"an unknown row reason": {ViolationDegradedInvalid, "degraded.rows[0].reason", func(r *Result) {
@@ -1127,9 +1128,6 @@ func v2Check22Result(t *testing.T, h *harness) {
 		}},
 		"an unknown skip reason": {ViolationDegradedInvalid, "degraded.skips[0].reason", func(r *Result) {
 			r.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 1, ColumnName: "Done", Reason: SkipReason("gone")}}})
-		}},
-		"a degraded entry state": {ViolationDegradedInvalid, "degraded.entry", func(r *Result) {
-			r.Degraded = Replace(Degraded{Entry: &DegradedEntry{Reason: DegradedStateMissing}})
 		}},
 	}
 	for name, c := range invalid {

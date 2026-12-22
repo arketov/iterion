@@ -55,10 +55,10 @@ var (
 	// (it expired and another replica took the binding, or the binding was
 	// re-enabled and claimed again). Nothing was written.
 	ErrLeaseLost = &Error{code: CodeLeaseLost, text: "the pass lease is no longer held"}
-	// ErrAddressChanged: the operator changed the project (the board, on a v1
-	// record) while the pass was running; the pass describes the previous one
-	// and its suspension or result is rejected whole. Not an error of the pass.
-	ErrAddressChanged = &Error{code: CodeAddressChanged, text: "the project or the board changed during the pass"}
+	// ErrAddressChanged: the operator changed the project while the pass was
+	// running; the pass describes the previous one and its suspension or result
+	// is rejected whole. Not an error of the pass.
+	ErrAddressChanged = &Error{code: CodeAddressChanged, text: "the project changed during the pass"}
 	// ErrFileBusy: the cross-process lock of the binding file was not
 	// obtained within the wait. The operation did nothing.
 	ErrFileBusy = &Error{code: CodeFileBusy, text: "the binding file is busy"}
@@ -103,15 +103,10 @@ func IsCode(err error, code string) bool {
 // Codes of the first-layer violations (data-model.md, "Правила проверки"), and
 // of the checks a result or a suspension carries.
 const (
-	ViolationTeamRequired         = "team_required"
-	ViolationProjectIDInvalid     = "project_id_invalid"
-	ViolationBoardIDInvalid       = "board_id_invalid"
-	ViolationIntervalTooShort     = "interval_too_short"
-	ViolationIntervalTooLong      = "interval_too_long"
-	ViolationMappingStateEmpty    = "mapping_state_empty"
-	ViolationMappingColumnInvalid = "mapping_column_invalid"
-	ViolationStateDuplicated      = "state_duplicated"
-	ViolationColumnDuplicated     = "column_duplicated"
+	ViolationTeamRequired     = "team_required"
+	ViolationProjectIDInvalid = "project_id_invalid"
+	ViolationIntervalTooShort = "interval_too_short"
+	ViolationIntervalTooLong  = "interval_too_long"
 
 	ViolationImportRuleColumnEmpty      = "import_rule_column_empty"
 	ViolationImportRuleStateEmpty       = "import_rule_state_empty"

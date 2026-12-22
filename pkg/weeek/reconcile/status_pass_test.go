@@ -34,7 +34,7 @@ var columnNames = map[int64]string{
 
 // byName is a map written by the ids of the columns as a binding keeps it: by
 // their names.
-func byName(mapping []binding.MapRow) []binding.StatusRow {
+func byName(mapping []mapRow) []binding.StatusRow {
 	var out []binding.StatusRow
 	for _, r := range mapping {
 		out = append(out, binding.StatusRow{State: r.State, ColumnName: columnNames[r.ColumnID]})
@@ -43,15 +43,15 @@ func byName(mapping []binding.MapRow) []binding.StatusRow {
 }
 
 // mapRows is the map of the tests, without the rows of the given states.
-func mapRows(without ...string) []binding.MapRow {
-	all := []binding.MapRow{
+func mapRows(without ...string) []mapRow {
+	all := []mapRow{
 		{State: native.StateBacklog, ColumnID: colTodo},
 		{State: native.StateReady, ColumnID: colReady},
 		{State: native.StateInProgress, ColumnID: colProg},
 		{State: native.StateDone, ColumnID: colDone},
 		{State: native.StateBlocked, ColumnID: colBlocked},
 	}
-	var out []binding.MapRow
+	var out []mapRow
 	for _, r := range all {
 		skip := false
 		for _, s := range without {
@@ -69,7 +69,7 @@ func mapRows(without ...string) []binding.MapRow {
 // newStatusHarness is a world whose board has no tasks yet, with more columns
 // than the base one, the status steps in the pass, and a binding with the map
 // of mapRows by the names of the columns and both switches on.
-func newStatusHarness(t *testing.T, mapping []binding.MapRow) *harness {
+func newStatusHarness(t *testing.T, mapping []mapRow) *harness {
 	t.Helper()
 	h := newHarness(t)
 	for _, id := range []int64{5001, 5002, 5003} {
@@ -609,7 +609,7 @@ func TestStatus_S11_BothSidesMovedToTheSameStateAndNothingIsWritten(t *testing.T
 
 // conflict builds a card moved by an operator to in_progress and its task moved
 // in WEEEK to Ready, from the agreed backlog.
-func conflictHarness(t *testing.T, mapping []binding.MapRow, taskTime time.Time, override map[string]string) *harness {
+func conflictHarness(t *testing.T, mapping []mapRow, taskTime time.Time, override map[string]string) *harness {
 	t.Helper()
 	h := newStatusHarness(t, mapping)
 	h.w.AddTask(weeektest.TaskSpec{

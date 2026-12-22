@@ -13,14 +13,6 @@ import (
 type Settings struct {
 	ProjectID   int64
 	ProjectName string
-	// Deprecated: v1 only.
-	BoardID int64
-	// Deprecated: v1 only.
-	BoardName string
-	// Deprecated: v1 only; StatusMap replaces it.
-	Mapping []MapRow
-	// Deprecated: v1 only; ImportRules replace it.
-	EntryState string
 
 	ImportRules []ImportRule
 	// AssigneeFilter: nil is the default, true.
@@ -41,35 +33,19 @@ type Settings struct {
 	IntervalSeconds int
 }
 
-// legacy reports whether the settings are v1 settings: the ones the v1 checks
-// and the v1 default of the entry state apply to.
-func (s Settings) legacy() bool {
-	return legacyShape(s.BoardID, s.BoardName, s.EntryState, s.Mapping)
-}
-
 // WithDefaults applies the defaults the validation runs after and brings the
 // values to their stored form: an interval of 0 ("not set") becomes 120, the
 // two settings whose default is true become true when not given, participant
-// identifiers are lower-cased, labels trimmed, the caches of names cut to
-// their limit (never a reason to refuse) and, for v1 settings only, an empty
-// entry state becomes `inbox`. The column names stay as typed. The slices of
-// the receiver are not changed.
+// identifiers are lower-cased, labels trimmed and the caches of names cut to
+// their limit (never a reason to refuse). The column names stay as typed. The
+// slices of the receiver are not changed.
 func (s Settings) WithDefaults() Settings {
 	if s.IntervalSeconds == 0 {
 		s.IntervalSeconds = DefaultIntervalSeconds
 	}
-	if s.legacy() && s.EntryState == "" {
-		s.EntryState = DefaultEntryState
-	}
 	s.AssigneeFilter = orTrue(s.AssigneeFilter)
 	s.CloseOnCompleted = orTrue(s.CloseOnCompleted)
 	s.ProjectName = cutRunes(s.ProjectName, MaxNameLen)
-	s.BoardName = cutRunes(s.BoardName, MaxNameLen)
-
-	s.Mapping = nilIfEmpty(slices.Clone(s.Mapping))
-	for i := range s.Mapping {
-		s.Mapping[i].ColumnName = cutRunes(s.Mapping[i].ColumnName, MaxNameLen)
-	}
 	s.ImportRules = nilIfEmpty(slices.Clone(s.ImportRules))
 	s.AssigneeMembers = storedMembers(s.AssigneeMembers)
 	s.MemberNames = storedMembers(s.MemberNames)
@@ -102,9 +78,6 @@ func SettingsOf(b Binding) Settings {
 	filter, closeOnCompleted := b.AssigneeFilter, b.CloseOnCompleted
 	return Settings{
 		ProjectID: b.ProjectID, ProjectName: b.ProjectName,
-		BoardID: b.BoardID, BoardName: b.BoardName,
-		Mapping:             slices.Clone(b.Mapping),
-		EntryState:          b.EntryState,
 		ImportRules:         slices.Clone(b.ImportRules),
 		AssigneeFilter:      &filter,
 		AssigneeMembers:     slices.Clone(b.AssigneeMembers),
@@ -151,16 +124,12 @@ func (s Settings) Validate(key string) error {
 	if !idValid(s.ProjectID) {
 		add(ViolationProjectIDInvalid, fProjectID, "project_id must be an integer from 1 to %d", MaxID)
 	}
-	if s.legacy() && !idValid(s.BoardID) {
-		add(ViolationBoardIDInvalid, fBoardID, "board id %d is not an integer from 1 to %d", s.BoardID, MaxID)
-	}
 	if s.IntervalSeconds < MinIntervalSeconds {
 		add(ViolationIntervalTooShort, fIntervalSeconds, "interval %d s is below the floor of %d s", s.IntervalSeconds, MinIntervalSeconds)
 	}
 	if s.IntervalSeconds > MaxIntervalSeconds {
 		add(ViolationIntervalTooLong, fIntervalSeconds, "interval %d s is above the ceiling of %d s", s.IntervalSeconds, MaxIntervalSeconds)
 	}
-	validateMapping(s.Mapping, add)
 	validateImportRules(s.ImportRules, add)
 	validateMembers(s.AssigneeMembers, fAssigneeMembers, ViolationAssigneeMemberInvalid, ViolationAssigneeMemberDuplicated, add)
 	validateMembers(s.MemberNames, fMemberNames, ViolationMemberNameInvalid, ViolationMemberNameDuplicated, add)
@@ -170,32 +139,6 @@ func (s Settings) Validate(key string) error {
 		add(ViolationCommentPrefixInvalid, fCommentPrefix, "the prefix template is invalid: %v", err)
 	}
 	return violationsError(vs)
-}
-
-// validateMapping checks the v1 map by column id.
-func validateMapping(rows []MapRow, add addViolation) {
-	stateAt := make(map[string]int, len(rows))
-	columnAt := make(map[int64]int, len(rows))
-	for i, row := range rows {
-		if row.State == "" {
-			add(ViolationMappingStateEmpty, indexed(fMapping, i, "state"), "the state of row %d is empty", i)
-		} else if j, seen := stateAt[row.State]; seen {
-			add(ViolationStateDuplicated, indexed(fMapping, i, "state"),
-				"state %q is mapped twice: to column %d (row %d) and to column %d (row %d)",
-				row.State, rows[j].ColumnID, j, row.ColumnID, i)
-		} else {
-			stateAt[row.State] = i
-		}
-		if !idValid(row.ColumnID) {
-			add(ViolationMappingColumnInvalid, indexed(fMapping, i, "column_id"), "column id %d of row %d is not an integer from 1 to %d", row.ColumnID, i, MaxID)
-		} else if j, seen := columnAt[row.ColumnID]; seen {
-			add(ViolationColumnDuplicated, indexed(fMapping, i, "column_id"),
-				"column %d is mapped twice: to state %q (row %d) and to state %q (row %d)",
-				row.ColumnID, rows[j].State, j, row.State, i)
-		} else {
-			columnAt[row.ColumnID] = i
-		}
-	}
 }
 
 // validateImportRules: one column name (by its key) stands in one rule; one
@@ -304,10 +247,7 @@ func (b Binding) CheckInvariants() error {
 	}
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-	if b.legacy() && b.EntryState == "" {
-		add("the entry state is empty")
-	}
-	if b.SuspendedReason != "" && !b.takesReason(b.SuspendedReason) {
+	if b.SuspendedReason != "" && !b.SuspendedReason.Valid() {
 		add("suspended_reason %q is not a reason of this record", b.SuspendedReason)
 	}
 	if b.SuspendedReason != "" && !b.Enabled {
