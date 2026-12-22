@@ -2,7 +2,6 @@ package client_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -33,10 +32,8 @@ var ctx = context.Background()
 
 // fixture is a World with one project, two boards, three columns and n tasks
 // on the binding board, a server, a token manager and the clients built on
-// them. At the end of every test it checks three things at once: the journal
-// has no "unknown route" (the client writes nothing but the three writes),
-// the counters of all its clients equal the journal of the server, and the
-// token value is nowhere in the journal.
+// them. At the end of every test it checks that the counters of all its clients
+// equal the journal of the server, and holds guard О10 over that journal.
 type fixture struct {
 	t       *testing.T
 	w       *weeektest.World
@@ -44,8 +41,9 @@ type fixture struct {
 	tok     string
 	tm      *weeektest.TokenManager
 	clients []*client.Client
-	// limit is the number of requests the clients may have in flight at the
-	// server together: the sum of their read concurrency (guard О10).
+	// limit is the number of requests that may be in flight at the server
+	// (guard О10): one, or the largest read concurrency of a client of the
+	// fixture. A test whose clients run side by side raises it.
 	limit int
 }
 
@@ -64,7 +62,7 @@ func newFixture(t *testing.T, tasks int) *fixture {
 		w.AddTask(weeektest.TaskSpec{ID: int64(i), Title: fmt.Sprintf("Task %d", i), Places: []weeektest.Place{{Board: bid, Column: colTodo}}})
 	}
 	srv := weeektest.NewServer(t, w)
-	f := &fixture{t: t, w: w, srv: srv, tok: tok, tm: weeektest.NewTokenManager(t, tok, srv.Host())}
+	f := &fixture{t: t, w: w, srv: srv, tok: tok, tm: weeektest.NewTokenManager(t, tok, srv.Host()), limit: 1}
 	t.Cleanup(f.verify)
 	return f
 }
@@ -72,9 +70,6 @@ func newFixture(t *testing.T, tasks int) *fixture {
 // verify is the common end of every test of the layer.
 func (f *fixture) verify() {
 	f.t.Helper()
-	if u := f.w.UnknownRoutes(); len(u) > 0 {
-		f.t.Errorf("the journal has %d request(s) to an unknown route, first: %s %s", len(u), u[0].Method, u[0].Path)
-	}
 	var sum client.Counters
 	for _, c := range f.clients {
 		n := c.Counters()
@@ -87,27 +82,11 @@ func (f *fixture) verify() {
 	if got := f.w.Counts(); got != sum {
 		f.t.Errorf("the counters of the clients %+v differ from the journal of the server %+v", sum, got)
 	}
-	// Guard О10: a request outside the table of calls, a body key of a tag
-	// write besides `tags` and more requests in flight than the clients are
-	// allowed are violations. The token value is checked below.
-	for _, e := range f.w.Log() {
-		if len(e.ExtraKeys) > 0 {
-			f.t.Errorf("the journal has a tag write with the body keys %v besides tags: %s %s", e.ExtraKeys, e.Method, e.Path)
-		}
-	}
-	// A request whose answer never came (cut, hung) is released by the server
-	// when it notices the closed connection, a moment after the client moved
-	// on: an overlap with it is not the client's.
-	cut := false
-	for _, e := range f.w.Log() {
-		cut = cut || e.Status == 0
-	}
-	if m := f.w.MaxConcurrent(); m > f.limit && !cut {
-		f.t.Errorf("%d requests were in flight at the server, the clients allow %d", m, f.limit)
-	}
-	dump, _ := json.Marshal(f.w.Log())
-	if weeektest.ContainsToken(string(dump), f.tok) {
-		f.t.Error("the token value is in the journal of the server")
+	// Guard О10: no request outside the table of calls, no body key of a tag
+	// write besides `tags`, no more requests in flight than the limit and no
+	// token value in the journal.
+	for _, v := range f.w.Violations(f.limit, f.tok) {
+		f.t.Errorf("guard О10: %s", v)
 	}
 }
 
@@ -141,7 +120,7 @@ func (f *fixture) clientWith(opener token.Opener, extraEnv map[string]string, mo
 	if err != nil {
 		n = 1
 	}
-	f.limit += n
+	f.limit = max(f.limit, n)
 	return c
 }
 

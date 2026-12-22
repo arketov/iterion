@@ -493,6 +493,7 @@ func TestConcurrency_TwoClientsOfOneTokenDoOverlapAtTheServer(t *testing.T) {
 	f := newFixture(t, 1)
 	f.w.SetDelay(150 * time.Millisecond)
 	a, b := f.client(), f.client()
+	f.limit = 2 // the two clients run side by side
 	var wg sync.WaitGroup
 	for _, c := range []*client.Client{a, b} {
 		wg.Add(1)

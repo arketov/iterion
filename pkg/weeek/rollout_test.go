@@ -77,6 +77,8 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	w.AddColumn(weeektest.ColumnSpec{ID: colDone, BoardID: bid, Name: "Finished"})
 	w.AddTask(weeektest.TaskSpec{ID: 5001, Title: "Task", Places: []weeektest.Place{{Board: bid, Column: colTodo}}})
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over the passes.
+	weeektest.Watch(t, w, 1, tok)
 
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
