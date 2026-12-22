@@ -55,6 +55,10 @@ const triggerPinRightDetail = "changing a trigger subscription's credential pins
 // workflow secret slot of a bot of their choosing, or point an admin's pin
 // at one.
 //
+// The admin's right is not enough on its own: the credential presenting it
+// must be one that may re-aim a stored credential (auth.MintTeamToken, asked
+// of the derivation chokepoint), so a personal access token decides no pin.
+//
 // Local mode (no identity store) has no roles to read — the arm
 // mutatingRungDenial opens with. A right the identity store could not judge
 // (an outage, not a refusal) answers 5xx with its cause, never a 403 telling
@@ -75,6 +79,16 @@ func (s *Server) authorizeTriggerCredentials(w http.ResponseWriter, r *http.Requ
 	id, _ := auth.FromContext(r.Context())
 	allowed, err := s.canManageTeamOrFail(r.Context(), id, tenant)
 	if allowed {
+		// The pin outlives the credential that writes it, as a webhook's
+		// secret_overrides do: the admin's right is asked of the account,
+		// and the derivation chokepoint of the credential presenting it
+		// (auth.MintTeamToken, the question the webhook update asks) — a
+		// personal access token decides no pin (403), the access token of
+		// a revoked session neither (401).
+		if _, derr := s.checkDerivation(r.Context(), id, auth.MintTeamToken); derr != nil {
+			s.derivationError(w, r, derr)
+			return false
+		}
 		return true
 	}
 	if err != nil {
@@ -235,6 +249,13 @@ func (s *Server) handleTriggerFromInvocation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	inv := entry.Invocations[req.Index]
+	// A kind=forge invocation is projected from the repo integration that
+	// binds the bot (ADR-172): enabling it here would author a row no
+	// integration owns, beside the one its projection writes.
+	if inv.Kind == bundle.InvocationKindForge {
+		dispatcher.WriteErr(w, http.StatusConflict, errForgeRowProjected)
+		return
+	}
 	if req.Cron != "" {
 		if inv.Kind != bundle.InvocationKindSchedule || inv.Schedule == nil {
 			dispatcher.WriteErr(w, http.StatusBadRequest, errors.New("cron override only applies to a schedule invocation"))
@@ -351,7 +372,8 @@ func (s *Server) handleTriggerFromInvocation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.wakePolledSubscription(r.Context(), tenant, nil, sub)
-	dispatcher.WriteJSON(w, http.StatusCreated, sub)
+	s.auditTenant(r, tenant, "trigger.subscription.created", "trigger_subscription", sub.ID, triggerSubscriptionAuditMeta(sub, nil))
+	dispatcher.WriteJSON(w, http.StatusCreated, trigger.SubscriptionForRead(sub))
 }
 
 // writeTriggerExists is the 409 of an invocation already enabled, naming
@@ -586,7 +608,7 @@ func (s *Server) handleListTriggers(w http.ResponseWriter, r *http.Request) {
 	if subs == nil {
 		subs = []trigger.Subscription{}
 	}
-	dispatcher.WriteJSON(w, http.StatusOK, map[string]any{"subscriptions": subs})
+	dispatcher.WriteJSON(w, http.StatusOK, map[string]any{"subscriptions": trigger.SubscriptionsForRead(subs)})
 }
 
 func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
@@ -602,7 +624,7 @@ func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
 		dispatcher.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	dispatcher.WriteJSON(w, http.StatusOK, sub)
+	dispatcher.WriteJSON(w, http.StatusOK, trigger.SubscriptionForRead(sub))
 }
 
 func (s *Server) handleCreateTrigger(w http.ResponseWriter, r *http.Request) {
@@ -657,8 +679,9 @@ func (s *Server) handleCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		dispatcher.WriteErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.validateSecretOverrides(teamTenantCtx(r.Context(), tenant), tenant, req.SecretOverrides); err != nil {
-		dispatcher.WriteErr(w, http.StatusBadRequest, err)
+	tctx := teamTenantCtx(r.Context(), tenant)
+	if err := s.validateSecretOverrides(tctx, tenant, sub.SecretOverrides, s.triggerOverrideLane(tctx, sub)); err != nil {
+		dispatcher.WriteErr(w, secretOverrideStatus(err), err)
 		return
 	}
 	// The same refusal the schedule routes carry: a trigger guard is the
@@ -704,11 +727,19 @@ func (s *Server) handleCreateTrigger(w http.ResponseWriter, r *http.Request) {
 	if pins.Err != nil {
 		s.logUnreconciledPins("trigger subscription", sub.ID, pins)
 	}
+	createMeta := triggerSubscriptionAuditMeta(sub, nil)
+	if len(pins.Cleared) > 0 {
+		createMeta["pins_cleared"] = pins.Cleared
+	}
+	if pins.Err != nil {
+		createMeta["pins_unreconciled"] = pins.Unreconciled
+	}
+	s.auditTenant(r, tenant, "trigger.subscription.created", "trigger_subscription", sub.ID, createMeta)
 	// The answer must not resell the swept pins — the honesty the delete's
 	// 204 owes: answer with the row as the store now holds it.
 	pins.strip(sub.KeyOverrides)
 	pins.strip(sub.SecretOverrides)
-	dispatcher.WriteJSON(w, http.StatusCreated, triggerCreated{Subscription: sub, PinsUnreconciled: pins.Unreconciled})
+	dispatcher.WriteJSON(w, http.StatusCreated, triggerCreated{Subscription: trigger.SubscriptionForRead(sub), PinsUnreconciled: pins.Unreconciled})
 }
 
 // triggerCreated is the create answer: the stored row, flattened, and —
@@ -719,6 +750,14 @@ type triggerCreated struct {
 	trigger.Subscription
 	PinsUnreconciled []string `json:"pins_unreconciled,omitempty"`
 }
+
+// errForgeRowProjected refuses every triggers-REST write of a forge-bound row
+// (ADR-172): the row is projected from its repo integration, so an edit here
+// would be overwritten by the next projection — or, until then, leave a row
+// routed by a filter nobody set — and a delete would only strand the label
+// until the integration re-projects it. The operator's lever is the
+// integration's bot_triggers.
+var errForgeRowProjected = errors.New("forge subscriptions are projected from the repo integration; set the bot's triggers on the integration (bot_triggers)")
 
 func (s *Server) handleUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	tenant := s.triggerTenant(r)
@@ -732,6 +771,10 @@ func (s *Server) handleUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		dispatcher.WriteErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if cur.ForgeBinding != "" {
+		dispatcher.WriteErr(w, http.StatusConflict, errForgeRowProjected)
 		return
 	}
 	var req triggerSubscriptionReq
@@ -781,9 +824,13 @@ func (s *Server) handleUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.SecretOverrides != nil {
-		if err := s.validateSecretOverrides(teamTenantCtx(r.Context(), tenant), tenant, req.SecretOverrides); err != nil {
-			dispatcher.WriteErr(w, http.StatusBadRequest, err)
+	// The secret pins are judged on the row this edit stores: the bot and
+	// the repository decide which pins its lane may spend, so an edit that
+	// moves either is judged against the pins it keeps.
+	if req.SecretOverrides != nil || next.BotID != cur.BotID || !strings.EqualFold(next.Repo, cur.Repo) {
+		tctx := teamTenantCtx(r.Context(), tenant)
+		if err := s.validateSecretOverrides(tctx, tenant, next.SecretOverrides, s.triggerOverrideLane(tctx, next)); err != nil {
+			dispatcher.WriteErr(w, secretOverrideStatus(err), err)
 			return
 		}
 	}
@@ -831,6 +878,14 @@ func (s *Server) handleUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	if len(pins.Cleared) > 0 && s.logger != nil {
 		s.logger.Warn("triggers: subscription %s updated with a pin naming a record deleted in flight; swept: %v", next.ID, pins.Cleared)
 	}
+	updateMeta := triggerSubscriptionAuditMeta(next, &cur)
+	if len(pins.Cleared) > 0 {
+		updateMeta["pins_cleared"] = pins.Cleared
+	}
+	if pins.Err != nil {
+		updateMeta["pins_unreconciled"] = pins.Unreconciled
+	}
+	s.auditTenant(r, tenant, "trigger.subscription.updated", "trigger_subscription", next.ID, updateMeta)
 	if pins.Err != nil {
 		dispatcher.WriteErr(w, http.StatusInternalServerError, fmt.Errorf("subscription %s updated, but re-checking the records its pins name failed: %w — a pin may name a record deleted in flight and stand until it is cleared", next.ID, pins.Err))
 		return
@@ -839,13 +894,17 @@ func (s *Server) handleUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	// 204 owes: answer with the row as the store now holds it.
 	pins.strip(next.KeyOverrides)
 	pins.strip(next.SecretOverrides)
-	dispatcher.WriteJSON(w, http.StatusOK, next)
+	dispatcher.WriteJSON(w, http.StatusOK, trigger.SubscriptionForRead(next))
 }
 
 func (s *Server) handleDeleteTrigger(w http.ResponseWriter, r *http.Request) {
 	cur, err := s.cfg.TriggerStore.Get(r.Context(), r.PathValue("id"))
 	if err == nil && cur.TenantID != s.triggerTenant(r) {
 		err = trigger.ErrSubscriptionNotFound
+	}
+	if err == nil && cur.ForgeBinding != "" {
+		dispatcher.WriteErr(w, http.StatusConflict, errForgeRowProjected)
+		return
 	}
 	// An operator deleting a row derived from a manifest invocation means
 	// it: the tombstone, written before the delete, keeps every later
@@ -865,6 +924,7 @@ func (s *Server) handleDeleteTrigger(w http.ResponseWriter, r *http.Request) {
 		dispatcher.WriteErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.auditTenant(r, cur.TenantID, "trigger.subscription.deleted", "trigger_subscription", cur.ID, triggerSubscriptionAuditMeta(cur, nil))
 	w.WriteHeader(http.StatusNoContent)
 }
 

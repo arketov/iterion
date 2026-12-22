@@ -156,6 +156,10 @@ export interface PipelineBoardCard {
   // for its own restart. Nothing is running against it — retrying, resuming
   // or closing the card releases the slot.
   reserves_slot?: boolean;
+  // The run is running AND this server process can deliver an operator pause
+  // to it (in-process handle). False/absent for detached, cloud or
+  // foreign-process runs: Pause is then not offered (the server would 409).
+  pausable?: boolean;
   // Set when the ticket's TERMINAL state was written by the dispatcher giving
   // up (its retry budget ran out), not by an operator filing it. It is why
   // such a card sits in Needs attention while its ticket reads "blocked".
@@ -501,6 +505,7 @@ export function normalizePipelineBoardCard(
     ...(typeof source.reserves_slot === "boolean"
       ? { reserves_slot: source.reserves_slot }
       : {}),
+    ...(typeof source.pausable === "boolean" ? { pausable: source.pausable } : {}),
     ...(giveUp ? { gave_up: giveUp } : {}),
     ...(typeof source.ready === "boolean" ? { ready: source.ready } : {}),
     ...(entryInput ? { entry_input: entryInput } : {}),

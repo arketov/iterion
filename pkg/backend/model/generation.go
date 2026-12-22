@@ -102,6 +102,10 @@ func GenerateTextDirect(ctx context.Context, client api.APIClient, opts Generati
 	if err := guardNonEmptyConversation(opts.Messages); err != nil {
 		return nil, err
 	}
+	ctx, err := withRouteImagePolicy(ctx, &opts)
+	if err != nil {
+		return nil, err
+	}
 	// UserPromptSubmit BEFORE the Stop defer: a prompt the hook blocks
 	// never became a session, so it must not fire the session-end event
 	// (Stop observers would see an end for a start that never happened).
@@ -143,13 +147,17 @@ func GenerateTextDirect(ctx context.Context, client api.APIClient, opts Generati
 	// the notice already rides the conversation.
 	messages = tool.EnsureNarrowingNotice(ctx, messages)
 
-	// Always-thinking models reject tool_choice:any. Keep the grounding
-	// contract in the executor: an announced, malformed or denied call is
-	// not an executed tool. Chain the observer rather than replacing it.
-	requireExecutedTool := opts.ForceInitialToolUse && len(opts.Tools) > 0 && requiresAdaptiveThinking(opts.Model)
+	// Where ForceInitialToolUse cannot ride the request as a forced
+	// tool_choice — always-thinking models reject tool_choice:any, and a
+	// gateway's grammar engine may refuse the tools' schemas — the loop asks
+	// for a tool in the conversation and keeps the grounding contract in the
+	// executor: an announced, malformed or denied call is not an executed
+	// tool. Chain the observer rather than replacing it.
+	requireExecutedTool := false
 	observerless := opts.OnToolStarted == nil && opts.OnToolCall == nil
 	var executedTool atomic.Bool
-	if requireExecutedTool {
+	requireToolByInstruction := func() {
+		requireExecutedTool = true
 		observer := opts.OnToolStarted
 		opts.OnToolStarted = func(info ToolCallInfo) {
 			executedTool.Store(true)
@@ -157,7 +165,10 @@ func GenerateTextDirect(ctx context.Context, client api.APIClient, opts Generati
 				observer(info)
 			}
 		}
-		messages = append(messages, api.Message{Role: "user", Content: []api.ContentBlock{{Type: "text", Text: "Before giving your final answer, execute at least one of the available tools to ground your answer in observed evidence."}}})
+		messages = withToolUseInstruction(messages)
+	}
+	if opts.ForceInitialToolUse && len(opts.Tools) > 0 && requiresAdaptiveThinking(opts.Model) {
+		requireToolByInstruction()
 	}
 
 	var steps []StepResult
@@ -189,7 +200,23 @@ func GenerateTextDirect(ctx context.Context, client api.APIClient, opts Generati
 		// and retries — so a backend whose real window is smaller than the
 		// model's advertised one (ChatGPT-forfait) recovers instead of
 		// killing the run.
-		agg, err := callWithContextRetry(ctx, client, opts, &messages, forcedInitialToolChoice(opts, toolCallsSoFar))
+		choice := forcedInitialToolChoice(opts, toolCallsSoFar)
+		if requireExecutedTool {
+			choice = nil
+		}
+		agg, err := callWithContextRetry(ctx, client, opts, &messages, choice)
+		if err != nil && choice != nil && isGrammarRefusal(err) {
+			// The refusal is deterministic, and it comes before any token:
+			// the same turn, asked without a grammar, can succeed.
+			if agg != nil {
+				accumulateUsage(&totalUsage, agg.usage)
+			}
+			requireToolByInstruction()
+			if opts.OnForcedToolChoiceRefused != nil {
+				opts.OnForcedToolChoiceRefused(err)
+			}
+			agg, err = callWithContextRetry(ctx, client, opts, &messages, nil)
+		}
 		if err != nil {
 			// A call the provider served before failing was billed: its
 			// partial usage, reported or not, joins the total the failure
@@ -272,6 +299,37 @@ func forcedInitialToolChoice(opts GenerationOptions, toolCallsSoFar int) *api.To
 		return &api.ToolChoice{Type: "any"}
 	}
 	return nil
+}
+
+// toolUseInstruction is what the conversation says when ForceInitialToolUse
+// cannot be a forced tool_choice.
+const toolUseInstruction = "Before giving your final answer, execute at least one of the available tools to ground your answer in observed evidence."
+
+// withToolUseInstruction adds toolUseInstruction to the conversation. It
+// joins the trailing user message rather than following it: chat templates
+// that require strict role alternation (the Mistral family) refuse two user
+// messages in a row. The trailing message is copied, never extended in
+// place: its content may share the caller's backing array.
+func withToolUseInstruction(messages []api.Message) []api.Message {
+	instruction := api.ContentBlock{Type: "text", Text: toolUseInstruction}
+	if n := len(messages); n > 0 && messages[n-1].Role == "user" {
+		last := messages[n-1]
+		content := make([]api.ContentBlock, 0, len(last.Content)+1)
+		content = append(content, last.Content...)
+		last.Content = append(content, instruction)
+		out := make([]api.Message, n)
+		copy(out, messages)
+		out[n-1] = last
+		return out
+	}
+	return append(messages, api.Message{Role: "user", Content: []api.ContentBlock{instruction}})
+}
+
+// isGrammarRefusal reports whether err is a gateway refusing to compile the
+// request's schemas into a decoding grammar, on an HTTP response or in a
+// stream error frame alike (api.RefusalOf).
+func isGrammarRefusal(err error) bool {
+	return api.RefusalOf(err) == api.RefusalGrammar
 }
 
 // requiresAdaptiveThinking reads the vendor's adaptive-thinking profile on
@@ -612,6 +670,10 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 	if err := guardNonEmptyConversation(opts.Messages); err != nil {
 		return nil, err
 	}
+	ctx, err := withRouteImagePolicy(ctx, &opts)
+	if err != nil {
+		return nil, err
+	}
 	// UserPromptSubmit BEFORE the Stop defer, like GenerateTextDirect: a
 	// blocked prompt never became a session and must not fire session-end.
 	if err := fireUserPromptSubmit(ctx, opts); err != nil {
@@ -781,7 +843,11 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 	// read takes a turn's answer: the synthetic tool block, else a JSON
 	// object the turn carried outside it. blockProblem says why a block
 	// that is there could not be used ("" when there is none).
-	read := func(agg *aggregatedResponse, step StepResult) (obj T, raw string, recovered string, ok bool, blockProblem string) {
+	//
+	// refusal is the run's exact contract refusing the answer the turn gave
+	// (delegate.ErrExactValueRefused): it ends the call, typed, rather than
+	// being read as a malformed block another turn could replace.
+	read := func(agg *aggregatedResponse, step StepResult) (obj T, raw string, recovered string, ok bool, blockProblem string, refusal error) {
 		for _, tu := range agg.toolUses {
 			if tu.Name != schemaName {
 				continue
@@ -790,7 +856,11 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 				blockProblem = "tool block with empty input"
 				continue
 			}
-			if err := json.Unmarshal([]byte(tu.PartialJSON), &obj); err != nil {
+			if err := decodeStructured(ctx, []byte(tu.PartialJSON), &obj); err != nil {
+				if errors.Is(err, delegate.ErrExactValueRefused) {
+					var zero T
+					return zero, "", "", false, "", err
+				}
 				// Cap the raw payload so a 5 MB truncated JSON doesn't flood
 				// logs.
 				head := tu.PartialJSON
@@ -800,14 +870,21 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 				blockProblem = fmt.Sprintf("tool block with malformed JSON: %v (raw: %s)", err, head)
 				continue
 			}
-			return obj, tu.PartialJSON, "", true, ""
+			return obj, tu.PartialJSON, "", true, "", nil
 		}
 		harvested, source := harvestStructured(opts.ExplicitSchema, agg.text, agg.thinkingText, step.FinishReason == FinishLength, opts.AnswerFromReasoning)
-		if harvested != nil && json.Unmarshal(harvested, &obj) == nil {
-			return obj, string(harvested), source, true, blockProblem
+		if harvested != nil {
+			err := decodeStructured(ctx, harvested, &obj)
+			if errors.Is(err, delegate.ErrExactValueRefused) {
+				var zero T
+				return zero, "", "", false, "", err
+			}
+			if err == nil {
+				return obj, string(harvested), source, true, blockProblem, nil
+			}
 		}
 		var zero T
-		return zero, "", "", false, blockProblem
+		return zero, "", "", false, blockProblem, nil
 	}
 
 	describe := func(label string, o GenerationOptions, agg *aggregatedResponse, step StepResult, blockProblem string) StructuredAttempt {
@@ -836,7 +913,10 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 		}
 		return partial(), err
 	}
-	obj, raw, recovered, ok, problem := read(agg, step)
+	obj, raw, recovered, ok, problem, refusal := read(agg, step)
+	if refusal != nil {
+		return partial(), fmt.Errorf("structured output: %w", refusal)
+	}
 	if ok {
 		return answer(obj, raw, messages, agg, step, recovered), nil
 	}
@@ -875,12 +955,37 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 		failure.Cause = err2
 		return partial(), failure
 	}
-	obj, raw, _, ok, problem = read(agg2, step2)
+	obj, raw, _, ok, problem, refusal = read(agg2, step2)
+	if refusal != nil {
+		return partial(), fmt.Errorf("structured output re-ask: %w", refusal)
+	}
 	if ok {
 		return answer(obj, raw, reaskMessages, agg2, step2, recoveredFromUnforced), nil
 	}
 	failure.Attempts = append(failure.Attempts, describe("unforced re-ask", reaskOpts, agg2, step2, problem))
 	return partial(), failure
+}
+
+// decodeStructured reads a structured answer into obj: an object answer
+// (T = map[string]any) under the value contract ctx carries
+// (delegate.ValueContract.DecodeObject), any other T through encoding/json,
+// as it always has. Under the exact contract a number keeps its lexeme, and
+// an answer the exact reading cannot hold is refused
+// (delegate.ErrExactValueRefused).
+func decodeStructured[T any](ctx context.Context, data []byte, obj *T) error {
+	values := delegate.ValueContractFrom(ctx)
+	if object, isMap := any(obj).(*map[string]any); isMap && values.Exact() {
+		decoded, ok, err := values.DecodeObject(ctx, data)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("the answer is not a JSON object")
+		}
+		*object = decoded
+		return nil
+	}
+	return json.Unmarshal(data, obj)
 }
 
 // clawRawTools: the claw tools whose result shows what the workspace holds —

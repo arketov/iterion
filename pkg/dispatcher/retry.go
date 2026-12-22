@@ -415,6 +415,8 @@ func (c *Dispatcher) promoteIfOrphaned(ctx context.Context, s *store.FilesystemR
 		c.logger.Warn("dispatcher: orphan promotion of run %s → %s failed: %v — the ticket stays held until the status write succeeds", cur.ID, newStatus, err)
 		return status
 	}
+	// Point 6: the status just written is an episode of the run's card.
+	c.recordEpisode(cur.ID)
 	// The timeline too, not only the document: a consumer that triages
 	// terminals by the tree reads a reaped orphan as a run that simply
 	// stopped mid-flight. Best-effort — a missed event must never leave the

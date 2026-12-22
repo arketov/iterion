@@ -1,12 +1,13 @@
 # ADR-071 — Board as a projection of a pipeline (additive)
 
-Status: **proposed** (2026-07-12). Records the target direction from
-[issue #125](https://github.com/SocialGouv/iterion/issues/125) and the
+- **Status**: Accepted (2026-07-12; the first increment shipped as the global pipeline board, #193). Records the target direction from
+[issue #125](https://github.com/iterion-cloud/iterion/issues/125) and the
 decisions taken on its load-bearing forks. Frames the shift **additively**:
 the pipeline view is a projection layered over the existing shared board, not
 a replacement of it. The first concrete increment (a short-term slice on
 existing seams) ships alongside this ADR; the deeper inversion (a ticket that
 *is* a pipeline instance with a child/shards tree) stays an open tension.
+- **Amended by**: [ADR-074](074-dedicated-pipeline-board-projection.md)
 
 **Refined by [ADR-074](074-dedicated-pipeline-board-projection.md):** its
 dedicated bot-bound surface and named interaction columns supersede D1–D2 here.
@@ -100,7 +101,7 @@ A short-term slice on existing seams, independent of the open tensions:
   board card's Last-run panel, reusing `PauseForm` and resolving to `Resume`
   with **no source** (the server falls back to the run's persisted FilePath;
   passing the operator's editor buffer would resume an unrelated workflow)
-  ([LastRunSection.tsx](../../studio/src/views/Board/issueModal/LastRunSection.tsx)).
+  (today the run entry of the task panel's Activity tab: [RunEntry.tsx](../../studio/src/views/Board/taskPanel/RunEntry.tsx)).
 - **`board.create` MCP parity** — the `create_issue` boardop now accepts
   `bot`/`bot_args`, matching REST `POST /issues`
   ([ops.go](../../pkg/dispatcher/native/boardops/ops.go)), so a board-fed

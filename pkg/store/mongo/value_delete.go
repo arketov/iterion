@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/arketov/iterion/pkg/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -32,8 +33,8 @@ func boundDeletionAbsence(ctx context.Context, id string) error {
 }
 
 // The original format and deleted_at identify this cleanup. Pending tombstones
-// cannot be pruned. An old tombstone with no pending field already completed
-// the historical cleanup-before-tombstone protocol.
+// cannot be pruned. A tombstone's cleanup state is read by
+// valueCleanupPending.
 func (s *Store) beginValueDeletion(ctx context.Context, id string) (valueDeletion, bool, error) {
 	var target valueDeletion
 	pending := false
@@ -97,19 +98,28 @@ func (s *Store) beginValueDeletion(ctx context.Context, id string) (valueDeletio
 		target.Format = f
 		if r.DeletedAt != nil {
 			target.At = *r.DeletedAt
-			v := raw.Lookup(valueCleanupPendingField)
-			if v.Type != 0 {
-				var ok bool
-				pending, ok = v.BooleanOK()
-				if !ok {
-					return nil, fmt.Errorf("store/mongo: invalid cleanup state")
-				}
-			}
-			return nil, nil
+			pending, err = valueCleanupPending(raw, r)
+			return nil, err
+		}
+		shown, err := runRecordMetadataEntries(raw.Lookup("data_headers"))
+		if err != nil {
+			return nil, err
+		}
+		guard := withRunDeletionClause(withTenantFilter(sc, bson.M{"_id": id, "$and": bson.A{valueFormatPredicate(f), correctionVersionFilter(r.CASVersion)}}), runDeletionClause(shown))
+		if err := s.clearRunDeletionMark(sc, guard, shown); err != nil {
+			return nil, err
 		}
 		target.At = time.Now().UTC().Truncate(time.Millisecond)
 		pending = true
-		update := bson.M{"$set": bson.M{"deleted_at": target.At, "status": "deleted", "updated_at": target.At, valueCleanupPendingField: true}, "$unset": bson.M{"checkpoint": "", "inputs": "", "inputs_pr_url": "", "launch_env": "", "model_overrides": "", "launch_model_overrides": "", "budget": "", "loop_overrides": "", "budget_raises": "", "attachments": "", "watched_issue_ids": "", "pre_engine_refusal": "", codemodeScratchField: "", resumePauseHandoffField: ""}}
+		set := bson.M{"deleted_at": target.At, "status": "deleted", "updated_at": target.At, valueCleanupPendingField: true}
+		unset := bson.M{"checkpoint": "", "inputs": "", "inputs_pr_url": "", "launch_env": "", "model_overrides": "", "launch_model_overrides": "", "budget": "", "loop_overrides": "", "budget_raises": "", "attachments": "", "watched_issue_ids": "", "pre_engine_refusal": "", codemodeScratchField: "", resumePauseHandoffField: ""}
+		// The inputs of an exact tombstone are the empty payload its codec
+		// requires present: the tombstone reads as deleted, not undecodable.
+		if f == store.ExactValueFormat {
+			delete(unset, "inputs")
+			set["inputs"] = exactDeletedInputs
+		}
+		update := bson.M{"$set": set, "$unset": unset}
 		filter := notDeleted(withTenantFilter(sc, bson.M{"_id": id, "$and": bson.A{valueFormatPredicate(f), correctionVersionFilter(r.CASVersion)}}))
 		resultUpdate, err := s.runs.UpdateOne(sc, filter, versionRunUpdate(update))
 		if err != nil {
@@ -122,6 +132,71 @@ func (s *Store) beginValueDeletion(ctx context.Context, id string) (valueDeletio
 	})
 	return target, pending, err
 }
+
+// clearRunDeletionMark removes from a record LoadRun reads as not deleted
+// every deletion mark entry but a lone canonical deleted_at, before its
+// tombstone is written: a $set of deleted_at rewrites the first entry of that
+// key only, so a later entry, or another spelling, would still be the one
+// LoadRun's decode reads (the last). Each pass unsets the first remaining
+// entry of every spelling. The first pass matches guard, the tombstone's own
+// filter under the read's deletion clause; the next ones run in the same
+// transaction on the record it already wrote, whose version they keep.
+func (s *Store) clearRunDeletionMark(ctx context.Context, guard bson.M, shown runRecordMetadata) error {
+	marks := shown.deletion()
+	if len(marks) == 0 || (len(marks) == 1 && marks[0].key == "deleted_at") {
+		return nil
+	}
+	remaining := map[string]int{}
+	for _, e := range marks {
+		remaining[e.key]++
+	}
+	filter := guard
+	for len(remaining) > 0 {
+		unset := bson.M{}
+		for key, n := range remaining {
+			unset[key] = ""
+			if n == 1 {
+				delete(remaining, key)
+			} else {
+				remaining[key] = n - 1
+			}
+		}
+		result, err := s.runs.UpdateOne(ctx, filter, bson.M{"$unset": unset})
+		if err != nil {
+			return err
+		}
+		if result.MatchedCount != 1 {
+			return store.ErrRunConflict
+		}
+		filter = withTenantFilter(ctx, bson.M{"_id": guard["_id"]})
+	}
+	return nil
+}
+
+// valueCleanupPending is the cleanup state the tombstone r records in raw
+// (valueCleanupPendingField): true while its deletion's sweep is pending.
+// Every reader of that state reads it here. A protocol-0 tombstone without
+// the field completed the historical cleanup-before-tombstone protocol. The
+// state ships with protocol 1 and every tombstone writer records it
+// (beginValueDeletion), so a protocol-1 tombstone without it was written by a
+// binary blind to the data header, whose cleanup swept the legacy namespaces
+// only: it is refused, named, and no delete takes its cleanup as complete nor
+// prune reaps it.
+func valueCleanupPending(raw bson.Raw, r *store.Run) (bool, error) {
+	v := raw.Lookup(valueCleanupPendingField)
+	if v.Type == 0 {
+		if r.DataProtocol == store.IncarnationRunData {
+			return false, fmt.Errorf("store/mongo: run %s: its protocol-1 tombstone records no cleanup state (%s)", r.ID, valueCleanupPendingField)
+		}
+		return false, nil
+	}
+	pending, ok := v.BooleanOK()
+	if !ok {
+		return false, fmt.Errorf("store/mongo: invalid cleanup state")
+	}
+	return pending, nil
+}
+
 func valueDeletionFilter(id string, target valueDeletion) bson.M {
 	return bson.M{"_id": id, "deleted_at": target.At, "$and": bson.A{valueFormatPredicate(target.Format)}, valueCleanupPendingField: true}
 }
@@ -161,7 +236,17 @@ func (s *Store) pruneValueDeletionMarkers(ctx context.Context, cutoff time.Time)
 	reaped := 0
 	for cur.Next(ctx) {
 		raw := cur.Current
-		r, err := decodeRunFormatMetadata(ctx, raw)
+		r, _, err := decodeRunFormatRecord(ctx, s.runs, raw, false, false)
+		if err != nil {
+			// A protocol-1 tombstone this build stores is reaped unbound once
+			// its deletion is decided (decidedDeletion).
+			_, r, err = decidedDeletion(ctx, s.runs, raw, err)
+		}
+		if errors.Is(err, errRunRecordMarkUndecodable) {
+			// LoadRun refuses this record for its deletion mark: it is no
+			// tombstone LoadRun reads, and none is reaped.
+			continue
+		}
 		if err != nil {
 			return reaped, err
 		}
@@ -172,22 +257,19 @@ func (s *Store) pruneValueDeletionMarkers(ctx context.Context, cutoff time.Time)
 		if r.DeletedAt == nil {
 			continue
 		}
-		v := raw.Lookup(valueCleanupPendingField)
-		if v.Type != 0 {
-			p, ok := v.BooleanOK()
-			if !ok {
-				return reaped, fmt.Errorf("store/mongo: invalid cleanup state")
-			}
-			if p {
-				continue
-			}
+		pending, err := valueCleanupPending(raw, r)
+		if err != nil {
+			return reaped, err
+		}
+		if pending {
+			continue
 		}
 		changed, err := s.runs.DeleteOne(ctx, withTenantFilter(ctx, bson.M{"_id": r.ID, "deleted_at": *r.DeletedAt, "$and": bson.A{valueFormatPredicate(f)}, valueCleanupPendingField: bson.M{"$ne": true}}))
 		if err != nil {
 			return reaped, err
 		}
 		if changed.DeletedCount == 0 {
-			current, _, e := s.readRunFormatMetadata(ctx, r.ID)
+			_, current, _, e := s.readDecidedDeletion(ctx, r.ID)
 			if e != nil {
 				return reaped, e
 			}

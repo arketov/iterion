@@ -112,11 +112,12 @@ export default function RunHeader({ run, active, wsState, viewer, onResetLayout,
       run.status === "queued");
   // Soft pause is only meaningful while the run is actually executing
   // in this process — paused/queued/terminal states have nothing to
-  // interrupt. The "active" gate also keeps the button hidden for
-  // cloud-mode runs whose engine lives in another process (Phase 1
-  // doesn't ship cross-process pause; cancel falls back via NATS but
-  // pause has no NATS subject yet).
-  const canPause = canAct && run.status === "running" && active;
+  // interrupt. `active` here is just "status running", so the server's
+  // `pausable` flag is what keeps the button hidden for detached runners
+  // and cloud-mode runs whose engine lives in another process: there is
+  // no cross-process pause channel, and the server would answer 409.
+  const canPause =
+    canAct && run.status === "running" && active && run.pausable === true;
   // The WS "disconnected — data may be stale" banner is only meaningful
   // while MORE live events are expected (running / queued). A paused or
   // terminal run legitimately ENDS its event stream — the broker closes

@@ -35,7 +35,7 @@ func (s *Server) registerOrgCredentialRoutes() {
 	s.mux.Handle("DELETE /api/orgs/{id}/oauth/{kind}", s.requireAuth(http.HandlerFunc(s.handleOrgDeleteOAuth)))
 
 	s.mux.Handle("GET /api/orgs/{id}/credential-audience", s.requireAuth(http.HandlerFunc(s.handleGetOrgCredentialAudience)))
-	s.mux.Handle("PATCH /api/orgs/{id}/credential-audience", s.requireAuth(http.HandlerFunc(s.handleUpdateOrgCredentialAudience)))
+	s.mux.Handle("PATCH /api/orgs/{id}/credential-audience", s.requireAuth(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handleUpdateOrgCredentialAudience))))
 }
 
 // orgCredentialScope validates the caller may administer the org's shared
@@ -70,7 +70,7 @@ func (s *Server) handleListOrgApiKeys(w http.ResponseWriter, r *http.Request) {
 	// personal key hidden inside the org tier would be spendable by teams
 	// whose members cannot see it.
 	keys, err := s.apiKeys.ListByTeam(store.WithTenant(r.Context(), scope), scope, "")
-	s.writeApiKeyList(w, r, keys, err)
+	s.writeApiKeyList(w, r, scope, keys, err)
 }
 
 func (s *Server) handleCreateOrgApiKey(w http.ResponseWriter, r *http.Request) {

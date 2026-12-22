@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
@@ -23,7 +24,7 @@ import (
 // straight back.
 func TestBillyCampaignIsToldItsWorkingWindow(t *testing.T) {
 	const bot = "branch-improve-loop/main.bot"
-	raw, err := botUnitSource(bot)
+	raw, err := catalogtest.BotUnitSource(bot)
 	if err != nil {
 		t.Fatalf("read %s: %v", bot, err)
 	}

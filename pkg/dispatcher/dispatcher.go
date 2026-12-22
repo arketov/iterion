@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/arketov/iterion/pkg/errtrack"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -90,6 +91,11 @@ type Dispatcher struct {
 
 	state *state
 	cmds  chan cmd
+
+	// episodeStepVal is the shared board-outcome step, built on first use
+	// (episode_write.go).
+	episodeOnce    sync.Once
+	episodeStepVal *episode.Step
 
 	// beforeFinishWorker is a test seam invoked at the start of the off-actor
 	// finish worker with the actor-captured value-copy plan. Nil in production.

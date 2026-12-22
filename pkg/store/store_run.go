@@ -83,6 +83,9 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	if r.Status != RunStatusRunning {
 		r.AwaitAnswersWaits = nil
 	}
+	if r.Status != RunStatusPausedWaitingHuman {
+		r.WarmHold = nil
+	}
 	if err := s.guardNotDeleted(r.ID); err != nil {
 		return err
 	}
@@ -119,7 +122,8 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	// change through SaveRun IS a transition ⇒ stamp it (untyped).
 	if persisted, err := s.loadRunRawContext(ctx, r.ID); err == nil {
 		// Work on a copy: the caller's struct must not observe the
-		// bookkeeping (the Mongo implementation doesn't mutate either).
+		// bookkeeping. Mongo keeps it off r too, except a live merge
+		// claim, which it adopts onto r.
 		rr := *r
 		rr.SpentToolApprovals = persisted.SpentToolApprovals
 		rr.UnresolvedToolApproval = persisted.UnresolvedToolApproval
@@ -177,9 +181,20 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 		if persisted.ForkAuthorSubject != "" {
 			rr.ForkAuthorSubject = persisted.ForkAuthorSubject
 		}
+		// The push allowance and the lane's forge provider are the launch's
+		// server-side decisions, re-sealed as stored on every resume: the
+		// same write-once contract, so a stale saver can neither clear nor
+		// replace them.
+		if persisted.GitPush != nil {
+			rr.GitPush = persisted.GitPush
+		}
+		if persisted.CloneForgeProvider != "" {
+			rr.CloneForgeProvider = persisted.CloneForgeProvider
+		}
 		if persisted.Status == rr.Status {
 			rr.OutcomeSeq = persisted.OutcomeSeq
 			rr.ContinuationState = persisted.ContinuationState
+			rr.ContinuationUntil = cloneTimePtr(persisted.ContinuationUntil)
 			// The typed cause too: transitions own it, and a stale
 			// same-status copy clearing it would erase what a park
 			// wrote meanwhile.
@@ -190,6 +205,7 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 				rr.OutcomeSeq++
 			}
 			rr.ContinuationState = ""
+			rr.ContinuationUntil = nil
 		}
 		if err := s.writeRunLockedContext(ctx, &rr, false, nil); err != nil {
 			return err
@@ -204,7 +220,9 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	// (adversarial gate F7: the FS branch used to trust the caller's
 	// bookkeeping verbatim). A run BORN terminal has episode 0: a
 	// creation is not a transition, and a reactor must not treat an
-	// imported/fixture document as a fresh outcome.
+	// imported/fixture document as a fresh outcome. Its (normalized)
+	// failure code is its own and lands, and writeRunLockedContext gives it a
+	// fresh execution epoch.
 	rr := *r
 	rr.SpentToolApprovals = nil
 	rr.UnresolvedToolApproval = ""
@@ -213,6 +231,7 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	rr.PreEngineRefusal = nil
 	rr.OutcomeSeq = 0
 	rr.ContinuationState = ""
+	rr.ContinuationUntil = nil
 	if err := s.writeRunLockedContext(ctx, &rr, false, nil); err != nil {
 		return err
 	}
@@ -752,7 +771,7 @@ func (s *FilesystemRunStore) flipToQueued(ctx context.Context, id string, from R
 	marker := NextQueuedAt(at, r.QueuedAt)
 	flip := QueuedFlip{At: marker, Prior: QueuedFlipPrior{
 		Status: r.Status, QueuedAt: cloneTimePtr(r.QueuedAt), Error: r.Error, FailureCode: r.FailureCode,
-		EndReason: r.EndReason, OutcomeSeq: r.OutcomeSeq, ContinuationState: r.ContinuationState, FinishedAt: cloneTimePtr(r.FinishedAt),
+		EndReason: r.EndReason, OutcomeSeq: r.OutcomeSeq, ContinuationState: r.ContinuationState, ContinuationUntil: cloneTimePtr(r.ContinuationUntil), FinishedAt: cloneTimePtr(r.FinishedAt),
 		WorkflowSource: r.WorkflowSource, WorkflowSources: slices.Clone(r.WorkflowSources), WorkflowHash: r.WorkflowHash,
 	}}
 	transitionRunStatus(r, RunStatusQueued, "", RunOutcomeMeta{})
@@ -796,11 +815,13 @@ func (s *FilesystemRunStore) RevertQueuedFlip(ctx context.Context, id string, fl
 	r.EndReason = prior.EndReason
 	r.OutcomeSeq = prior.OutcomeSeq
 	r.ContinuationState = prior.ContinuationState
+	r.ContinuationUntil = cloneTimePtr(prior.ContinuationUntil)
 	r.FinishedAt = cloneTimePtr(prior.FinishedAt)
 	r.WorkflowSource = prior.WorkflowSource
 	r.WorkflowSources = slices.Clone(prior.WorkflowSources)
 	r.WorkflowHash = prior.WorkflowHash
 	r.AwaitAnswersWaits = nil
+	r.WarmHold = nil
 	r.CredAdmissionPending = false
 	r.UpdatedAt = time.Now().UTC()
 	if err := s.writeRunLockedContext(ctx, r, false, nil); err != nil {
@@ -867,7 +888,9 @@ func (s *FilesystemRunStore) applyStatusTransition(ctx context.Context, r *Run, 
 //     the meta states one, cleared when the run genuinely changes
 //     state without a statement (unknown, honest), and PRESERVED on a
 //     same-status rewrite (an untyped rewrite of an already-parked run
-//     must not erase a live retry_armed).
+//     must not erase a live retry_armed). ContinuationUntil follows it:
+//     written with a stated redelivery_pending that carries one, removed
+//     by any other statement, cleared and preserved with it otherwise.
 //
 // The publisher's resume rollback is not a transition: it puts back what
 // its own flip replaced (RevertQueuedFlip), the episode and continuation
@@ -893,13 +916,22 @@ func transitionRunStatus(r *Run, status RunStatus, runErr string, meta RunOutcom
 		r.ToolApprovalClaim = nil
 		r.AwaitAnswersWaits = nil
 	}
+	if transition {
+		r.WarmHold = nil
+	}
 	if terminal && transition {
 		r.OutcomeSeq++
 	}
 	if meta.Continuation != "" {
 		r.ContinuationState = meta.Continuation
+		r.ContinuationUntil = nil
+		if meta.Continuation == ContinuationRedeliveryPending && !meta.ContinuationUntil.IsZero() {
+			until := TransitInstant(meta.ContinuationUntil)
+			r.ContinuationUntil = &until
+		}
 	} else if transition {
 		r.ContinuationState = ""
+		r.ContinuationUntil = nil
 	}
 	// A final continuation and an armed retry contradict each other (see
 	// the Mongo twin, statusTransitionSet): disarm at the tail every final
@@ -1058,6 +1090,7 @@ func (s *FilesystemRunStore) PauseRun(ctx context.Context, id string, cp *Checkp
 	r.ResumePauseHandoff = nil
 	r.PreEngineRefusal = nil
 	r.AwaitAnswersWaits = nil
+	r.WarmHold = nil
 	// A fresh exact pause re-arms the approval cycle: its own claim/spend
 	// identity is the durable continuation of the cycle it replaces, so a
 	// marker an earlier ambiguous dispatch left (the force-resume path)
@@ -1068,6 +1101,7 @@ func (s *FilesystemRunStore) PauseRun(ctx context.Context, id string, cp *Checkp
 	// A paused run has no platform continuation statement — same
 	// discipline as FailureCode below.
 	r.ContinuationState = ""
+	r.ContinuationUntil = nil
 	// A paused run carries no failure classification — same discipline
 	// as the transition choke point, which this checkpoint-coupled
 	// write bypasses. FinishedAt likewise: a paused run is not over,
@@ -1456,16 +1490,18 @@ func (s *FilesystemRunStore) SetRunBudgetSnapshot(ctx context.Context, runID str
 	return s.writeRunLockedContext(ctx, r, false, nil)
 }
 
-// CountAliveRunsWithCredFingerprint counts queued/running runs stamped with
-// fingerprint — a credential's, or a capacity subject — model-idle or not
-// (see RunStore). Scan-and-filter like the other fs-side reverse queries —
-// local scale, no secondary index.
+// CountAliveRunsWithCredFingerprint counts the runs that hold fingerprint —
+// a credential's, or a capacity subject — now: queued, running or in their
+// redelivery transit, model-idle or not (see RunStore, Run.SpendsCredential).
+// Scan-and-filter like the other fs-side reverse queries — local scale, no
+// secondary index.
 func (s *FilesystemRunStore) CountAliveRunsWithCredFingerprint(ctx context.Context, fingerprint, excludeRunID string) (int, error) {
 	if fingerprint == "" {
 		return 0, nil
 	}
+	now := time.Now()
 	ids, err := s.filterRunsSorted(ctx, func(r *Run) bool {
-		return r.ID != excludeRunID && r.SpendsCredential(fingerprint)
+		return r.ID != excludeRunID && r.SpendsCredential(fingerprint, now)
 	})
 	if err != nil {
 		return 0, err
@@ -1480,6 +1516,16 @@ func (s *FilesystemRunStore) filterRunsSorted(ctx context.Context, pred func(*Ru
 	return s.filterRunsSortedChecked(ctx, pred, false)
 }
 
+// filterRunsSortedChecked is filterRunsSorted, strict or not. Each run is
+// read as a listed record (ObserveListedRun, ADR-181 D8): its header is
+// observed and bound before its record is loaded, so a protocol-1 run is read
+// and judged like any other, and a run born again under its ID between the
+// two reads is observed once more, never judged on the successor's record
+// under its predecessor's header; a second change is refused. The read is
+// made without the binding ctx carries, so a scan made from inside a run
+// judges every run, and it takes no run's write lock. A run the scan cannot
+// read is skipped with a warning, or, strict, fails the scan unless it is
+// absent or deleted.
 func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred func(*Run) bool, strict bool) ([]string, error) {
 	if ctx == nil {
 		return nil, ErrInvalidValueFormat
@@ -1509,11 +1555,17 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 	for _, id := range ids {
 		// A scan is the local index, so it is the one place a cancelled
 		// caller (a sweep drained at shutdown, a project switch) must be
-		// heard: LoadRun itself ignores ctx.
+		// heard: the load itself ignores ctx.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		r, err := s.LoadRun(ctx, id)
+		listed, err := ObserveListedRun(ctx, s, id)
+		if errors.Is(err, ErrRunDataIdentityChanged) {
+			// The run was born again between its header read and its load:
+			// the successor is observed once, so a rebirth mid-scan is read
+			// rather than failing a strict scan. A second change is refused.
+			listed, err = ObserveListedRun(ctx, s, id)
+		}
 		if err != nil {
 			if strict && !errors.Is(err, ErrRunNotFound) && !errors.Is(err, ErrRunDeleted) && !os.IsNotExist(err) {
 				return nil, err
@@ -1523,7 +1575,7 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 			}
 			continue
 		}
-		if pred(r) {
+		if r := listed.Run; pred(r) {
 			matches = append(matches, match{id: r.ID, at: r.CreatedAt})
 		}
 	}
@@ -1537,7 +1589,7 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 	for _, m := range matches {
 		out = append(out, m.id)
 	}
-	// LoadRun ignores ctx; cancellation during the final real read (or an
+	// The load ignores ctx; cancellation during the final real read (or an
 	// empty scan) must not turn into a successful strict result.
 	if strict {
 		if err := ctx.Err(); err != nil {
@@ -1547,36 +1599,31 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 	return out, nil
 }
 
-func (s *FilesystemRunStore) writeRunNewContext(ctx context.Context, r *Run) error {
+// writeRunNewContext is the exclusive create of a sealed birth: data, the
+// one encoding of run id's document in format, published under the run's
+// write lock unless a run, a tombstone or, for an exact birth, a legacy
+// payload already holds the namespace. The caller holds the store lock.
+func (s *FilesystemRunStore) writeRunNewContext(ctx context.Context, id string, format ValueFormat, data []byte) error {
 	// Defence in depth for CreateRun's exclusive create path: sanitise here as
 	// well as at the public entry point so future internal callers cannot path
-	// join a tampered Run.ID outside the store root.
-	if err := sanitizePathComponent("run ID", r.ID); err != nil {
+	// join a tampered run ID outside the store root.
+	if err := sanitizePathComponent("run ID", id); err != nil {
 		return err
 	}
-	writeLock, err := s.acquireRunWriteLock(r.ID)
+	writeLock, err := s.acquireRunWriteLock(id)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = writeLock.Unlock() }()
-	if err := s.guardNotDeleted(r.ID); err != nil {
+	if err := s.guardNotDeleted(id); err != nil {
 		return err
 	}
-	next := *r
-	next.BirthID = NewRunBirthID()
-	next.ExecutionEpoch = NewExecutionEpoch()
-	next.CASVersion = 1
-
-	data, err := marshalRunValueJSON(ctx, &next)
-	if err != nil {
-		return fmt.Errorf("store: marshal run: %w", err)
-	}
-	if ValueFormat(r.FormatVersion) == ExactValueFormat {
-		if err := s.checkExactBirthNamespace(r.ID); err != nil {
+	if format == ExactValueFormat {
+		if err := s.checkExactBirthNamespace(id); err != nil {
 			return err
 		}
 	}
-	dir := s.runDir(r.ID)
+	dir := s.runDir(id)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return fmt.Errorf("store: mkdir run: %w", err)
 	}
@@ -1588,15 +1635,12 @@ func (s *FilesystemRunStore) writeRunNewContext(ctx context.Context, r *Run) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := WriteFileAtomicNew(s.runJSONPath(r.ID), data, filePerm); err != nil {
+	if err := WriteFileAtomicNew(s.runJSONPath(id), data, filePerm); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("store: run %s already exists: %w", r.ID, fs.ErrExist)
+			return fmt.Errorf("store: run %s already exists: %w", id, fs.ErrExist)
 		}
 		return err
 	}
-	r.CASVersion = next.CASVersion
-	r.BirthID = next.BirthID
-	r.ExecutionEpoch = next.ExecutionEpoch
 	return nil
 }
 
@@ -1656,6 +1700,15 @@ func (s *FilesystemRunStore) writeRunLockedWithNextEpoch(ctx context.Context, r 
 	}
 	if current != nil && current.CASVersion != r.CASVersion || current == nil && r.CASVersion != 0 {
 		return fmt.Errorf("store: run %s: %w", r.ID, ErrRunConflict)
+	}
+	if current == nil {
+		// Past the conflict checks, a write that finds no run is at version 0
+		// with no expected epoch: it births one, as Mongo's insert-only
+		// upsert does. The birth policy is read here, under the store lock
+		// and the run's write lock.
+		if err := RequireLegacyBirth(ctx, s); err != nil {
+			return err
+		}
 	}
 	if current != nil && r.BirthID != "" && r.BirthID != current.BirthID {
 		return fmt.Errorf("store: run %s birth identity: %w", r.ID, ErrRunConflict)

@@ -21,7 +21,7 @@ import (
 // then reads "the previous node edited these files" against a tree where they
 // no longer exist, and used to have no way to know.
 //
-// That happened on SocialGouv/iterion#400: Vetty's `align` node wrote an otel
+// That happened on iterion-cloud/iterion#400: Vetty's `align` node wrote an otel
 // fix, the run hit a provider usage window, the retry re-cloned, and the fix
 // was gone. Nothing anywhere said so.
 func TestRecordWorkspaceReset(t *testing.T) {
@@ -32,7 +32,7 @@ func TestRecordWorkspaceReset(t *testing.T) {
 	r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
 	msg := &queue.RunMessage{
 		RunID:   "019fecf3-bdd4-70ef-8445-9bfba275f6c4",
-		RepoURL: "https://github.com/SocialGouv/iterion",
+		RepoURL: "https://github.com/iterion-cloud/iterion",
 		RepoSHA: "ec2ff4b9e54e61f28f2cd43cd8281e18a5e0af0a",
 	}
 

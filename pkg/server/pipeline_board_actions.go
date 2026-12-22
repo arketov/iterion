@@ -169,6 +169,9 @@ func (s *Server) handlePipelineBoardTaskDelete(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := boardStore.Delete(id); err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pipeline board delete: %v", err)
 		return
 	}
@@ -342,6 +345,9 @@ func (s *Server) handlePipelineBoardTaskReset(w http.ResponseWriter, r *http.Req
 	// 409 leaves a coherent card (its runs cancelled, its state unchanged).
 	if req.Fresh {
 		if err := boardStore.SetLastRun(id, "", ""); err != nil {
+			if s.refuseStoreBusy(w, r, err) {
+				return
+			}
 			s.httpErrorFor(w, r, http.StatusInternalServerError,
 				"pipeline board reset: ticket %s: clear the last-run pointer: %v — the ticket was NOT restaged, so nothing can resume the discarded run", id, err)
 			return
@@ -354,6 +360,9 @@ func (s *Server) handlePipelineBoardTaskReset(w http.ResponseWriter, r *http.Req
 	// sanctioned reopen, not a machine resurrection.
 	updated, err := native.SetStateOrReopen(boardStore, id, native.StateReady)
 	if err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pipeline board reset: restage: %v", err)
 		return
 	}
@@ -508,6 +517,9 @@ func (s *Server) handlePipelineBoardTaskClose(w http.ResponseWriter, r *http.Req
 	}
 	updated, err := boardStore.SetState(id, target)
 	if err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pipeline board close: file ticket: %v", err)
 		return
 	}
@@ -771,6 +783,11 @@ func (s *Server) handlePipelineBoardTaskLaunch(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		if !runview.RunMayHaveStarted(err) {
 			runMayExist = false
+		}
+		// A card write that ran out of wait for the board lock is the store's
+		// refusal, not a conflict on the card.
+		if s.refuseStoreBusy(w, r, err) {
+			return
 		}
 		status := http.StatusConflict
 		switch {

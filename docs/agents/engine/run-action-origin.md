@@ -71,7 +71,11 @@ lock. A bound `DeleteRun` parses the strict header of the `run.json` it would
 remove and compares the binding and the stored tenant, as a bound load does; a
 bound delete of an absent or deleted run answers `ErrRunNotFound` /
 `ErrRunDeleted`.
-Unbound deletes (the prune, the CLI, internal callers) check the format only.
+Unbound deletes (the prune, the CLI, internal callers) read the format and the
+writer fence of the header (`requireRunJSONStorage`): a `run.json` that claims a
+data protocol is parsed strictly and a protocol-1 run is refused before the
+tombstone or the reap, unless its marker already decided the deletion and the
+build stores protocol 1; one that claims none keeps every shape the format accepts.
 
 Mongo compares the binding at each read. `SaveRun`, the child-record
 transactions, the merge doors and `DeleteRun`'s transaction write
@@ -140,8 +144,9 @@ message is added: older studios, runners and CLIs see the same wire.
   keep following the ID after a replacement.
 - The confirm read: "lost" is monotone, "intact" is a read a later replacement
   can overtake; under a non-primary Mongo read preference both reads can lag.
-- The socket's act rung reads the run's team (`runTenant`) unbound right after
-  `originHolds`, under DisableAuth's dev identity as under a credential.
+- The socket's act rung reads the run's team (`runTenant`) without the
+  socket's origin right after `originHolds`, under DisableAuth's dev identity
+  as under a credential: its read door binds only the header it observes.
 - A bound delete racing another delete of its run answers 204 on Mongo (the
   tombstone keeps the birth: the idempotent success) and 409 on the filesystem
   (`ErrRunDeleted`); neither reaches another run.

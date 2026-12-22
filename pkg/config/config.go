@@ -120,7 +120,17 @@ type WebPushConfig struct {
 	// Subscriber is the VAPID contact (mailto: or https: URL) push
 	// services may use to reach the operator.
 	Subscriber string `yaml:"subscriber"`
+	// MaxSubscriptions bounds the browser push subscriptions one account may
+	// register (ITERION_WEBPUSH_MAX_SUBSCRIPTIONS). Every notification is
+	// POSTed to each of them, so the bound caps the requests one account can
+	// make the server send. 0 means no bound.
+	MaxSubscriptions int `yaml:"max_subscriptions"`
 }
+
+// DefaultWebPushMaxSubscriptions is the bound an account gets unless the
+// operator sets ITERION_WEBPUSH_MAX_SUBSCRIPTIONS: room for every browser and
+// device one person uses.
+const DefaultWebPushMaxSubscriptions = 20
 
 // Enabled reports whether web push can be served (both keys present).
 func (w WebPushConfig) Enabled() bool {
@@ -188,6 +198,8 @@ type DesktopAlertConfig struct {
 // Required in cloud mode; ignored in local mode (the studio process
 // is implicitly trusted to its TTY user).
 type AuthConfig struct {
+	CredentialActTimeout time.Duration `yaml:"credential_act_timeout"`
+	CredentialActIDTTL   time.Duration `yaml:"credential_act_id_ttl"`
 	// JWTSecret is a base64-encoded HS256 signing key (>=32 bytes).
 	// Required in cloud mode.
 	JWTSecret string `yaml:"jwt_secret"`
@@ -220,6 +232,15 @@ type AuthConfig struct {
 	// keep it below RefreshTTL (refused otherwise). Above 5 minutes the
 	// server warns at startup. 0 disables the window. Default 30s.
 	RefreshReuseGrace time.Duration `yaml:"refresh_reuse_grace"`
+
+	// PasswordHash tunes the Argon2id cost of account passwords and the
+	// memory budget every hash and verification of the process shares
+	// (auth.PasswordHashConfig). A zero field takes its default: RFC 9106's
+	// second recommendation (64 MiB, 3 passes, 4 lanes), a budget of four
+	// hashes, a 3 s wait. Below the recommendation the server warns at
+	// startup; a stored hash keeps the cost it was written with until its
+	// next successful sign-in rewrites it.
+	PasswordHash PasswordHashConfig `yaml:"password_hash"`
 
 	// BootstrapAdminEmail, when set on first boot of an empty users
 	// collection, creates a super-admin account with that email and
@@ -335,6 +356,45 @@ type AuthConfig struct {
 	// refresh sweep does not start for either kind.
 	OAuthForfait OAuthForfaitConfig `yaml:"oauth_forfait"`
 }
+
+// PasswordHashConfig is auth.password_hash: the Argon2id cost and the
+// hashing memory budget (ITERION_PASSWORD_ARGON2_* and
+// ITERION_PASSWORD_HASH_*). Zero takes the auth package's default.
+type PasswordHashConfig struct {
+	// MemoryKiB is the Argon2id memory per hash, in KiB
+	// (ITERION_PASSWORD_ARGON2_MEMORY_KIB).
+	MemoryKiB uint32 `yaml:"memory_kib"`
+	// Time is the Argon2id passes (ITERION_PASSWORD_ARGON2_TIME).
+	Time uint32 `yaml:"time"`
+	// Threads is the Argon2id lanes (ITERION_PASSWORD_ARGON2_THREADS).
+	Threads uint8 `yaml:"threads"`
+	// BudgetKiB is the Argon2id memory the process computes with at once;
+	// a stored hash asking for more is refused
+	// (ITERION_PASSWORD_HASH_BUDGET_KIB).
+	BudgetKiB uint64 `yaml:"budget_kib"`
+	// Wait bounds how long a hash waits for the budget before the route
+	// answers 503 with a Retry-After (ITERION_PASSWORD_HASH_WAIT).
+	Wait time.Duration `yaml:"wait"`
+	// ArmPoll is how often a cloud server re-reads the migration ledger
+	// until the password-hash-sealing step has an apply recorded, then arms
+	// sealing (ITERION_PASSWORD_HASH_ARM_POLL, default 30s, at least 1s).
+	ArmPoll time.Duration `yaml:"arm_poll"`
+	// LedgerWriteTimeout bounds a migration ledger write a majority of the
+	// replica set must acknowledge (ITERION_MIGRATE_LEDGER_WRITE_TIMEOUT,
+	// default 30s, > 0).
+	LedgerWriteTimeout time.Duration `yaml:"-"`
+	// KeyPinWriteTimeout bounds the transaction that pins a new secrets key
+	// id (ITERION_SECRETS_KEY_PIN_WRITE_TIMEOUT, default 30s, > 0).
+	KeyPinWriteTimeout time.Duration `yaml:"-"`
+	// KeyAgreementTimeout bounds every other operation of the key
+	// agreement on the database (ITERION_SECRETS_KEY_AGREEMENT_TIMEOUT,
+	// default 30s, > 0).
+	KeyAgreementTimeout time.Duration `yaml:"-"`
+}
+
+// MinPasswordHashArmPoll is the shortest arm poll accepted: every server
+// pod reads the migration ledger at that rate until sealing is armed.
+const MinPasswordHashArmPoll = time.Second
 
 // OAuthForfaitConfig carries OAuth client ids the server uses when
 // refreshing user-supplied subscription tokens. Per memory
@@ -536,7 +596,8 @@ type LogConfig struct {
 // LoadOptions.DefaultLogFormat.
 func Defaults() Config {
 	return Config{
-		Mode: ModeLocal,
+		WebPush: WebPushConfig{MaxSubscriptions: DefaultWebPushMaxSubscriptions},
+		Mode:    ModeLocal,
 		NATS: NATSConfig{
 			Stream:         "ITERION_RUNS",
 			KVBucket:       "iterion-run-locks",
@@ -585,6 +646,7 @@ func Defaults() Config {
 			AccessTTL:         15 * time.Minute,
 			RefreshTTL:        30 * 24 * time.Hour,
 			RefreshReuseGrace: 30 * time.Second,
+			PasswordHash:      PasswordHashConfig{ArmPoll: 30 * time.Second, LedgerWriteTimeout: 30 * time.Second, KeyPinWriteTimeout: 30 * time.Second, KeyAgreementTimeout: 30 * time.Second},
 			SignupMode:        "invite_only",
 			CookieSecure:      true,
 			OIDC: OIDCConfig{
@@ -656,6 +718,9 @@ func Load(opts LoadOptions) (Config, error) {
 // membership). Returns the first failure as an error suitable for
 // surfacing on CLI startup.
 func (c *Config) Validate() error {
+	if c.WebPush.MaxSubscriptions < 0 {
+		return fmt.Errorf("ITERION_WEBPUSH_MAX_SUBSCRIPTIONS %d invalid (want 0, no bound, or a positive bound)", c.WebPush.MaxSubscriptions)
+	}
 	switch c.Mode {
 	case ModeLocal, ModeCloud:
 	default:
@@ -800,6 +865,18 @@ func (c *Config) Validate() error {
 		}
 		if c.Auth.RefreshTTL <= 0 {
 			return fmt.Errorf("ITERION_REFRESH_TTL %s invalid (want > 0)", c.Auth.RefreshTTL)
+		}
+		if c.Auth.PasswordHash.ArmPoll < MinPasswordHashArmPoll {
+			return fmt.Errorf("ITERION_PASSWORD_HASH_ARM_POLL %s invalid (want >= %s)", c.Auth.PasswordHash.ArmPoll, MinPasswordHashArmPoll)
+		}
+		for name, d := range map[string]time.Duration{
+			"ITERION_MIGRATE_LEDGER_WRITE_TIMEOUT":  c.Auth.PasswordHash.LedgerWriteTimeout,
+			"ITERION_SECRETS_KEY_PIN_WRITE_TIMEOUT": c.Auth.PasswordHash.KeyPinWriteTimeout,
+			"ITERION_SECRETS_KEY_AGREEMENT_TIMEOUT": c.Auth.PasswordHash.KeyAgreementTimeout,
+		} {
+			if d <= 0 {
+				return fmt.Errorf("%s %s invalid (want > 0)", name, d)
+			}
 		}
 		if c.Auth.RefreshReuseGrace < 0 {
 			return fmt.Errorf("ITERION_REFRESH_REUSE_GRACE %s invalid (want >= 0, 0 disables the window)", c.Auth.RefreshReuseGrace)
