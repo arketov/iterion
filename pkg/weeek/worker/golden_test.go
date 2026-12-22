@@ -23,8 +23,9 @@ const goldenPath = "testdata/pass_lines.golden"
 const columnDoing = int64(102)
 
 // Г1: the line of the log of a pass, byte for byte, for every outcome the
-// architecture spec gives ("Строка прохода"): ok, cut, error with its class,
-// suspended, and the repeat of a class without a request to WEEEK. The passes
+// architecture spec gives ("Строка прохода"): ok, cut at each step, partial
+// (cut too), error with its class, suspended, and the repeat of a class
+// without a request to WEEEK. The passes
 // are real (the worker, the Reconciler, the client, the fake server), the
 // clock is the controlled one, so `took` is stable. The golden file was
 // written from the spec before the run; a changed line is a changed contract,
@@ -58,14 +59,32 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	}
 
 	onePass("ok", nil)
-	onePass("cut", func(wd *world) {
-		// The deadline comes after the cards were read (P4 is done) while a
-		// step waits: the pass is truncated, its result is ok.
+	// The deadline comes after the cards were read (P4 is passed) while a step
+	// waits: the pass is truncated, its result is ok and the line names where.
+	hang := func(c context.Context, _ *reconcile.Pass) error {
+		<-c.Done()
+		return c.Err()
+	}
+	for _, at := range []struct {
+		name  string
+		steps reconcile.Steps
+	}{
+		{"cut_import", reconcile.Steps{P5: hang}},
+		{"cut_status", reconcile.Steps{P7: hang}},
+		{"cut_labels", reconcile.Steps{Labels: hang}},
+		{"cut_comments", reconcile.Steps{Comments: hang}},
+	} {
+		onePass(at.name, func(wd *world) {
+			wd.budget = 500 * time.Millisecond
+			wd.steps = at.steps
+		})
+	}
+	// One board of the project cannot be read: partial, the other board is read.
+	onePass("partial", func(wd *world) { wd.weeek.FailBoard(boardB, weeektest.Respond(500, "")) })
+	onePass("partial_cut", func(wd *world) {
+		wd.weeek.FailBoard(boardB, weeektest.Respond(500, ""))
 		wd.budget = 500 * time.Millisecond
-		wd.steps = reconcile.Steps{P5: func(c context.Context, _ *reconcile.Pass) error {
-			<-c.Done()
-			return c.Err()
-		}}
+		wd.steps = reconcile.Steps{P5: hang}
 	})
 	onePass("error", func(wd *world) {
 		wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Action: weeektest.Respond(503, "")})

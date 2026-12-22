@@ -134,13 +134,18 @@ func TestClassSet_IsTheClosedListOfTheArchitectureSpec(t *testing.T) {
 	// never written (architecture spec, "Классы ошибок прохода").
 	want := []Class{
 		"token_rejected", "forbidden", "weeek_unavailable", "rate_limited", "not_found", "request_rejected",
-		"weeek_refused", "contract_violation", "write_unconfirmed", "board_unavailable", "client_misconfigured",
+		"weeek_refused", "contract_violation", "write_unconfirmed", "client_misconfigured",
 		"token_not_set", "token_unreadable", "secrets_unavailable", "native_board_failed", "internal_error",
+		// v2: an item of the failure list only, and the reason of the project.
+		"contract_unconfirmed", "project_unavailable",
+		// v1 records only, gone with the bridge of the v1 steps.
+		"board_unavailable",
 	}
 	got := []Class{
 		ClassTokenRejected, ClassForbidden, ClassUnavailable, ClassRateLimited, ClassNotFound, ClassRequestRejected,
-		ClassRefused, ClassContractViolation, ClassWriteUnconfirmed, ClassBoardUnavailable, ClassMisconfigured,
+		ClassRefused, ClassContractViolation, ClassWriteUnconfirmed, ClassMisconfigured,
 		ClassTokenNotSet, ClassTokenUnreadable, ClassSecretsUnavailable, ClassNativeBoardFailed, ClassInternal,
+		ClassContractUnconfirmed, ClassProjectUnavailable, ClassBoardUnavailable,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("classes = %v, want %v", got, want)
@@ -158,7 +163,7 @@ func TestNew_RefusesAMissingDependency(t *testing.T) {
 	h := newHarness(t)
 	good := Deps{
 		Store: h.store, Native: h.board, Tokens: h.tm,
-		NewClient: func(token.Opener) client.API { return nil },
+		NewClient: func(token.Opener) client.ProjectAPI { return nil },
 	}
 	if _, err := New(good); err != nil {
 		t.Fatalf("New with every dependency: %v", err)

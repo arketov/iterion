@@ -320,8 +320,8 @@ func weeekFail(p *Printer, err error) error {
 // Commands
 // ---------------------------------------------------------------------------
 
-// needsAttention is the `--check` rule: the binding is suspended or in pass
-// error, or it is degraded. A binding that is off or waiting for a pass is not
+// needsAttention is the `--check` rule: the binding is suspended, in pass
+// error or partial, or it is degraded. A binding that is off or waiting for a pass is not
 // a reason (its degradation is history while it is off).
 func needsAttention(doc ops.WeeekState) bool {
 	b := doc.Binding
@@ -329,7 +329,7 @@ func needsAttention(doc ops.WeeekState) bool {
 		return false
 	}
 	switch b.Health {
-	case ops.HealthSuspended, ops.HealthPassError:
+	case ops.HealthSuspended, ops.HealthPassError, ops.HealthPartial:
 		return true
 	case ops.HealthDisabled:
 		return false
@@ -698,6 +698,8 @@ func suspensionName(reason string) string {
 		return "token"
 	case "board_unavailable":
 		return "project or board unavailable"
+	case "project_unavailable":
+		return "project unavailable"
 	case "write_unconfirmed":
 		return "WEEEK did not accept the write"
 	}
@@ -712,6 +714,8 @@ func healthName(b *ops.WeeekBinding) string {
 		return fmt.Sprintf("waiting for a pass (enabled), interval %d s", b.IntervalSeconds)
 	case ops.HealthOK:
 		return fmt.Sprintf("ok (enabled), interval %d s", b.IntervalSeconds)
+	case ops.HealthPartial:
+		return fmt.Sprintf("partial (enabled), interval %d s, the last pass did not process everything", b.IntervalSeconds)
 	case ops.HealthPassError:
 		return fmt.Sprintf("pass error (enabled), interval %d s, failed %d times in a row", b.IntervalSeconds, b.FailureStreak)
 	case ops.HealthSuspended:

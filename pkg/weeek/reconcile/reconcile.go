@@ -1,26 +1,30 @@
 // Package reconcile is the pass of the WEEEK board sync: what runs over one
 // binding after the worker (pkg/weeek/worker) has claimed it. The core in this
-// file owns the steps P1…P3 and P9 of the architecture spec ("Единый порядок
-// шагов") and the health automaton of the binding: what the pass writes at
-// each outcome (the suspension, the result, the retry pause and the series of
-// errors), how a deadline truncates a pass, how a panic is caught. The steps
-// P4…P8 (the cards, the import, the status plan and its two stages of
-// execution) are extension points, Steps, empty until the packages of those
-// parts fill them; the order is fixed here. The import fills P4 and P5
-// (import.go), the status fills P6, P7 and P8 (status.go, status_exec.go,
-// stageb.go: the plan of the table of decisions as a pure function, stage A of
-// its execution, and stage B, which writes the projection into WEEEK, confirms
-// it by a read and advances the link); PassSteps is the assembly.
+// file owns the steps P1…P3 and P9 of the architecture spec ("Шаги П0…П10"):
+// the record, the declaration of the native board, the snapshot of the project,
+// the outcome of the pass (`ok`, `partial` or `error`), the health automaton of
+// the binding (the suspension, the failure list, the cursor of the comments,
+// the retry pause and the series of errors), how a deadline truncates a pass,
+// how a panic is caught. The steps P4…P8.2 (the cards, the import, the status
+// plan and its two stages of execution, the labels, the comments) are extension
+// points, Steps; the order is fixed here and the core does not branch on the
+// kind of data a step works on. The import fills P4 and P5 (import.go), the
+// status fills P6, P7 and P8 (status.go, status_exec.go, stageb.go: the plan of
+// the table of decisions as a pure function, stage A of its execution, and
+// stage B, which writes the projection into WEEEK, confirms it by a read and
+// advances the link); P8.1 and P8.2 are empty. PassSteps is the assembly; until
+// the import and the status of v2 the steps run over the board of a v1 record
+// (bridge.go).
 //
-// The package depends on the client through the interface client.API, on the
-// binding store, on the store of the native board and on the token record
-// through a narrow interface. It does not import the worker: the worker
+// The package depends on the client through the interface client.ProjectAPI,
+// on the binding store, on the store of the native board and on the token
+// record through a narrow interface. It does not import the worker: the worker
 // declares the interface "run a pass" that Reconciler implements.
 //
 // What a pass writes without any step: nothing to WEEEK, nothing to the
 // native board; the record of the binding gets the suspension (when WEEEK's
 // answer asks for it) and the result, conditional on the owner of the lease
-// and on the address the pass holds.
+// and on the project the pass holds.
 package reconcile
 
 import (
@@ -29,6 +33,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/arketov/iterion/pkg/dispatcher/native"
@@ -39,10 +44,11 @@ import (
 )
 
 const (
-	// PassBudget is the deadline of a pass counted from its claim: the lease
-	// (5 minutes, no renewal) minus a reserve of 60 seconds for the result and
-	// the release. No step of a write starts after it.
-	PassBudget = binding.LeaseTTL - time.Minute
+	// PassBudget is the deadline of a pass counted from its claim when the
+	// lease is the default one: the lease (5 minutes, no renewal) minus a
+	// reserve of 60 seconds for the result and the release. A lease of another
+	// length (EnvPassLease) moves it with it. No step of a write starts after it.
+	PassBudget = binding.LeaseTTL - leaseReserve
 
 	// finishTimeout bounds the writes of the suspension and of the result,
 	// which run on a context of their own: the deadline of the pass is over
@@ -63,7 +69,7 @@ type Tokens interface {
 
 // ClientFactory builds the client of one pass over the opener that opens the
 // token. A client that has a Close() is closed at the end of the pass.
-type ClientFactory func(opener token.Opener) client.API
+type ClientFactory func(opener token.Opener) client.ProjectAPI
 
 // Deps are what a Reconciler is made of.
 type Deps struct {
@@ -87,9 +93,10 @@ type Deps struct {
 	Now func() time.Time
 	// Env reads the environment; os.Getenv by default.
 	Env func(string) string
-	// Budget replaces PassBudget (tests); zero is PassBudget.
+	// Budget replaces the budget of the lease (tests); zero is the length of
+	// the lease of the claim minus the reserve.
 	Budget time.Duration
-	// Steps are the extension points P4…P8.
+	// Steps are the extension points P4…P8.2.
 	Steps Steps
 }
 
@@ -129,9 +136,6 @@ func New(d Deps) (*Reconciler, error) {
 	if r.env == nil {
 		r.env = os.Getenv
 	}
-	if r.budget <= 0 {
-		r.budget = PassBudget
-	}
 	lg := d.Log
 	if lg == nil {
 		lg = log.Nop()
@@ -152,6 +156,10 @@ const (
 	// StatusCut: the deadline came after the snapshot; the result is `ok`
 	// and the pass is not an error.
 	StatusCut Status = "cut"
+	// StatusPartial: the pass went to its end, or to its deadline, but some
+	// boards, tags, tasks or comments were not processed; the result is
+	// `partial` with the list of them.
+	StatusPartial Status = "partial"
 	// StatusError: the pass ended with an error and recorded it.
 	StatusError Status = "error"
 	// StatusSuspended: the pass suspended the binding (and recorded the error
@@ -162,7 +170,8 @@ const (
 	StatusSkipped Status = "skipped"
 	// StatusGone: the binding was deleted; nothing is written.
 	StatusGone Status = "gone"
-	// StatusAddressChanged: the operator changed the project or the board;
+	// StatusAddressChanged: the operator changed the project (or the board of
+	// a v1 record);
 	// the result and the suspension of the pass are not written.
 	StatusAddressChanged Status = "address_changed"
 	// StatusLeaseLost: another owner holds the lease; nothing is written.
@@ -179,8 +188,11 @@ const (
 // whatever it says (step П10).
 type Report struct {
 	Status Status
-	// Class is the class of the error that ended the pass, "" for ok and cut.
+	// Class is the class of the error that ended the pass, "" without one.
 	Class Class
+	// Cut is the step of a pass the deadline truncated: import, status, labels
+	// or comments; "" for a pass that was not truncated.
+	Cut string
 	// Err is the error that ended the pass: its text is the fixed template of
 	// the class. For StatusStoreFailed it is the failure of the store.
 	Err error
@@ -218,8 +230,8 @@ func (r *Reconciler) Run(ctx context.Context, claimed binding.Binding) (rep Repo
 		if v := recover(); v != nil {
 			// A panic outside the guarded steps (the writes of the result):
 			// the last resort, so the worker survives whatever happens.
-			r.log.Error("weeek sync: team=%s board=%d outcome=error class=%s panic outside the steps: %v\n%s",
-				claimed.TeamID, claimed.BoardID, ClassInternal, v, debug.Stack())
+			r.log.Error("weeek sync: team=%s project=%d outcome=error class=%s panic outside the steps: %v\n%s",
+				claimed.TeamID, claimed.ProjectID, ClassInternal, v, debug.Stack())
 			rep = Report{Status: StatusError, Class: ClassInternal, Err: &passError{class: ClassInternal, text: textInternal}}
 		}
 		n.closeClient()
@@ -240,15 +252,16 @@ type run struct {
 	p       *Pass
 
 	opener *recordingOpener
-	cl     client.API
+	cl     client.ProjectAPI
 	before client.Counters
 
-	// snapshotComplete: the whole snapshot was read (the names are then
-	// refreshed whatever the pass ended with).
+	// snapshotComplete: the snapshot of the project was read (the names are
+	// then refreshed whatever the pass ended with).
 	snapshotComplete bool
-	// cardsRead: P4 is done, so a deadline now only cuts the pass.
+	// cardsRead: P4 is passed, so a deadline now only cuts the pass; p4Ran:
+	// the step was there and ran, so the degradation it computed is the pass's.
 	cardsRead bool
-	unfit     int
+	p4Ran     bool
 }
 
 type endKind int
@@ -264,6 +277,8 @@ const (
 type ending struct {
 	kind endKind
 	err  *passError
+	// cut is the name of the step a truncated pass stopped at.
+	cut string
 }
 
 func (n *run) execute() Report {
@@ -280,40 +295,48 @@ func (n *run) execute() Report {
 	case n.parent.Err() != nil:
 		return Report{Status: StatusCancelled}
 	case errors.Is(err, binding.ErrNotFound):
-		r.log.Info("weeek sync: team=%s board=%d the binding is gone; nothing is written", key, n.claimed.BoardID)
+		r.log.Info("weeek sync: team=%s project=%d the binding is gone; nothing is written", key, n.claimed.ProjectID)
 		return Report{Status: StatusGone}
 	case err != nil:
-		r.log.Warn("weeek sync: team=%s board=%d the binding cannot be read, the pass is dropped: %v", key, n.claimed.BoardID, err)
+		r.log.Warn("weeek sync: team=%s project=%d the binding cannot be read, the pass is dropped: %v", key, n.claimed.ProjectID, err)
 		return Report{Status: StatusStoreFailed, Err: err}
 	case !rec.Enabled || rec.Suspended():
-		r.log.Info("weeek sync: team=%s board=%d the binding is off or suspended since the claim; nothing is written", key, n.claimed.BoardID)
+		r.log.Info("weeek sync: team=%s project=%d the binding is off or suspended since the claim; nothing is written", key, n.claimed.ProjectID)
 		return Report{Status: StatusSkipped}
 	case rec.ProjectID != n.ref.ProjectID || rec.BoardID != n.ref.BoardID:
-		r.log.Info("weeek sync: team=%s board=%d the project or the board changed since the claim; nothing is written", key, n.claimed.BoardID)
+		r.log.Info("weeek sync: team=%s project=%d the project or the board changed since the claim; nothing is written", key, n.claimed.ProjectID)
 		return Report{Status: StatusAddressChanged}
 	}
 	n.rec = rec
-	deadline := claimedAt.Add(r.budget)
+	budget := r.budget
+	if budget <= 0 {
+		budget = budgetOf(n.claimed)
+	}
+	deadline := claimedAt.Add(budget)
 	pctx, cancel := context.WithTimeout(n.parent, deadline.Sub(r.now()))
 	defer cancel()
 	n.pctx = pctx
 	n.p = &Pass{
 		Binding: rec, Ref: n.ref, ClaimedAt: claimedAt, Deadline: deadline,
-		Native: r.native, Now: r.now, Log: r.log,
+		Native: r.native, Now: r.now, Log: r.log, CommentCursor: priorCursor(rec),
 	}
 
 	end := n.steps()
 	return n.finish(end)
 }
 
-// steps runs П1b…П8 and tells how they ended.
+// steps runs П1b…П8.2 and tells how they ended.
 func (n *run) steps() ending {
 	r := n.r
 
-	// The ceiling of the retry pause is read at the start of the pass; a wrong
-	// value is an error of the pass, and no request to WEEEK is made.
+	// The ceiling of the retry pause and the length of the lease are read at
+	// the start of the pass; a wrong value is an error of the pass, and no
+	// request to WEEEK is made.
 	if _, ok := parseRetryMaxPause(r.env(EnvRetryMaxPause)); !ok {
 		return ending{kind: endError, err: &passError{class: ClassMisconfigured, text: textRetryPauseConfig}}
+	}
+	if _, ok := ParsePassLease(r.env(EnvPassLease)); !ok {
+		return ending{kind: endError, err: &passError{class: ClassMisconfigured, text: textPassLeaseConfig}}
 	}
 
 	// П2: the declaration of the native board, before WEEEK is touched: a dead
@@ -326,53 +349,80 @@ func (n *run) steps() ending {
 		n.p.Board = b
 		return nil
 	}); err != nil {
-		return n.endingOf(err)
+		return n.endingOf(err, "")
 	}
 
-	// П3: the snapshot of the WEEEK board.
-	var snap client.Snapshot
+	// П3: the snapshot of the project; the tags only when the binding maps
+	// some.
+	withTags := len(n.rec.TagMap) > 0
+	var snap client.ProjectSnapshot
 	if err := n.guard("P3", func() error {
 		n.opener = &recordingOpener{inner: r.tokens}
 		n.cl = r.newClient(n.opener)
 		n.before = n.cl.Counters()
 		n.p.WEEEK = n.cl
 		var err error
-		snap, err = n.cl.Snapshot(n.pctx, n.ref.ProjectID, n.ref.BoardID)
+		snap, err = n.cl.ProjectSnapshot(n.pctx, n.ref.ProjectID, withTags)
 		return err
 	}); err != nil {
-		return n.endingOf(err)
+		return n.endingOf(err, "")
 	}
-	switch snap.Outcome {
-	case client.SnapshotProjectMissing:
-		return ending{kind: endError, err: &passError{class: ClassBoardUnavailable, text: textProjectMissing}}
-	case client.SnapshotBoardMissing:
-		return ending{kind: endError, err: &passError{class: ClassBoardUnavailable, text: textBoardMissing}}
+	if snap.Outcome == client.ProjectMissing {
+		return ending{kind: endError, err: &passError{class: ClassProjectUnavailable, text: textProjectMissing}}
 	}
-	n.p.Snapshot = snap
+	n.p.Project = snap
+	if n.ref.BoardID != 0 {
+		// The bridge of the v1 steps (bridge.go).
+		v1, found, read := v1Board(snap, n.ref.BoardID)
+		if !found {
+			return ending{kind: endError, err: &passError{class: ClassBoardUnavailable, text: textBoardMissing}}
+		}
+		n.p.Snapshot, n.p.v1Read = v1, read
+	}
 	n.snapshotComplete = true
-	n.unfit = len(snap.Skipped)
+	n.p.snapshotFailures(withTags)
 
-	// П4…П8, in the fixed order; each is empty until its package fills it.
+	// П4…П8.2, in the fixed order; each is empty until its package fills it.
 	for _, s := range r.steps {
 		if n.parent.Err() != nil {
 			return ending{kind: endCancel}
 		}
-		if n.pctx.Err() != nil {
-			return n.deadlineEnding()
-		}
 		if s.run != nil {
-			if err := n.guard(s.name, func() error { return s.run(n.pctx, n.p) }); err != nil {
-				return n.endingOf(err)
+			if n.pctx.Err() != nil {
+				return n.deadlineEnding(s.cut)
+			}
+			n.p.step = s.name
+			if err := n.guard(s.name, func() error { return n.latched(s.run(n.pctx, n.p)) }); err != nil {
+				return n.endingOf(err, s.cut)
 			}
 		}
 		if s.readsCards {
-			n.cardsRead = true
+			n.cardsRead, n.p4Ran = true, s.run != nil
 		}
 	}
 	if n.parent.Err() != nil {
 		return ending{kind: endCancel}
 	}
 	return ending{kind: endOK}
+}
+
+// latched is the error of a step, or the one that stopped the client during it:
+// a step that went on past such an error still ends the pass with it (after a
+// 429 no request is made and the pass is an error), and of several 429 answers
+// the pass carries the largest hint.
+func (n *run) latched(err error) error {
+	l, ok := n.cl.(interface{ Latched() error })
+	if !ok {
+		return err
+	}
+	stopped := l.Latched()
+	switch {
+	case stopped == nil:
+		return err
+	case err == nil, client.IsClass(err, client.ClassRateLimited) && client.IsClass(stopped, client.ClassRateLimited):
+		return stopped
+	}
+	return err
 }
 
 // guard runs a step under the catch of panics: a panic is the error
@@ -382,7 +432,7 @@ func (n *run) steps() ending {
 func (n *run) guard(name string, fn func() error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			n.r.log.Error("weeek sync: team=%s board=%d panic in step %s: %v\n%s", n.rec.TeamID, n.ref.BoardID, name, v, debug.Stack())
+			n.r.log.Error("weeek sync: team=%s project=%d panic in step %s: %v\n%s", n.rec.TeamID, n.ref.ProjectID, name, v, debug.Stack())
 			err = &passError{class: ClassInternal, text: textInternal, detail: fmt.Sprintf("panic in step %s: %v", name, v)}
 		}
 	}()
@@ -391,24 +441,24 @@ func (n *run) guard(name string, fn func() error) (err error) {
 
 // endingOf turns the error a step returned into the end of the pass: a
 // cancellation of the server, the deadline of the pass, or an error of a
-// class.
-func (n *run) endingOf(err error) ending {
+// class. cut names the step for a truncated pass.
+func (n *run) endingOf(err error, cut string) ending {
 	if n.parent.Err() != nil {
 		return ending{kind: endCancel}
 	}
 	if (isContextEnd(err) && n.pctx.Err() != nil) || errors.Is(err, ErrDeadline) {
-		return n.deadlineEnding()
+		return n.deadlineEnding(cut)
 	}
 	return ending{kind: endError, err: classify(err)}
 }
 
 // deadlineEnding is the end of a pass whose deadline came. After the cards
-// were read it only cuts the pass (a result `ok`: the pass advanced and the
-// next one goes on); before that nothing was written and the pass is an error
-// of class weeek_unavailable.
-func (n *run) deadlineEnding() ending {
+// were read it only cuts the pass (the pass advanced and the next one goes
+// on); before that nothing was written and the pass is an error of class
+// weeek_unavailable.
+func (n *run) deadlineEnding(cut string) ending {
 	if n.cardsRead {
-		return ending{kind: endCut}
+		return ending{kind: endCut, cut: cut}
 	}
 	return ending{kind: endError, err: deadlineError()}
 }
@@ -432,7 +482,7 @@ func (n *run) finish(end ending) Report {
 	r := n.r
 	key := n.rec.TeamID
 	if end.kind == endCancel {
-		r.log.Info("weeek sync: team=%s board=%d the pass is cancelled; nothing is written", key, n.ref.BoardID)
+		r.log.Info("weeek sync: team=%s project=%d the pass is cancelled; nothing is written", key, n.ref.ProjectID)
 		return Report{Status: StatusCancelled, Stats: n.p.Stats, Requests: n.requests()}
 	}
 
@@ -446,13 +496,15 @@ func (n *run) finish(end ending) Report {
 	if g, err := r.store.Get(fctx, key); err == nil {
 		fresh = g
 	} else if errors.Is(err, binding.ErrNotFound) {
-		return n.notRecorded(end, StatusGone, nil)
+		return n.notRecorded(end, StatusGone, nil, n.p.CommentCursor)
 	}
 
 	reqs := n.requests()
 	now := r.now()
 	res := binding.Result{
-		LastPass: binding.LastPass{StartedAt: n.p.ClaimedAt, BlockerSkips: n.p.BlockerSkips},
+		LastPass: binding.LastPass{
+			StartedAt: n.p.ClaimedAt, BlockerSkips: n.p.BlockerSkips, CommentCursor: n.p.CommentCursor,
+		},
 	}
 	var reason binding.SuspendedReason
 	stats := n.p.Stats
@@ -463,15 +515,23 @@ func (n *run) finish(end ending) Report {
 	streak := 0
 
 	switch end.kind {
-	case endOK:
+	case endOK, endCut:
+		// A pass that went to its end, or was cut, is no error: the series
+		// ends and there is no pause. What it could not do is its list.
 		res.LastPass.Outcome = binding.OutcomeOK
-		res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
-	case endCut:
-		// A truncated pass advanced: no series, no pause, and the counter of
-		// unconfirmed writes stays (the pass may not have reached the write),
-		// unless this pass confirmed the very write it counts.
-		res.LastPass.Outcome = binding.OutcomeOK
-		n.clearConfirmed(fresh, &res)
+		if len(n.p.Failures) > 0 {
+			res.LastPass.Outcome = binding.OutcomePartial
+			res.LastPass.Failures = n.p.Failures
+		}
+		counters.Errors = n.p.itemCount()
+		// Only a whole `ok` pass clears the counter of unconfirmed writes: a
+		// cut or partial one may not have reached the write, so it clears the
+		// counter only of a write it confirmed.
+		if end.kind == endOK && res.LastPass.Outcome == binding.OutcomeOK {
+			res.Unconfirmed = binding.Clear[binding.Unconfirmed]()
+		} else {
+			n.clearConfirmed(fresh, &res)
+		}
 	case endError:
 		pe := end.err
 		res.LastPass.Outcome = binding.OutcomeError
@@ -480,6 +540,14 @@ func (n *run) finish(end ending) Report {
 		case ClassTokenRejected:
 			pe, reason = n.tokenVerdict(fctx, pe)
 			end.err = pe
+		case ClassForbidden:
+			// A 403 of a list that no board or task is behind: the token has
+			// no access to the project at all.
+			if pe.level == client.LevelBinding {
+				reason = binding.SuspendedToken
+			}
+		case ClassProjectUnavailable:
+			reason = binding.SuspendedProjectUnavailable
 		case ClassBoardUnavailable:
 			reason = binding.SuspendedBoardUnavailable
 		case ClassWriteUnconfirmed:
@@ -508,14 +576,15 @@ func (n *run) finish(end ending) Report {
 			ceil, _ := parseRetryMaxPause(r.env(EnvRetryMaxPause))
 			res.RetryNotBefore = retryNotBefore(n.p.ClaimedAt, fresh.Interval(), streak, ceil, hint)
 		}
-		e := stats.Errors
+		// A suspension and a refused token leave the cursor where it was.
+		if reason != "" || pe.class == ClassTokenRejected {
+			res.LastPass.CommentCursor = priorCursor(n.rec)
+		}
+		e := max(stats.Errors, n.p.itemCount())
 		if !n.p.EndedOnCard {
 			e++
 		}
-		if e < 1 {
-			e = 1
-		}
-		counters.Errors = e
+		counters.Errors = max(e, 1)
 		if res.Unconfirmed.Op == binding.ChangeKeep {
 			n.clearConfirmed(fresh, &res)
 		}
@@ -528,23 +597,31 @@ func (n *run) finish(end ending) Report {
 		res.Names = n.names()
 	}
 	// The degradation is computed by P4 from the whole snapshot and the cards:
-	// a pass that did not get through P4 has nothing to replace it with, and the
-	// block stays as it is.
-	if n.cardsRead {
-		res.Degraded = binding.Replace(cloneDegraded(n.p.Degraded))
+	// a pass that did not get through P4, or did not read every board it works
+	// over, has nothing to replace it with, and the block stays as it is. The
+	// skips are the readout of a whole pass: a status step that did not go over
+	// every card leaves the ones of the record.
+	if n.p4Ran && !n.p.keepDegraded && n.boardsRead() {
+		d := cloneDegraded(n.p.Degraded)
+		if !n.p.SkipsDone && fresh.Degraded != nil {
+			d.Skips = slices.Clone(fresh.Degraded.Skips)
+		}
+		res.Degraded = binding.Replace(d)
 	}
 
-	rep := Report{Class: "", Stats: stats, Requests: reqs, Suspension: reason, RetryNotBefore: res.RetryNotBefore}
+	rep := Report{Cut: end.cut, Stats: stats, Requests: reqs, Suspension: reason, RetryNotBefore: res.RetryNotBefore}
 	if end.err != nil {
 		rep.Class, rep.Err = end.err.class, end.err
 	}
-	switch end.kind {
-	case endOK:
-		rep.Status = StatusOK
-	case endCut:
+	switch {
+	case end.kind == endError:
+		rep.Status = StatusError
+	case res.LastPass.Outcome == binding.OutcomePartial:
+		rep.Status = StatusPartial
+	case end.kind == endCut:
 		rep.Status = StatusCut
 	default:
-		rep.Status = StatusError
+		rep.Status = StatusOK
 	}
 
 	// The suspension is written before the result: a failure between them
@@ -555,13 +632,13 @@ func (n *run) finish(end ending) Report {
 		case err == nil:
 			rep.SuspendApplied = applied
 		case errors.Is(err, binding.ErrLeaseLost):
-			return n.notRecorded(end, StatusLeaseLost, &rep)
+			return n.notRecorded(end, StatusLeaseLost, &rep, res.LastPass.CommentCursor)
 		case errors.Is(err, binding.ErrAddressChanged):
-			return n.notRecorded(end, StatusAddressChanged, &rep)
+			return n.notRecorded(end, StatusAddressChanged, &rep, res.LastPass.CommentCursor)
 		case errors.Is(err, binding.ErrNotFound):
-			return n.notRecorded(end, StatusGone, &rep)
+			return n.notRecorded(end, StatusGone, &rep, res.LastPass.CommentCursor)
 		default:
-			r.log.Warn("weeek sync: team=%s board=%d the suspension is not written: %v", key, n.ref.BoardID, err)
+			r.log.Warn("weeek sync: team=%s project=%d the suspension is not written: %v", key, n.ref.ProjectID, err)
 		}
 	}
 	if rep.SuspendApplied {
@@ -571,23 +648,41 @@ func (n *run) finish(end ending) Report {
 	if err := r.store.RecordResult(fctx, key, n.ref, res); err != nil {
 		switch {
 		case errors.Is(err, binding.ErrLeaseLost):
-			return n.notRecorded(end, StatusLeaseLost, &rep)
+			return n.notRecorded(end, StatusLeaseLost, &rep, res.LastPass.CommentCursor)
 		case errors.Is(err, binding.ErrAddressChanged):
-			return n.notRecorded(end, StatusAddressChanged, &rep)
+			return n.notRecorded(end, StatusAddressChanged, &rep, res.LastPass.CommentCursor)
 		case errors.Is(err, binding.ErrNotFound):
-			return n.notRecorded(end, StatusGone, &rep)
+			return n.notRecorded(end, StatusGone, &rep, res.LastPass.CommentCursor)
 		}
 		// The store failed: the result is not saved, the line is written, the
 		// next pass recomputes it.
 		rep.Status, rep.Err = StatusStoreFailed, err
-		r.log.Warn("weeek sync: team=%s board=%d the result is not written: %v", key, n.ref.BoardID, err)
-		n.logLine(rep, end, streak)
+		r.log.Warn("weeek sync: team=%s project=%d the result is not written: %v", key, n.ref.ProjectID, err)
+		n.logLine(rep, end, streak, res.LastPass.CommentCursor)
 		return rep
 	}
 	rep.Recorded = true
 	rep.Streak = streak
-	n.logLine(rep, end, streak)
+	n.logLine(rep, end, streak, res.LastPass.CommentCursor)
 	return rep
+}
+
+// boardsRead says the pass read every board it works over: the board of a v1
+// record, else every board of the project.
+func (n *run) boardsRead() bool {
+	if n.ref.BoardID != 0 {
+		return n.p.v1Read
+	}
+	return n.snapshotComplete && !slices.ContainsFunc(n.p.Project.Boards, func(b client.BoardSnapshot) bool { return !b.Read })
+}
+
+// priorCursor is the comment cursor of the last result that a pass carries on;
+// zero when the step of the comments does not apply to the binding.
+func priorCursor(rec binding.Binding) int64 {
+	if rec.LastPass == nil || !(rec.CommentsFromWeeek || rec.CommentsToWeeek) {
+		return 0
+	}
+	return rec.LastPass.CommentCursor
 }
 
 // clearConfirmed erases the counter of unconfirmed writes when this pass
@@ -607,18 +702,18 @@ func (n *run) clearConfirmed(fresh binding.Binding, res *binding.Result) {
 
 // notRecorded ends a pass whose suspension or result the store refused: the
 // pass writes its line and goes, and nothing of it reaches the record.
-func (n *run) notRecorded(end ending, status Status, rep *Report) Report {
+func (n *run) notRecorded(end ending, status Status, rep *Report, cursor int64) Report {
 	var out Report
 	if rep != nil {
 		out = *rep
 	} else {
-		out = Report{Stats: n.p.Stats, Requests: n.requests()}
+		out = Report{Cut: end.cut, Stats: n.p.Stats, Requests: n.requests()}
 		if end.err != nil {
 			out.Class, out.Err = end.err.class, end.err
 		}
 	}
 	out.Status, out.Recorded = status, false
-	n.logLine(out, end, 0)
+	n.logLine(out, end, 0, cursor)
 	return out
 }
 
@@ -647,17 +742,35 @@ func (n *run) tokenVerdict(ctx context.Context, pe *passError) (*passError, bind
 	return pe, ""
 }
 
-// names is the refresh of the cache of the names, from the whole snapshot.
+// names is the refresh of the cache of the names, from the snapshot of the
+// project: the project and, when they were read, the tags of the workspace; on
+// a v1 record also its board and, when the board was read, its columns.
 func (n *run) names() *binding.Names {
-	cols := make(map[int64]string, len(n.p.Snapshot.Columns))
-	for _, c := range n.p.Snapshot.Columns {
-		cols[c.ID] = c.Name
+	out := &binding.Names{ProjectName: n.p.Project.ProjectName}
+	if n.p.Project.TagsRead {
+		out.Tags = make(map[int64]string, len(n.p.Project.Tags))
+		for _, t := range n.p.Project.Tags {
+			out.Tags[t.ID] = t.Title
+		}
 	}
-	return &binding.Names{ProjectName: n.p.Snapshot.ProjectName, BoardName: n.p.Snapshot.BoardName, Columns: cols}
+	if n.ref.BoardID == 0 {
+		return out
+	}
+	out.BoardName = n.p.Snapshot.BoardName
+	if n.p.v1Read {
+		out.Columns = make(map[int64]string, len(n.p.Snapshot.Columns))
+		for _, c := range n.p.Snapshot.Columns {
+			out.Columns[c.ID] = c.Name
+		}
+	}
+	return out
 }
 
 func cloneDegraded(d binding.Degraded) binding.Degraded {
-	out := binding.Degraded{Rows: append([]binding.DegradedRow(nil), d.Rows...)}
+	out := binding.Degraded{
+		Rows:  append([]binding.DegradedRow(nil), d.Rows...),
+		Skips: append([]binding.DegradedSkip(nil), d.Skips...),
+	}
 	if d.Entry != nil {
 		e := *d.Entry
 		out.Entry = &e

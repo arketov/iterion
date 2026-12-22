@@ -100,7 +100,7 @@ func requireLoadShape(t *testing.T, l *local, structure, task, write int64) {
 	if u := l.world.UnknownRoutes(); len(u) != 0 {
 		t.Fatalf("requests to routes the client has no business with: %+v", u)
 	}
-	want := fmt.Sprintf("requests=read:%d,task:%d,write:%d", structure, task, write)
+	want := fmt.Sprintf("requests=structure:%d,task:%d,comments:0,write:%d", structure, task, write)
 	if !strings.Contains(l.logs.text(), want) {
 		t.Fatalf("the line of the pass does not say %q:\n%s", want, l.logs.text())
 	}

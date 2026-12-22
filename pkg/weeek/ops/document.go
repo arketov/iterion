@@ -19,7 +19,9 @@ const (
 	HealthSuspended = "suspended"
 	HealthWaiting   = "waiting"
 	HealthPassError = "pass_error"
-	HealthOK        = "ok"
+	// HealthPartial: the last pass is `partial`; its list says what failed.
+	HealthPartial = "partial"
+	HealthOK      = "ok"
 )
 
 // The wire types of the state document are named with the prefix of the
@@ -47,7 +49,7 @@ type WeeekBinding struct {
 	EntryState      string        `json:"entry_state"`
 	IntervalSeconds int           `json:"interval_seconds"`
 	Enabled         bool          `json:"enabled"`
-	// Health is one of disabled, suspended, waiting, pass_error and ok.
+	// Health is one of disabled, suspended, waiting, pass_error, partial and ok.
 	Health string `json:"health"`
 	// Suspended is present when Health is suspended.
 	Suspended *WeeekSuspension `json:"suspended,omitempty"`
@@ -74,7 +76,8 @@ type WeeekMapRow struct {
 
 // WeeekSuspension is the suspension of the binding.
 type WeeekSuspension struct {
-	// Reason is token, board_unavailable or write_unconfirmed.
+	// Reason is token, project_unavailable, write_unconfirmed or, on a v1
+	// record, board_unavailable.
 	Reason string `json:"reason"`
 	Since  string `json:"since,omitempty"`
 }
@@ -157,8 +160,9 @@ func stamp(t time.Time) string {
 }
 
 // HealthOf is the readout of the health of a binding, from the fields of the
-// record alone (architecture.md, "Показания здоровья"): the first condition
-// that holds, top to bottom. The degradation is not a health.
+// record alone (architecture.md, "Показания"): the first condition that holds,
+// top to bottom. The degradation is not a health, and a pass the deadline cut
+// without a failure is `ok`.
 func HealthOf(b binding.Binding) string {
 	switch {
 	case !b.Enabled:
@@ -169,6 +173,8 @@ func HealthOf(b binding.Binding) string {
 		return HealthWaiting
 	case b.FailureStreak > 0:
 		return HealthPassError
+	case b.LastPass.Outcome == binding.OutcomePartial:
+		return HealthPartial
 	}
 	return HealthOK
 }

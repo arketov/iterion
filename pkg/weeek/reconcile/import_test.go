@@ -408,7 +408,8 @@ func TestImport_TwoHundredFiftyTasksAtAPageOfHundredAreThreeListRequestsAndExact
 
 // ФТ-16, second line: a cut, a body that is not JSON and a 500 on the second
 // page leave the import with 0 cards created, and the pages read before the
-// failure are not used; the next pass reads everything again.
+// failure are not used; the next pass reads everything again. In v2 the failed
+// board is an item of a `partial` pass, not an error of the pass.
 func TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll(t *testing.T) {
 	for name, action := range map[string]weeektest.Action{
 		"cut":      weeektest.Abort(-1),
@@ -425,14 +426,18 @@ func TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll(t *tes
 			before := h.fingerprint()
 			rep := h.pass(r)
 
-			if rep.Status != StatusError || rep.Stats.Created != 0 {
+			if rep.Status != StatusPartial || rep.Stats.Created != 0 {
 				t.Fatalf("status %s created %d", rep.Status, rep.Stats.Created)
 			}
 			if len(h.linked()) != 0 || h.fingerprint() != before {
 				t.Fatal("the native board changed after a failed page")
 			}
-			if b := h.get(); b.LastPass == nil || b.LastPass.Counters.Created != 0 || b.LastPass.Outcome != binding.OutcomeError {
+			b := h.get()
+			if b.LastPass == nil || b.LastPass.Counters.Created != 0 || b.LastPass.Outcome != binding.OutcomePartial {
 				t.Fatalf("last pass: %+v", b.LastPass)
+			}
+			if f := b.LastPass.Failures; len(f) != 1 || f[0].Kind != binding.FailureBoard || f[0].Operation != OpReadBoardTasks {
+				t.Fatalf("failures: %+v", f)
 			}
 
 			h.w.CancelRule(rule)

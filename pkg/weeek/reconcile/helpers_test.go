@@ -191,7 +191,7 @@ func (h *harness) reconciler() *Reconciler {
 	}
 	r, err := New(Deps{
 		Store: h.store, Native: nb, Tokens: opener,
-		NewClient: func(op token.Opener) client.API {
+		NewClient: func(op token.Opener) client.ProjectAPI {
 			h.built++
 			c := client.New(op, client.Options{
 				Env:     func(k string) string { return map[string]string{client.EnvAPIURL: h.srv.URL()}[k] },

@@ -79,7 +79,7 @@ type restoreItem struct {
 
 // ImportSteps returns the steps P4 and P5 of the import. The assembly adds
 // the steps of the other parts to them.
-func ImportSteps() Steps { return Steps{P4: stepReadCards, P5: stepImport} }
+func ImportSteps() Steps { return Steps{P4: onV1Board(stepReadCards), P5: onV1Board(stepImport)} }
 
 // stepReadCards is P4: the cards of the board in one list, the class of every
 // task of the snapshot, the plan of the import. It writes nothing.

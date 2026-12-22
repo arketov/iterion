@@ -189,9 +189,9 @@ func TestPass_ATruncatedPassByTheDeadlineIsNotAnError(t *testing.T) {
 	if b.ProjectName != "Project A" {
 		t.Fatalf("names = %q", b.ProjectName)
 	}
-	// Warn, with the outcome `cut`.
+	// Warn, an `ok` pass cut in the import.
 	lines := h.logs.hooked()
-	if len(lines) != 1 || lines[0].level != log.LevelWarn || !strings.Contains(lines[0].msg, "outcome=cut") {
+	if len(lines) != 1 || lines[0].level != log.LevelWarn || !strings.Contains(lines[0].msg, "outcome=ok cut=import ") {
 		t.Fatalf("hooked = %+v", lines)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/arketov/iterion/pkg/weeek/client"
@@ -28,9 +29,18 @@ const (
 	ClassContractViolation Class = Class(client.ClassContractViolation)
 	ClassWriteUnconfirmed  Class = Class(client.ClassWriteUnconfirmed)
 	ClassMisconfigured     Class = Class(client.ClassMisconfigured)
+	// ClassContractUnconfirmed: a capability whose contract is not confirmed.
+	// Only an item of the failure list carries it, never last_error.
+	ClassContractUnconfirmed Class = Class(client.ClassContractUnconfirmed)
 
-	// ClassBoardUnavailable: the project or the board is absent from a
-	// successful answer (the pass suspends the binding).
+	// ClassProjectUnavailable: the project is absent from a successful project
+	// list, or the board list of the project answers 404 (the pass suspends
+	// the binding).
+	ClassProjectUnavailable Class = "project_unavailable"
+	// ClassBoardUnavailable: the board of a v1 record is absent from a
+	// successful board list (the pass suspends the binding).
+	//
+	// Deprecated: v1 only, gone with the bridge (bridge.go).
 	ClassBoardUnavailable Class = "board_unavailable"
 	// ClassTokenNotSet, ClassTokenUnreadable and ClassSecretsUnavailable are
 	// the token refusals (token spec, "Отказы"): no request left.
@@ -54,6 +64,7 @@ const (
 	textInternal         = "internal error in the pass"
 	textDeadline         = "the pass did not fit in its deadline"
 	textRetryPauseConfig = "the value of " + EnvRetryMaxPause + " is not a whole number of seconds from 1 to 315360000"
+	textPassLeaseConfig  = "the value of " + EnvPassLease + " is not a whole number of seconds from 120 to 86400"
 )
 
 // ErrDeadline is what a step returns when it found the deadline of the pass
@@ -74,6 +85,9 @@ type passError struct {
 	retryAfter time.Duration
 	// status is the HTTP status, 0 when no answer came.
 	status int
+	// level is the level of the failure of a client error: a 403 of the level
+	// "binding" suspends the binding.
+	level client.Level
 	// taskID is the task of an unconfirmed write.
 	taskID int64
 	// cause is the underlying error, for the log.
@@ -112,10 +126,16 @@ func classify(err error) *passError {
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) {
-		return &passError{
+		out := &passError{
 			class: Class(ce.Class), text: ce.Error(), detail: ce.LogDetail(), cause: err,
-			retryAfter: ce.RetryAfter, status: ce.Status, taskID: ce.TaskID,
+			retryAfter: ce.RetryAfter, status: ce.Status, taskID: ce.TaskID, level: ce.Level,
 		}
+		// A 404 that takes down the binding is the board list of a project that
+		// is gone ("проект пропал или 404 проекта").
+		if ce.Status == http.StatusNotFound && ce.Level == client.LevelBinding {
+			out.class = ClassProjectUnavailable
+		}
+		return out
 	}
 	var te *token.Error
 	if errors.As(err, &te) {

@@ -124,7 +124,7 @@ func TestStageB_ACardMovedInIterionPutsTheTaskInTheColumnOfItsStateWithOneConfir
 		t.Fatalf("the record's counters = %+v", lp.Counters)
 	}
 	line := lastPassLine(t, h)
-	for _, want := range []string{"processed=1 unchanged=0 moved=1 (to_card=0 to_weeek=1 reopened=0)", "requests=read:4,task:1,write:1"} {
+	for _, want := range []string{"processed=1 unchanged=0 moved=1 (to_card=0 to_weeek=1 reopened=0)", "requests=structure:4,task:1,comments:0,write:1"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("the line of the pass lacks %q: %s", want, line)
 		}

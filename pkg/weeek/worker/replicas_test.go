@@ -242,7 +242,7 @@ func (r *passRunner) Run(c context.Context, claimed binding.Binding) {
 	}
 	rec, err := reconcile.New(reconcile.Deps{
 		Store: r.store, Native: r.wd.board, Tokens: m,
-		NewClient: func(op token.Opener) client.API {
+		NewClient: func(op token.Opener) client.ProjectAPI {
 			r.built.Add(1)
 			return client.New(op, client.Options{
 				Env:     func(k string) string { return map[string]string{client.EnvAPIURL: r.wd.srv.URL()}[k] },
@@ -585,15 +585,26 @@ func scenarioGrowingPause(t *testing.T, pair storePair) {
 	}
 }
 
-// Scenario 3 of НФТ-5 (ФТ-14.2): two bindings, WEEEK answers 503 for one board
-// and well for the other. The failing one pauses, the neighbour passes in the
-// same tick, and the native board stays usable.
+// Scenario 3 of НФТ-5 (ФТ-14.2): two bindings, WEEEK answers 503 to one of
+// them and well to the other. The failing one pauses, the neighbour passes in
+// the same tick, and the native board stays usable. Both bindings are on one
+// project, so the failure is told apart by the token of the binding: a pass
+// reads every board of its project.
 func scenarioNeighbourPasses(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
 	wd.createBinding(teamA, boardA)
 	wd.createBinding(teamB, boardB)
+	other := weeektest.RandomToken(t)
+	wd.weeek.AcceptToken(other, "token-b")
+	m, err := token.New(wd.secretStore, wd.sealer, teamB)
+	if err != nil {
+		t.Fatalf("token manager: %v", err)
+	}
+	if err := m.Save(wd.ctx, token.SaveInput{Value: other, APIHost: wd.srv.Host()}); err != nil {
+		t.Fatalf("save the token of %s: %v", teamB, err)
+	}
 	ra := wd.replica("replica-a", wd.a)
-	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/tasks", Query: map[string]string{"boardId": "20"}, Action: weeektest.Respond(503, ``)})
+	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/boards", Token: "token", Action: weeektest.Respond(503, ``)})
 
 	if got := ra.worker.Tick(wd.ctx); got != 2 {
 		t.Fatalf("the tick started %d passes, want 2: one failing binding must not stop the tick", got)

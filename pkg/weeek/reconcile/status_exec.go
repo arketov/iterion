@@ -28,14 +28,14 @@ func StatusSteps(stageB StageBFunc) Steps {
 		stageB = RunStageB
 	}
 	return Steps{
-		P6: stepPlanStatus,
-		P7: stepStageA,
-		P8: func(ctx context.Context, p *Pass) error {
+		P6: onV1Board(stepPlanStatus),
+		P7: onV1Board(stepStageA),
+		P8: onV1Board(func(ctx context.Context, p *Pass) error {
 			if p.Plan == nil {
 				return nil
 			}
 			return stageB(ctx, p, p.Plan.Stage(StageB))
-		},
+		}),
 	}
 }
 

@@ -100,7 +100,13 @@ func TestPass_TheLineOfTheLogFollowsTheSpecAndCarriesNoToken(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("%d lines of the pass, want 1: %q", len(lines), lines)
 	}
-	want := regexp.MustCompile(`weeek sync: team=team-1 board=20 outcome=ok tasks=3 cards=0 created=0 processed=0 unchanged=0 moved=0 \(to_card=0 to_weeek=0 reopened=0\) forced_done=0 conflicts=0 refused=0 skipped_machine=0 raced=0 errors=0 unfit=1 requests=read:4,task:0,write:0 took=\d+\.\ds$`)
+	// Every key of the table of "Строка прохода", in its order.
+	want := regexp.MustCompile(`weeek sync: team=team-1 project=10 outcome=ok boards=1/1 tasks=3 cards=0 tags=unused unfit=1` +
+		` created=0 import_candidates=0 import_rule_miss=0 import_filter_miss=0 import_deferred_state=0 import_deferred_tags=0 import_deferred_comments=0` +
+		` processed=0 unchanged=0 moved=0 \(to_card=0 to_weeek=0 reopened=0\) forced_done=0 conflicts=0 refused=0 skipped_machine=0 skipped_column=0 raced=0 errors=0 skips=0` +
+		` label_processed=0 label_unchanged=0 label_agreed=0 label_to_card=0 label_to_weeek=0 label_conflicts=0 label_skipped=0 label_errors=0 label_inert_rows=0` +
+		` comment_tasks=0 comment_to_card=0 comment_to_weeek=0 comment_copied=0 comment_in_flight=0 comment_undelivered=0 comment_no_time=0` +
+		` failed=0 cursor=- requests=structure:4,task:0,comments:0,write:0 took=\d+\.\ds$`)
 	if !want.MatchString(lines[0]) {
 		t.Fatalf("the line does not follow the spec:\n%s", lines[0])
 	}
@@ -315,16 +321,21 @@ func TestPass_ADeadlineBeforeTheEndOfP4KeepsTheDegradationOfTheRecord(t *testing
 	requireDegradedKept(t, h)
 }
 
-// The project or the board is absent from a successful answer: a suspension.
+// The project (or the board of a v1 record) is absent from a successful
+// answer: a suspension.
 func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		remove   func(*weeektest.World)
 		requests int
 		text     string
+		class    Class
+		reason   binding.SuspendedReason
 	}{
-		{"board", func(w *weeektest.World) { w.OperatorRemoveBoard(bid) }, 2, textBoardMissing},
-		{"project", func(w *weeektest.World) { w.OperatorRemoveProject(pid) }, 1, textProjectMissing},
+		{"board", func(w *weeektest.World) { w.OperatorRemoveBoard(bid) }, 2, textBoardMissing,
+			ClassBoardUnavailable, binding.SuspendedBoardUnavailable},
+		{"project", func(w *weeektest.World) { w.OperatorRemoveProject(pid) }, 1, textProjectMissing,
+			ClassProjectUnavailable, binding.SuspendedProjectUnavailable},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -333,8 +344,8 @@ func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testin
 			rep := h.pass(h.reconciler())
 
 			requireStatus(t, rep, StatusSuspended)
-			requireClass(t, rep, ClassBoardUnavailable)
-			if !rep.SuspendApplied || rep.Suspension != binding.SuspendedBoardUnavailable {
+			requireClass(t, rep, c.class)
+			if !rep.SuspendApplied || rep.Suspension != c.reason {
 				t.Fatalf("report = %+v", rep)
 			}
 			requireNothingWritten(t, h, before)
@@ -342,11 +353,11 @@ func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testin
 				t.Fatalf("structure requests = %d, want %d (the pass stops at the missing object)", s, c.requests)
 			}
 			b := h.get()
-			if !b.Enabled || b.SuspendedReason != binding.SuspendedBoardUnavailable || b.SuspendedAt.IsZero() {
+			if !b.Enabled || b.SuspendedReason != c.reason || b.SuspendedAt.IsZero() {
 				t.Fatalf("enabled=%v suspended=%q at %v", b.Enabled, b.SuspendedReason, b.SuspendedAt)
 			}
 			if b.FailureStreak != 1 || b.LastPass.Outcome != binding.OutcomeError ||
-				b.LastError.Class != "board_unavailable" || b.LastError.Message != c.text {
+				b.LastError.Class != string(c.class) || b.LastError.Message != c.text {
 				t.Fatalf("streak %d, last_pass %+v, last_error %+v", b.FailureStreak, b.LastPass, b.LastError)
 			}
 			if !b.RetryNotBefore.IsZero() {
@@ -361,7 +372,8 @@ func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testin
 				t.Fatalf("due after a suspension: %v %v", due, err)
 			}
 			if lines := h.logs.hooked(); len(lines) != 1 || lines[0].level != log.LevelWarn ||
-				!strings.Contains(lines[0].msg, "outcome=suspended") {
+				!strings.Contains(lines[0].msg, "outcome=suspended") ||
+				!strings.Contains(lines[0].msg, "class="+string(c.class)+" suspended="+string(c.reason)) {
 				t.Fatalf("hooked = %+v", lines)
 			}
 		})
@@ -369,15 +381,27 @@ func TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing(t *testin
 }
 
 func TestPass_AListThatCannotBeReadIsNotASuspension(t *testing.T) {
-	// 404 on the list of boards is a failure of the call, not "the board is
-	// gone": only a successful answer without the object suspends.
+	// A failure of the call on the list of boards is not "the board is gone".
+	h := newHarness(t)
+	h.w.AddRule(weeektest.Rule{Path: "/tm/boards", Action: weeektest.Respond(422, `{}`)})
+	rep := h.pass(h.reconciler())
+	requireStatus(t, rep, StatusError)
+	requireClass(t, rep, ClassRequestRejected)
+	if b := h.get(); b.SuspendedReason != "" || !b.Enabled {
+		t.Fatalf("suspended=%q enabled=%v", b.SuspendedReason, b.Enabled)
+	}
+}
+
+// A 404 on the board list of the project is the project gone ("проект пропал
+// или 404 проекта").
+func TestPass_A404OnTheBoardListSuspendsWithProjectUnavailable(t *testing.T) {
 	h := newHarness(t)
 	h.w.AddRule(weeektest.Rule{Path: "/tm/boards", Action: weeektest.Respond(404, `{}`)})
 	rep := h.pass(h.reconciler())
-	requireStatus(t, rep, StatusError)
-	requireClass(t, rep, ClassNotFound)
-	if b := h.get(); b.SuspendedReason != "" || !b.Enabled {
-		t.Fatalf("suspended=%q enabled=%v", b.SuspendedReason, b.Enabled)
+	requireStatus(t, rep, StatusSuspended)
+	requireClass(t, rep, ClassProjectUnavailable)
+	if b := h.get(); b.SuspendedReason != binding.SuspendedProjectUnavailable || b.LastError.Class != "project_unavailable" {
+		t.Fatalf("suspended=%q last_error=%+v", b.SuspendedReason, b.LastError)
 	}
 }
 

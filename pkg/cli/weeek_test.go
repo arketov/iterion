@@ -336,6 +336,7 @@ func TestRunWeeekShow_CheckSignalsAttentionAfterTheOutputAndOnlyWhenItIsNeeded(t
 		{"waiting for a pass", doc(bind("waiting", "")), false},
 		{"disabled", doc(`{"project_id":1,"board_id":2,"mapping":[],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""}`), false},
 		{"a pass error", doc(bind("pass_error", "")), true},
+		{"the last pass was partial", doc(bind("partial", "")), true},
 		{"suspended", doc(bind("suspended", `,"suspended":{"reason":"token"}`)), true},
 		{"degraded though ok", doc(bind("ok", degraded)), true},
 		{"degraded and disabled is history", doc(strings.Replace(bind("disabled", degraded), `"enabled":true`, `"enabled":false`, 1)), false},

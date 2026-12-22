@@ -36,6 +36,8 @@ func TestHealthOf_TheFirstConditionThatHoldsTopToBottom(t *testing.T) {
 		"waiting wins over a streak":    {binding.Binding{Enabled: true, FailureStreak: 2}, HealthWaiting},
 		"a streak":                      {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, FailureStreak: 1}, HealthPassError},
 		"ok":                            {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass}, HealthOK},
+		"partial":                       {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}}, HealthPartial},
+		"a streak wins over partial":    {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}, FailureStreak: 1}, HealthPassError},
 		"a degradation is not a health": {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, Degraded: &binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing}}}, HealthOK},
 	} {
 		if got := HealthOf(c.b); got != c.want {
