@@ -1606,7 +1606,8 @@ The values are `on` and `off`, in any letter case; any other word is diagnostic
 snapshot store is attached (cloud runs, root runs of the dispatcher's own
 engine) or on a host that refuses versioning, and a run with an isolated
 worktree (`worktree: auto`, the default) keeps its per-node git refs whatever
-the property says. What `off` means at resume and for sub-bots:
+the property says, except after a resume that answers a pause. What `off` means
+then, at any resume and for sub-bots:
 [Turning it off](workspace-versioning.md#turning-it-off).
 
 ### Edge forms

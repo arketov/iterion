@@ -234,7 +234,9 @@ restore from that stretch. Where no recorded snapshot can stand for the pivot's
 starting state, the rewind restores no file and says why
 ([resume](resume.md#stretches-without-captures)). What was recorded stays listed
 and restorable. The per-node changes view of an execution that ran without
-captures is unavailable too, with the reason.
+captures is unavailable too, with the reason. On a run with an isolated worktree
+that is only an execution after a resume that answers a pause: the others record
+git refs, and the view answers from them.
 
 ## Reclaiming disk
 
