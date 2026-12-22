@@ -298,12 +298,19 @@ read or changed, and the sync never creates a tag in WEEEK.
   clocks (WEEEK gives no label times); both changed to the same set — nothing is
   written. The base moves only when the two sides are equal, so an interrupted
   write is read next time as "already agreed", never as a removal.
-- **The first comparison starts from an empty base** (a map set over cards that
-  already exist, or rows added to it). A pair held by one side only is copied to
-  the other — but if the card holds a mapped label its task lacks **and** the task
-  holds a mapped tag its card lacks, both sides count as changed: WEEEK wins and
-  that label **comes off the card**. Align such cards before adding the rows if
-  the labels matter.
+- **A map set over cards that already exist starts from an empty base.** If the
+  task holds **at least one** mapped tag, the WEEEK set wins: the card's mapped
+  labels become exactly that set, so **every mapped label whose tag the task lacks
+  comes off the card** (task tag A, card labels A and B: B comes off). The card's
+  mapped labels are written to the task only when the task holds **no** mapped
+  tag. Align such cards before setting the map if the labels matter.
+- **Rows added to an existing map** do not empty the base: it only lacks the pairs
+  of the new rows. While the task's mapped set equals the base, nothing comes off
+  the card: its set, labels of the new rows included, is written to the task. Card
+  labels come off when the task's set differs from the base (for example, the task
+  carries the tag of a new row) and also differs from the card's set: the card
+  then gets the task's set. Align such cards before adding the rows if the labels
+  matter.
 - **Writes** go to the card by the relative operation only; a label that a bot
   subscription *consumes* is never re-armed by a rewrite.
 - **A row whose tag vanished from WEEEK is inert**: the label stays on cards until
