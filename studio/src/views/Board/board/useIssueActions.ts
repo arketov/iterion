@@ -13,7 +13,12 @@ import type { IssueDraft } from "../IssueModal";
 
 export interface UseIssueActionsResult {
   creating: boolean;
+  /** Opens the dialog with no column (the first one is preselected), or
+   *  closes it and forgets the column. */
   setCreating: (v: boolean) => void;
+  /** The column the open dialog was asked for; null when none was named. */
+  createState: string | null;
+  openCreateIn: (stateName: string) => void;
   onCreate: (input: IssueDraft) => Promise<void>;
   /** Asks, deletes, prunes the selection, tells the board, refreshes. Resolves
    *  false when the operator declines; THROWS the request's error on a
@@ -40,7 +45,14 @@ export function useIssueActions({
   /** The issue is gone: the board closes the panel that showed it. */
   onDeleted?: (id: string) => void;
 }): UseIssueActionsResult {
-  const [creating, setCreating] = useState(false);
+  // One value for "the dialog is open" and "in which column", so a column can
+  // never outlive the dialog it was picked for. null: closed.
+  const [createTarget, setCreateTarget] = useState<{ state?: string } | null>(null);
+  const setCreating = useCallback((v: boolean) => setCreateTarget(v ? {} : null), []);
+  const openCreateIn = useCallback(
+    (stateName: string) => setCreateTarget({ state: stateName }),
+    [],
+  );
 
   const onCreate = useCallback(
     async (input: IssueDraft) => {
@@ -63,7 +75,7 @@ export function useIssueActions({
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [refresh, setError],
+    [refresh, setError, setCreating],
   );
 
   const deleteWithConfirm = useCallback(
@@ -103,5 +115,13 @@ export function useIssueActions({
     [deleteWithConfirm, setError],
   );
 
-  return { creating, setCreating, onCreate, deleteWithConfirm, onDelete };
+  return {
+    creating: createTarget !== null,
+    setCreating,
+    createState: createTarget?.state ?? null,
+    openCreateIn,
+    onCreate,
+    deleteWithConfirm,
+    onDelete,
+  };
 }
