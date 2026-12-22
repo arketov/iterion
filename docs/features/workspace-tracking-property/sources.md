@@ -72,6 +72,7 @@ title: Источники — свойство workspace_tracking
 - `POST /api/runs/{id}/rewind` → пакеты `pkg/server`, `pkg/runview`; [resume.md](../../resume.md), «How much comes back: `--restore-scope`».
 - Ключ `files_skip_reason` события `run_rewound` → пакет `pkg/runview`; [resume.md](../../resume.md), «What gets invalidated».
 - Ключ `resumed_from` события `run_resumed` со значениями `failed` и `recovery_pause` → пакет `pkg/runtime`.
+- Поле `branch_id` у событий узла в ветке fan-out → пакеты `pkg/store`, `pkg/runtime`.
 - `GET /api/runs/{id}/review/scope` и `…/review/diff`, `available` и `reason` → [review-scope.md](../../review-scope.md), «API».
 - `GET /api/runs/{id}/nodes/{node}/changes` и `…/diff`, `?iteration` → пакет `pkg/server`.
 - `GET /api/runs/{id}/workspace-files/{path}` → пакет `pkg/server`.
@@ -82,7 +83,7 @@ title: Источники — свойство workspace_tracking
 - Метка `pre:` пишется при первом запуске пары «узел, итерация» со слепками, даже если раньше эта пара уже выполнялась без них → пакет `pkg/runtime`.
 - Номер итерации во вложенных циклах повторяется; `iteration_path`, различающий проходы, пишут не все `node_started`: его нет у паузы человека, review-гейта и роутеров → пакет `pkg/runtime`.
 - Resume, отвечающий на паузу, не восстанавливает у движка признак worktree: такой run до конца исполнения пишет слепки вместо git-ссылок → пакет `pkg/runtime`.
-- Закрывающую границу не записывают `compute`, `subbot`, router, `emit`, `wait`, `await_answers` и узел `human` после паузы → пакеты `pkg/runtime`, `pkg/runview`.
+- Закрывающую границу не записывают `compute`, `subbot`, `emit`, `wait`, `await_answers`, router, кроме условного, review-гейт при любом исходе, узел или агент после паузы или ответа на вопрос и узлы веток fan-out → пакеты `pkg/runtime`, `pkg/runview`.
 - Rewind и изменения узла у run'а с worktree идут по слепкам, когда git-ссылки не дают ответа → пакет `pkg/runview`.
 - Изменения промежутка, закрытого слепком `resume:`, не входят в область `produced` → [resume.md](../../resume.md), «How much comes back: `--restore-scope`».
 - Review-гейт (`interaction: review`) записывает гейт при старте узла, а его пауза не несёт `review_gate_seq` → пакет `pkg/runtime`.
