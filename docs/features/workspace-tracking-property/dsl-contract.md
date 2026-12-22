@@ -166,7 +166,7 @@ Workspace captures of a run that works in place: on (default) or off (C901)
 | `pkg/dsl/author/testdata/every-kind-v2.written.yaml` | эталон перегенерируется |
 | `pkg/dsl/unparse/testdata/dsl_names.json` | перегенерируется флагом `-update-name-fixture` этого теста |
 
-Тесты `pkg/dsl` и `task dsl:check` проходят на Windows.
+Новые и изменённые тесты из таблицы и `task dsl:check` проходят на Windows. В остальных тестах `pkg/dsl` нет новых падений по сравнению с веткой без фичи.
 
 ### Случаи компиляции
 
