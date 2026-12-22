@@ -227,6 +227,13 @@ the run is **paused** is swallowed by the next node's capture and becomes
 indistinguishable from that node's output. If a restore swept up your own work,
 the bank is where it went.
 
+A run that had [captures off](#turning-it-off) for a stretch has nothing to
+restore from that stretch. Where no recorded snapshot can stand for the pivot's
+starting state, the rewind restores no file and says why
+([resume](resume.md#stretches-without-captures)). What was recorded stays listed
+and restorable. The per-node changes view of an execution that ran without
+captures is unavailable too, with the reason.
+
 ## Reclaiming disk
 
 The object pool is shared across runs, so deleting a run cannot blind-delete

@@ -29,7 +29,9 @@ rather than dropped.
 Every human pause takes a **real capture** of the workspace rather than
 aliasing the last node boundary: the node before a gate may have been specially
 dispatched, in which case the remembered anchor was deliberately invalidated
-and aliasing would miss that node's work.
+and aliasing would miss that node's work. An in-place run with
+[workspace tracking off](#runs-with-workspace-tracking-off) takes no capture and
+numbers no gate.
 
 ```
 gate/0 ─── implement ─── (subbot) ─── write_docs ─── gate/1
@@ -42,7 +44,7 @@ Two backends, same contract:
 | Run mode | Gate anchor | Diff |
 |---|---|---|
 | `worktree: auto` | git ref `refs/iterion/runs/<id>/gate/<seq>` | `git diff` between refs |
-| **in-place (default)** | workspacetrack label `gate:<seq>` | path→hash compare of snapshots |
+| in place (`worktree: none`, or git cannot give a worktree) | workspacetrack label `gate:<seq>` | path→hash compare of snapshots |
 
 Gate 0's base is the run's start state: `BaseCommit` on a worktree run, the
 root of the snapshot chain on an in-place run. Grouping uses the per-node
@@ -74,6 +76,28 @@ that shows nothing without saying why is worse than no panel.
 When a run is `paused_waiting_human` but predates `gate:<seq>` labels, the
 panel falls back to "everything since the first workspace capture" so a
 mid-flight upgrade does not strand the operator with an empty range.
+
+## Runs with workspace tracking off
+
+An in-place run records no snapshot while its mode is off —
+`workspace_tracking: off` in the workflow, or `ITERION_WORKSPACE_TRACK=off`
+([turning it off](workspace-versioning.md#turning-it-off)). The panel never
+presents a range that misses such a stretch as the change under review. It
+answers `available: false`, with the `reason`, when:
+
+- the event log cannot be read, so the stretches are unknown;
+- the run had a stretch without captures and recorded no snapshot at all;
+- no `gate` is requested, and either the current execution has tracking off or
+  the latest recorded gate cannot be shown to come after the last stretch
+  without captures;
+- the range would start at the start of the run (the first gate, or the
+  fallback for a run without gate labels) and the run started with tracking off.
+
+Otherwise the range is served: two recorded snapshots are a before/after of the
+folder whatever happened between them, and a recorded gate requested with
+`?gate=N` stays readable. What a process reads does not depend on its own
+`ITERION_WORKSPACE_TRACK`. A `worktree: auto` run uses git refs and is not
+affected.
 
 ## What it cannot show
 
