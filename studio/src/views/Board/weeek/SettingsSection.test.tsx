@@ -456,6 +456,57 @@ describe("the connection block (С3)", () => {
     expect(listMembers).toHaveBeenCalledTimes(1);
   });
 
+  it("in the creation form 'Retry' of the project list reads the projects only", async () => {
+    listProjects.mockRejectedValueOnce(new ApiError(502, "API error 502: x", "weeek_unavailable"));
+    await mountWith({ token_set: true, binding: null });
+    fireEvent.click(button("Load projects"));
+    const connection = within(region("Connection"));
+    expect(await connection.findByText("The list could not be loaded.")).toBeTruthy();
+    await listsIn();
+    fireEvent.click(connection.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(connection.queryByText("The list could not be loaded.")).toBeNull());
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(listTags).toHaveBeenCalledTimes(1);
+  });
+
+  it("when the states of the native board cannot be read, the rules and the map are not editable and are saved unchanged", async () => {
+    getBoardStates.mockRejectedValueOnce(new Error("boom"));
+    await mountWith(docOf());
+    fireEvent.click(button("Edit settings"));
+    const unavailable = /The states of the native board could not be read, so the import rules/;
+    expect(await importBlock().findByText(unavailable)).toBeTruthy();
+    expect(statusesBlock().getByText(unavailable)).toBeTruthy();
+    expect(importBlock().getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(statusesBlock().getByRole("button", { name: "Retry" })).toBeTruthy();
+    await listsIn();
+    expect(importBlock().queryByRole("button", { name: "Add rule" })).toBeNull();
+    expect(statusesBlock().queryByRole("button", { name: "Add row" })).toBeNull();
+    expect(importBlock().queryByRole("group", { name: "Rule 1" })).toBeNull();
+    expect(statusesBlock().queryByRole("group", { name: "Row 1" })).toBeNull();
+    // The other blocks work.
+    expect(intervalField().disabled).toBe(false);
+    expect(addTag().disabled).toBe(false);
+    expect(checkbox("From iterion to WEEEK").disabled).toBe(false);
+    change(intervalField(), "300");
+    const body = await savedBody();
+    expect(body.import_rules).toEqual([{ column_name: "Bugs", state: "inbox" }]);
+    expect(body.status_map).toEqual([{ state: "backlog", column_name: "Backlog" }]);
+    expect(body.interval_seconds).toBe(300);
+  });
+
+  it("'Retry' reads the states of the native board again and opens the rules and the map", async () => {
+    getBoardStates.mockRejectedValueOnce(new Error("boom"));
+    await mountWith(docOf());
+    fireEvent.click(button("Edit settings"));
+    fireEvent.click(await importBlock().findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(addRule().disabled).toBe(false));
+    expect(addStatus().disabled).toBe(false);
+    expect(rule(1)).toBeTruthy();
+    expect(statusRow(1)).toBeTruthy();
+    expect(getBoardStates).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry a failed list by itself", async () => {
     listMembers.mockRejectedValue(new ApiError(429, "API error 429: x", "weeek_rate_limited"));
     await mountWith(docOf());
@@ -482,6 +533,36 @@ describe("the connection block (С3)", () => {
     expect(intervalField().value).toBe("90");
     fireEvent.click(checkbox("Set the completion mark in WEEEK when a card goes to done"));
     expect((await savedBody()).interval_seconds).toBe(90);
+  });
+});
+
+// =============================================================================================
+describe("a saved token and no project yet (С2, B2)", () => {
+  it("locks only the column name fields, saying that a project is needed", async () => {
+    await mountWith({ token_set: true, binding: null });
+    fireEvent.click(button("Load projects"));
+    await waitFor(() => expect(addRule().disabled).toBe(false));
+    await listsIn();
+    expect(importBlock().getByText("Choose a project first.")).toBeTruthy();
+    expect(statusesBlock().getByText("Choose a project first.")).toBeTruthy();
+    expect(tagsBlock().queryByText("Choose a project first.")).toBeNull();
+    expect(commentsBlock().queryByText("Choose a project first.")).toBeNull();
+
+    fireEvent.click(addRule());
+    expect(ruleColumn(1).disabled).toBe(true);
+    expect(ruleState(1).disabled).toBe(false);
+    fireEvent.click(addStatus());
+    expect(statusColumn(1).disabled).toBe(true);
+    expect(statusState(1).disabled).toBe(false);
+    fireEvent.click(addTag());
+    expect(tagPicker(1).disabled).toBe(false);
+    expect(tagLabel(1).disabled).toBe(false);
+    expect(checkbox("From WEEEK to iterion").disabled).toBe(false);
+    expect(checkbox("From iterion to WEEEK").disabled).toBe(false);
+
+    expect(checkbox("Filter by assignee").disabled).toBe(false);
+    expect(importBlock().getByRole("list", { name: "Members" }).textContent).toContain("Alex");
+    expect(listColumns).not.toHaveBeenCalled();
   });
 });
 
@@ -666,14 +747,32 @@ describe("the assignee filter (С6)", () => {
     expect(create.mock.calls[0]![1]).not.toHaveProperty("assignee_members");
   });
 
-  it("says so when the token owner is not a member, and sends an empty list", async () => {
+  it("says so when the token owner is not a member, leaves the members out and shows the server's refusal", async () => {
     listMembers.mockResolvedValue([KIM]);
     await openCreate();
     expect(importBlock().getByText(/The token owner is not among the workspace members/)).toBeTruthy();
+    create.mockRejectedValue(
+      new ApiError(400, "API error 400: x", "validation_failed", "the settings are invalid", {
+        violations: [{ code: "member_not_found", field: "assignee_members", message: "m" }],
+      }),
+    );
+    fireEvent.click(button("Create binding"));
+    expect(
+      await importBlock().findByText(
+        "The token owner is not among the workspace members: choose members or save an empty list.",
+      ),
+    ).toBeTruthy();
+    expect(create.mock.calls[0]![1]).not.toHaveProperty("assignee_members");
+  });
+
+  it("sends the members the operator chose when the token owner is not a member", async () => {
+    listMembers.mockResolvedValue([KIM]);
+    await openCreate();
+    await choose(button("Add a member"), /^Kim/);
     create.mockResolvedValue(docOf({ enabled: false, health: "disabled" }));
     fireEvent.click(button("Create binding"));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0]![1].assignee_members).toEqual([]);
+    expect(create.mock.calls[0]![1].assignee_members).toEqual([{ id: KIM.id }]);
   });
 
   it("allows an empty choice, saying that nothing is imported", async () => {
@@ -1125,6 +1224,16 @@ describe("unavailable buttons and their reasons", () => {
     expect(screen.getAllByText("Save or cancel the changes first.").length).toBeGreaterThan(0);
   });
 
+  it("with unsaved edits 'Enable sync' of a disabled binding is unavailable too", async () => {
+    await mountWith(docOf({ enabled: false, health: "disabled" }));
+    await openEdit();
+    expect(button("Enable sync").disabled).toBe(false);
+    change(intervalField(), "300");
+    expect(button("Enable sync").disabled).toBe(true);
+    expect(screen.getByText("Save or cancel the changes first.")).toBeTruthy();
+    expect(button("Enable sync").getAttribute("aria-describedby")).toBeTruthy();
+  });
+
   it("blocks the buttons and the fields while a save runs, and sends one request", async () => {
     await mountWith(docOf());
     await openEdit();
@@ -1370,6 +1479,44 @@ describe("errors of an operation: text, place, focus (С13)", () => {
     // Editing a row drops its stale problem.
     change(statusState(1), "ready");
     expect(statusesBlock().queryByText(/is not on the native board/)).toBeNull();
+  });
+
+  it("puts a violation of index 1 on the second row of each table, not on the first", async () => {
+    await mountWith(
+      docOf({
+        import_rules: [
+          { column_name: "Bugs", state: "inbox" },
+          { column_name: "Ready", state: "ready" },
+        ],
+        status_map: [
+          { state: "backlog", column_name: "Backlog" },
+          { state: "done", column_name: "Done" },
+        ],
+        tag_map: [
+          { tag_id: 7, tag_title: "Defect", label: "bug" },
+          { tag_id: 8, tag_title: "Urgent", label: "urgent" },
+        ],
+      }),
+    );
+    await openEdit();
+    change(intervalField(), "300");
+    replace.mockRejectedValue(
+      new ApiError(400, "API error 400: x", "validation_failed", "the settings are invalid", {
+        violations: [
+          { code: "a_rule_code", field: "import_rules[1].column_name", message: "the rule is refused" },
+          { code: "state_not_on_board", field: "status_map[1].state", message: "s" },
+          { code: "tag_not_found", field: "tag_map[1].tag_id", message: "t" },
+        ],
+      }),
+    );
+    fireEvent.click(saveButton());
+    expect(await screen.findByText("The settings were not saved. Problems: 3")).toBeTruthy();
+    expect(within(rule(2)).getByText("the rule is refused")).toBeTruthy();
+    expect(within(rule(1)).queryByText("the rule is refused")).toBeNull();
+    expect(within(statusRow(2)).getByText("State done is not on the native board.")).toBeTruthy();
+    expect(within(statusRow(1)).queryByText(/is not on the native board/)).toBeNull();
+    expect(within(tagRow(2)).getByText("Tag Urgent is not in the WEEEK workspace.")).toBeTruthy();
+    expect(within(tagRow(1)).queryByText(/is not in the WEEEK workspace/)).toBeNull();
   });
 
   it("R8, R9 and R10 refusals are told in the actions block, and the binding stays", async () => {

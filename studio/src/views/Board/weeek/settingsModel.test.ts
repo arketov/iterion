@@ -342,6 +342,19 @@ describe("the places of a server violation", () => {
     expect(at("assignee_members[0].id").place).toEqual({ at: "member", id: "m-1" });
   });
 
+  it("counts the index among the rows as sent, not only the first", () => {
+    const two = sentRows({
+      ...values,
+      rules: [row(11, "inbox", "Bugs"), row(12, "ready", "Ready")],
+      statusMap: [row(21, "done", "Done"), row(22, "backlog", "Backlog")],
+      tagMap: [...values.tagMap, { key: 32, tagId: 8, tagTitle: "Urgent", label: "urgent" }],
+    });
+    const place = (field: string) => placeViolations([{ field, code: "a_code", message: "server" }], two)[0]!.place;
+    expect(place("import_rules[1].column_name")).toEqual({ at: "rule", key: 12 });
+    expect(place("status_map[1].state")).toEqual({ at: "status", key: 22 });
+    expect(place("tag_map[1].label")).toEqual({ at: "tag", key: 32 });
+  });
+
   it("puts a scalar field on its field and everything else aside", () => {
     expect(at("project_id").place).toEqual({ at: "field", field: "project_id" });
     expect(at("comment_prefix").place).toEqual({ at: "field", field: "comment_prefix" });
