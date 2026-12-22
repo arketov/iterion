@@ -182,7 +182,10 @@ stateDiagram-v2
 The slot accounting is **global** (`agent.max_concurrent`) **plus
 per-state** (`agent.max_concurrent_by_state`). A workflow state in
 the per-state map cannot exceed its individual cap even when the
-global cap has room.
+global cap has room. A state with no entry is bounded by the global
+cap alone, and a cap of `0` closes the column: the dispatcher takes no
+card from it. The studio changes both limits in place, see
+[The saved config](#the-saved-config).
 
 A run holds the slot of the column its card was **first claimed from**, which
 the dispatcher records on the run as `source.claimed_from_state`
@@ -1387,6 +1390,11 @@ workflow (the default preset) keeps refusing a card no bot routes to, even if
 edited without touching those fields is not re-read (dynamically resolved bots
 are cached by name): Stop and Start to pick it up.
 
+A [limit chip](#the-saved-config) in the studio saves through the same
+`PUT /config`: the new limit applies at the next dispatch decision. A limit
+lowered below the slots in use cancels nothing, and the runs in flight finish.
+The save neither lifts a pause nor starts a stopped dispatcher.
+
 ## Tracker adapters
 
 ### `tracker.kind: native`
@@ -1609,8 +1617,35 @@ changed the routing is rebuilt from it too (see [Hot-reload](#hot-reload)).
 
 `GET /config` shows the saved form with a literal secret masked as `***`
 (an `$ENV` reference is not a secret and stays visible; GitHub, Forgejo and
-GitLab alike). `PUT /config` reads a `***` token as *unchanged*, so saving the
-settings form never overwrites a stored token with the mask.
+GitLab alike). `PUT /config` reads a `***` token as *unchanged*, so saving from
+the studio never overwrites a stored token with the mask.
+
+The studio changes this config in two ways: the **Settings** form saves it as a
+whole, and a **limit chip** changes one slot limit without opening the form.
+
+| Chip | Where | What it sets |
+|---|---|---|
+| Global limit | The dispatcher control bar, on the Board and Dispatcher pages | `agent.max_concurrent`, 1 or more |
+| Column limit | The column header on the Board | That column's entry in `agent.max_concurrent_by_state`: 0 (shown as `closed`) or more, or **No limit**, which removes the entry |
+
+A chip opens a popover, and nothing is written until **Apply** or Enter. Apply
+reads the saved config again, changes that one limit in it and sends the whole
+config with `PUT /config`, so other keys saved in the meantime survive; applying
+the value already saved writes nothing. `PUT /config` has no version check, so
+the last save wins: a **Settings** form opened before an Apply and saved after it
+puts the old limit back, and a save from elsewhere that lands between the chip's
+read and its write is lost.
+
+While the dispatcher is `running` or `paused`, a chip also shows the slots in
+use (`2/4`). A column counts the runs that hold
+[its slot](#state-machine), wherever their cards are now.
+
+A column header has a chip when the column is eligible or already has a saved
+cap. There are no column chips in a grouped (swimlane) view, on the
+`__unmapped__` column, or with `tracker.kind` `github`, `forgejo` or `gitlab`;
+the global chip stays. Without a saved config the global chip is disabled
+(*Save a config in Settings first*) and there are no column chips. A server with
+no local dispatcher (cloud) shows no chips.
 
 ## Single-instance safety
 
