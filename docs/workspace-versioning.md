@@ -115,8 +115,12 @@ new content (a pool miss), so re-running the same repository writes nothing to
 nothing: nothing touches the workspace between one node finishing and the next
 starting, so it is a label pointing at the previous capture. When the previous
 step left no boundary of its own — a router other than a `condition` one, a
-`human`, `compute`, `subbot`, `emit`, `wait` or `await_answers` node, or a
-failed capture — the marker takes a real capture.
+`compute`, `subbot`, `emit`, `wait` or `await_answers` node, a `human` node
+whose `llm_or_human` or `review` interaction went on without pausing, or a
+failed capture — the marker takes a real capture. After a pause on a `human`
+node the walk is the `resume:` capture instead. A plain gate takes it on the
+gate itself, so the next node's `pre:` is again a label; a review gate takes it
+on the node that follows, whose `pre:` points at the same snapshot.
 
 ## Turning it off
 
