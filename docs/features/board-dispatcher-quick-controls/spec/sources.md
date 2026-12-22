@@ -61,3 +61,18 @@ title: Источники ТЗ быстрых лимитов
 - На паузе диспетчера eligible-колонки обесцвечиваются целиком -> `studio/src/views/Board`.
 - Горячие клавиши доски молчат внутри диалога, а с фокусом на кнопке доски стрелки и Delete действуют на выбранную карточку -> `studio/src/hooks`.
 - Немодальный поповер держит Tab по кругу внутри себя и возвращает фокус на кнопку открытия, кроме закрытия щелчком вне -> `@radix-ui/react-popover` 1.1.23.
+
+## Часть 4 — тесты
+
+### Существующие элементы контракта
+
+- `expectNoViolationsStrict`, список исключений и `setupMatchMedia` -> `studio/src/__tests__/a11y`.
+- Проверки исходников `source-discipline` и их списки исключений -> `studio/src/__tests__/a11y`.
+- Задачи `studio:check` (ESLint, типы, Vitest) и `test:a11y:target-size` -> `Taskfile.yml`.
+- `test:a11y:target-size` судит объявленный список поверхностей, страницы Board в нём нет; в `task check` не входит -> `studio/e2e/a11y`.
+- Среда jsdom включается пометкой в файле теста, остальные тесты идут в Node -> `studio/vite.config.ts`.
+- Пакет `@testing-library/user-event` уже есть среди зависимостей разработки -> `studio/package.json`.
+
+### Нынешнее поведение
+
+- Под поддельными таймерами Vitest асинхронные ожидания Testing Library не работают -> `studio/src/test`.
