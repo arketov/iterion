@@ -383,6 +383,15 @@ func createCard(p *Pass, plan *importPlan, t client.Task, copies commentCopies) 
 		if _, gerr := p.Native.Get(id); gerr == nil {
 			return nil
 		}
+		// A card that is too large by its text or its copies says nothing about
+		// the next one: it is listed and waits, the others are created.
+		if documentTooLarge(err) {
+			p.AddFailure(binding.Failure{
+				Kind: binding.FailureTask, Operation: OpWriteCardLink, Class: string(ClassNativeBoardFailed),
+				Message: textCardTooLarge, TaskID: t.ID,
+			})
+			return nil
+		}
 		return Native("create a card", err)
 	}
 	plan.written[t.ID] = link

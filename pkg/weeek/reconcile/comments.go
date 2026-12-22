@@ -351,16 +351,6 @@ func (p *Pass) commentWriteError(task int64, operation string, err error) error 
 	return Native(operation, err)
 }
 
-// documentTooLarge says the card store refused a write because the document of
-// the card would pass the size limit of the database.
-func documentTooLarge(err error) bool {
-	var se interface{ HasErrorCode(int) bool }
-	if !errors.As(err, &se) {
-		return false
-	}
-	return slices.ContainsFunc([]int{10334, 17280, 17419, 17420}, se.HasErrorCode)
-}
-
 // toWeeekInFlight is a record of a card comment whose WEEEK half is not known.
 func toWeeekInFlight(r native.BoardLinkComment) bool {
 	return r.CardCommentID != "" && r.ExternalID == ""

@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
+
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
 	"github.com/arketov/iterion/pkg/weeek/binding"
@@ -330,8 +333,39 @@ func TestComments_ALostAnswerIsRecognisedAndNothingIsSentAgain(t *testing.T) {
 	}
 }
 
-// Т-3б, НФТ-3.1: two sends of unknown outcome that did not arrive are the limit;
-// the comment is then listed as not delivered on every pass and not sent.
+// Т-3б, НФТ-3.1: the answer is cut after the comment was made, WEEEK keeps the
+// text wrapped in markdown and the template changes before the next pass: one
+// comment, one pair and one creation request over all the passes.
+func TestComments_ALostAnswerIsRecognisedInAChangedFormUnderAnotherTemplate(t *testing.T) {
+	h := newCommentHarness(t, true, true, 5001)
+	h.say(5001, "operator", "once only")
+	h.w.SetContract(client.CapCommentsWrite, weeektest.CommentsWriteWrapped)
+	h.w.AddRule(weeektest.Rule{Method: "POST", Path: commentsPath, Nth: 1, Action: weeektest.Abort(-1)})
+	r := h.reconciler()
+
+	start := h.mark()
+	requireStatus(t, h.run(r), StatusPartial)
+	h.settings(func(s *binding.Settings) { s.CommentPrefix = "[{{author}}/{{state}}] " })
+	for range 10 {
+		requireStatus(t, h.run(r), StatusOK)
+	}
+	var creations int
+	for _, call := range h.commentCalls(start) {
+		if strings.HasPrefix(call, "POST ") {
+			creations++
+		}
+	}
+	if creations != 1 {
+		t.Fatalf("creation requests = %d", creations)
+	}
+	h.wantRecords(5001, 1, 0)
+	h.wantWeeek(5001, "**[iterion · human] once only**")
+	h.wantNotes(5001, "operator|once only")
+}
+
+// Two sends of unknown outcome that did not arrive are the limit (comment-sync
+// spec, "Повторная отправка"): the comment is then listed as not delivered on
+// every pass and not sent.
 func TestComments_TwoSendsOfUnknownOutcomeLeaveTheCommentUndelivered(t *testing.T) {
 	h := newCommentHarness(t, true, true, 5001)
 	h.say(5001, "operator", "never arrives")
@@ -659,7 +693,7 @@ func TestComments_ACardThatCannotTakeTheCommentLeavesTheOthersGoing(t *testing.T
 		status Status
 		items  []string
 	}{
-		"the document is full": {fmt.Errorf("update: %w", codeError(17280)), StatusPartial, []string{"task write_card_link 5001"}},
+		"the document is full": {fmt.Errorf("update: %w", mongo.CommandError{Code: 17280}), StatusPartial, []string{"task write_card_link 5001"}},
 		"the card is gone":     {tracker.ErrNotFound, StatusOK, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -768,21 +802,78 @@ func TestComments_ACardWaitsUntilItsCommentsCanBeRead(t *testing.T) {
 	h.wantNotes(7001, "WEEEK · Member A|kept")
 }
 
-// codeError is a write refusal of the database with its code.
-type codeError int
+// insertTooLarge is what the database answers to the insert of a document above
+// its limit.
+var insertTooLarge = mongo.WriteException{WriteErrors: mongo.WriteErrors{
+	{Code: 2, Message: "object to insert too large. size in bytes: 16777300, max size: 16777216"},
+}}
 
-func (e codeError) Error() string           { return "database error " + fmt.Sprint(int(e)) }
-func (e codeError) HasErrorCode(c int) bool { return c == int(e) }
+// A card that does not fit its document fails its task at creation: it is not
+// created, and the other imports and the later steps go on, on every pass.
+func TestComments_ANewCardThatDoesNotFitItsDocumentIsAFailureOfItsTaskOnly(t *testing.T) {
+	h := newCommentHarness(t, true, false, 5001)
+	h.importColumn(colReady, native.StateReady)
+	h.addTask(7001, colReady, false)
+	h.addTask(7002, colReady, false)
+	h.weeekSay(5001, "goes on")
+	h.weeekSay(7001, "too much")
+	h.native = &commentBoard{
+		BoardStore: h.board, refused: CardID(teamKey, 7001),
+		createErr: fmt.Errorf("boardmongo: insert issue: %w", insertTooLarge),
+	}
+	r := h.reconciler()
+
+	rep := h.run(r)
+	requireStatus(t, rep, StatusPartial)
+	h.wantItems("task write_card_link 7001")
+	h.requireNoCard(7001)
+	h.requireCard(7002, native.StateReady, bid, colReady)
+	h.wantNotes(5001, "WEEEK · Member A|goes on")
+	if rep.Stats.Created != 1 {
+		t.Fatalf("created = %d", rep.Stats.Created)
+	}
+	requireStatus(t, h.run(r), StatusPartial)
+	h.wantItems("task write_card_link 7001")
+}
+
+// The ways the database says a document does not fit, and what is another
+// failure.
+func TestDocumentTooLarge_KnowsTheRefusalsOfTheSizeLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"an insert":               {insertTooLarge, true},
+		"a command":               {mongo.CommandError{Code: 10334}, true},
+		"an updated document":     {mongo.WriteException{WriteErrors: mongo.WriteErrors{{Code: 17419}}}, true},
+		"the driver's refusal":    {driver.ErrDocumentTooLarge, true},
+		"another bad value":       {mongo.CommandError{Code: 2, Message: "unknown operator"}, false},
+		"a taken identifier":      {mongo.WriteException{WriteErrors: mongo.WriteErrors{{Code: 11000}}}, false},
+		"an error of no database": {errors.New("disk full"), false},
+	} {
+		if got := documentTooLarge(fmt.Errorf("boardmongo: write: %w", c.err)); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
 
 // commentBoard is the native store with the writes of the comment step watched:
-// the writes of a link are recorded, one of them may fail, and the append of a
-// comment to one card may be refused.
+// the writes of a link are recorded, one of them may fail, and the creation of
+// one card or the append of a comment to it may be refused.
 type commentBoard struct {
 	native.BoardStore
 	linkWrites    []string
 	failLinkWrite int
 	refused       string
 	commentErr    error
+	createErr     error
+}
+
+func (b *commentBoard) Create(in native.Issue) (*native.Issue, error) {
+	if b.createErr != nil && in.ID == b.refused {
+		return nil, b.createErr
+	}
+	return b.BoardStore.Create(in)
 }
 
 func (b *commentBoard) Update(id string, p native.Patch) (*native.Issue, error) {

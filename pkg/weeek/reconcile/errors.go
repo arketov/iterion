@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 
 	"github.com/arketov/iterion/pkg/weeek/client"
 	"github.com/arketov/iterion/pkg/weeek/token"
@@ -61,6 +64,7 @@ const (
 	textProjectMissing   = "the WEEEK project of the binding is not in the project list of the token"
 	textBoardMissing     = "the WEEEK board of the binding is not in the board list of the project"
 	textNativeBoard      = "the native board failed"
+	textCardTooLarge     = "the card of the task does not fit in its document"
 	textInternal         = "internal error in the pass"
 	textDeadline         = "the pass did not fit in its deadline"
 	textRetryPauseConfig = "the value of " + EnvRetryMaxPause + " is not a whole number of seconds from 1 to 315360000"
@@ -115,6 +119,28 @@ func (e *NativeError) Unwrap() error { return e.Err }
 
 // Native wraps err as the failure of a native board operation.
 func Native(op string, err error) error { return &NativeError{Op: op, Err: err} }
+
+// documentTooLarge says the card store refused a write because the document of
+// the card would pass the size limit of the database. It is the one refusal of
+// the native board that is about a single task: the others mean the board
+// cannot be written and end the pass. The database says it in several ways: the
+// codes for a document or a command above the limit, "bad value" with its text
+// for an insert, and the driver's own refusal of a document above the size of a
+// message.
+func documentTooLarge(err error) bool {
+	if errors.Is(err, driver.ErrDocumentTooLarge) {
+		return true
+	}
+	var se interface {
+		HasErrorCode(int) bool
+		HasErrorCodeWithMessage(int, string) bool
+	}
+	if !errors.As(err, &se) {
+		return false
+	}
+	return slices.ContainsFunc([]int{10334, 17280, 17419, 17420}, se.HasErrorCode) ||
+		se.HasErrorCodeWithMessage(2, "object to insert too large")
+}
 
 // classify maps any error a step or the client returned to the error of the
 // pass. context errors are not handled here: the caller tells a deadline from
