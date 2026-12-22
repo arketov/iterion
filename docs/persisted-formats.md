@@ -533,9 +533,13 @@ that wrote the event had a snapshot store attached and declined it
 ([Turning it off](workspace-versioning.md#turning-it-off)). The key is absent
 otherwise: when the run captures its workspace, and on a path that attaches no
 snapshot store (the cloud runner, a root run of the dispatcher's own engine),
-whatever the workflow says. It is written for an isolated-worktree run too,
-where it changes nothing. A run working in place captured nothing from an event
-that carries it up to the next `run_resumed`, or the end of the stream.
+whatever the workflow says. It is written for an isolated-worktree run too. It
+changes no answer read from that run's git refs; but after a resume that answers
+a pause the engine records such a run with snapshots instead of git refs — with
+the mode off, with neither — and a rewind or a per-node changes view that goes
+by snapshots takes the key into account. A run working in place captured nothing
+from an event that carries it up to the next `run_resumed`, or the end of the
+stream.
 
 ## Artifacts
 

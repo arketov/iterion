@@ -150,7 +150,7 @@ the captures off for its own runs with `workspace_tracking: off` in the
   environment. A parent's `off` is not inherited, and a parent with `off` cannot
   restore what its child wrote.
 
-The property changes nothing in these cases:
+Where the property changes nothing, or almost nothing:
 
 - **Cloud runs, and root runs of the dispatcher's own engine**, attach no
   snapshot store: they capture nothing, even with `on`. `on` means "do not opt
