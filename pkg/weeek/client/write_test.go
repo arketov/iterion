@@ -89,7 +89,8 @@ func TestWrites_AreSentToTheCallsOfTheTableAndChangeTheTask(t *testing.T) {
 // FT-18.1: 200 with a success key that did not change the task. The write is
 // accepted, the confirming read finds the difference: "write not confirmed"
 // carrying the task, the writes, the expected and the read values. The write
-// is not repeated, and the client takes no further call.
+// is not repeated. The failure is one of the task (client spec v2, "Защёлка"):
+// the client takes the next calls.
 func TestConfirm_SuccessWithoutChangeIsAWriteNotConfirmed(t *testing.T) {
 	f := newFixture(t, 1)
 	f.w.AddRule(weeektest.Rule{Path: "/tm/tasks/{id}/complete", Nth: 1, Action: weeektest.NoChange()})
@@ -106,15 +107,15 @@ func TestConfirm_SuccessWithoutChangeIsAWriteNotConfirmed(t *testing.T) {
 	if st, _ := f.w.Task(1); st.Completed {
 		t.Fatal("the task was changed")
 	}
+	if ce.Level != client.LevelTask || cl.Latched() != nil {
+		t.Fatalf("level = %q, latched = %v; want a failure of the task that stops nothing", ce.Level, cl.Latched())
+	}
 	n := len(f.w.Log())
-	if _, err2 := cl.Projects(ctx); err2 != err {
-		t.Fatalf("the next call answered %v, want the same error", err2)
+	if _, err := cl.Projects(ctx); err != nil {
+		t.Fatalf("the next call was refused: %v", err)
 	}
-	if err2 := cl.Complete(ctx, 1); err2 != err {
-		t.Fatalf("the repeated write answered %v", err2)
-	}
-	if len(f.w.Log()) != n {
-		t.Fatal("the client made a request after the unconfirmed write")
+	if len(f.w.Log()) != n+1 {
+		t.Fatalf("the next call made %d requests, want 1", len(f.w.Log())-n)
 	}
 	writes := 0
 	for _, e := range f.w.Log() {

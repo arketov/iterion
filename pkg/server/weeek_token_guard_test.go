@@ -387,19 +387,42 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 	if _, suspended := bindingOf()["suspended"]; suspended {
 		t.Fatalf("the replacement did not resume the binding: %v", bindingOf())
 	}
-	for _, failure := range []weeektest.Action{
-		weeektest.Respond(403, `{"success":false,"message":"forbidden"}`),
-		weeektest.Respond(429, `{"success":false}`, "Retry-After", "120"),
-		weeektest.Respond(500, ``),
-		weeektest.Abort(-1),
+	for _, failure := range []struct {
+		action weeektest.Action
+		class  string
+		// suspends: a 403 of the project list suspends the binding by the token
+		// (ОВ-1.1), and saving the token again resumes it.
+		suspends bool
+	}{
+		{weeektest.Respond(403, `{"success":false,"message":"forbidden"}`), "forbidden", true},
+		{weeektest.Respond(429, `{"success":false}`, "Retry-After", "120"), "rate_limited", false},
+		{weeektest.Respond(500, ``), "weeek_unavailable", false},
+		{weeektest.Abort(-1), "weeek_unavailable", false},
 	} {
-		world.AddRule(weeektest.Rule{Path: "/tm/projects", Times: 1, Action: failure})
-		pass()
-		if bindingOf()["last_error"] == nil {
-			t.Fatal("a failing pass left no last error to read")
+		world.AddRule(weeektest.Rule{Path: "/tm/projects", Times: 1, Action: failure.action})
+		if n := pass(); n != 1 {
+			t.Fatalf("the tick before the %s failure ran %d passes, want 1", failure.class, n)
+		}
+		if got := lastErrorClass(); got != failure.class {
+			t.Fatalf("a failing pass left the last error %q, want %q", got, failure.class)
+		}
+		suspended, _ := bindingOf()["suspended"].(map[string]any)
+		if !failure.suspends {
+			if suspended != nil {
+				t.Fatalf("a %s failure suspended the binding: %v", failure.class, suspended)
+			}
+			continue
+		}
+		if suspended["reason"] != "token" {
+			t.Fatalf("a %s failure did not suspend the binding by the token: %v", failure.class, bindingOf())
+		}
+		if rec := put(tokenT2); rec.Code != http.StatusOK {
+			t.Fatalf("R2 after the %s failure: %d %s", failure.class, rec.Code, rec.Body.String())
 		}
 	}
-	pass()
+	if n := pass(); n != 1 {
+		t.Fatalf("the tick after the failures ran %d passes, want 1", n)
+	}
 
 	// 5. A value of the wrong shape and a value the fake refuses: refused, and
 	// nowhere kept.
