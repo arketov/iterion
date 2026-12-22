@@ -167,6 +167,25 @@ func TestOperations_ANonexistentBindingIsTheTypedError(t *testing.T) {
 	}
 }
 
+// The store accepts a record with no board (the v2 record), so the v1
+// operations have to keep asking for one: a v1 save with no board and an empty
+// map is refused and nothing is written.
+func TestCreate_AV1SaveWithoutABoardIsStillRefused(t *testing.T) {
+	store := binding.NewMemoryStore()
+	o, err := New(Deps{Bindings: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = o.Create(bg, "k", Settings{ProjectID: 1, IntervalSeconds: 120})
+	var ve *binding.ValidationError
+	if !errors.As(err, &ve) || !ve.Has(binding.ViolationBoardIDInvalid) {
+		t.Fatalf("error = %v, want %s", err, binding.ViolationBoardIDInvalid)
+	}
+	if _, err := store.Get(bg, "k"); !errors.Is(err, binding.ErrNotFound) {
+		t.Fatalf("a record was written: %v", err)
+	}
+}
+
 // The time of the document is RFC 3339 in UTC with milliseconds, whatever the
 // zone of the record.
 func TestStamp_IsRFC3339UTCWithMilliseconds(t *testing.T) {

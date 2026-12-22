@@ -14,8 +14,8 @@ import (
 )
 
 // FileVersion is the version of the binding file format this build reads and
-// writes. A file with a higher version is refused by name.
-const FileVersion = 1
+// writes. A file of another version is refused by name and left untouched.
+const FileVersion = 2
 
 // FileName is the name of the binding file in the dispatcher directory of the
 // project store, next to the native board's `board.json`.
@@ -48,7 +48,7 @@ const DefaultLockWait = time.Second
 // Nothing about the file is remembered: every operation reads it afresh, so a
 // file the operator repaired starts working without a restart. A file that
 // does not parse, breaks an invariant or cannot be read is ErrFileUnreadable;
-// one written by a newer version is the same error with a text that says so.
+// one of another format version is the same error with a text that says so.
 // The file is never changed, deleted or "repaired" by such an operation.
 type LocalStore struct {
 	mu       sync.Mutex
@@ -255,14 +255,14 @@ func (s *LocalStore) Due(_ context.Context, now time.Time) ([]Binding, error) {
 	return out, err
 }
 
-func (s *LocalStore) Claim(_ context.Context, key string, seen, at time.Time, owner string) (Binding, bool, error) {
+func (s *LocalStore) Claim(_ context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (Binding, bool, error) {
 	if err := checkOwner(owner); err != nil {
 		return Binding{}, false, err
 	}
 	seen, at = Norm(seen), Norm(at)
 	claimed := false
 	b, err := s.mutate(key, func(b *Binding) ([]string, error) {
-		touched, won := b.claim(seen, at, owner)
+		touched, won := b.claim(seen, at, owner, lease)
 		claimed = won
 		return touched, nil
 	})
@@ -281,9 +281,9 @@ func (s *LocalStore) Suspend(_ context.Context, key string, pass PassRef, reason
 		if err := b.checkPass(pass); err != nil {
 			return nil, err
 		}
-		touched, ok := b.suspend(reason, at)
+		touched, ok, err := b.suspend(reason, at)
 		applied = ok
-		return touched, nil
+		return touched, err
 	})
 	return applied, err
 }

@@ -218,7 +218,7 @@ func (h *harness) claim() binding.Binding {
 		h.t.Fatalf("get: %v", err)
 	}
 	h.owners++
-	b, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, h.clock.Now(), "replica-"+string(rune('a'+h.owners)))
+	b, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, h.clock.Now(), "replica-"+string(rune('a'+h.owners)), binding.LeaseTTL)
 	if err != nil || !ok {
 		h.t.Fatalf("claim: claimed=%v err=%v", ok, err)
 	}

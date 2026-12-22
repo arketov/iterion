@@ -11,9 +11,11 @@ import (
 )
 
 // The contract suite of the binding store (layer К, row НФТ-3.1): ONE set of
-// checks, numbered as in data-model.md, "Требования к контрактному набору",
-// run by the memory store, the file store in a temporary directory and Mongo.
-// The concurrency checks use real goroutines.
+// checks run by the memory store, the file store in a temporary directory, two
+// file instances over one file and Mongo. The concurrency checks use real
+// goroutines. The checks below are the ones of the v1 record, kept while its
+// consumers live (numbered as in the v1 data-model.md); runSuiteV2 holds the
+// checks of the v2 list.
 func runSuite(t *testing.T, mk newHarness) {
 	t.Helper()
 	checks := []struct {
@@ -52,6 +54,7 @@ func runSuite(t *testing.T, mk newHarness) {
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.fn(t, mk(t)) })
 	}
+	runSuiteV2(t, mk)
 }
 
 // 1.
@@ -65,7 +68,7 @@ func check01AbsentBinding(t *testing.T, h *harness) {
 		"Enable":          func() error { _, err := s.Enable(ctx, "nope"); return err },
 		"Disable":         func() error { _, err := s.Disable(ctx, "nope"); return err },
 		"ClearSuspension": func() error { _, _, err := s.ClearSuspension(ctx, "nope", SuspendedToken); return err },
-		"Claim":           func() error { _, _, err := s.Claim(ctx, "nope", time.Time{}, now, "o"); return err },
+		"Claim":           func() error { _, _, err := s.Claim(ctx, "nope", time.Time{}, now, "o", LeaseTTL); return err },
 		"Suspend":         func() error { _, err := s.Suspend(ctx, "nope", pass, SuspendedToken, now); return err },
 		"RecordResult":    func() error { return s.RecordResult(ctx, "nope", pass, okResult(now)) },
 		"Release":         func() error { return s.Release(ctx, "nope", "o") },
@@ -210,6 +213,9 @@ func check05Copies(t *testing.T, h *harness) {
 func check06FieldList(t *testing.T, h *harness) {
 	want := []string{
 		"team_id", "project_id", "project_name", "board_id", "board_name", "mapping", "entry_state",
+		"import_rules", "assignee_filter", "assignee_members", "member_names", "status_map", "tag_map",
+		"mark_completed_on_done", "close_on_completed", "comments_from_weeek", "comments_to_weeek",
+		"comment_prefix", "comments_from_weeek_since", "comments_to_weeek_since",
 		"interval_seconds", "enabled", "suspended_reason", "suspended_at", "last_synced_at",
 		"sync_lease_until", "sync_lease_owner", "retry_not_before", "failure_streak", "last_pass",
 		"last_error", "unconfirmed", "degraded", "created_at", "updated_at",
@@ -654,7 +660,7 @@ func check15ClaimCAS(t *testing.T, h *harness) {
 	var winner atomic.Value
 	parallel(n, func(i int) {
 		owner := "owner-" + string(rune('a'+i))
-		_, ok, err := h.store.Claim(h.ctx, "a", time.Time{}, at, owner)
+		_, ok, err := h.store.Claim(h.ctx, "a", time.Time{}, at, owner, LeaseTTL)
 		if err != nil {
 			t.Errorf("claim: %v", err)
 			return
@@ -683,13 +689,13 @@ func check15ClaimCAS(t *testing.T, h *harness) {
 
 	// The returned record carries the address the pass holds.
 	h.release(t, "a", b.SyncLeaseOwner)
-	got, ok, err := h.store.Claim(h.ctx, "a", b.LastSyncedAt, at.Add(time.Hour), "next")
+	got, ok, err := h.store.Claim(h.ctx, "a", b.LastSyncedAt, at.Add(time.Hour), "next", LeaseTTL)
 	if err != nil || !ok || got.ProjectID != 101 || got.BoardID != 202 {
 		t.Fatalf("claim returned %+v ok=%v err=%v, want the address 101/202", got, ok, err)
 	}
 
 	// An owner is required.
-	_, _, err = h.store.Claim(h.ctx, "a", got.LastSyncedAt, at.Add(2*time.Hour), "")
+	_, _, err = h.store.Claim(h.ctx, "a", got.LastSyncedAt, at.Add(2*time.Hour), "", LeaseTTL)
 	wantViolation(t, err, ViolationOwnerRequired, "")
 }
 
@@ -698,14 +704,14 @@ func check16SubMillisecondWatermark(t *testing.T, h *harness) {
 	h.createEnabled(t, "a")
 	// A nanosecond instant: the store keeps milliseconds only.
 	at1 := time.Date(2026, 3, 1, 12, 0, 0, 123456789, time.UTC)
-	if _, ok, err := h.store.Claim(h.ctx, "a", time.Time{}, at1, "o1"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", time.Time{}, at1, "o1", LeaseTTL); err != nil || !ok {
 		t.Fatalf("first claim: %v %v", ok, err)
 	}
 	h.release(t, "a", "o1")
 
 	// The caller still holds its own nanosecond value: the claim wins.
 	at2 := at1.Add(10 * time.Minute)
-	if _, ok, err := h.store.Claim(h.ctx, "a", at1, at2, "o2"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", at1, at2, "o2", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim on the caller's nanosecond copy of the watermark: %v %v", ok, err)
 	}
 	h.release(t, "a", "o2")
@@ -713,13 +719,13 @@ func check16SubMillisecondWatermark(t *testing.T, h *harness) {
 	// The value read back from the store wins too.
 	read := h.get(t, "a").LastSyncedAt
 	at3 := at2.Add(10 * time.Minute)
-	if _, ok, err := h.store.Claim(h.ctx, "a", read, at3, "o3"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", read, at3, "o3", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim on the watermark read back: %v %v", ok, err)
 	}
 	h.release(t, "a", "o3")
 
 	// A stale watermark still loses.
-	if _, ok, err := h.store.Claim(h.ctx, "a", at1, at3.Add(10*time.Minute), "o4"); err != nil || ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", at1, at3.Add(10*time.Minute), "o4", LeaseTTL); err != nil || ok {
 		t.Fatalf("claim on a stale watermark: ok=%v err=%v", ok, err)
 	}
 }
@@ -733,7 +739,7 @@ func check17Lease(t *testing.T, h *harness) {
 
 	// The watermark matches, the lease is alive: refused, and the watermark
 	// does not move.
-	_, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(time.Minute), "o2")
+	_, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(time.Minute), "o2", LeaseTTL)
 	if err != nil || ok {
 		t.Fatalf("claim under a live lease: ok=%v err=%v", ok, err)
 	}
@@ -743,17 +749,17 @@ func check17Lease(t *testing.T, h *harness) {
 
 	// After the release a claim wins at once, the interval notwithstanding.
 	h.release(t, "a", first.Owner)
-	if _, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(2*time.Minute), "o2"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(2*time.Minute), "o2", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim right after the release: ok=%v err=%v", ok, err)
 	}
 
 	// Without a release the lease expires after five minutes.
 	mark = h.get(t, "a").LastSyncedAt
 	expiry := Norm(at.Add(2 * time.Minute)).Add(LeaseTTL)
-	if _, ok, _ := h.store.Claim(h.ctx, "a", mark, expiry.Add(-time.Millisecond), "o3"); ok {
+	if _, ok, _ := h.store.Claim(h.ctx, "a", mark, expiry.Add(-time.Millisecond), "o3", LeaseTTL); ok {
 		t.Fatal("claimed one millisecond before the lease expired")
 	}
-	if _, ok, err := h.store.Claim(h.ctx, "a", mark, expiry, "o3"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", mark, expiry, "o3", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim at the expiry of the lease: ok=%v err=%v", ok, err)
 	}
 	// The pass that lost its lease can neither write nor release.
@@ -766,7 +772,7 @@ func check17Lease(t *testing.T, h *harness) {
 func check18ClaimRefusals(t *testing.T, h *harness) {
 	at := h.clock.Now()
 	h.create(t, "off")
-	if _, ok, err := h.store.Claim(h.ctx, "off", time.Time{}, at, "o"); err != nil || ok {
+	if _, ok, err := h.store.Claim(h.ctx, "off", time.Time{}, at, "o", LeaseTTL); err != nil || ok {
 		t.Fatalf("claim of a disabled binding: ok=%v err=%v", ok, err)
 	}
 
@@ -776,7 +782,7 @@ func check18ClaimRefusals(t *testing.T, h *harness) {
 	}
 	h.release(t, "susp", "o")
 	mark := h.get(t, "susp").LastSyncedAt
-	if _, ok, err := h.store.Claim(h.ctx, "susp", mark, at.Add(time.Hour), "o2"); err != nil || ok {
+	if _, ok, err := h.store.Claim(h.ctx, "susp", mark, at.Add(time.Hour), "o2", LeaseTTL); err != nil || ok {
 		t.Fatalf("claim of a suspended binding: ok=%v err=%v", ok, err)
 	}
 
@@ -786,10 +792,10 @@ func check18ClaimRefusals(t *testing.T, h *harness) {
 	h.record(t, "pause", pass, r)
 	h.release(t, "pause", "o")
 	mark = h.get(t, "pause").LastSyncedAt
-	if _, ok, err := h.store.Claim(h.ctx, "pause", mark, at.Add(29*time.Second), "o2"); err != nil || ok {
+	if _, ok, err := h.store.Claim(h.ctx, "pause", mark, at.Add(29*time.Second), "o2", LeaseTTL); err != nil || ok {
 		t.Fatalf("claim before the end of the retry pause: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := h.store.Claim(h.ctx, "pause", mark, at.Add(30*time.Second), "o2"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "pause", mark, at.Add(30*time.Second), "o2", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim at the end of the retry pause: ok=%v err=%v", ok, err)
 	}
 }
@@ -811,7 +817,7 @@ func check19Release(t *testing.T, h *harness) {
 
 	// A stale owner must not drop its successor's lease.
 	mark := h.get(t, "a").LastSyncedAt
-	if _, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(time.Hour), "successor"); err != nil || !ok {
+	if _, ok, err := h.store.Claim(h.ctx, "a", mark, at.Add(time.Hour), "successor", LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	wantErr(t, h.store.Release(h.ctx, "a", "owner"), ErrLeaseLost, "release by a stale owner")
@@ -914,7 +920,7 @@ func check21Suspend(t *testing.T, h *harness) {
 		t.Fatalf("a suspended binding is due: %+v", due)
 	}
 	h.release(t, "a", "o")
-	if _, claimed, _ := h.store.Claim(h.ctx, "a", h.get(t, "a").LastSyncedAt, at.Add(24*time.Hour), "o2"); claimed {
+	if _, claimed, _ := h.store.Claim(h.ctx, "a", h.get(t, "a").LastSyncedAt, at.Add(24*time.Hour), "o2", LeaseTTL); claimed {
 		t.Fatal("a suspended binding was claimed")
 	}
 

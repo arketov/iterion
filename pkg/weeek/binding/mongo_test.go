@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -63,7 +64,23 @@ func newMongoHarness(t *testing.T, client *mongo.Client, ctx context.Context) (*
 	if err := s.EnsureSchema(ctx); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
-	return &harness{store: s, ctx: ctx, clock: clk}, db
+	raw := func(t *testing.T, key string) map[string]any {
+		t.Helper()
+		doc, err := db.Collection(CollectionName).FindOne(ctx, bson.M{"_id": key}).Raw()
+		if err != nil {
+			t.Fatalf("read the document %q: %v", key, err)
+		}
+		text, err := bson.MarshalExtJSON(doc, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(text, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	return &harness{store: s, ctx: ctx, clock: clk, raw: raw}, db
 }
 
 // The contract suite on Mongo (layer К, row НФТ-3.1): the same checks as the
@@ -171,7 +188,7 @@ func TestBindingMongo_FieldWrittenOutsideTheStoreSurvivesEveryOperation(t *testi
 			s.BoardID = 9
 			h.store.UpdateSettings(ctx, "a", s)
 		}},
-		{"Claim", func() { h.store.Claim(ctx, "a", time.Time{}, now, "o") }},
+		{"Claim", func() { h.store.Claim(ctx, "a", time.Time{}, now, "o", LeaseTTL) }},
 		{"RecordResult", func() {
 			h.store.RecordResult(ctx, "a", PassRef{Owner: "o", ProjectID: 101, BoardID: 9}, errResult(now))
 		}},

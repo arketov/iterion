@@ -71,7 +71,7 @@ func (s *script) Due(context.Context, time.Time) ([]binding.Binding, error) {
 	return append([]binding.Binding(nil), s.due...), nil
 }
 
-func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner string) (binding.Binding, bool, error) {
+func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner string, _ time.Duration) (binding.Binding, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.note("claim:%s", key)

@@ -39,6 +39,47 @@ type harness struct {
 	store Store
 	ctx   context.Context
 	clock *clock
+	// raw returns the serialized record of the key, read past the store's own
+	// decoding: the file's JSON, the Mongo document. A key written and not read
+	// back would otherwise go unnoticed.
+	raw func(t *testing.T, key string) map[string]any
+}
+
+// rawFromStore is the serialized record of a store with no serialized form of
+// its own (the memory store): the JSON of the record it returns.
+func rawFromStore(s Store) func(t *testing.T, key string) map[string]any {
+	return func(t *testing.T, key string) map[string]any {
+		t.Helper()
+		b, err := s.Get(context.Background(), key)
+		if err != nil {
+			t.Fatalf("Get(%q): %v", key, err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(js(t, b)), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+}
+
+// rawFromFile reads the record of the key from the binding file itself.
+func rawFromFile(path string) func(t *testing.T, key string) map[string]any {
+	return func(t *testing.T, key string) map[string]any {
+		t.Helper()
+		var doc struct {
+			Bindings []map[string]any `json:"bindings"`
+		}
+		if err := json.Unmarshal(readRaw(t, path), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range doc.Bindings {
+			if b["team_id"] == key {
+				return b
+			}
+		}
+		t.Fatalf("the file has no record %q", key)
+		return nil
+	}
 }
 
 // newHarness builds the store of one implementation for one check.
@@ -90,7 +131,7 @@ func (h *harness) createEnabled(t *testing.T, key string) Binding {
 func (h *harness) claim(t *testing.T, key, owner string, at time.Time) (Binding, bool) {
 	t.Helper()
 	seen := h.get(t, key).LastSyncedAt
-	b, ok, err := h.store.Claim(h.ctx, key, seen, at, owner)
+	b, ok, err := h.store.Claim(h.ctx, key, seen, at, owner, LeaseTTL)
 	if err != nil {
 		t.Fatalf("Claim(%q): %v", key, err)
 	}

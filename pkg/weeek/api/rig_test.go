@@ -324,7 +324,7 @@ func (r *rig) binding() binding.Binding {
 func (r *rig) suspend(reason binding.SuspendedReason) {
 	r.t.Helper()
 	b := r.binding()
-	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a")
+	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a", binding.LeaseTTL)
 	if err != nil || !ok {
 		r.t.Fatalf("claim: %v %v", ok, err)
 	}
@@ -341,7 +341,7 @@ func (r *rig) suspend(reason binding.SuspendedReason) {
 func (r *rig) pass(outcome binding.Outcome, mutate func(*binding.Result)) {
 	r.t.Helper()
 	b := r.binding()
-	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a")
+	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a", binding.LeaseTTL)
 	if err != nil || !ok {
 		r.t.Fatalf("claim: %v %v", ok, err)
 	}

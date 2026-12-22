@@ -281,7 +281,7 @@ func suspend(t *testing.T, s binding.Store, reason binding.SuspendedReason) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	claimed, ok, err := s.Claim(ctx, api.LocalKey, b.LastSyncedAt, time.Now(), "replica-a")
+	claimed, ok, err := s.Claim(ctx, api.LocalKey, b.LastSyncedAt, time.Now(), "replica-a", binding.LeaseTTL)
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}

@@ -67,10 +67,14 @@ func (o *Ops) save(ctx context.Context, key string, in Settings, replace bool) (
 	for _, r := range in.Mapping {
 		next.Mapping = append(next.Mapping, binding.MapRow{State: r.State, ColumnID: r.ColumnID})
 	}
-	// The defaults of the record apply to the entry state; the interval is
-	// final as the caller sent it: an explicit 0 is a violation
-	// (interval_too_short), not "not set" — the caller that means "not set"
-	// sends the default.
+	// These are v1 settings: the entry state has its default, which also makes
+	// the record check them as v1 settings (a board is required even with an
+	// empty map). The interval is final as the caller sent it: an explicit 0
+	// is a violation (interval_too_short), not "not set" — the caller that
+	// means "not set" sends the default.
+	if next.EntryState == "" {
+		next.EntryState = binding.DefaultEntryState
+	}
 	interval := next.IntervalSeconds
 	next = next.WithDefaults()
 	next.IntervalSeconds = interval

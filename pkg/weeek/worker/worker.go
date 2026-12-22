@@ -57,7 +57,7 @@ const (
 // and the release.
 type Store interface {
 	Due(ctx context.Context, now time.Time) ([]binding.Binding, error)
-	Claim(ctx context.Context, key string, seen, at time.Time, owner string) (binding.Binding, bool, error)
+	Claim(ctx context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (binding.Binding, bool, error)
 	Release(ctx context.Context, key, owner string) error
 }
 
@@ -209,7 +209,7 @@ func (w *Worker) Tick(ctx context.Context) int {
 // claimAndRun is steps П0 and П10 around one pass.
 func (w *Worker) claimAndRun(ctx context.Context, b binding.Binding) bool {
 	owner := w.replica + "/" + randomPart()
-	claimed, won, err := w.store.Claim(ctx, b.TeamID, b.LastSyncedAt, w.now(), owner)
+	claimed, won, err := w.store.Claim(ctx, b.TeamID, b.LastSyncedAt, w.now(), owner, binding.LeaseTTL)
 	switch {
 	case errors.Is(err, binding.ErrNotFound):
 		return false // deleted between the scan and the claim

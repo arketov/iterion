@@ -51,7 +51,15 @@ func loadFile(path string) (map[string]*entry, error) {
 		e.cause = fmt.Errorf("%s has format version %d", path, *head.Version)
 		return nil, e
 	}
-	if *head.Version < 1 {
+	if *head.Version == 1 {
+		// There is no migration: the v1 record has no rules and no maps by
+		// column name, and reading it would give a binding that looks set up
+		// and does nothing.
+		e := olderVersionError(*head.Version)
+		e.cause = fmt.Errorf("%s has format version %d", path, *head.Version)
+		return nil, e
+	}
+	if *head.Version < FileVersion {
 		return nil, wrapErr(ErrFileUnreadable, fmt.Errorf("parse %s: format version %d", path, *head.Version))
 	}
 	var doc fileDoc

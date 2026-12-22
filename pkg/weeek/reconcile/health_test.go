@@ -484,7 +484,7 @@ func TestPass_ALeaseTakenByAnotherReplicaMeansNothingIsWritten(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, t0.Add(time.Second), "replica-other")
+		_, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, t0.Add(time.Second), "replica-other", binding.LeaseTTL)
 		if err != nil || !ok {
 			return errors.New("the other replica did not get the binding")
 		}

@@ -20,7 +20,8 @@ import (
 func TestBindingContract_Memory(t *testing.T) {
 	runSuite(t, func(t *testing.T) *harness {
 		clk := newClock()
-		return &harness{store: NewMemoryStore(WithClock(clk.Now)), ctx: context.Background(), clock: clk}
+		s := NewMemoryStore(WithClock(clk.Now))
+		return &harness{store: s, ctx: context.Background(), clock: clk, raw: rawFromStore(s)}
 	})
 }
 
@@ -36,6 +37,7 @@ func TestBindingContract_File(t *testing.T) {
 			store: NewFileStore(path, WithClock(clk.Now), WithLockWait(30*time.Second)),
 			ctx:   context.Background(),
 			clock: clk,
+			raw:   rawFromFile(path),
 		}
 	})
 }
@@ -50,7 +52,7 @@ func TestBindingContract_FileTwoInstances(t *testing.T) {
 		path := FilePath(t.TempDir())
 		a := NewFileStore(path, WithClock(clk.Now), WithLockWait(30*time.Second))
 		b := NewFileStore(path, WithClock(clk.Now), WithLockWait(30*time.Second))
-		return &harness{store: &alternating{stores: []Store{a, b}}, ctx: context.Background(), clock: clk}
+		return &harness{store: &alternating{stores: []Store{a, b}}, ctx: context.Background(), clock: clk, raw: rawFromFile(path)}
 	})
 }
 
@@ -84,8 +86,8 @@ func (a *alternating) List(ctx context.Context) ([]Binding, error) { return a.ne
 func (a *alternating) Due(ctx context.Context, now time.Time) ([]Binding, error) {
 	return a.next().Due(ctx, now)
 }
-func (a *alternating) Claim(ctx context.Context, key string, seen, at time.Time, owner string) (Binding, bool, error) {
-	return a.next().Claim(ctx, key, seen, at, owner)
+func (a *alternating) Claim(ctx context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (Binding, bool, error) {
+	return a.next().Claim(ctx, key, seen, at, owner, lease)
 }
 func (a *alternating) Suspend(ctx context.Context, key string, p PassRef, r SuspendedReason, at time.Time) (bool, error) {
 	return a.next().Suspend(ctx, key, p, r, at)
@@ -144,7 +146,7 @@ func TestFileStore_DataSurvivesReopening(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass := PassRef{Owner: "o", ProjectID: 101, BoardID: 202}
-	if _, ok, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), pass.Owner); err != nil || !ok {
+	if _, ok, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), pass.Owner, LeaseTTL); err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	if err := s.RecordResult(ctx, LocalKey, pass, errResult(clk.Now())); err != nil {
@@ -200,7 +202,7 @@ func TestFileStore_ClaimIsACompareAndSetBetweenInstances(t *testing.T) {
 	}
 	var won atomic.Int32
 	parallel(n, func(i int) {
-		_, ok, err := stores[i].Claim(ctx, "a", time.Time{}, clk.Now(), "owner-"+string(rune('a'+i)))
+		_, ok, err := stores[i].Claim(ctx, "a", time.Time{}, clk.Now(), "owner-"+string(rune('a'+i)), LeaseTTL)
 		if err != nil {
 			t.Errorf("claim: %v", err)
 		}
@@ -223,7 +225,7 @@ func TestFileStore_FileHoldsOnlyKnownFieldsAndNoToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass := PassRef{Owner: "o", ProjectID: 101, BoardID: 202}
-	if _, _, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), "o"); err != nil {
+	if _, _, err := s.Claim(ctx, LocalKey, time.Time{}, clk.Now(), "o", LeaseTTL); err != nil {
 		t.Fatal(err)
 	}
 	r := errResult(clk.Now())
@@ -239,7 +241,7 @@ func TestFileStore_FileHoldsOnlyKnownFieldsAndNoToken(t *testing.T) {
 	if err := json.Unmarshal(readRaw(t, path), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Version != FileVersion || FileVersion != 1 || len(doc.Bindings) != 1 {
+	if doc.Version != FileVersion || FileVersion != 2 || len(doc.Bindings) != 1 {
 		t.Fatalf("file: version %d, %d records", doc.Version, len(doc.Bindings))
 	}
 	known := map[string]bool{}
@@ -269,7 +271,7 @@ func TestFileStore_NoTemporaryFilesAfterOperations(t *testing.T) {
 		if _, err := s.Enable(ctx, key); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.Claim(ctx, key, time.Time{}, clk.Now(), "o"); err != nil {
+		if _, _, err := s.Claim(ctx, key, time.Time{}, clk.Now(), "o", LeaseTTL); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -316,17 +318,17 @@ func TestFileStore_EmptyAndAbsentFileAreAnEmptyStore(t *testing.T) {
 func TestFileStore_CorruptFileIsRefusedByDescriptionAndLeftAlone(t *testing.T) {
 	ctx := context.Background()
 	for name, content := range map[string]string{
-		"not json":                  `{"version": 1, "bindings": [`,
+		"not json":                  `{"version": 2, "bindings": [`,
 		"not an object":             `[1,2,3]`,
 		"no version":                `{"bindings": []}`,
 		"version zero":              `{"version": 0, "bindings": []}`,
-		"fractional id":             `{"version":1,"bindings":[{"team_id":"a","project_id":101.5,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"exponent in id":            `{"version":1,"bindings":[{"team_id":"a","project_id":1e2,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"interval below the bound":  `{"version":1,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":5,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"suspended but disabled":    `{"version":1,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"suspended_reason":"token","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"lease without an owner":    `{"version":1,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"sync_lease_until":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
-		"duplicate key":             `{"version":1,"bindings":[` + oneRecord("a") + `,` + oneRecord("a") + `]}`,
-		"unknown suspension reason": `{"version":1,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"suspended_reason":"mystery","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"fractional id":             `{"version":2,"bindings":[{"team_id":"a","project_id":101.5,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"exponent in id":            `{"version":2,"bindings":[{"team_id":"a","project_id":1e2,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"interval below the bound":  `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":5,"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"suspended but disabled":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":false,"suspended_reason":"token","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"lease without an owner":    `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"sync_lease_until":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
+		"duplicate key":             `{"version":2,"bindings":[` + oneRecord("a") + `,` + oneRecord("a") + `]}`,
+		"unknown suspension reason": `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,"enabled":true,"suspended_reason":"mystery","suspended_at":"2026-01-01T00:00:00Z","failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, path, clk := fileStore(t)
@@ -339,7 +341,7 @@ func TestFileStore_CorruptFileIsRefusedByDescriptionAndLeftAlone(t *testing.T) {
 				"Due":    func() error { _, err := s.Due(ctx, clk.Now()); return err },
 				"Create": func() error { _, err := s.Create(ctx, "b", validSettings()); return err },
 				"Enable": func() error { _, err := s.Enable(ctx, "a"); return err },
-				"Claim":  func() error { _, _, err := s.Claim(ctx, "a", time.Time{}, clk.Now(), "o"); return err },
+				"Claim":  func() error { _, _, err := s.Claim(ctx, "a", time.Time{}, clk.Now(), "o", LeaseTTL); return err },
 				"Result": func() error { return s.RecordResult(ctx, "a", pass, okResult(clk.Now())) },
 				"Delete": func() error { return s.Delete(ctx, "a") },
 			}
@@ -380,7 +382,7 @@ func TestFileStore_FileFromANewerVersionIsRefusedByName(t *testing.T) {
 	s, path, clk := fileStore(t)
 	// The body is not even valid for this version: a newer file is not
 	// parsed beyond its version.
-	content := `{"version": 2, "bindings": "shaped differently now"}`
+	content := `{"version": 3, "bindings": "shaped differently now"}`
 	writeRaw(t, path, content)
 	before := readRaw(t, path)
 	for op, run := range map[string]func() error{
@@ -394,7 +396,7 @@ func TestFileStore_FileFromANewerVersionIsRefusedByName(t *testing.T) {
 			t.Fatalf("%s: error = %v, want %q", op, err, CodeFileUnreadable)
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "newer iterion version") || !strings.Contains(msg, "2") || !strings.Contains(msg, "1") || !strings.Contains(msg, "update iterion") {
+		if !strings.Contains(msg, "newer iterion version") || !strings.Contains(msg, "3") || !strings.Contains(msg, "2") || !strings.Contains(msg, "update iterion") {
 			t.Fatalf("%s: the message does not name the newer version, both numbers and the remedy: %q", op, msg)
 		}
 		if strings.Contains(msg, path) {
@@ -413,7 +415,7 @@ func TestFileStore_RepairedFileWorksWithoutRestart(t *testing.T) {
 	if _, err := s.Get(ctx, "a"); !errors.Is(err, ErrFileUnreadable) {
 		t.Fatalf("garbage: %v", err)
 	}
-	writeRaw(t, path, `{"version":1,"bindings":[`+oneRecord("a")+`]}`)
+	writeRaw(t, path, `{"version":2,"bindings":[`+oneRecord("a")+`]}`)
 	if b, err := s.Get(ctx, "a"); err != nil || b.TeamID != "a" {
 		t.Fatalf("after the repair: %+v %v", b, err)
 	}
@@ -431,7 +433,7 @@ func TestFileStore_RepairedFileWorksWithoutRestart(t *testing.T) {
 func TestFileStore_BiggestIdentifiersAreReadWithoutLoss(t *testing.T) {
 	ctx := context.Background()
 	s, path, _ := fileStore(t)
-	writeRaw(t, path, `{"version":1,"bindings":[{"team_id":"a","project_id":9007199254740991,"board_id":9007199254740990,
+	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":9007199254740991,"board_id":9007199254740990,
 		"mapping":[{"state":"done","column_id":9007199254740989}],"entry_state":"inbox","interval_seconds":120,
 		"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]}`)
 	b, err := s.Get(ctx, "a")
@@ -453,7 +455,7 @@ func TestFileStore_BiggestIdentifiersAreReadWithoutLoss(t *testing.T) {
 func TestFileStore_FieldsOfALaterBuildSurviveARewrite(t *testing.T) {
 	ctx := context.Background()
 	s, path, _ := fileStore(t)
-	writeRaw(t, path, `{"version":1,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,
+	writeRaw(t, path, `{"version":2,"bindings":[{"team_id":"a","project_id":1,"board_id":2,"entry_state":"inbox","interval_seconds":120,
 		"enabled":false,"failure_streak":0,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
 		"added_by_a_later_build":{"x":[1,2,3]}}]}`)
 	if _, err := s.Enable(ctx, "a"); err != nil {
@@ -487,7 +489,7 @@ func TestFileStore_LockHeldLongerThanTheWaitIsBusyAndChangesNothing(t *testing.T
 	_, enableErr := s.Enable(ctx, "a")
 	waited := time.Since(started)
 	_, createErr := s.Create(ctx, "b", validSettings())
-	_, _, claimErr := s.Claim(ctx, "a", time.Time{}, clk.Now(), "o")
+	_, _, claimErr := s.Claim(ctx, "a", time.Time{}, clk.Now(), "o", LeaseTTL)
 	// Reads take no lock: they are served while it is held.
 	_, getErr := s.Get(ctx, "a")
 	list, listErr := s.List(ctx)
