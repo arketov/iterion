@@ -56,6 +56,7 @@ func PassSteps() Steps {
 	st := StatusSteps(nil)
 	s.P6, s.P7, s.P8 = st.P6, st.P7, st.P8
 	s.Labels = stepLabels
+	s.Comments = stepComments
 	return s
 }
 
