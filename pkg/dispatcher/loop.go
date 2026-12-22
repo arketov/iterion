@@ -1330,7 +1330,7 @@ func (c *Dispatcher) buildSpec(cfg *Config, iss tracker.Issue, runID, wsPath str
 		routeAssignee = iss.Bot
 	}
 	// Per-bot overrides win wholesale: an explicit AssigneeDispatch entry, or
-	// else the bot's own manifest dispatch_vars read live (dispatchConfigFor),
+	// else the bot's own manifest dispatch_vars (dispatchConfigFor),
 	// replaces the global map rather than merging. Keyed by routeAssignee (not
 	// raw iss.Assignee) so a per-ticket Bot override binds THAT bot's inputs —
 	// otherwise an issue with Assignee=X + Bot=Y ran Y's workflow with X's var
@@ -1373,17 +1373,6 @@ func (c *Dispatcher) buildSpec(cfg *Config, iss tracker.Issue, runID, wsPath str
 			if _, ok := declared[k]; !ok {
 				c.logger.Warn("dispatcher: %s bot_arg %q is not a declared var of the routed workflow — it will be IGNORED at runtime (undeclared input vars are dropped). Fix the key to match the bot's vars schema or remove it.", iss.Identifier, k)
 			}
-		}
-	}
-	// feature_dev declares a required `feature_prompt` (no default) and reads
-	// it in every prompt. A board ticket dispatched without
-	// bot_args.feature_prompt would otherwise render the literal
-	// "{{vars.feature_prompt}}" and produce a garbage run. Fall back to the
-	// issue's own text so a plain ticket dispatched from the board / Nexie
-	// Just Works. (Normalises the "feature-dev" hyphenated alias.)
-	if b := strings.ToLower(strings.ReplaceAll(routeAssignee, "-", "_")); b == "feature_dev" {
-		if s, _ := vars["feature_prompt"].(string); strings.TrimSpace(s) == "" {
-			vars["feature_prompt"] = strings.TrimSpace(iss.Title + "\n\n" + iss.Body)
 		}
 	}
 	claimedFrom := iss.WorkflowState
