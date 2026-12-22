@@ -31,8 +31,9 @@ tab is hidden, backing off to 60 s after failures — and talks only to the
 `/api/teams/{id}/weeek-binding` routes (and, for the settings blocks, the
 board's read-only lists of states and labels). It never reads WEEEK on its own:
 the lists of projects, column names, members and tags load only when the
-operator asks (entering "Edit settings", or showing the form of a new binding
-once a token is saved). A team member
+operator asks (entering "Edit settings", choosing a project, saving a token on a
+team with no binding, or "Load projects" on a page opened with a saved token and
+no binding). A team member
 sees the state read-only; a team admin (always, locally) can also save the
 token. The token is typed into a password field, sent in the body of
 `PUT …/weeek-binding/token` and cleared after every answer; it is not kept in
@@ -57,8 +58,9 @@ save wins, there are no versions).
 
 Column names are picked from one merged list with where each name exists ("on
 every board" or "on n of m boards"); a rule acts on the column of that name on
-any board of the project, so a name missing from some boards is normal and only
-a name on no board is flagged. The rows are checked in the browser before
+any board of the project, so a name missing from some boards is normal. A name
+on no board is flagged, and so is a board with two columns of the name (moving a
+task there is skipped). The rows are checked in the browser before
 anything is sent — names are compared ignoring case and surrounding spaces; a
 column name repeated in two rules, a state or a name used twice in the map, a
 tag or a label used twice in the tag map, and a row with one side chosen block
