@@ -216,6 +216,12 @@ func (s *stubWeeek) Columns(_ context.Context, project int64) ([]byte, error) {
 	}
 	return []byte(`{"columns":[],"complete":true}`), nil
 }
+func (s *stubWeeek) Members(context.Context) ([]byte, error) {
+	return []byte(`{"members":[{"id":"3f0a9c1e","name":"Ann Lee","owner":true},{"id":"7b21d4aa","name":"Bo Chen","owner":false}]}`), nil
+}
+func (s *stubWeeek) Tags(context.Context) ([]byte, error) {
+	return []byte(`{"tags":[{"id":31,"title":"bug"},{"id":32,"title":"design"}]}`), nil
+}
 func (s *stubWeeek) Create(_ context.Context, v api.WeeekSettings) ([]byte, error) {
 	s.calls = append(s.calls, "create")
 	s.created = append(s.created, v)
@@ -439,8 +445,8 @@ func TestRunWeeekShow_TheHumanFormNamesTheSettingsTheFailuresAndTheSkips(t *test
 	for _, want := range []string{
 		`project 101 "P"`, `inbox <- "Bugs"`, "filter off — Ann Lee (3f0a9c1e)", `ready <-> "Todo"`,
 		"set on done: on; close on completed: off", `tag 31 "bug" <-> label defect`, `from WEEEK: on; to WEEEK: off; prefix "[{{bot}}] "`,
-		`board "Sprint 13": unavailable (read): no answer`, `import rule inbox <- "Bugs": the column is missing in WEEEK, 0 cards affected`,
-		`task 4802 on board "Sprint 12": column "Ready" — the column is ambiguous on the board`,
+		`board "Sprint 13": unavailable (read): no answer`, `import rule inbox <- "Bugs": column is missing, 0 affected`,
+		`task 4802 on board "Sprint 12": column "Ready" is ambiguous`,
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -502,6 +508,158 @@ func TestRunWeeekUnbind_WithoutYesIsAnInputErrorAndDeletesNothing(t *testing.T) 
 	}
 	if strings.Join(stub.calls, ",") != "delete" || strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(out.String(), " ", ""), "\n", "")) != `{"deleted":true}` {
 		t.Fatalf("calls %v, out %q", stub.calls, out.String())
+	}
+}
+
+// ---- the flags of the settings ----
+
+func on(v bool) *bool { return &v }
+
+// Every block of the settings has its flag; an update replaces the blocks the
+// flags name, whole, and leaves the rest of the record as it was.
+func TestRunWeeekUpdate_EachFlagReplacesItsBlockAlone(t *testing.T) {
+	rules := `"import_rules":[{"column_name":"Bugs","state":"inbox"}],`
+	members := `"assignee_members":[{"id":"3f0a9c1e-5b7d"}],`
+	status := `"status_map":[{"state":"ready","column_name":"Todo"},{"state":"done","column_name":"Done"}],`
+	tags := `"tag_map":[{"tag_id":31,"label":"defect"}],`
+	base := boundSettings("101", "300")
+	swap := func(old, new string) string {
+		if !strings.Contains(base, old) {
+			t.Fatalf("the base body has no %s", old)
+		}
+		return strings.Replace(base, old, new, 1)
+	}
+	for name, tc := range map[string]struct {
+		flags WeeekSettingsFlags
+		want  string
+	}{
+		"import rules, in the order given": {
+			WeeekSettingsFlags{ImportRules: []string{"review=Zeta", "backlog=a=b, c", "inbox="}},
+			swap(rules, `"import_rules":[{"column_name":"Zeta","state":"review"},{"column_name":"a=b, c","state":"backlog"},{"column_name":"","state":"inbox"}],`),
+		},
+		"import rules cleared": {WeeekSettingsFlags{NoImportRules: true}, swap(rules, "")},
+		"assignee filter on":   {WeeekSettingsFlags{AssigneeFilter: on(true)}, swap(`"assignee_filter":false`, `"assignee_filter":true`)},
+		"assignees": {
+			WeeekSettingsFlags{Assignees: []string{"b", "a"}},
+			swap(members, `"assignee_members":[{"id":"b"},{"id":"a"}],`),
+		},
+		"assignees cleared": {WeeekSettingsFlags{NoAssignees: true}, swap(members, `"assignee_members":[],`)},
+		"status map": {
+			WeeekSettingsFlags{StatusMap: []string{"review=Check"}},
+			swap(status, `"status_map":[{"state":"review","column_name":"Check"}],`),
+		},
+		"status map cleared":         {WeeekSettingsFlags{NoStatusMap: true}, swap(status, "")},
+		"mark completed off":         {WeeekSettingsFlags{MarkCompletedOnDone: on(false)}, swap(`"mark_completed_on_done":true,`, "")},
+		"close on completed on":      {WeeekSettingsFlags{CloseOnCompleted: on(true)}, swap(`"close_on_completed":false`, `"close_on_completed":true`)},
+		"tag map":                    {WeeekSettingsFlags{TagMap: []string{"32=x=y", "31="}}, swap(tags, `"tag_map":[{"tag_id":32,"label":"x=y"},{"tag_id":31,"label":""}],`)},
+		"tag map cleared":            {WeeekSettingsFlags{NoTagMap: true}, swap(tags, "")},
+		"comments from off":          {WeeekSettingsFlags{CommentsFromWeeek: on(false)}, swap(`"comments_from_weeek":true,`, "")},
+		"comments to on":             {WeeekSettingsFlags{CommentsToWeeek: on(true)}, swap(`"comments_from_weeek":true,`, `"comments_from_weeek":true,"comments_to_weeek":true,`)},
+		"the prefix":                 {WeeekSettingsFlags{CommentPrefix: ptr("{{author}}: ")}, swap(`"comment_prefix":"[{{bot}}] "`, `"comment_prefix":"{{author}}: "`)},
+		"the default prefix":         {WeeekSettingsFlags{CommentPrefix: ptr("")}, swap(`"comment_prefix":"[{{bot}}] ",`, "")},
+		"a no- flag given as =false": {WeeekSettingsFlags{NoImportRules: false, ImportRules: []string{"inbox=Bugs"}}, base},
+	} {
+		stub := &stubWeeek{state: []byte(boundState)}
+		if err := RunWeeekUpdate(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), tc.flags); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := sent(t, stub.updated[0]); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, tc.want)
+		}
+	}
+}
+
+// A creation sends what the flags name and nothing else: the defaults and the
+// owner of the token are the server's.
+func TestRunWeeekBind_SendsOnlyWhatTheFlagsName(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flags WeeekSettingsFlags
+		want  string
+	}{
+		"every block": {WeeekSettingsFlags{
+			Project: ptr("101"), ImportRules: []string{"backlog=All", "inbox=Bugs"}, AssigneeFilter: on(false), Assignees: []string{"m1"},
+			StatusMap: []string{"done=Done"}, MarkCompletedOnDone: on(true), CloseOnCompleted: on(false), TagMap: []string{"31=bug"},
+			CommentsFromWeeek: on(true), CommentsToWeeek: on(true), CommentPrefix: ptr("p "), Interval: ptr("90s"),
+		}, `{"project_id":101,"import_rules":[{"column_name":"All","state":"backlog"},{"column_name":"Bugs","state":"inbox"}],` +
+			`"assignee_filter":false,"assignee_members":[{"id":"m1"}],"status_map":[{"state":"done","column_name":"Done"}],` +
+			`"tag_map":[{"tag_id":31,"label":"bug"}],"mark_completed_on_done":true,"close_on_completed":false,` +
+			`"comments_from_weeek":true,"comments_to_weeek":true,"comment_prefix":"p ","interval_seconds":90}`},
+		"an empty list of participants": {
+			WeeekSettingsFlags{Project: ptr("101"), NoAssignees: true},
+			`{"project_id":101,"assignee_members":[]}`,
+		},
+	} {
+		stub := &stubWeeek{state: []byte(boundState)}
+		if err := RunWeeekBind(context.Background(), stub.open(), printerTo(&bytes.Buffer{}, OutputJSON), tc.flags); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := sent(t, stub.created[0]); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, tc.want)
+		}
+	}
+}
+
+// The form of a flag is checked before anything is opened, on both commands.
+func TestRunWeeekBindAndUpdate_AFlagInTheWrongFormIsAnInputErrorBeforeAnyOpen(t *testing.T) {
+	for name, f := range map[string]WeeekSettingsFlags{
+		"a rule without =":            {ImportRules: []string{"inbox"}},
+		"a rule with an empty state":  {ImportRules: []string{"=Bugs"}},
+		"an empty rule":               {ImportRules: []string{""}},
+		"a second rule that is wrong": {ImportRules: []string{"inbox=Bugs", "x"}},
+		"a status row without =":      {StatusMap: []string{"done"}},
+		"a status row with no state":  {StatusMap: []string{"=Done"}},
+		"a tag row without =":         {TagMap: []string{"31"}},
+		"a tag row with no id":        {TagMap: []string{"=bug"}},
+		"a tag id that is a name":     {TagMap: []string{"bug=31"}},
+		"a tag id of zero":            {TagMap: []string{"0=bug"}},
+		"a tag id above the largest":  {TagMap: []string{"9007199254740992=bug"}},
+		"an empty assignee":           {Assignees: []string{"m1", ""}},
+		"rules and no rules":          {ImportRules: []string{"inbox=Bugs"}, NoImportRules: true},
+		"assignees and none":          {Assignees: []string{"m1"}, NoAssignees: true},
+		"a status map and none":       {StatusMap: []string{"done=Done"}, NoStatusMap: true},
+		"a tag map and none":          {TagMap: []string{"31=bug"}, NoTagMap: true},
+		"a project that is not an id": {Project: ptr("-1")},
+		"an interval that is not one": {Interval: ptr("soon")},
+	} {
+		update := RunWeeekUpdate(context.Background(), neverOpened(t), printerTo(&bytes.Buffer{}, OutputJSON), f)
+		if !errors.Is(update, ErrUserInput) {
+			t.Errorf("update, %s: %v", name, update)
+		}
+		if f.Project == nil {
+			f.Project = ptr("1")
+		}
+		bind := RunWeeekBind(context.Background(), neverOpened(t), printerTo(&bytes.Buffer{}, OutputJSON), f)
+		if !errors.Is(bind, ErrUserInput) {
+			t.Errorf("bind, %s: %v", name, bind)
+		}
+	}
+}
+
+// ---- the lists to choose from ----
+
+func TestRunWeeekMembersAndTags_PrintOneRowEachAndMarkTheOwner(t *testing.T) {
+	stub := &stubWeeek{}
+	var members, tags bytes.Buffer
+	if err := RunWeeekMembers(context.Background(), stub.open(), printerTo(&members, OutputHuman)); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunWeeekTags(context.Background(), stub.open(), printerTo(&tags, OutputHuman)); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(members.String(), "\n") {
+		if strings.Contains(line, "Ann Lee") != strings.Contains(line, "token owner") {
+			t.Errorf("the owner mark is on the wrong row: %q", line)
+		}
+	}
+	for _, want := range []string{"3f0a9c1e", "Ann Lee", "7b21d4aa", "Bo Chen"} {
+		if !strings.Contains(members.String(), want) {
+			t.Errorf("no %q in\n%s", want, members.String())
+		}
+	}
+	for _, want := range []string{"31", "bug", "32", "design"} {
+		if !strings.Contains(tags.String(), want) {
+			t.Errorf("no %q in\n%s", want, tags.String())
+		}
 	}
 }
 

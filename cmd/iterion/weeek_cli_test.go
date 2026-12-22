@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -104,12 +105,16 @@ type run struct {
 
 // ---- the rig ----
 
-// The fixture of the fake WEEEK: one project with two boards (one private) and
-// three columns on the first.
+// The fixture of the fake WEEEK: one project with two boards (one private);
+// "Done" is on both under two spellings and "Old" twice on the second, so the
+// union of the names has something to unite and a duplicate. Two members, the
+// first the owner of the token, and two tags.
 const (
 	rigProject = int64(101)
 	rigBoard   = int64(202)
 	rigBoard2  = int64(203)
+	rigOwner   = "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13"
+	rigMember  = "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70"
 )
 
 type weeekRig struct {
@@ -141,7 +146,14 @@ func newWeeekRig(t *testing.T) *weeekRig {
 	w.AddColumn(weeektest.ColumnSpec{ID: 302, BoardID: rigBoard, Name: "Todo"})
 	w.AddColumn(weeektest.ColumnSpec{ID: 304, BoardID: rigBoard, Name: "Done"})
 	w.AddBoard(weeektest.BoardSpec{ID: rigBoard2, ProjectID: rigProject, Name: "Архив", IsPrivate: true})
-	w.AddColumn(weeektest.ColumnSpec{ID: 401, BoardID: rigBoard2, Name: "Old"})
+	w.AddColumn(weeektest.ColumnSpec{ID: 401, BoardID: rigBoard2, Name: "done"})
+	w.AddColumn(weeektest.ColumnSpec{ID: 402, BoardID: rigBoard2, Name: "Old"})
+	w.AddColumn(weeektest.ColumnSpec{ID: 403, BoardID: rigBoard2, Name: "Old"})
+	w.AddMember(weeektest.MemberSpec{ID: rigOwner, FirstName: "Иван", LastName: "Петров"})
+	w.AddMember(weeektest.MemberSpec{ID: rigMember, FirstName: "Мария", LastName: "Сидорова"})
+	w.SetTokenOwner(tok, rigOwner)
+	w.AddTag(weeektest.TagSpec{ID: 31, Title: "bug"})
+	w.AddTag(weeektest.TagSpec{ID: 32, Title: "design"})
 	fake := weeektest.NewServer(t, w)
 
 	key := make([]byte, 32)
@@ -320,10 +332,16 @@ func TestWeeekCLI_JSONOfEveryCommandMatchesGoldenG4OnBothBranches(t *testing.T) 
 				{label: "show, nothing yet", args: []string{"show"}},
 				{label: "token set --from-env", args: []string{"token", "set", "--from-env", tokenEnvName}, env: []string{tokenEnvName + "=" + r.token}, warns: true},
 				{label: "projects", args: []string{"projects"}},
-				{label: "boards --project 101", args: []string{"boards", "--project", "101"}},
-				{label: "columns --board 202", args: []string{"columns", "--board", "202"}},
-				{label: "bind", args: []string{"bind", "--project", "101", "--board", "202", "--map", "backlog=301", "--map", "done=304", "--interval", "5m"}},
-				{label: "update", args: []string{"update", "--entry-state", "backlog", "--interval", "2m"}},
+				{label: "columns --project 101", args: []string{"columns", "--project", "101"}},
+				{label: "members", args: []string{"members"}},
+				{label: "tags", args: []string{"tags"}},
+				{label: "bind", args: []string{"bind", "--project", "101",
+					"--import-rule", "inbox=Todo", "--import-rule", "backlog=Backlog",
+					"--status-map", "ready=Todo", "--status-map", "done=Done", "--tag-map", "31=bug",
+					"--comments-from-weeek", "--comments-to-weeek", "--comment-prefix", "[iterion · {{bot}}] ", "--interval", "5m"}},
+				{label: "update, several blocks", args: []string{"update", "--import-rule", "inbox=Backlog", "--no-assignees",
+					"--assignee-filter=false", "--mark-completed-on-done", "--close-on-completed=false", "--comments-to-weeek=false", "--interval", "2m"}},
+				{label: "update, the lists", args: []string{"update", "--assignee", rigMember, "--assignee-filter", "--no-tag-map", "--comment-prefix", ""}},
 				{label: "enable", args: []string{"enable"}},
 				{label: "show", args: []string{"show"}},
 				{label: "disable", args: []string{"disable"}},
@@ -349,6 +367,12 @@ func TestWeeekCLI_JSONOfEveryCommandMatchesGoldenG4OnBothBranches(t *testing.T) 
 				}
 				if strings.Contains(got.out, r.token) || strings.Contains(got.err, r.token) {
 					t.Fatalf("%s: the token is in an output", s.label)
+				}
+				// ФТ-19 and ФТ-17: no key of v1 and no cache of the members.
+				for _, key := range []string{`"board_id"`, `"entry_state"`, `"column_id"`, `"mapping"`, `"member_names"`} {
+					if strings.Contains(got.out, key) {
+						t.Fatalf("%s: the output carries %s", s.label, key)
+					}
 				}
 				transcript.WriteString("== " + s.label + "\n" + got.out)
 			}
@@ -376,10 +400,17 @@ func TestWeeekCLI_ErrorsAndExitStatusesMatchGoldenG4(t *testing.T) {
 		t.Run(b.name, func(t *testing.T) {
 			r := newWeeekRig(t)
 			var down *weeektest.Rule
+			var unread []*weeektest.Rule
 			cases := []errCase{
 				{label: "show --check, nothing to look at", args: []string{"show", "--check"}, json: true, code: 0},
-				{label: "boards without --project", args: []string{"boards"}, code: 1},
+				{label: "boards is not a command", args: []string{"boards"}, code: 1},
+				{label: "columns without --project", args: []string{"columns"}, code: 1},
+				{label: "--board is not a flag", args: []string{"bind", "--project", "101", "--board", "202"}, code: 1},
+				{label: "--entry-state is not a flag", args: []string{"update", "--entry-state", "ready"}, code: 1},
+				{label: "--map is not a flag", args: []string{"update", "--map", "done=304"}, code: 1},
 				{label: "projects without a token", args: []string{"projects"}, json: true, code: 1},
+				{label: "members without a token", args: []string{"members"}, json: true, code: 1},
+				{label: "tags without a token", args: []string{"tags"}, code: 1},
 				{label: "a token WEEEK does not accept", args: []string{"token", "set"}, json: true, stdin: rejectedToken + "\n", code: 1},
 				{label: "WEEEK is down", args: []string{"token", "set"}, stdin: r.token, code: 1,
 					before: func(r *weeekRig, _ branch) {
@@ -389,15 +420,30 @@ func TestWeeekCLI_ErrorsAndExitStatusesMatchGoldenG4(t *testing.T) {
 				{label: "a token saved from the standard input", args: []string{"token", "set"}, stdin: r.token + "\n", code: 0,
 					before: func(r *weeekRig, _ branch) { r.world.CancelRule(down) }},
 				{label: "unbind without --yes", args: []string{"unbind"}, code: 2},
-				{label: "an identifier that is not one", args: []string{"bind", "--project", "abc", "--board", "202"}, code: 2},
-				{label: "an interval of 30 seconds, as json", args: []string{"bind", "--project", "101", "--board", "202", "--interval", "30s"}, json: true, code: 1},
-				{label: "an interval of 30 seconds", args: []string{"bind", "--project", "101", "--board", "202", "--interval", "30s"}, code: 1},
-				{label: "an interval of 60 is accepted", args: []string{"bind", "--project", "101", "--board", "202", "--map", "backlog=301", "--map", "done=304", "--interval", "60"}, code: 0},
-				{label: "a second binding", args: []string{"bind", "--project", "101", "--board", "202"}, json: true, code: 1},
-				{label: "a board changes with no map", args: []string{"update", "--board", "203"}, json: true, code: 2},
-				{label: "--map with --no-map", args: []string{"update", "--map", "done=304", "--no-map"}, code: 2},
-				{label: "a board changes with --no-map", args: []string{"update", "--board", "203", "--no-map"}, json: true, code: 0},
-				{label: "enable", args: []string{"enable"}, code: 0},
+				{label: "an identifier that is not one", args: []string{"bind", "--project", "abc"}, code: 2},
+				{label: "an import rule without =", args: []string{"bind", "--project", "101", "--import-rule", "backlog"}, code: 2},
+				{label: "a status row with an empty state", args: []string{"bind", "--project", "101", "--status-map", "=Done"}, code: 2},
+				{label: "a tag row whose id is not a number", args: []string{"bind", "--project", "101", "--tag-map", "bug=31"}, code: 2},
+				{label: "an empty assignee", args: []string{"bind", "--project", "101", "--assignee", ""}, code: 2},
+				{label: "an interval that is off", args: []string{"bind", "--project", "101", "--interval", "off"}, code: 2},
+				{label: "--import-rule with --no-import-rules", args: []string{"update", "--import-rule", "inbox=Todo", "--no-import-rules"}, code: 2},
+				{label: "--assignee with --no-assignees", args: []string{"update", "--assignee", rigOwner, "--no-assignees"}, code: 2},
+				{label: "--status-map with --no-status-map, as json", args: []string{"update", "--status-map", "done=Done", "--no-status-map"}, json: true, code: 2},
+				{label: "--tag-map with --no-tag-map", args: []string{"update", "--tag-map", "31=bug", "--no-tag-map"}, code: 2},
+				{label: "update with no binding", args: []string{"update", "--interval", "5m"}, code: 1},
+				{label: "an interval of 30 seconds, as json", args: []string{"bind", "--project", "101", "--interval", "30s"}, json: true, code: 1},
+				{label: "an interval of 30 seconds", args: []string{"bind", "--project", "101", "--interval", "30s"}, code: 1},
+				{label: "a state and a tag nobody has", args: []string{"bind", "--project", "101", "--status-map", "ghost=Done", "--tag-map", "99=bug"}, code: 1},
+				{label: "an interval of 60 is accepted", args: []string{"bind", "--project", "101", "--import-rule", "inbox=Todo", "--interval", "60"}, code: 0},
+				{label: "a second binding", args: []string{"bind", "--project", "101"}, json: true, code: 1},
+				{label: "columns with a board that is not read", args: []string{"columns", "--project", "101"}, json: true, code: 0,
+					before: func(r *weeekRig, _ branch) { unread = r.world.FailBoard(rigBoard2, weeektest.Respond(503, "")) }},
+				{label: "enable", args: []string{"enable"}, code: 0,
+					before: func(r *weeekRig, _ branch) {
+						for _, rule := range unread {
+							r.world.CancelRule(rule)
+						}
+					}},
 				{label: "a binding that needs attention, as json", args: []string{"show", "--check"}, json: true, code: 3,
 					before: func(r *weeekRig, b branch) { suspend(r.t, b.store(r), binding.SuspendedToken) }},
 				{label: "disable", args: []string{"disable"}, code: 0},
@@ -437,14 +483,14 @@ func TestWeeekCLI_ShowCheckHumanOutputNamesTheSuspensionAndExitsWith3(t *testing
 				}
 			}
 			must(b.call(r, false, r.token, nil, "token", "set"), "token")
-			must(b.call(r, false, "", nil, "bind", "--project", "101", "--board", "202", "--map", "done=304"), "bind")
+			must(b.call(r, false, "", nil, "bind", "--project", "101", "--status-map", "done=Done"), "bind")
 			must(b.call(r, false, "", nil, "enable"), "enable")
-			suspend(t, b.store(r), binding.SuspendedBoardUnavailable)
+			suspend(t, b.store(r), binding.SuspendedProjectUnavailable)
 			got := b.call(r, false, "", nil, "show", "--check")
 			if got.code != 3 {
 				t.Fatalf("exit %d, want 3\n%s%s", got.code, got.out, got.err)
 			}
-			if !strings.Contains(got.out, "Health:       suspended — project or board unavailable\n") {
+			if !strings.Contains(got.out, "Health:        suspended — project unavailable\n") {
 				t.Fatalf("the reason is not named:\n%s", got.out)
 			}
 			if got.err != "" {
@@ -543,8 +589,8 @@ func TestWeeekCLI_ATokenInAnArgumentIsRefusedWithoutRepeatingIt(t *testing.T) {
 }
 
 // ФТ-3: a wrong token is "not accepted", an unreachable address is
-// "WEEEK is unavailable", a working token shows the projects, the boards and
-// the columns; ФТ-12: an interval of 30 s is refused by the rule of the server
+// "WEEEK is unavailable", a working token shows the projects, the column names,
+// the members and the tags; ФТ-12: an interval of 30 s is refused by the rule of the server
 // and 60 s is accepted — on both branches.
 func TestWeeekCLI_AcceptanceOfTheTokenAndOfTheInterval(t *testing.T) {
 	for _, b := range branches {
@@ -569,22 +615,23 @@ func TestWeeekCLI_AcceptanceOfTheTokenAndOfTheInterval(t *testing.T) {
 				want string
 			}{
 				{[]string{"projects"}, "Разработка"},
-				{[]string{"boards", "--project", "101"}, "Спринт"},
-				{[]string{"columns", "--board", "202"}, "Backlog"},
+				{[]string{"columns", "--project", "101"}, "duplicate on one board"},
+				{[]string{"members"}, "token owner"},
+				{[]string{"tags"}, "design"},
 			} {
 				if got := b.call(r, false, "", nil, c.args...); got.code != 0 || !strings.Contains(got.out, c.want) {
 					t.Fatalf("%v: exit %d %q", c.args, got.code, got.out+got.err)
 				}
 			}
 
-			short := b.call(r, true, "", nil, "bind", "--project", "101", "--board", "202", "--interval", "30s")
+			short := b.call(r, true, "", nil, "bind", "--project", "101", "--interval", "30s")
 			if short.code != 1 || !strings.Contains(short.out, `"error_code": "validation_failed"`) || !strings.Contains(short.out, `"code": "interval_too_short"`) {
 				t.Fatalf("30s: exit %d\n%s%s", short.code, short.out, short.err)
 			}
 			if short.err != "" {
 				t.Fatalf("the body of the refusal is the only thing printed: %q", short.err)
 			}
-			ok := b.call(r, true, "", nil, "bind", "--project", "101", "--board", "202", "--interval", "60s")
+			ok := b.call(r, true, "", nil, "bind", "--project", "101", "--interval", "60s")
 			if ok.code != 0 || !strings.Contains(ok.out, `"interval_seconds": 60`) {
 				t.Fatalf("60s: exit %d\n%s%s", ok.code, ok.out, ok.err)
 			}
@@ -611,6 +658,95 @@ func TestWeeekCLI_BothBranchesRefuseTheSameInputWithTheSameCode(t *testing.T) {
 	}
 }
 
+// ---- bind, update, show ----
+
+// ФТ-2 and ФТ-19 by the CLI: the rows of a repeated flag arrive in the order
+// they were written (the order of the import rules is their priority), a
+// creation takes the owner of the token, and an update replaces only the blocks
+// its flags name.
+func TestWeeekCLI_BindUpdateShowKeepsTheOrderOfTheRowsAndWhatNoFlagNames(t *testing.T) {
+	for _, b := range branches {
+		t.Run(b.name, func(t *testing.T) {
+			r := newWeeekRig(t)
+			type settings struct {
+				ImportRules     []ops.WeeekImportRule `json:"import_rules"`
+				AssigneeMembers []ops.WeeekAssignee   `json:"assignee_members"`
+				StatusMap       []ops.WeeekStatusRow  `json:"status_map"`
+				TagMap          []ops.WeeekTagRow     `json:"tag_map"`
+				IntervalSeconds int                   `json:"interval_seconds"`
+			}
+			must := func(args ...string) run {
+				t.Helper()
+				got := b.call(r, true, r.token, nil, args...)
+				if got.code != 0 {
+					t.Fatalf("%v: exit %d: %s%s", args, got.code, got.out, got.err)
+				}
+				return got
+			}
+			shown := func() settings {
+				t.Helper()
+				var doc struct {
+					Binding settings `json:"binding"`
+				}
+				if err := json.Unmarshal([]byte(must("show").out), &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc.Binding
+			}
+			must("token", "set")
+			// Neither the alphabetical order nor the order of the columns, and a
+			// column name with "=" and a comma in it.
+			must("bind", "--project", "101", "--import-rule", "review=Todo", "--status-map", "done=Done",
+				"--import-rule", "inbox=a=b, c", "--import-rule", "backlog=Backlog", "--tag-map", "32=x=y")
+			before := shown()
+			wantRules := []ops.WeeekImportRule{{ColumnName: "Todo", State: "review"}, {ColumnName: "a=b, c", State: "inbox"}, {ColumnName: "Backlog", State: "backlog"}}
+			if !reflect.DeepEqual(before.ImportRules, wantRules) {
+				t.Fatalf("the rules: %+v", before.ImportRules)
+			}
+			if len(before.AssigneeMembers) != 1 || before.AssigneeMembers[0].ID != rigOwner {
+				t.Fatalf("the owner of the token was not taken: %+v", before.AssigneeMembers)
+			}
+			if len(before.TagMap) != 1 || before.TagMap[0].Label != "x=y" {
+				t.Fatalf("the tag map: %+v", before.TagMap)
+			}
+
+			must("update", "--import-rule", "backlog=Backlog", "--import-rule", "review=Todo")
+			after := shown()
+			want := before
+			want.ImportRules = []ops.WeeekImportRule{{ColumnName: "Backlog", State: "backlog"}, {ColumnName: "Todo", State: "review"}}
+			if !reflect.DeepEqual(after, want) {
+				t.Fatalf("an update of the rules:\n got %+v\nwant %+v", after, want)
+			}
+
+			must("update", "--no-assignees")
+			if got := shown(); len(got.AssigneeMembers) != 0 || !reflect.DeepEqual(got.ImportRules, want.ImportRules) {
+				t.Fatalf("the cleared list: %+v", got)
+			}
+		})
+	}
+}
+
+// A union with a board that was not read succeeds: the names go to the standard
+// output, the board to the standard error.
+func TestWeeekCLI_ColumnsNamesTheBoardThatWasNotReadOnStandardError(t *testing.T) {
+	for _, b := range branches {
+		t.Run(b.name, func(t *testing.T) {
+			r := newWeeekRig(t)
+			if got := b.call(r, false, r.token, nil, "token", "set"); got.code != 0 {
+				t.Fatalf("token: %d %s", got.code, got.err)
+			}
+			r.world.FailBoard(rigBoard2, weeektest.Respond(503, ""))
+			got := b.call(r, false, "", nil, "columns", "--project", "101")
+			if got.code != 0 || !strings.Contains(got.out, "Backlog") || strings.Contains(got.out, "Old") {
+				t.Fatalf("exit %d\n%s%s", got.code, got.out, got.err)
+			}
+			if got.err != "incomplete: board 203 \"Архив\" not read (weeek_unavailable)\n" {
+				t.Fatalf("standard error: %q", got.err)
+			}
+		})
+	}
+}
+
 // ---- the human output of `show` (Г4) ----
 
 // fakeBackend answers the one read `show` makes.
@@ -627,22 +763,37 @@ func TestWeeekCLI_HumanShowMatchesGoldenG4(t *testing.T) {
 	cases := []struct {
 		name, state string
 	}{
-		{"the example of the contract", `{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка","board_id":202,"board_name":"Спринт",` +
-			`"mapping":[{"state":"backlog","column_id":301,"column_name":"Backlog"},{"state":"done","column_id":304,"column_name":"Done"}],` +
-			`"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"ok","failure_streak":0,` +
-			`"last_pass":{"started_at":"2026-03-01T10:00:00.000Z","finished_at":"2026-03-01T10:00:02.700Z","outcome":"ok","counters":{"created":2,"moved":1,"forced_done":0,"conflicts":0,"refused":0,"errors":0}},` +
+		{"the example of the contract", `{"token_set":true,"binding":{"project_id":101,"project_name":"Разработка",` +
+			`"import_rules":[{"column_name":"Баги","state":"inbox"},{"column_name":"Все задачи","state":"backlog"}],` +
+			`"assignee_filter":true,"assignee_members":[{"id":"3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13","name":"Иван Петров"}],` +
+			`"status_map":[{"state":"ready","column_name":"Ready"},{"state":"done","column_name":"Done"}],` +
+			`"tag_map":[{"tag_id":31,"tag_title":"bug","label":"bug"}],"mark_completed_on_done":false,"close_on_completed":true,` +
+			`"comments_from_weeek":true,"comments_to_weeek":true,"comment_prefix":"[iterion · {{bot}}] ",` +
+			`"interval_seconds":120,"enabled":true,"health":"partial","failure_streak":0,` +
+			`"last_pass":{"started_at":"2026-03-01T10:00:00.000Z","finished_at":"2026-03-01T10:00:02.700Z","outcome":"partial","counters":{"created":2,"moved":1,"forced_done":0,"conflicts":0,"refused":0,"errors":0},` +
+			`"failures":[{"kind":"board","operation":"<вызов>","class":"<класс ошибки>","message":"","board_title":"Спринт 13"}]},` +
+			`"degraded":{"rows":[{"list":"import_rules","state":"inbox","column_name":"Баги","reason":"column_missing","affected":0}],` +
+			`"skips":[{"task_id":4802,"board_title":"Спринт 12","column_name":"Ready","reason":"column_ambiguous"}]},` +
 			`"cards_with_conflict":0,"created_at":"2026-03-01T09:00:00.000Z","updated_at":"2026-03-01T09:00:00.000Z"}}`},
-		{"suspended, degraded, a standing conflict", `{"token_set":true,"binding":{"project_id":101,"board_id":202,` +
-			`"mapping":[{"state":"review","column_id":305,"column_name":"Review"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,` +
-			`"health":"suspended","suspended":{"reason":"token","since":"2026-03-01T10:00:00.000Z"},"failure_streak":0,` +
-			`"degraded":{"rows":[{"state":"review","column_id":305,"reason":"column_missing","column_name":"Review","affected":3}],"entry":{"reason":"state_missing"}},` +
+		{"suspended, degraded, a standing conflict", `{"token_set":true,"binding":{"project_id":101,"import_rules":[],"assignee_filter":false,` +
+			`"assignee_members":[],"status_map":[],"tag_map":[],"interval_seconds":120,"enabled":true,` +
+			`"health":"suspended","suspended":{"reason":"project_unavailable","since":"2026-03-01T10:00:00.000Z"},"failure_streak":0,` +
+			`"degraded":{"rows":[{"list":"status_map","state":"done","column_name":"Done","reason":"column_missing","affected":1},` +
+			`{"list":"import_rules","state":"inbox","column_name":"Bugs","reason":"state_missing","affected":0}],` +
+			`"skips":[{"task_id":7,"board_title":"B","column_name":"Review","reason":"column_absent"},` +
+			`{"task_id":8,"board_title":"B","column_name":"Ready","reason":"a_new_reason"}]},` +
 			`"cards_with_conflict":2,"created_at":"","updated_at":""}}`},
-		{"a pass error with a pause", `{"token_set":true,"binding":{"project_id":101,"project_name":"P","board_id":202,"board_name":"B","mapping":[],` +
-			`"entry_state":"ready","interval_seconds":60,"enabled":true,"health":"pass_error","retry_not_before":"2026-03-01T10:05:00.000Z","failure_streak":3,` +
-			`"last_pass":{"started_at":"2026-03-01T10:00:00.000Z","finished_at":"2026-03-01T10:00:00.400Z","outcome":"error","counters":{"created":0,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":1}},` +
+		{"a pass error with a pause", `{"token_set":true,"binding":{"project_id":101,"project_name":"P","import_rules":[],"assignee_filter":true,` +
+			`"assignee_members":[{"id":"m-1"}],"status_map":[],"tag_map":[{"tag_id":31,"label":"defect"}],` +
+			`"mark_completed_on_done":true,"close_on_completed":true,"comments_from_weeek":true,` +
+			`"interval_seconds":60,"enabled":true,"health":"pass_error","retry_not_before":"2026-03-01T10:05:00.000Z","failure_streak":3,` +
+			`"last_pass":{"started_at":"2026-03-01T10:00:00.000Z","finished_at":"2026-03-01T10:00:00.400Z","outcome":"error","counters":{"created":0,"moved":0,"forced_done":0,"conflicts":0,"refused":0,"errors":1},` +
+			`"blocker_skips":{"total":2},"failures":[{"kind":"board","operation":"read","class":"unavailable","message":"no answer","board_title":"Sprint 13"},` +
+			`{"kind":"task","operation":"comments","class":"bad_response","message":"unexpected answer","task_id":9,"board_title":"B"}]},` +
 			`"last_error":{"class":"weeek_unavailable","message":"WEEEK is unavailable","at":"2026-03-01T10:00:00.400Z"},` +
 			`"unconfirmed":{"streak":2},"cards_with_conflict":null,"created_at":"","updated_at":""}}`},
-		{"off, never passed", `{"token_set":true,"binding":{"project_id":7,"board_id":8,"mapping":[],"entry_state":"inbox","interval_seconds":120,` +
+		{"off, never passed", `{"token_set":true,"binding":{"project_id":7,"import_rules":[],"assignee_filter":true,"assignee_members":[],` +
+			`"status_map":[],"tag_map":[],"close_on_completed":true,"interval_seconds":120,` +
 			`"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"","updated_at":""}}`},
 		{"no binding, no token", `{"token_set":false,"binding":null}`},
 		{"no binding, the secret store did not answer", `{"token_set":null,"binding":null}`},
@@ -675,12 +826,16 @@ func TestWeeekCLI_HumanShowMatchesGoldenG4(t *testing.T) {
 // the branch where it belongs, with the flags the contract names.
 func TestWeeekCLI_EveryPathOfBothBranchesIsReachableFromTheRoot(t *testing.T) {
 	commands := [][]string{
-		{"show"}, {"token", "set"}, {"projects"}, {"boards"}, {"columns"}, {"bind"}, {"update"}, {"enable"}, {"disable"}, {"unbind"},
+		{"show"}, {"token", "set"}, {"projects"}, {"columns"}, {"members"}, {"tags"}, {"bind"}, {"update"}, {"enable"}, {"disable"}, {"unbind"},
+	}
+	settings := []string{
+		"project", "import-rule", "no-import-rules", "assignee-filter", "assignee", "no-assignees", "status-map", "no-status-map",
+		"mark-completed-on-done", "close-on-completed", "tag-map", "no-tag-map", "comments-from-weeek", "comments-to-weeek",
+		"comment-prefix", "interval",
 	}
 	flagsOf := map[string][]string{
-		"show": {"check"}, "token set": {"from-env"}, "boards": {"project"}, "columns": {"board"},
-		"bind":   {"project", "board", "map", "entry-state", "interval"},
-		"update": {"project", "board", "map", "no-map", "entry-state", "interval"},
+		"show": {"check"}, "token set": {"from-env"}, "columns": {"project"},
+		"bind": settings, "update": settings,
 		"unbind": {"yes"},
 	}
 	for _, root := range [][]string{{"weeek"}, {"remote", "weeek"}} {
@@ -715,6 +870,38 @@ func TestWeeekCLI_EveryPathOfBothBranchesIsReachableFromTheRoot(t *testing.T) {
 		cmd, _, _ := rootCmd.Find(append(append([]string{}, root...), "show"))
 		if cmd.InheritedFlags().Lookup(other) != nil || cmd.Flags().Lookup(other) != nil {
 			t.Errorf("%v has --%s of the other branch", root, other)
+		}
+	}
+}
+
+// ФТ-19 (testing.md, О9): the help of every command of both branches names no
+// flag and no key of the first format, and there is no `boards` command.
+func TestWeeekCLI_HelpOfBothBranchesNamesNoFlagOrKeyOfTheFirstFormat(t *testing.T) {
+	v1 := regexp.MustCompile(`--board\b|--entry-state\b|--map\b|board_id|entry_state|column_id`)
+	for _, path := range [][]string{{"weeek"}, {"remote", "weeek"}} {
+		root, rest, err := rootCmd.Find(path)
+		if err != nil || len(rest) != 0 {
+			t.Fatalf("%v: %v %v", path, rest, err)
+		}
+		seen := 0
+		var walk func(c *cobra.Command)
+		walk = func(c *cobra.Command) {
+			seen++
+			if c.Name() == "boards" {
+				t.Errorf("%s: the command of the first format is there", c.CommandPath())
+			}
+			help := c.Short + "\n" + c.Long + "\n" + c.UsageString()
+			if found := v1.FindString(help); found != "" {
+				t.Errorf("%s: its help names %q:\n%s", c.CommandPath(), found, help)
+			}
+			for _, sub := range c.Commands() {
+				walk(sub)
+			}
+		}
+		walk(root)
+		// The root and the twelve commands under it.
+		if seen < 13 {
+			t.Errorf("%v: only %d commands were read", path, seen)
 		}
 	}
 }
