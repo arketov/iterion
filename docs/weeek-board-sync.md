@@ -352,7 +352,9 @@ Two boxes in the block *Comments*, **both off** for a new binding:
   existing comments are copied (box "From WEEEK to iterion"), all of them, each
   dated as in WEEEK (the moment of copying when WEEEK's time is unreadable or
   ahead). A card whose task's comments cannot be read is not created in that
-  pass. Turning the box off
+  pass. On the cloud store a card too large for its database document (16 MB)
+  is not created either: its task is listed on every pass and the others go on.
+  Turning the box off
   erases the moment, and turning it on again sets a new one: what was written in
   between is not carried. A WEEEK comment with no readable time is not counted as
   new.
