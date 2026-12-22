@@ -349,17 +349,24 @@ Two boxes in the block *Comments*, **both off** for a new binding:
 
 - **Only new comments.** Turning a box on records that moment; a comment written
   before it is not carried, except that **when a card is created** the task's
-  existing comments are copied (box "From WEEEK to iterion"). Turning the box off
+  existing comments are copied (box "From WEEEK to iterion"), all of them, each
+  dated as in WEEEK (the moment of copying when WEEEK's time is unreadable or
+  ahead). A card whose task's comments cannot be read is not created in that
+  pass. Turning the box off
   erases the moment, and turning it on again sets a new one: what was written in
   between is not carried. A WEEEK comment with no readable time is not counted as
   new.
-- **The dispatcher's service comments never go to WEEEK.** Every other comment of
-  the card does.
+- **The dispatcher's service comments never go to WEEEK**, nor does a comment
+  the sync wrote on the card (author `WEEEK · …`). Every other comment of the
+  card does.
 - **A comment crosses once.** The link on the card keeps a pair for each carried
   comment (the card's comment ↔ the WEEEK comment ↔ a fingerprint of the text);
   the half that arrived is never sent back. Before a send the sync records it
   "in flight", so a lost answer finds the comment next pass instead of sending a
-  second one; a send of uncertain outcome is repeated at most twice.
+  second one. After two sends of uncertain outcome that left no comment to be
+  found, the comment is listed as **not delivered** on every pass and not sent
+  again; a send WEEEK refused outright is repeated on every pass. The first
+  failed send holds the later comments of that task, so their order is kept.
 - **The prefix.** Every comment sent to WEEEK starts with the *prefix template*.
   Empty means the default `[iterion · {{bot}}] `; the prefix cannot be turned off.
   Variables: `{{bot}}` (the name of the bot, `human` for a person's comment),
@@ -376,12 +383,22 @@ Two boxes in the block *Comments*, **both off** for a new binding:
   token does not erase them, and they are shown nowhere else: not in the page, the
   REST, the CLI, the log or the audit.
 - **Edits and deletions** on either side do not cross.
-- **Order.** The walk over comments continues from where the last pass stopped
-  (the *cursor*), so a pass cut by its deadline loses no task for good.
+- **Order.** Tasks are walked by ascending number. The walk continues from where
+  the last pass stopped (the *cursor*) when its deadline, a `429` or a switched
+  off read cut it short, so no task is left behind for good.
+- **Cost.** With "From WEEEK to iterion" on, every linked task's comments are
+  read each pass; with only "From iterion to WEEEK", only a task with something
+  to send. A card that carries something has its link written twice in that pass
+  (before and after), which is a `card.updated` event without a change of state
+  or labels.
 
-The comment contract of WEEEK is not confirmed by its documentation; the calls
-are read back, and a wrong reading switches comments off for the pass with one
-line in the list of what failed.
+The calls follow WEEEK's API reference: the text is sent and read as markdown,
+and the list is read in pages of 100 (a task with more comments costs one more
+request per hundred). The reference says a comment with attachments in its
+markdown is refused; such a card comment stays listed and holds the later ones
+of its task. No live write has confirmed these calls: an answer that does not
+read as expected switches the call off for the pass with one line in the list of
+what failed.
 
 ---
 
