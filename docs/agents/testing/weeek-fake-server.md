@@ -72,7 +72,7 @@ parallel (`t.Setenv`).
   CapTagsWrite, weeektest.<Variant>)`. One per capability — reading comments, creating a
   comment, writing the tag set — "right" by default; each wrong variant (no
   endpoint, 422 on any text, a 2xx without a recognizable comment, written but not
-  shown on read, text returned in another form, a list that always announces more
+  shown on read, text returned wrapped in markdown, a list that always announces more
   and never moves on, a write that
   erases the title, a 2xx that leaves the set unchanged, 405) is data the test
   sets and changes between passes.

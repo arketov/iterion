@@ -196,7 +196,8 @@ func (w *World) serveCreateComment(req Req, rt route) *Reply {
 	}
 	stored := text
 	if variant == CommentsWriteWrapped {
-		stored = "<p>" + text + "</p>"
+		// Markup only: a form with letters of its own would be another text.
+		stored = "**" + text + "**"
 	}
 	id := w.addCommentLocked(rt.taskID, CommentSpec{AuthorID: w.ownerLocked(req.Token), Text: stored})
 	list := w.comments[rt.taskID]

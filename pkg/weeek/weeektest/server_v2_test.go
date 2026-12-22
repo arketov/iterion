@@ -13,9 +13,8 @@ import (
 )
 
 // The tests of the fake for the calls 9–14 (testing spec, "Собственная проверка
-// сервера"). The defaults of the calls 9–12 repeat the API reference and the
-// defaults of the calls 13 and 14 repeat the contract ASSUMED by the client
-// spec, not a live observation: the tests say so in their names
+// сервера"). The defaults of all of them repeat the public API reference of
+// WEEEK, not a live observation: the tests say so in their names
 // (TestServerReference_…).
 
 const ownerID = "0000aaaa-0000-4000-8000-00000000000b"
@@ -324,10 +323,10 @@ func TestServerSwitch_AWrappedTextIsStoredAndReturnedInTheChangedForm(t *testing
 	w.SetContract(client.CapCommentsWrite, CommentsWriteWrapped)
 	_, body, _ := do(t, s, "POST", "/tm/tasks/1/comments", tok, `{"markdown":"hi"}`)
 	c, _ := jsonOf(t, body)["comment"].(map[string]any)
-	if c["markdown"] != "<p>hi</p>" {
+	if c["markdown"] != "**hi**" {
 		t.Fatalf("the answer carries %v", c["markdown"])
 	}
-	if got := w.Comments(1); len(got) != 1 || got[0].Text != "<p>hi</p>" {
+	if got := w.Comments(1); len(got) != 1 || got[0].Text != "**hi**" {
 		t.Fatalf("stored %+v", got)
 	}
 }

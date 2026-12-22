@@ -397,7 +397,7 @@ func TestCreateComment_ATextThatComesBackWrappedIsReturnedInTheStoredForm(t *tes
 	f := commentsFixture(t)
 	f.w.SetContract(client.CapCommentsWrite, weeektest.CommentsWriteWrapped)
 	res, err := f.client().CreateComment(ctx, 1, "plain")
-	if err != nil || !res.Confirmed || res.Comment.Text != "<p>plain</p>" {
+	if err != nil || !res.Confirmed || res.Comment.Text != "**plain**" {
 		t.Fatalf("result %+v, %v", res, err)
 	}
 }
