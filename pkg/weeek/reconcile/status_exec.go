@@ -50,11 +50,12 @@ func StatusSteps(stageB StageBFunc) Steps {
 }
 
 // PassSteps returns every step of the pass that has a body: the import (P4,
-// P5) and the status (P6, P7, P8).
+// P5), the status (P6, P7, P8) and the labels (P8.1).
 func PassSteps() Steps {
 	s := ImportSteps()
 	st := StatusSteps(nil)
 	s.P6, s.P7, s.P8 = st.P6, st.P7, st.P8
+	s.Labels = stepLabels
 	return s
 }
 
@@ -152,7 +153,7 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 
 	switch it.Act {
 	case ActMove:
-		_, changed, err := p.Native.SetStateFromReason(card.ID, it.From, it.To, it.Reason)
+		moved, changed, err := p.Native.SetStateFromReason(card.ID, it.From, it.To, it.Reason)
 		switch {
 		case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrTransitionRejected):
 			// The card is gone, or the declaration of the board changed
@@ -165,6 +166,7 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 		case !changed:
 			return raced() // the operator was first
 		}
+		p.noteCard(moved)
 	case ActReopen:
 		cur, err := p.Native.Get(card.ID)
 		switch {
@@ -175,7 +177,7 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 		case cur.State != it.From:
 			return raced() // the reopen does not check the source: the pass does
 		}
-		if _, err := p.Native.Reopen(card.ID, it.To); err != nil {
+		if reopened, err := p.Native.Reopen(card.ID, it.To); err != nil {
 			switch {
 			case errors.Is(err, tracker.ErrNotFound):
 				return raced()
@@ -193,17 +195,21 @@ func runStageA(ctx context.Context, p *Pass, it *Item) error {
 			default:
 				return fail("reopen a card", err)
 			}
+		} else {
+			p.noteCard(reopened)
 		}
 	}
 
 	if linkChanged {
 		l := link
-		if _, err := p.Native.Update(card.ID, native.Patch{BoardLink: &l}); err != nil {
+		updated, err := p.Native.Update(card.ID, native.Patch{BoardLink: &l})
+		if err != nil {
 			if errors.Is(err, tracker.ErrNotFound) {
 				return raced() // the card was deleted: no link to write
 			}
 			return fail("write a link", err)
 		}
+		p.noteCard(updated)
 	}
 
 	p.Stats.add(bucket, move)
@@ -226,9 +232,27 @@ func (p *Pass) settle(task int64) {
 	p.settled[task] = true
 }
 
+// unplace records that the place of a task is about to be changed and is not
+// known until a confirming read tells it (place).
+func (p *Pass) unplace(task int64) {
+	if p.unplaced == nil {
+		p.unplaced = map[int64]bool{}
+	}
+	p.unplaced[task] = true
+}
+
+// vanish records that the task was found deleted after the writes of the status.
+func (p *Pass) vanish(task int64) {
+	if p.vanished == nil {
+		p.vanished = map[int64]bool{}
+	}
+	p.vanished[task] = true
+}
+
 // place records where the status step left a task on its own board, for the
 // step of the labels.
 func (p *Pass) place(task, column int64, completed bool) {
+	delete(p.unplaced, task)
 	if p.Positions == nil {
 		p.Positions = map[int64]TaskPosition{}
 	}

@@ -36,6 +36,9 @@ const (
 	// verdictStateMissing: the state of the first rule is not on the native
 	// board; the task waits, and the next rule is not taken instead.
 	verdictStateMissing
+	// verdictTagsUnknown: the binding maps tags and the ones of the task are not
+	// known; the task waits (import.go: tagsKnown).
+	verdictTagsUnknown
 )
 
 // ruleLadder walks the steps that need no request: the first rule of the task,

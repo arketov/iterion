@@ -104,6 +104,9 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 		return nil
 	}
 
+	// Until the confirming read the place of the task is not known.
+	p.unplace(it.TaskID)
+
 	// The order: the flag is set last and cleared first.
 	first, second := moveColumn, setFlag
 	if w.Flag == FlagClear {
@@ -140,6 +143,7 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 		// The task was deleted while the pass worked: it is skipped as a
 		// deleted one; the card and the link stay as they were (ФТ-11).
 		p.settle(it.TaskID)
+		p.vanish(it.TaskID)
 		return nil
 	}
 	column, completed := it.Task.ColumnID, it.Task.Completed

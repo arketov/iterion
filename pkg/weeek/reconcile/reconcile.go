@@ -12,7 +12,8 @@
 // status fills P6, P7 and P8 (status.go, status_exec.go, stageb.go: the plan of
 // the table of decisions as a pure function, stage A of its execution, and
 // stage B, which writes the projection into WEEEK, confirms it by a read and
-// advances the link); P8.1 and P8.2 are empty. PassSteps is the assembly. The
+// advances the link); the labels fill P8.1 (labels.go, over the sets of
+// labelsets.go); P8.2 is empty. PassSteps is the assembly. The
 // import works over every board of the project (the survey and the classes of
 // the tasks: survey.go, classes.go; the names of the columns: columns.go; the
 // own board of a task: ownboard.go), and so does the status, which carries the
