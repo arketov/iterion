@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -131,7 +132,7 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 		t.Fatalf("the old build's update: %v", err)
 	}
 	after, err := newBoard.Get(linked.ID)
-	if err != nil || after.BoardLink == nil || *after.BoardLink != link {
+	if err != nil || after.BoardLink == nil || !reflect.DeepEqual(*after.BoardLink, link) {
 		t.Fatalf("the link did not survive the rewrite: %+v (%v)", after.BoardLink, err)
 	}
 
@@ -145,7 +146,7 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	if err != nil || len(cards) != 1 {
 		t.Fatalf("a pass after the rewrite left %d cards (%v), want 1", len(cards), err)
 	}
-	if cards[0].Title != title || cards[0].BoardLink == nil || *cards[0].BoardLink != link {
+	if cards[0].Title != title || cards[0].BoardLink == nil || !reflect.DeepEqual(*cards[0].BoardLink, link) {
 		t.Fatalf("the pass changed the card the old build rewrote: %+v", cards[0])
 	}
 	if got := w.Counts(); got.Write != 0 {
