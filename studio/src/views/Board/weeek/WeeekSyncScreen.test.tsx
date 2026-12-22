@@ -16,7 +16,9 @@ import { WeeekSyncScreen } from "./index";
 // C2 (the states built by this slice: P1, P2, P4, P5, P6, M1–M9, V1, V2, S1–S3),
 // C3 (the token field), C9 (rights), C12 (part: axe, unique names, the live
 // region), C15 (the screen reaches only R1 and the token/enable/delete routes
-// of an operator, never R3–R7 on its own).
+// of an operator, never R3–R7, R11 or R12 on its own), and С11 (what the
+// status block says of the second format: partial, the unprocessed items, the
+// project suspension, the degradation banners, the comment cursor).
 
 const h = vi.hoisted(() => ({
   auth: { activeTeam: { team_id: "team-1", team_name: "Platform" }, activeTeamID: "team-1" } as {
@@ -35,8 +37,9 @@ vi.mock("@/api/weeek", async (importOriginal) => {
     getWeeekState: vi.fn(),
     putWeeekToken: vi.fn(),
     listWeeekProjects: vi.fn(),
-    listWeeekBoards: vi.fn(),
     listWeeekColumns: vi.fn(),
+    listWeeekMembers: vi.fn(),
+    listWeeekTags: vi.fn(),
     createWeeekBinding: vi.fn(),
     replaceWeeekSettings: vi.fn(),
     enableWeeekBinding: vi.fn(),
@@ -54,11 +57,16 @@ const enable = vi.mocked(api.enableWeeekBinding);
 function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
   return {
     project_id: 101,
-    board_id: 202,
     project_name: "Platform Delivery",
-    board_name: "Sprint board",
-    mapping: [{ state: "backlog", column_id: 301, column_name: "Backlog" }],
-    entry_state: "inbox",
+    import_rules: [{ column_name: "Bugs", state: "inbox" }],
+    assignee_filter: true,
+    assignee_members: [{ id: "user-owner-0001", name: "Alex" }],
+    status_map: [{ state: "backlog", column_name: "Backlog" }],
+    tag_map: [],
+    mark_completed_on_done: false,
+    close_on_completed: true,
+    comments_from_weeek: false,
+    comments_to_weeek: false,
     interval_seconds: 120,
     enabled: true,
     health: "ok",
@@ -73,6 +81,14 @@ function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
 function docOf(over: Partial<WeeekBinding> = {}, tokenSet: boolean | null = true): WeeekStateDocument {
   return { token_set: tokenSet, binding: binding(over) };
 }
+
+const MISSING_ROW = {
+  list: "status_map",
+  state: "review",
+  column_name: "QA",
+  reason: "column_missing",
+  affected: 3,
+};
 
 const PASS = {
   started_at: "2026-11-27T11:59:00.000Z",
@@ -171,7 +187,7 @@ describe("page states (C2: P1, P2, P4, P5)", () => {
     await mountWith(docOf());
     expect(screen.getByRole("heading", { level: 1, name: "WEEEK sync" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the board" }).getAttribute("href")).toBe("/board");
-    expect(screen.getByText(/Keeps one WEEEK board and the native board in step/)).toBeTruthy();
+    expect(screen.getByText(/Keeps one WEEEK project and the native board in step/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "GitHub project board settings" }).getAttribute("href")).toContain(
       "/integrations",
     );
@@ -209,13 +225,14 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
         health: "disabled",
         last_pass: { ...PASS, outcome: "error" },
         last_error: { class: "rate_limited", message: "429", at: "2026-11-27T11:59:12.000Z" },
-        degraded: { rows: [{ state: "review", column_id: 7, column_name: "QA", reason: "column_missing", affected: 3 }] },
+        degraded: { rows: [MISSING_ROW] },
       }),
     );
     expect(screen.getByTestId("weeek-reading").textContent).toContain("Off");
     expect(screen.getByText("Recorded before the sync was turned off")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText(/is inert: the column is no longer/)).toBeNull();
+    // The count stays as a line of the history, not as a banner.
+    expect(screen.getByText(/Rows without a column or a state: 1\./).closest("[role=status], [role=alert]")).toBeNull();
   });
 
   it("M4: waiting for a pass with no pass yet", async () => {
@@ -305,11 +322,14 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
     expect(screen.getByTestId("weeek-token-warning")).toBeTruthy();
   });
 
-  it("M8: suspended, project or board unavailable — banner and 'Resume sync'", async () => {
-    await mountWith(docOf({ health: "suspended", suspended: { reason: "board_unavailable" } }));
-    expect(screen.getByText(/the selected project or board is no longer in the list WEEEK returns/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Resume sync" })).toBeTruthy();
-    expect(screen.getByTestId("weeek-reading").textContent).toContain("Suspended: project or board unavailable");
+  it("M8: suspended, project unavailable — banner with 'Change project' and 'Resume sync'", async () => {
+    await mountWith(docOf({ health: "suspended", suspended: { reason: "project_unavailable" } }));
+    const banner = screen
+      .getByText(/the selected project is no longer in the list WEEEK returns/)
+      .closest("[role=alert]") as HTMLElement;
+    expect(within(banner).getByRole("button", { name: "Change project" })).toBeTruthy();
+    expect(within(banner).getByRole("button", { name: "Resume sync" })).toBeTruthy();
+    expect(screen.getByTestId("weeek-reading").textContent).toContain("Suspended: project unavailable");
   });
 
   it("M9: suspended, write not accepted — banner and 'Resume sync'", async () => {
@@ -327,17 +347,17 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
     expect(screen.getByTestId("weeek-reading").textContent).toContain("Suspended: a_new_reason");
   });
 
-  it("overlays: degraded rows, entry, refused moves, skipped links, unconfirmed write, missing token", async () => {
+  it("overlays: degraded rows, skipped moves, refused moves, skipped links, unconfirmed write, missing token", async () => {
     await mountWith(
       docOf(
         {
           health: "ok",
           degraded: {
             rows: [
-              { state: "review", column_id: 7, column_name: "QA", reason: "column_missing", affected: 3 },
-              { state: "blocked", column_id: 8, reason: "state_missing", affected: 2 },
+              MISSING_ROW,
+              { list: "import_rules", state: "blocked", column_name: "Stuck", reason: "state_missing", affected: 2 },
             ],
-            entry: { reason: "state_missing" },
+            skips: [{ task_id: 55, board_title: "Sprint board", column_name: "Ready", reason: "column_absent" }],
           },
           cards_with_conflict: 2,
           unconfirmed: { streak: 2 },
@@ -352,15 +372,70 @@ describe("ready page by document and role (C2: M1–M9, V1, V2)", () => {
         false,
       ),
     );
-    expect(screen.getByText("Row review ↔ QA is inert: the column is no longer on the WEEEK board. Cards without a column: 3. Fix the map.")).toBeTruthy();
-    expect(screen.getByText("Row blocked ↔ #8 is inert: the state is not on the native board. Tasks without a state: 2. Fix the map.")).toBeTruthy();
-    expect(screen.getByText(/The entry state inbox is not on the native board/)).toBeTruthy();
+    expect(screen.getByText(/Rows without a column or a state: 2\. They are inert and marked/)).toBeTruthy();
+    expect(screen.getByText(/Moves skipped because a board has no such column, or two: 1\./)).toBeTruthy();
     expect(screen.getByText(/Cards with a refused move: 2\./)).toBeTruthy();
     expect(screen.getByText("Skipped «subtask blocks parent» links: 25.")).toBeTruthy();
     expect(screen.getByText("and more: 5")).toBeTruthy();
     expect(screen.getAllByText(/dependency cycle, the parent already depends/)).toHaveLength(20);
     expect(screen.getByText("WEEEK did not confirm a write: attempt 2 of 3")).toBeTruthy();
     expect(screen.getByText("The binding has no token: passes fail until you save one.")).toBeTruthy();
+  });
+
+  it("С11: a partial pass says so, and lists every unprocessed item with its reason", async () => {
+    await mountWith(
+      docOf({
+        health: "partial",
+        last_pass: {
+          ...PASS,
+          outcome: "partial",
+          comment_cursor: 77,
+          failures: [
+            { kind: "board", operation: "board.read", board_title: "Old board", class: "weeek_unavailable", message: "502 from WEEEK" },
+            { kind: "task", operation: "task.update", task_id: 12, class: "rate_limited", message: "" },
+            { kind: "comments", operation: "comments.read", task_id: 13, class: "forbidden", message: "" },
+            { kind: "capability", operation: "tags.set", class: "contract_violation", message: "" },
+            { kind: "resource", operation: "tags.list", class: "a_class_from_the_future", message: "" },
+            { kind: "a_new_kind", operation: "a.new.operation", class: "not_found", message: "" },
+          ],
+        },
+      }),
+    );
+    expect(screen.getByTestId("weeek-reading").textContent).toContain("Synced with gaps");
+    expect(screen.getByText(/The last pass did not process everything: 6\./)).toBeTruthy();
+    const failures = within(screen.getByTestId("weeek-failures"));
+    expect(failures.getByText("Board «Old board» was not read.")).toBeTruthy();
+    expect(failures.getByText("A write to task #12 failed.")).toBeTruthy();
+    expect(failures.getByText("Comments of task #13 were not read or written.")).toBeTruthy();
+    expect(failures.getByText(/The call tags\.set is switched off for this pass/)).toBeTruthy();
+    expect(failures.getByText(/The list of WEEEK tags was not read/)).toBeTruthy();
+    expect(failures.getByText("a_new_kind: a.new.operation")).toBeTruthy();
+    expect(failures.getByText("Reason: Class a_class_from_the_future")).toBeTruthy();
+    expect(failures.getByText("Server message: 502 from WEEEK")).toBeTruthy();
+    expect(screen.getByText("The comment step did not finish task #77; the next pass continues from it.")).toBeTruthy();
+  });
+
+  it("С11: a long list of unprocessed items shows ten until 'Show all'", async () => {
+    await mountWith(
+      docOf({
+        health: "partial",
+        last_pass: {
+          ...PASS,
+          outcome: "partial",
+          failures: Array.from({ length: 14 }, (_, i) => ({
+            kind: "task",
+            operation: "task.update",
+            task_id: i + 1,
+            class: "rate_limited",
+            message: "",
+          })),
+        },
+      }),
+    );
+    const failures = within(screen.getByTestId("weeek-failures"));
+    expect(failures.getAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(failures.getByRole("button", { name: "Show all: 14" }));
+    expect(failures.getAllByRole("listitem")).toHaveLength(14);
   });
 
   it("shows null cards_with_conflict as 'unknown' and a null token flag with the field", async () => {
@@ -656,7 +731,7 @@ describe("accessibility (C12)", () => {
       docOf({
         health: "suspended",
         suspended: { reason: "token", since: "2026-11-27T11:50:00.000Z" },
-        degraded: { rows: [{ state: "review", column_id: 7, column_name: "QA", reason: "column_missing", affected: 3 }] },
+        degraded: { rows: [MISSING_ROW] },
         cards_with_conflict: 1,
         last_pass: PASS,
       }),
@@ -698,7 +773,7 @@ describe("accessibility (C12)", () => {
 });
 
 describe("what the screen reaches (C15)", () => {
-  it("opening the page and polling call R1 only: no WEEEK read (R3–R5), no write (R6, R7)", async () => {
+  it("opening the page and polling call R1 only: no WEEEK read (R3, R5, R11, R12), no write (R6, R7)", async () => {
     await mountWith(docOf({ health: "ok" }));
     await act(async () => {
       await store.read();
@@ -706,7 +781,7 @@ describe("what the screen reaches (C15)", () => {
     });
     expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
     for (const fn of [
-      api.listWeeekProjects, api.listWeeekBoards, api.listWeeekColumns, api.createWeeekBinding,
+      api.listWeeekProjects, api.listWeeekColumns, api.listWeeekMembers, api.listWeeekTags, api.createWeeekBinding,
       api.replaceWeeekSettings, api.putWeeekToken, api.enableWeeekBinding, api.disableWeeekBinding,
       api.deleteWeeekBinding,
     ]) {

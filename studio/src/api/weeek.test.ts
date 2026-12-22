@@ -7,9 +7,10 @@ import {
   disableWeeekBinding,
   enableWeeekBinding,
   getWeeekState,
-  listWeeekBoards,
   listWeeekColumns,
+  listWeeekMembers,
   listWeeekProjects,
+  listWeeekTags,
   putWeeekToken,
   replaceWeeekSettings,
   violationsOf,
@@ -17,7 +18,7 @@ import {
 } from "./weeek";
 import { ApiError } from "./client";
 
-// C1 — the client of R1–R10: paths, methods, bodies; the token only in the
+// C1 — the client of R1–R3 and R5–R12: paths, methods, bodies; the token only in the
 // body of R2; a 404 without a code on R1 is "unsupported"; violations are read;
 // unknown fields and enum values are tolerated. C15 (part) — it reaches no route
 // outside the weeek-binding family.
@@ -53,21 +54,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the WEEEK client paths, methods and bodies (R1–R10)", () => {
+describe("the WEEEK client paths, methods and bodies (R1–R3, R5–R12)", () => {
   it("addresses every route under the team's weeek-binding family with the right method", async () => {
     mockFetch(200, {});
     const settings = {
       project_id: 101,
-      board_id: 202,
-      mapping: [{ state: "backlog", column_id: 301 }],
-      entry_state: "inbox",
+      import_rules: [{ column_name: "Bugs", state: "inbox" }],
+      status_map: [{ state: "backlog", column_name: "Backlog" }],
+      tag_map: [{ tag_id: 7, label: "bug" }],
       interval_seconds: 120,
     };
     await getWeeekState("team-1");
     await putWeeekToken("team-1", "synthetic-token-1");
     await listWeeekProjects("team-1");
-    await listWeeekBoards("team-1", 101);
-    await listWeeekColumns("team-1", 202);
+    await listWeeekColumns("team-1", 101);
+    await listWeeekMembers("team-1");
+    await listWeeekTags("team-1");
     await createWeeekBinding("team-1", settings);
     await replaceWeeekSettings("team-1", settings);
     await enableWeeekBinding("team-1");
@@ -80,8 +82,9 @@ describe("the WEEEK client paths, methods and bodies (R1–R10)", () => {
       "GET /teams/team-1/weeek-binding",
       "PUT /teams/team-1/weeek-binding/token",
       "GET /teams/team-1/weeek-binding/projects",
-      "GET /teams/team-1/weeek-binding/boards?project_id=101",
-      "GET /teams/team-1/weeek-binding/columns?board_id=202",
+      "GET /teams/team-1/weeek-binding/columns?project_id=101",
+      "GET /teams/team-1/weeek-binding/members",
+      "GET /teams/team-1/weeek-binding/tags",
       "POST /teams/team-1/weeek-binding",
       "PUT /teams/team-1/weeek-binding",
       "POST /teams/team-1/weeek-binding/enable",
@@ -100,7 +103,7 @@ describe("the WEEEK client paths, methods and bodies (R1–R10)", () => {
 
   it("sends the settings of R6 and R7 as given, with ids as JSON numbers", async () => {
     mockFetch(201, DOC);
-    const settings = { project_id: 9007199254740991, board_id: 2, mapping: [], interval_seconds: 60 };
+    const settings = { project_id: 9007199254740991, import_rules: [], interval_seconds: 60 };
     await createWeeekBinding("t", settings);
     const sent = JSON.parse(String(calls[0]!.init!.body)) as typeof settings;
     expect(sent).toEqual(settings);
@@ -119,8 +122,19 @@ describe("the WEEEK client paths, methods and bodies (R1–R10)", () => {
   it("answers an empty list for a list body without its array", async () => {
     mockFetch(200, {});
     expect(await listWeeekProjects("t")).toEqual([]);
-    expect(await listWeeekBoards("t", 1)).toEqual([]);
-    expect(await listWeeekColumns("t", 1)).toEqual([]);
+    expect(await listWeeekColumns("t", 1)).toEqual({ columns: [], complete: true, unread_boards: [] });
+    expect(await listWeeekMembers("t")).toEqual([]);
+    expect(await listWeeekTags("t")).toEqual([]);
+  });
+
+  it("keeps the unread boards of an incomplete column list (R5)", async () => {
+    const body = {
+      columns: [{ name: "Ready", duplicate: false, boards: [{ id: 1, name: "Sprint", count: 1 }] }],
+      complete: false,
+      unread_boards: [{ id: 2, name: "Old", error_code: "weeek_unavailable" }],
+    };
+    mockFetch(200, body);
+    await expect(listWeeekColumns("t", 101)).resolves.toEqual(body);
   });
 });
 
@@ -237,7 +251,7 @@ describe("validation violations are read from the structured error body", () => 
         { code: "interval_too_short", field: "interval_seconds", message: "too short" },
       ],
     });
-    const err = await createWeeekBinding("t", { project_id: 1, board_id: 2 }).catch((e: unknown) => e);
+    const err = await createWeeekBinding("t", { project_id: 1 }).catch((e: unknown) => e);
     const failure = classifyWeeekFailure(err);
     expect(failure).toMatchObject({ kind: "http", status: 400, code: "validation_failed" });
     if (failure.kind !== "http") throw new Error("unreachable");
@@ -263,13 +277,14 @@ describe("unknown fields and enum values are tolerated", () => {
       future_field: { a: 1 },
       binding: {
         project_id: 101,
-        board_id: 202,
         health: "brand_new_reading",
         suspended: { reason: "a_new_reason", since: "2026-11-27T10:00:00.000Z" },
         last_error: { class: "a_new_class", message: "m", at: "2026-11-27T10:00:00.000Z" },
-        degraded: { rows: [{ state: "x", column_id: 3, reason: "a_new_degradation", affected: 1 }] },
+        degraded: {
+          rows: [{ list: "status_map", state: "x", column_name: "X", reason: "a_new_degradation", affected: 1 }],
+        },
         cards_with_conflict: null,
-        mapping: [],
+        status_map: [],
         something_new: true,
       },
     };
@@ -290,14 +305,15 @@ describe("C15 — the client reaches no route outside the weeek-binding family",
     await getWeeekState("t");
     await putWeeekToken("t", "x");
     await listWeeekProjects("t");
-    await listWeeekBoards("t", 1);
     await listWeeekColumns("t", 1);
-    await createWeeekBinding("t", { project_id: 1, board_id: 1 });
-    await replaceWeeekSettings("t", { project_id: 1, board_id: 1 });
+    await listWeeekMembers("t");
+    await listWeeekTags("t");
+    await createWeeekBinding("t", { project_id: 1 });
+    await replaceWeeekSettings("t", { project_id: 1 });
     await enableWeeekBinding("t");
     await disableWeeekBinding("t");
     await deleteWeeekBinding("t");
-    expect(calls).toHaveLength(10);
+    expect(calls).toHaveLength(11);
     for (const c of calls) expect(c.url).toMatch(/\/api\/teams\/t\/weeek-binding(\/|\?|$)/);
   });
 });

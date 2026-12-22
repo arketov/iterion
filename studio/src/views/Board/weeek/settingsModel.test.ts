@@ -1,41 +1,59 @@
 import { describe, expect, it } from "vitest";
 
-import type { WeeekBinding, WeeekColumn } from "@/api/weeek";
+import type { WeeekBinding, WeeekColumn, WeeekDegradedRow } from "@/api/weeek";
 import type { NativeState } from "@/api/native";
 import {
-  addressChanged,
   applyEdits,
   buildSettings,
-  checkRows,
+  checkRules,
+  checkStatus,
+  checkTags,
+  degradedRowFor,
   doneRowIndex,
+  hasClientErrors,
   intervalOptions,
   INTERVAL_SET,
   isDirty,
+  isGone,
+  memberName,
+  nameKey,
+  namedMembers,
   placeViolations,
-  rowsInvalid,
+  presenceOf,
   sameSettings,
   savedValues,
+  sentRows,
   stateLabel,
   unmappedColumns,
   unmappedStates,
   violationLine,
-  type DraftRow,
+  wideningReasons,
+  type NameRow,
+  type SettingsValues,
+  type TagDraft,
 } from "./settingsModel";
+import { t } from "./texts";
 
-// C4 (the map: injective by state and by column, incomplete rows, an empty map,
-// the completion row, the unmapped lists, the indexes of violations), C5 (the
-// interval set, a value outside the set, the floor) and the edits layer
-// ("Слой правок") as pure rules.
+// The pure rules of the five blocks (spec/screens.md): the edits layer, the
+// request body, the client checks of the three tables (С4, С10), where a column
+// name is (С7), what widens the import (С8), the interval set and the places of
+// a server violation.
 
 function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
   return {
     project_id: 101,
-    board_id: 202,
-    mapping: [
-      { state: "backlog", column_id: 301, column_name: "Backlog" },
-      { state: "done", column_id: 304, column_name: "Done" },
+    import_rules: [{ column_name: "Bugs", state: "inbox" }],
+    assignee_filter: true,
+    assignee_members: [{ id: "owner-0001", name: "Alex" }],
+    status_map: [
+      { state: "backlog", column_name: "Backlog" },
+      { state: "done", column_name: "Done" },
     ],
-    entry_state: "inbox",
+    tag_map: [{ tag_id: 7, tag_title: "Defect", label: "bug" }],
+    mark_completed_on_done: false,
+    close_on_completed: true,
+    comments_from_weeek: false,
+    comments_to_weeek: false,
     interval_seconds: 120,
     enabled: true,
     health: "ok",
@@ -47,50 +65,133 @@ function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
   };
 }
 
-const row = (key: number, state: string, columnId: number | null): DraftRow => ({ key, state, columnId });
-const COLUMNS: WeeekColumn[] = [
-  { id: 301, name: "Backlog", board_id: 202 },
-  { id: 302, name: "To do", board_id: 202 },
-  { id: 304, name: "Done", board_id: 202 },
-];
-const NO_NAMES = new Map<number, string>();
+const row = (key: number, state: string, column: string): NameRow => ({ key, state, column });
+const tag = (key: number, tagId: number | null, label: string): TagDraft => ({ key, tagId, label });
+const column = (name: string, ...boards: [number, string, number?][]): WeeekColumn => ({
+  name,
+  duplicate: boards.some(([, , count]) => (count ?? 1) > 1),
+  boards: boards.map(([id, title, count]) => ({ id, name: title, count: count ?? 1 })),
+});
 
-describe("the map check (C4)", () => {
-  it("accepts rows that are injective by state and by column", () => {
-    const checks = checkRows([row(1, "backlog", 301), row(2, "ready", 302)], COLUMNS, NO_NAMES);
-    expect(rowsInvalid(checks)).toBe(false);
+describe("the layer of edits", () => {
+  const saved = savedValues(binding());
+
+  it("shows the saved value of a field that is not edited", () => {
+    const v = applyEdits(saved, {});
+    expect(v.projectId).toBe(101);
+    expect(v.rules.map((r) => [r.column, r.state])).toEqual([["Bugs", "inbox"]]);
+    expect(v.members).toEqual([{ id: "owner-0001", name: "Alex" }]);
+    expect(v.tagMap.map((r) => [r.tagId, r.label])).toEqual([[7, "bug"]]);
   });
 
-  it("marks BOTH rows when a state is chosen twice, naming the other row's column", () => {
-    const checks = checkRows([row(1, "backlog", 301), row(2, "backlog", 302)], COLUMNS, NO_NAMES);
+  it("is not dirty when an edit puts the saved value back, whatever the row keys", () => {
+    expect(isDirty(saved, applyEdits(saved, { intervalSeconds: 300 }))).toBe(true);
+    expect(isDirty(saved, applyEdits(saved, { intervalSeconds: 120 }))).toBe(false);
+    expect(isDirty(saved, applyEdits(saved, { rules: [row(9, "inbox", "Bugs")] }))).toBe(false);
+  });
+
+  it("compares the rows in the order shown", () => {
+    const swapped = [row(1, "done", "Done"), row(2, "backlog", "Backlog")];
+    expect(sameSettings(saved, applyEdits(saved, { statusMap: swapped }))).toBe(false);
+  });
+
+  it("does not count a member's cached name as a change", () => {
+    expect(isDirty(saved, applyEdits(saved, { members: [{ id: "owner-0001", name: "" }] }))).toBe(false);
+  });
+
+  it("starts a new binding with the filter and closing on, the comments off and two minutes", () => {
+    expect(savedValues(null)).toMatchObject({
+      projectId: null,
+      rules: [],
+      assigneeFilter: true,
+      members: [],
+      statusMap: [],
+      tagMap: [],
+      markCompleted: false,
+      closeCompleted: true,
+      commentsFrom: false,
+      commentsTo: false,
+      prefix: "",
+      intervalSeconds: 120,
+    });
+  });
+});
+
+describe("the body of R6 / R7", () => {
+  const values: SettingsValues = {
+    ...savedValues(binding()),
+    rules: [row(1, "inbox", " Bugs ")],
+    tagMap: [tag(1, 7, " bug ")],
+  };
+
+  it("sends the second format: names, ids and switches, with no board and no cached names", () => {
+    expect(buildSettings(values)).toEqual({
+      project_id: 101,
+      import_rules: [{ column_name: "Bugs", state: "inbox" }],
+      assignee_filter: true,
+      assignee_members: [{ id: "owner-0001" }],
+      status_map: [
+        { state: "backlog", column_name: "Backlog" },
+        { state: "done", column_name: "Done" },
+      ],
+      tag_map: [{ tag_id: 7, label: "bug" }],
+      mark_completed_on_done: false,
+      close_on_completed: true,
+      comments_from_weeek: false,
+      comments_to_weeek: false,
+      interval_seconds: 120,
+    });
+  });
+
+  it("sends the prefix only when there is one", () => {
+    expect(buildSettings(values)).not.toHaveProperty("comment_prefix");
+    expect(buildSettings({ ...values, prefix: "[{{author}}] " }).comment_prefix).toBe("[{{author}}] ");
+  });
+
+  it("leaves the members out when asked, so the server puts the token's owner in", () => {
+    expect(buildSettings(values, false)).not.toHaveProperty("assignee_members");
+  });
+});
+
+describe("the key of a column name", () => {
+  it("ignores surrounding spaces and case, in Latin and Cyrillic", () => {
+    expect(nameKey("  Ready ")).toBe(nameKey("READY"));
+    expect(nameKey("Баги")).toBe(nameKey("БАГИ"));
+    expect(nameKey("Ready")).not.toBe(nameKey("Re ady"));
+  });
+});
+
+describe("the import rules (ФТ-2.6, С4)", () => {
+  it("marks the LATER of two rows naming one column, with the number and state of the first", () => {
+    const checks = checkRules([row(1, "inbox", "Баги"), row(2, "ready", "баги ")]);
+    expect(checks[0]!.duplicateOf).toBeNull();
+    expect(checks[1]!.duplicateOf).toEqual({ n: 1, state: "inbox" });
+    expect(hasClientErrors({ ...savedValues(null), rules: [row(1, "inbox", "Баги"), row(2, "ready", "Баги")] })).toBe(true);
+  });
+
+  it("calls a row with one side or none incomplete", () => {
+    const checks = checkRules([row(1, "inbox", ""), row(2, "", "Bugs"), row(3, "", "")]);
+    expect(checks.map((c) => c.incomplete)).toEqual([true, true, true]);
+  });
+
+  it("lets two columns give one state", () => {
+    const rules = [row(1, "inbox", "Bugs"), row(2, "inbox", "Ideas")];
+    expect(hasClientErrors({ ...savedValues(null), rules })).toBe(false);
+  });
+});
+
+describe("the status map (С10)", () => {
+  it("marks BOTH rows of a repeated state, naming the other row's column", () => {
+    const checks = checkStatus([row(1, "backlog", "Backlog"), row(2, "backlog", "To do")]);
     expect(checks[0]!.stateDuplicate).toEqual({ column: "To do" });
     expect(checks[1]!.stateDuplicate).toEqual({ column: "Backlog" });
     expect(checks[0]!.columnDuplicate).toBeNull();
-    expect(rowsInvalid(checks)).toBe(true);
   });
 
-  it("marks BOTH rows when a column is chosen twice, naming the other row's state", () => {
-    const checks = checkRows([row(1, "backlog", 301), row(2, "ready", 301)], COLUMNS, NO_NAMES);
+  it("marks BOTH rows of a repeated column, naming the other row's state", () => {
+    const checks = checkStatus([row(1, "backlog", "Ready"), row(2, "ready", "ready")]);
     expect(checks[0]!.columnDuplicate).toEqual({ state: "ready" });
     expect(checks[1]!.columnDuplicate).toEqual({ state: "backlog" });
-    expect(checks[0]!.stateDuplicate).toBeNull();
-    expect(rowsInvalid(checks)).toBe(true);
-  });
-
-  it("calls a row with only one side chosen incomplete, and so a row with none", () => {
-    const checks = checkRows([row(1, "backlog", null), row(2, "", 302), row(3, "", null)], COLUMNS, NO_NAMES);
-    expect(checks.map((c) => c.incomplete)).toEqual([true, true, true]);
-    expect(rowsInvalid(checks)).toBe(true);
-  });
-
-  it("accepts an empty map", () => {
-    expect(rowsInvalid(checkRows([], COLUMNS, NO_NAMES))).toBe(false);
-  });
-
-  it("names a column by the saved name when the column list is not loaded, else by #id", () => {
-    const named = checkRows([row(1, "a", 9), row(2, "a", 8)], null, new Map([[8, "Old column"]]));
-    expect(named[0]!.stateDuplicate).toEqual({ column: "Old column" });
-    expect(named[1]!.stateDuplicate).toEqual({ column: "Column #9" });
   });
 
   it("finds the completion row by its state, never by a separate setting", () => {
@@ -99,49 +200,119 @@ describe("the map check (C4)", () => {
   });
 });
 
-describe("the unmapped lists (C4)", () => {
-  const states: NativeState[] = [{ name: "inbox" }, { name: "backlog" }, { name: "done", terminal: true }];
-
-  it("lists the states without a column and the columns without a state", () => {
-    const rows = [row(1, "backlog", 301)];
-    expect(unmappedStates(states, rows).map((s) => s.name)).toEqual(["inbox", "done"]);
-    expect(unmappedColumns(COLUMNS, rows).map((c) => c.id)).toEqual([302, 304]);
+describe("the tag map (С10)", () => {
+  it("marks both rows of a repeated tag and of a repeated label", () => {
+    const tags = checkTags([tag(1, 7, "bug"), tag(2, 7, "defect")]);
+    expect(tags[0]!.tagDuplicate).toEqual({ label: "defect" });
+    expect(tags[1]!.tagDuplicate).toEqual({ label: "bug" });
+    const labels = checkTags([tag(1, 7, "bug"), tag(2, 8, "bug ")]);
+    expect(labels[0]!.labelDuplicate).toEqual({ tagId: 8 });
+    expect(labels[1]!.labelDuplicate).toEqual({ tagId: 7 });
   });
 
-  it("counts a row cleared of its column as having no column", () => {
-    const rows = [row(1, "backlog", null)];
-    expect(unmappedStates(states, rows).map((s) => s.name)).toContain("backlog");
+  it("compares labels exactly: another case is another label", () => {
+    const checks = checkTags([tag(1, 7, "Bug"), tag(2, 8, "bug")]);
+    expect(checks.every((c) => c.labelDuplicate === null)).toBe(true);
   });
 
-  it("counts a row without a state as leaving its column unmapped", () => {
-    const rows = [row(1, "", 301)];
-    expect(unmappedColumns(COLUMNS, rows).map((c) => c.id)).toContain(301);
+  it("calls a row without a tag or a label incomplete", () => {
+    expect(checkTags([tag(1, null, "bug"), tag(2, 7, "  ")]).map((c) => c.incomplete)).toEqual([true, true]);
   });
 });
 
-describe("state labels", () => {
+describe("where a column name is (С7, ФТ-5.3, ФТ-5.6)", () => {
+  const columns = [
+    column("Ready", [1, "Sprint", 2], [2, "Backlog board"]),
+    column("In review", [1, "Sprint"]),
+    column("", [3, "Empty"]),
+  ];
+
+  it("names the boards that have the column and those that have not, over every board of the list", () => {
+    expect(presenceOf("in review", columns)).toEqual({
+      found: true,
+      on: ["Sprint"],
+      off: ["Backlog board", "Empty"],
+      total: 3,
+      duplicateOn: [],
+    });
+  });
+
+  it("names the board with two columns of the name", () => {
+    expect(presenceOf("Ready", columns).duplicateOn).toEqual(["Sprint"]);
+  });
+
+  it("says a name the list does not have is on no board", () => {
+    expect(presenceOf("QA", columns)).toMatchObject({ found: false, on: [], duplicateOn: [] });
+  });
+});
+
+describe("the note of the state document on a saved row", () => {
+  const rows: WeeekDegradedRow[] = [
+    { list: "status_map", state: "done", column_name: "Done", reason: "column_missing", affected: 2 },
+  ];
+
+  it("matches the list, the state and the column name", () => {
+    expect(degradedRowFor(rows, "status_map", row(1, "done", "done"))).toBe(rows[0]);
+    expect(degradedRowFor(rows, "import_rules", row(1, "done", "Done"))).toBeUndefined();
+    expect(degradedRowFor(rows, "status_map", row(1, "ready", "Done"))).toBeUndefined();
+    expect(degradedRowFor(undefined, "status_map", row(1, "done", "Done"))).toBeUndefined();
+  });
+});
+
+describe("the unmapped lists (С10)", () => {
+  const states: NativeState[] = [{ name: "inbox" }, { name: "backlog" }, { name: "done", terminal: true }];
+  const columns = [column("Backlog", [1, "S"]), column("To do", [1, "S"]), column("", [1, "S"])];
+
+  it("lists the states without a column and the named columns without a state", () => {
+    const rows = [row(1, "backlog", "backlog")];
+    expect(unmappedStates(states, rows).map((s) => s.name)).toEqual(["inbox", "done"]);
+    expect(unmappedColumns(columns, rows).map((c) => c.name)).toEqual(["To do"]);
+  });
+
+  it("counts a half-filled row as mapping nothing on its empty side", () => {
+    expect(unmappedStates(states, [row(1, "backlog", "")]).map((s) => s.name)).toContain("backlog");
+    expect(unmappedColumns(columns, [row(1, "", "Backlog")]).map((c) => c.name)).toContain("Backlog");
+  });
+});
+
+describe("what widens the import (С8)", () => {
+  const saved = savedValues(binding());
+
+  it("tells a filter turned off, a member added and a rule with a new column", () => {
+    expect(wideningReasons(saved, { ...saved, assigneeFilter: false })).toEqual(["filterOff"]);
+    expect(wideningReasons(saved, { ...saved, members: [...saved.members, { id: "m2", name: "Kim" }] })).toEqual([
+      "members",
+    ]);
+    expect(wideningReasons(saved, { ...saved, rules: [...saved.rules, row(1, "inbox", "Ideas")] })).toEqual(["rules"]);
+  });
+
+  it("says nothing for a narrowing or a change of the state of a saved column", () => {
+    expect(wideningReasons(saved, { ...saved, members: [] })).toEqual([]);
+    expect(wideningReasons(saved, { ...saved, rules: [] })).toEqual([]);
+    expect(wideningReasons(saved, { ...saved, rules: [row(1, "ready", "bugs")] })).toEqual([]);
+  });
+});
+
+describe("state and member labels", () => {
   it("shows the display name with the name when they differ, and marks a terminal state", () => {
     expect(stateLabel({ name: "ready", display: "Planned" })).toBe("Planned (ready)");
     expect(stateLabel({ name: "inbox", display: "inbox" })).toBe("inbox");
     expect(stateLabel({ name: "done", terminal: true })).toBe("done · terminal");
   });
+
+  it("names a member without a name by the short id, and prefers the list's name", () => {
+    expect(memberName({ id: "0123456789abcdef" })).toBe(t("filter.unnamed", { id: "01234567" }));
+    expect(namedMembers([{ id: "a", name: "Old" }], [{ id: "a", name: "New", owner: false }])).toEqual([
+      { id: "a", name: "New" },
+    ]);
+    expect(namedMembers([{ id: "a", name: "Old" }], null)).toEqual([{ id: "a", name: "Old" }]);
+  });
 });
 
-describe("the interval (C5)", () => {
+describe("the interval", () => {
   it("offers 1, 2, 5, 15, 30 and 60 minutes and nothing below the floor of 60 s", () => {
     expect(INTERVAL_SET.map((o) => o.seconds)).toEqual([60, 120, 300, 900, 1800, 3600]);
     expect(Math.min(...intervalOptions(120).map((o) => o.seconds))).toBe(60);
-  });
-
-  it("labels the set by the catalog", () => {
-    expect(intervalOptions(120).map((o) => o.label)).toEqual([
-      "1 minute (minimum)",
-      "2 minutes (default)",
-      "5 minutes",
-      "15 minutes",
-      "30 minutes",
-      "60 minutes",
-    ]);
   });
 
   it("keeps a saved value outside the set as the first option, unrounded", () => {
@@ -149,96 +320,50 @@ describe("the interval (C5)", () => {
     expect(options[0]).toEqual({ seconds: 90, label: "90 s (current)" });
     expect(options).toHaveLength(INTERVAL_SET.length + 1);
   });
-
-  it("keeps a huge saved value too (the server accepts up to 315360000)", () => {
-    expect(intervalOptions(315_360_000)[0]!.seconds).toBe(315_360_000);
-  });
-});
-
-describe("the layer of edits (Слой правок)", () => {
-  const saved = savedValues(binding());
-
-  it("shows the saved value of a field that is not edited", () => {
-    const v = applyEdits(saved, {});
-    expect(v.projectId).toBe(101);
-    expect(v.intervalSeconds).toBe(120);
-    expect(v.rows.map((r) => [r.state, r.columnId])).toEqual([["backlog", 301], ["done", 304]]);
-  });
-
-  it("shows the edit when there is one, and null is an edit too", () => {
-    const v = applyEdits(saved, { boardId: null, intervalSeconds: 300 });
-    expect(v.boardId).toBeNull();
-    expect(v.intervalSeconds).toBe(300);
-    expect(v.projectId).toBe(101);
-  });
-
-  it("is not dirty when an edit put the saved value back", () => {
-    expect(isDirty(saved, applyEdits(saved, { intervalSeconds: 300 }))).toBe(true);
-    expect(isDirty(saved, applyEdits(saved, { intervalSeconds: 120 }))).toBe(false);
-    expect(isDirty(saved, applyEdits(saved, { rows: [row(7, "backlog", 301), row(8, "done", 304)] }))).toBe(false);
-  });
-
-  it("compares by value, not by row keys, and in the order shown", () => {
-    const a = applyEdits(saved, {});
-    expect(sameSettings(a, applyEdits(saved, { rows: [row(5, "done", 304), row(6, "backlog", 301)] }))).toBe(false);
-  });
-
-  it("starts a new binding with inbox, two minutes and no address", () => {
-    const fresh = savedValues(null);
-    expect(fresh).toMatchObject({ projectId: null, boardId: null, entryState: "inbox", intervalSeconds: 120 });
-    expect(fresh.rows).toEqual([]);
-  });
-
-  it("tells a changed project or board from other changes", () => {
-    expect(addressChanged(saved, applyEdits(saved, { intervalSeconds: 60 }))).toBe(false);
-    expect(addressChanged(saved, applyEdits(saved, { boardId: 203 }))).toBe(true);
-    expect(addressChanged(saved, applyEdits(saved, { projectId: 102 }))).toBe(true);
-  });
-
-  it("builds the body of R6/R7 with the rows in the order shown and no names", () => {
-    const body = buildSettings(applyEdits(saved, { rows: [row(1, "done", 304), row(2, "backlog", 301)] }));
-    expect(body).toEqual({
-      project_id: 101,
-      board_id: 202,
-      mapping: [
-        { state: "done", column_id: 304 },
-        { state: "backlog", column_id: 301 },
-      ],
-      entry_state: "inbox",
-      interval_seconds: 120,
-    });
-  });
 });
 
 describe("the places of a server violation", () => {
-  it("puts mapping[i] on row i+1 (0-based i), scalar fields on their field, the rest aside", () => {
-    const places = placeViolations([
-      { code: "column_duplicated", field: "mapping[2].column_id", message: "m1" },
-      { code: "state_not_on_board", field: "mapping[0].state", message: "m2" },
-      { code: "interval_too_long", field: "interval_seconds", message: "m3" },
-      { code: "project_not_found", field: "project_id", message: "m4" },
-      { code: "board_not_in_project", field: "board_id", message: "m5" },
-      { code: "state_not_on_board", field: "entry_state", message: "m6" },
-      { code: "future_code", field: "something_new", message: "m7" },
-    ]);
-    expect([...places.rows.keys()].sort()).toEqual([0, 2]);
-    expect(places.rows.get(2)![0]!.code).toBe("column_duplicated");
-    expect(places.fields.get("interval_seconds")).toHaveLength(1);
-    expect(places.fields.get("project_id")).toHaveLength(1);
-    expect(places.fields.get("board_id")).toHaveLength(1);
-    expect(places.fields.get("entry_state")).toHaveLength(1);
-    expect(places.other.map((v) => v.code)).toEqual(["future_code"]);
+  const values: SettingsValues = {
+    ...savedValues(null),
+    projectId: 101,
+    rules: [row(11, "inbox", "Bugs")],
+    statusMap: [row(21, "done", "Done")],
+    tagMap: [{ key: 31, tagId: 7, tagTitle: "Defect", label: "bug" }],
+    members: [{ id: "m-1", name: "Kim" }],
+  };
+  const sent = sentRows(values);
+  const at = (field: string, code = "a_code", message = "server") =>
+    placeViolations([{ field, code, message }], sent)[0]!;
+
+  it("puts an indexed field on the row that was sent at that index", () => {
+    expect(at("import_rules[0].column_name").place).toEqual({ at: "rule", key: 11 });
+    expect(at("status_map[0].state").place).toEqual({ at: "status", key: 21 });
+    expect(at("tag_map[0].label").place).toEqual({ at: "tag", key: 31 });
+    expect(at("assignee_members[0].id").place).toEqual({ at: "member", id: "m-1" });
   });
 
-  it("writes the catalog's text for the known codes and the server's message for the rest", () => {
-    expect(violationLine({ code: "project_not_found", field: "project_id", message: "server" })).toBe(
-      "The selected project is not in the list of projects for this token.",
+  it("puts a scalar field on its field and everything else aside", () => {
+    expect(at("project_id").place).toEqual({ at: "field", field: "project_id" });
+    expect(at("comment_prefix").place).toEqual({ at: "field", field: "comment_prefix" });
+    expect(at("import_rules[5].state").place).toEqual({ at: "other" });
+    expect(at("something_new").place).toEqual({ at: "other" });
+  });
+
+  it("knows when the row or member a violation speaks of is removed", () => {
+    const place = at("import_rules[0].column_name").place;
+    expect(isGone(place, values)).toBe(false);
+    expect(isGone(place, { ...values, rules: [] })).toBe(true);
+    expect(isGone(at("assignee_members[0].id").place, { ...values, members: [] })).toBe(true);
+    expect(isGone(at("project_id").place, { ...values, rules: [] })).toBe(false);
+  });
+
+  it("writes the catalog's text with the row's values, and the server's message for an unknown code", () => {
+    expect(violationLine(at("assignee_members[0].id", "member_not_found"), values)).toBe(
+      t("violation.member_not_found", { member: "Kim" }),
     );
-    expect(violationLine({ code: "column_not_on_board", field: "mapping[0].column_id", message: "server" }, { column: "QA" })).toBe(
-      "Column QA is not on the selected board.",
-    );
-    expect(violationLine({ code: "interval_too_short", field: "interval_seconds", message: "interval 30 s is below the floor of 60 s" })).toBe(
-      "interval 30 s is below the floor of 60 s",
-    );
+    // The server put the token's owner in itself: the violation is on the field.
+    expect(violationLine(at("assignee_members", "member_not_found"), values)).toBe(t("violation.owner_not_found"));
+    expect(violationLine(at("tag_map[0].tag_id", "tag_not_found"), values)).toContain("Defect");
+    expect(violationLine(at("interval_seconds", "a_new_code", "too long"), values)).toBe("too long");
   });
 });

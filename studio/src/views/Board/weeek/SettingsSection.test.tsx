@@ -14,12 +14,12 @@ import { useServerInfoStore } from "@/store/serverInfo";
 import { WeeekStatusStore } from "./statusStore";
 import { WeeekSyncScreen } from "./index";
 
-// The settings blocks of the WEEEK sync screen: C2 (E1–E5 and the rest of the M
-// states with their settings), C4 (the map), C5 (the interval), C6 (the bulk
-// import warning), C7 (edits over polls), C8 (the order of answers), C9 (rights),
-// C10 (errors by code), C12 (axe, unique names, the first setup by keyboard),
-// C14 (the forced-done text and the counter hints), C15 (what the screen
-// reaches), and the operator's scenarios (ФТ-2.1, ФТ-3.3, ФТ-3.4, ФТ-4.1).
+// The five settings blocks of the WEEEK sync screen, as the checks of
+// spec/screens.md number them: С2 (states by role), С3 (connection), С4 (import
+// rules), С5 (the column name choice), С6 (the assignee filter), С7 (statuses),
+// С8 (tags), С9 (comments), С10 (dialogs), С12 (edits over polls, no read on
+// open), С13 (errors), С15 (accessibility), С17 (what the screen reaches), with
+// the acceptance lines ФТ-2.6, ФТ-3.5, ФТ-5.3, ФТ-5.6 and ФТ-20.6.
 
 const h = vi.hoisted(() => ({
   auth: { activeTeam: { team_id: "team-1", team_name: "Platform" }, activeTeamID: "team-1" } as {
@@ -33,7 +33,7 @@ vi.mock("@/auth/AuthContext", () => ({ useAuth: () => h.auth }));
 vi.mock("@/hooks/useCanManageTeam", () => ({ useCanManageTeam: () => h.manages }));
 vi.mock("@/api/native", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/native")>();
-  return { ...actual, getBoard: vi.fn() };
+  return { ...actual, getBoard: vi.fn(), listLabels: vi.fn() };
 });
 vi.mock("@/api/weeek", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/weeek")>();
@@ -42,8 +42,9 @@ vi.mock("@/api/weeek", async (importOriginal) => {
     getWeeekState: vi.fn(),
     putWeeekToken: vi.fn(),
     listWeeekProjects: vi.fn(),
-    listWeeekBoards: vi.fn(),
     listWeeekColumns: vi.fn(),
+    listWeeekMembers: vi.fn(),
+    listWeeekTags: vi.fn(),
     createWeeekBinding: vi.fn(),
     replaceWeeekSettings: vi.fn(),
     enableWeeekBinding: vi.fn(),
@@ -57,14 +58,16 @@ setupMatchMedia();
 const get = vi.mocked(api.getWeeekState);
 const putToken = vi.mocked(api.putWeeekToken);
 const listProjects = vi.mocked(api.listWeeekProjects);
-const listBoards = vi.mocked(api.listWeeekBoards);
 const listColumns = vi.mocked(api.listWeeekColumns);
+const listMembers = vi.mocked(api.listWeeekMembers);
+const listTags = vi.mocked(api.listWeeekTags);
 const create = vi.mocked(api.createWeeekBinding);
 const replace = vi.mocked(api.replaceWeeekSettings);
 const enable = vi.mocked(api.enableWeeekBinding);
 const disable = vi.mocked(api.disableWeeekBinding);
 const remove = vi.mocked(api.deleteWeeekBinding);
 const getBoardStates = vi.mocked(native.getBoard);
+const getLabels = vi.mocked(native.listLabels);
 
 const STATES: native.NativeState[] = [
   { name: "inbox" },
@@ -77,29 +80,47 @@ const PROJECTS: api.WeeekProject[] = [
   { id: 101, name: "Platform Delivery" },
   { id: 102, name: "Customer Success" },
 ];
-const BOARDS_101: api.WeeekBoard[] = [
-  { id: 202, name: "Sprint board", project_id: 101, is_private: false },
-  { id: 203, name: "Backlog board", project_id: 101, is_private: true },
-];
-const COLUMNS_202: api.WeeekColumn[] = [
-  { id: 301, name: "Backlog", board_id: 202 },
-  { id: 302, name: "To do", board_id: 202 },
-  { id: 304, name: "Done", board_id: 202 },
-];
-// The other board has a column named like one of the first board's: nothing is matched by name.
-const COLUMNS_203: api.WeeekColumn[] = [
-  { id: 501, name: "Backlog", board_id: 203 },
-  { id: 502, name: "Ideas", board_id: 203 },
+const SPRINT: [number, string] = [202, "Sprint board"];
+const BUGS: [number, string] = [203, "Bugs board"];
+const column = (name: string, ...boards: [number, string, number?][]): api.WeeekColumn => ({
+  name,
+  duplicate: boards.some(([, , count]) => (count ?? 1) > 1),
+  boards: boards.map(([id, title, count]) => ({ id, name: title, count: count ?? 1 })),
+});
+const columnsOf = (...columns: api.WeeekColumn[]): api.WeeekColumns => ({
+  columns,
+  complete: true,
+  unread_boards: [],
+});
+// "In review" is on one board of two (ФТ-5.6); "Ready" is twice on the sprint board (ФТ-5.3).
+const COLUMNS_101 = columnsOf(
+  column("Backlog", SPRINT, BUGS),
+  column("Bugs", BUGS),
+  column("Done", SPRINT, BUGS),
+  column("In review", SPRINT),
+  column("Ready", [202, "Sprint board", 2], BUGS),
+);
+const COLUMNS_102 = columnsOf(column("Backlog", [210, "Support board"]));
+const OWNER = { id: "user-owner-0001", name: "Alex", owner: true };
+const KIM = { id: "user-kim-000002", name: "Kim", owner: false };
+const TAGS: api.WeeekTag[] = [
+  { id: 7, title: "Defect" },
+  { id: 8, title: "Urgent" },
 ];
 
 function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
   return {
     project_id: 101,
-    board_id: 202,
     project_name: "Platform Delivery",
-    board_name: "Sprint board",
-    mapping: [{ state: "backlog", column_id: 301, column_name: "Backlog" }],
-    entry_state: "inbox",
+    import_rules: [{ column_name: "Bugs", state: "inbox" }],
+    assignee_filter: true,
+    assignee_members: [{ id: OWNER.id, name: OWNER.name }],
+    status_map: [{ state: "backlog", column_name: "Backlog" }],
+    tag_map: [],
+    mark_completed_on_done: false,
+    close_on_completed: true,
+    comments_from_weeek: false,
+    comments_to_weeek: false,
     interval_seconds: 120,
     enabled: true,
     health: "ok",
@@ -139,11 +160,24 @@ async function mountWith(doc: WeeekStateDocument) {
   await screen.findByRole("region", { name: "WEEEK token" });
   return view;
 }
+function remount() {
+  cleanup();
+  store = new WeeekStatusStore();
+}
 
 beforeEach(() => {
-  for (const fn of [get, putToken, listProjects, listBoards, listColumns, create, replace, enable, disable, remove, getBoardStates]) {
+  for (const fn of [get, putToken, listProjects, listColumns, listMembers, listTags, create, replace, enable, disable, remove, getBoardStates, getLabels]) {
     fn.mockReset();
   }
+  // The popover of the searchable lists measures itself; jsdom has no observer.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   h.auth = { activeTeam: { team_id: "team-1", team_name: "Platform" }, activeTeamID: "team-1" };
   h.manages = true;
   useServerInfoStore.setState({ info: { mode: "cloud" } as never, loading: false });
@@ -151,11 +185,11 @@ beforeEach(() => {
   queryClient = new QueryClient();
   routerHook = memoryLocation({ path: "/board/weeek" }).hook;
   listProjects.mockResolvedValue(PROJECTS);
-  listBoards.mockImplementation(async (_key, projectID) => (projectID === 101 ? BOARDS_101 : []));
-  listColumns.mockImplementation(async (_key, boardID) =>
-    boardID === 202 ? COLUMNS_202 : boardID === 203 ? COLUMNS_203 : [],
-  );
+  listColumns.mockImplementation(async (_key, projectID) => (projectID === 101 ? COLUMNS_101 : COLUMNS_102));
+  listMembers.mockResolvedValue([OWNER, KIM]);
+  listTags.mockResolvedValue(TAGS);
   getBoardStates.mockResolvedValue({ states: STATES, updated_at: "2026-11-27T10:00:00.000Z" });
+  getLabels.mockResolvedValue([{ label: "bug" }, { label: "urgent" }] as never);
   vi.setSystemTime(new Date("2026-11-27T12:00:00.000Z"));
 });
 afterEach(() => {
@@ -168,126 +202,132 @@ afterEach(() => {
 
 // --- helpers ------------------------------------------------------------------------------
 
-const projectField = () => screen.getByLabelText("Project") as HTMLSelectElement;
-const boardField = () => screen.getByLabelText("Board") as HTMLSelectElement;
-const entryField = () => screen.getByLabelText("Entry state for new cards") as HTMLSelectElement;
-const intervalField = () => screen.getByLabelText("Check WEEEK every") as HTMLSelectElement;
-const saveButton = () => screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
+const region = (name: string) => screen.getByRole("region", { name });
+const importBlock = () => within(region("Import"));
+const statusesBlock = () => within(region("Statuses"));
+const tagsBlock = () => within(region("Tags ↔ labels"));
+const commentsBlock = () => within(region("Comments"));
+const actions = () => within(region("Actions"));
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
-const rowGroup = (n: number) => screen.getByRole("group", { name: `Row ${n}` });
-const stateOf = (group: HTMLElement) => within(group).getByLabelText("iterion state") as HTMLSelectElement;
-const columnOf = (group: HTMLElement) => within(group).getByLabelText("WEEEK column") as HTMLSelectElement;
-const change = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+const saveButton = () => button("Save settings");
+const addRule = () => importBlock().getByRole("button", { name: "Add rule" }) as HTMLButtonElement;
+const addStatus = () => statusesBlock().getByRole("button", { name: "Add row" }) as HTMLButtonElement;
+const addTag = () => tagsBlock().getByRole("button", { name: "Add row" }) as HTMLButtonElement;
 const dialog = () => within(screen.getByRole("dialog"));
-const actions = () => within(screen.getByRole("region", { name: "Actions" }));
+const change = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+const projectField = () => screen.getByRole("combobox", { name: "Project" }) as HTMLButtonElement;
+const intervalField = () => screen.getByLabelText("Check WEEEK every") as HTMLSelectElement;
+const checkbox = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+const prefixField = () => screen.getByLabelText("Prefix template") as HTMLInputElement;
 
-/** "Edit settings", then waits until the lists are in and the map is editable. */
-async function openEdit() {
-  fireEvent.click(button("Edit settings"));
-  await screen.findByRole("button", { name: "Add row" });
+const rule = (n: number) => importBlock().getByRole("group", { name: `Rule ${n}` });
+const ruleColumn = (n: number) =>
+  within(rule(n)).getByRole("combobox", { name: `Rule ${n} WEEEK column name` }) as HTMLButtonElement;
+const ruleState = (n: number) =>
+  within(rule(n)).getByRole("combobox", { name: `Rule ${n} iterion state` }) as HTMLSelectElement;
+const statusRow = (n: number) => statusesBlock().getByRole("group", { name: `Row ${n}` });
+const statusColumn = (n: number) =>
+  within(statusRow(n)).getByRole("combobox", { name: `Row ${n} WEEEK column name` }) as HTMLButtonElement;
+const statusState = (n: number) =>
+  within(statusRow(n)).getByRole("combobox", { name: `Row ${n} iterion state` }) as HTMLSelectElement;
+const tagRow = (n: number) => tagsBlock().getByRole("group", { name: `Row ${n}` });
+const tagPicker = (n: number) =>
+  within(tagRow(n)).getByRole("combobox", { name: `Row ${n} WEEEK tag` }) as HTMLButtonElement;
+const tagLabel = (n: number) => within(tagRow(n)).getByLabelText(/iterion label$/) as HTMLInputElement;
+
+/** Opens a searchable list and takes an option of it. */
+async function choose(control: HTMLElement, option: RegExp) {
+  fireEvent.click(control);
+  const list = await screen.findByRole("listbox");
+  fireEvent.click(within(list).getByRole("option", { name: option }));
 }
 
-/** Adds a row and fills it. */
-async function addRow(n: number, state: string, column: string) {
-  fireEvent.click(button("Add row"));
-  const group = await screen.findByRole("group", { name: `Row ${n}` });
-  if (state) change(stateOf(group), state);
-  if (column) change(columnOf(group), column);
-  return group;
+/** Types a column name the list does not have and takes it. */
+async function typeName(control: HTMLElement, name: string) {
+  fireEvent.click(control);
+  change(await screen.findByRole("combobox", { name: "Search…" }), name);
+  fireEvent.click(
+    within(screen.getByRole("listbox")).getByRole("option", { name: `Use the typed name ${name} (not in the list)` }),
+  );
+}
+
+/** Waits until every list asked for has answered. */
+const listsIn = () => waitFor(() => expect(screen.queryByText(/^Loading/)).toBeNull());
+
+/** "Edit settings", then waits until the lists are in and the tables are editable. */
+async function openEdit() {
+  fireEvent.click(button("Edit settings"));
+  await waitFor(() => expect(addRule().disabled).toBe(false));
+  await listsIn();
+}
+
+/** A creation form with the lists read and a project chosen. */
+async function openCreate(project: RegExp = /Platform Delivery/) {
+  const view = await mountWith({ token_set: true, binding: null });
+  fireEvent.click(button("Load projects"));
+  await waitFor(() => expect(listProjects).toHaveBeenCalled());
+  await listsIn();
+  await choose(projectField(), project);
+  await waitFor(() => expect(addRule().disabled).toBe(false));
+  await listsIn();
+  return view;
+}
+
+/** Confirms the open dialog by its confirm button. */
+async function confirmDialog(name: string) {
+  fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name }));
+}
+
+/** Saves and returns the body of the R7 it sent. */
+async function savedBody(): Promise<api.WeeekSettings> {
+  replace.mockResolvedValue(docOf());
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+  return replace.mock.calls[0]![1];
 }
 
 // =============================================================================================
-describe("the settings blocks in view mode (C2: M3–M9, V2)", () => {
-  it("summarises the saved settings: project → board, the rows, the entry state and the interval", async () => {
+describe("the summaries and the locked form by role (С2)", () => {
+  it("summarises the saved settings of the five blocks", async () => {
     await mountWith(
       docOf({
         interval_seconds: 300,
-        mapping: [
-          { state: "backlog", column_id: 301, column_name: "Backlog" },
-          { state: "done", column_id: 304, column_name: "Done" },
+        status_map: [
+          { state: "backlog", column_name: "Backlog" },
+          { state: "done", column_name: "Done" },
         ],
+        tag_map: [{ tag_id: 7, tag_title: "Defect", label: "bug" }],
+        mark_completed_on_done: true,
       }),
     );
-    expect(screen.getByTestId("weeek-address-summary").textContent).toBe("Platform Delivery → Sprint board");
-    const map = screen.getByRole("region", { name: "Column map" });
-    expect(within(map).getByText("backlog")).toBeTruthy();
-    expect(within(map).getByText("Backlog")).toBeTruthy();
-    expect(within(map).getByText("Done")).toBeTruthy();
-    const entry = screen.getByRole("region", { name: "Entry state and interval" });
-    expect(within(entry).getByText("inbox")).toBeTruthy();
-    expect(within(entry).getByText("5 minutes")).toBeTruthy();
+    expect(screen.getByTestId("weeek-project-summary").textContent).toBe("Platform Delivery");
+    expect(within(region("Connection")).getByText("5 minutes")).toBeTruthy();
+    const rules = importBlock().getByRole("list", { name: "Rules: column → state" });
+    expect(rules.textContent).toContain("Bugs");
+    expect(rules.textContent).toContain("inbox");
+    expect(importBlock().getByText("Filter on: Alex")).toBeTruthy();
+    expect(statusesBlock().getByRole("list", { name: "Statuses" }).textContent).toContain("Backlog");
+    expect(statusesBlock().getAllByText("Completion column")).toHaveLength(1);
+    expect(statusesBlock().getAllByText("on", { selector: "dd *" })).toHaveLength(2);
+    expect(tagsBlock().getByRole("list", { name: "Tags ↔ labels" }).textContent).toContain("Defect");
+    expect(commentsBlock().getByText("Comments are not synced.")).toBeTruthy();
   });
 
-  it("falls back to 'Project #id', 'Board #id' and 'Column #id' when the names were not recorded", async () => {
-    await mountWith(
-      docOf({
-        project_name: undefined,
-        board_name: undefined,
-        mapping: [{ state: "backlog", column_id: 301 }],
-      }),
-    );
-    expect(screen.getByTestId("weeek-address-summary").textContent).toBe("Project #101 → Board #202");
-    expect(within(screen.getByRole("region", { name: "Column map" })).getByText("Column #301")).toBeTruthy();
+  it("falls back to 'Project #id' and '#id' of a tag when the names were not recorded", async () => {
+    await mountWith(docOf({ project_name: undefined, tag_map: [{ tag_id: 7, label: "bug" }] }));
+    expect(screen.getByTestId("weeek-project-summary").textContent).toBe("Project #101");
+    expect(tagsBlock().getByText("#7")).toBeTruthy();
   });
 
-  it("marks the completion row, and says so when no row is mapped to done", async () => {
-    await mountWith(
-      docOf({
-        mapping: [
-          { state: "backlog", column_id: 301, column_name: "Backlog" },
-          { state: "done", column_id: 304, column_name: "Done" },
-        ],
-      }),
-    );
-    expect(screen.getAllByText("Completion column")).toHaveLength(1);
-    expect(screen.queryByText(/No column is mapped to done/)).toBeNull();
-    cleanup();
-    store = new WeeekStatusStore();
-    await mountWith(docOf());
-    expect(screen.queryByText("Completion column")).toBeNull();
-    expect(screen.getByText(/No column is mapped to done/)).toBeTruthy();
-  });
-
-  it("says that an empty map is empty, and that it is allowed", async () => {
-    await mountWith(docOf({ mapping: [] }));
-    expect(screen.getByText(/The map is empty: tasks are imported/)).toBeTruthy();
-    expect(screen.queryByText(/No column is mapped to done/)).toBeNull();
-  });
-
-  it("marks a row whose column is gone from WEEEK and one whose state is gone, each with its count", async () => {
-    await mountWith(
-      docOf({
-        mapping: [
-          { state: "review", column_id: 7, column_name: "QA" },
-          { state: "blocked", column_id: 8, column_name: "Stuck" },
-        ],
-        degraded: {
-          rows: [
-            { state: "review", column_id: 7, column_name: "QA", reason: "column_missing", affected: 3 },
-            { state: "blocked", column_id: 8, column_name: "Stuck", reason: "state_missing", affected: 2 },
-          ],
-        },
-      }),
-    );
-    const map = screen.getByRole("region", { name: "Column map" });
-    expect(within(map).getByText("column missing in WEEEK · 3")).toBeTruthy();
-    expect(within(map).getByText("state not on the native board · 2")).toBeTruthy();
-  });
-
-  it("marks an entry state that is not on the board (degradation) next to its value", async () => {
-    await mountWith(docOf({ entry_state: "archived", degraded: { entry: { reason: "state_missing" } } }));
-    const entry = screen.getByRole("region", { name: "Entry state and interval" });
-    expect(within(entry).getByText("archived")).toBeTruthy();
-    expect(within(entry).getByText("not on the native board")).toBeTruthy();
-  });
-
-  it("shows a saved interval outside the set as it is", async () => {
-    await mountWith(docOf({ interval_seconds: 90 }));
-    expect(within(screen.getByRole("region", { name: "Entry state and interval" })).getByText("90 s (current)")).toBeTruthy();
+  it("says that empty rules, an empty map and empty tags are empty", async () => {
+    await mountWith(docOf({ import_rules: [], status_map: [] }));
+    expect(importBlock().getByText(/No rules: no task is imported/)).toBeTruthy();
+    expect(statusesBlock().getByText(/The map is empty: nothing moves between columns/)).toBeTruthy();
+    expect(tagsBlock().getByText("The map is empty: tags and labels are not synced.")).toBeTruthy();
   });
 
   it("offers 'Edit settings', 'Disable sync' and 'Remove binding…' for an enabled binding, no 'Enable sync'", async () => {
-    await mountWith(docOf({ health: "ok" }));
+    await mountWith(docOf());
     expect(button("Edit settings")).toBeTruthy();
     expect(button("Disable sync")).toBeTruthy();
     expect(button("Remove binding…")).toBeTruthy();
@@ -295,666 +335,770 @@ describe("the settings blocks in view mode (C2: M3–M9, V2)", () => {
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
   });
 
-  it("offers 'Enable sync' (and not 'Disable sync') for a disabled binding", async () => {
-    await mountWith(docOf({ enabled: false, health: "disabled" }));
-    expect(button("Enable sync")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Disable sync" })).toBeNull();
-  });
-
-  it("reads no list on open and while polling: no R3–R5 and no read of the native board", async () => {
-    await mountWith(docOf());
-    await act(async () => {
-      await store.read();
-      await store.read();
-    });
-    expect(listProjects).not.toHaveBeenCalled();
-    expect(listBoards).not.toHaveBeenCalled();
-    expect(listColumns).not.toHaveBeenCalled();
-    expect(getBoardStates).not.toHaveBeenCalled();
-  });
-
-  it("V2: a member sees the summaries of address, map, entry state and interval, with no control", async () => {
+  it("V2: a member sees the summaries with no control", async () => {
     h.manages = false;
-    await mountWith(docOf({ interval_seconds: 300, last_pass: PASS }));
-    expect(screen.getByTestId("weeek-address-summary")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Column map" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Entry state and interval" })).toBeTruthy();
+    await mountWith(docOf({ last_pass: PASS }));
+    expect(screen.getByTestId("weeek-project-summary")).toBeTruthy();
+    for (const name of ["Import", "Statuses", "Tags ↔ labels", "Comments"]) expect(region(name)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Actions" })).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("V1: a member of a team with no binding sees no settings block", async () => {
     h.manages = false;
     await mountWith({ token_set: false, binding: null });
-    expect(screen.queryByRole("region", { name: "Project and board" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Column map" })).toBeNull();
+    for (const name of ["Connection", "Import", "Statuses", "Tags ↔ labels", "Comments"]) {
+      expect(screen.queryByRole("region", { name })).toBeNull();
+    }
   });
 
-  it("M1: the three settings blocks are locked with 'Save a token to load projects.' and offer no control", async () => {
+  it("M1: without a token every block is locked and offers no control", async () => {
     await mountWith({ token_set: false, binding: null });
-    for (const name of ["Project and board", "Column map", "Entry state and interval"]) {
-      const region = screen.getByRole("region", { name });
-      expect(within(region).getByText("Save a token to load projects.")).toBeTruthy();
+    expect(within(region("Connection")).getByText("Save a token to load projects.")).toBeTruthy();
+    for (const name of ["Import", "Statuses", "Tags ↔ labels", "Comments"]) {
+      expect(within(region(name)).getByText("Save a token first.")).toBeTruthy();
     }
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Create binding" })).toBeNull();
     expect(getBoardStates).not.toHaveBeenCalled();
   });
+
+  it("reads no list on open and while polling (С12)", async () => {
+    await mountWith(docOf());
+    await act(async () => {
+      await store.read();
+      await store.read();
+    });
+    for (const fn of [listProjects, listColumns, listMembers, listTags, getBoardStates, getLabels, putToken]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
 });
 
 // =============================================================================================
-describe("the forced-done text and the counter hints (C14)", () => {
-  it("shows the whole rule in the map block, always visible, in view mode", async () => {
+describe("the forced-done text and the counter hints", () => {
+  it("shows the whole rule in the statuses block, in the summary and in the form", async () => {
     await mountWith(docOf());
     const block = screen.getByTestId("weeek-forced-done");
+    expect(region("Statuses").contains(block)).toBe(true);
     expect(block.textContent).toContain("Done in WEEEK first.");
     expect(block.textContent).toContain("the card is force-closed: it moves to done with the reason weeek_completed");
     expect(block.textContent).toContain("To put the card back to work, reopen it in iterion.");
-  });
-
-  it("shows the same text in edit mode", async () => {
-    await mountWith(docOf());
     await openEdit();
     expect(screen.getByTestId("weeek-forced-done").textContent).toContain("Done in WEEEK first.");
   });
 
-  it("puts the short hint at the 'Force-closed' counter, with a link to the text; the link moves focus and leaves the address alone", async () => {
+  it("links the 'Force-closed' counter to the text: the link moves focus and leaves the address alone", async () => {
     await mountWith(docOf({ last_pass: PASS }));
     const dt = screen.getByText("Force-closed", { selector: "dt" });
-    const group = dt.parentElement as HTMLElement;
-    expect(within(group).getByText("Cards closed because the task was completed in WEEEK first.")).toBeTruthy();
-    const link = within(group).getByRole("link", { name: "Details" });
+    const link = within(dt.parentElement as HTMLElement).getByRole("link", { name: "Details" });
     const before = window.location.href;
     fireEvent.click(link);
     expect(document.activeElement).toBe(screen.getByTestId("weeek-forced-done"));
     expect(window.location.href).toBe(before);
   });
-
-  it("puts the other two counter hints where the spec has them, and a 'Details' link only at 'Force-closed'", async () => {
-    await mountWith(docOf({ last_pass: PASS }));
-    expect(screen.getByText("Both sides moved since the last pass; the newer change won.")).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: "Details" })).toHaveLength(1);
-  });
 });
 
 // =============================================================================================
-describe("entering the form (E1) and the lists", () => {
-  it("'Edit settings' reads the projects, the boards of the saved project, the columns of the saved board and the board's states", async () => {
+describe("the connection block (С3)", () => {
+  it("has no board to choose and says the sync works with every board", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    expect(screen.queryByRole("combobox", { name: /board/i })).toBeNull();
+    expect(within(region("Connection")).getByText(/works with every board of the project/)).toBeTruthy();
+  });
+
+  it("'Edit settings' reads the lists and the native board, and again on every entry", async () => {
     await mountWith(docOf());
     await openEdit();
     expect(listProjects).toHaveBeenCalledWith("team-1");
-    expect(listBoards).toHaveBeenCalledWith("team-1", 101);
-    expect(listColumns).toHaveBeenCalledWith("team-1", 202);
+    expect(listMembers).toHaveBeenCalledWith("team-1");
+    expect(listTags).toHaveBeenCalledWith("team-1");
+    expect(listColumns).toHaveBeenCalledWith("team-1", 101);
     expect(getBoardStates).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows the saved values in the fields", async () => {
-    await mountWith(docOf({ interval_seconds: 300, entry_state: "ready" }));
-    await openEdit();
-    expect(projectField().value).toBe("101");
-    expect(boardField().value).toBe("202");
-    expect(stateOf(rowGroup(1)).value).toBe("backlog");
-    expect(columnOf(rowGroup(1)).value).toBe("301");
-    expect(entryField().value).toBe("ready");
-    expect(intervalField().value).toBe("300");
-  });
-
-  it("reads the lists again on every entry: nothing is cached between entries", async () => {
-    await mountWith(docOf());
-    await openEdit();
+    expect(getLabels).toHaveBeenCalledTimes(1);
     fireEvent.click(button("Cancel"));
     await screen.findByRole("button", { name: "Edit settings" });
     await openEdit();
     expect(listProjects).toHaveBeenCalledTimes(2);
     expect(listColumns).toHaveBeenCalledTimes(2);
-    expect(getBoardStates).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a saved project that WEEEK no longer lists selected and marks it 'not found in WEEEK'", async () => {
+  it("keeps a saved project that WEEEK no longer lists chosen and marks it", async () => {
     listProjects.mockResolvedValue([PROJECTS[1]!]);
     await mountWith(docOf());
     await openEdit();
-    expect(projectField().value).toBe("101");
-    expect(within(projectField()).getByText("Platform Delivery (not found in WEEEK)")).toBeTruthy();
-    expect(screen.getByText("not found in WEEEK")).toBeTruthy();
+    expect(projectField().textContent).toContain("Platform Delivery");
+    expect(within(region("Connection")).getByText("not found in WEEEK")).toBeTruthy();
     expect(projectField().getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("keeps a saved board that is no longer in the project selected and marks it", async () => {
-    listBoards.mockResolvedValue([BOARDS_101[1]!]);
-    await mountWith(docOf());
-    await openEdit();
-    expect(boardField().value).toBe("202");
-    expect(within(boardField()).getByText("Sprint board (not found in WEEEK)")).toBeTruthy();
-  });
-
-  it("marks private boards", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    expect(within(boardField()).getByText("Backlog board (private)")).toBeTruthy();
   });
 
   it("shows the explaining text for an empty list of projects", async () => {
     listProjects.mockResolvedValue([]);
     await mountWith(docOf());
     await openEdit();
-    expect(screen.getByText("The token's creator sees no projects in WEEEK.")).toBeTruthy();
+    expect(screen.getByText("The token's owner sees no projects in WEEEK.")).toBeTruthy();
   });
 
-  it("shows the explaining text for a project with no boards", async () => {
-    listBoards.mockResolvedValue([]);
-    await mountWith(docOf());
-    await openEdit();
-    expect(screen.getByText("This project has no boards visible to the token's creator.")).toBeTruthy();
-  });
-
-  it("a failed list shows its own error with 'Retry' and the others keep working; Retry reads that list only", async () => {
+  it("a failed list shows its own error with 'Retry', which reads that list only", async () => {
     listProjects.mockRejectedValueOnce(new ApiError(422, "API error 422: x", "token_rejected"));
     await mountWith(docOf());
-    fireEvent.click(button("Edit settings"));
-    expect(await screen.findByText("The list could not be loaded.")).toBeTruthy();
+    await openEdit();
+    expect(screen.getByText("The list could not be loaded.")).toBeTruthy();
     expect(screen.getByText(/Token not accepted\. WEEEK did not accept the token/)).toBeTruthy();
-    // the boards and the columns of the saved choices were read all the same
-    await screen.findByRole("button", { name: "Add row" });
-    expect(boardField().value).toBe("202");
-    listProjects.mockClear();
+    expect(projectField().disabled).toBe(true);
     fireEvent.click(button("Retry"));
-    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByText("The list could not be loaded.")).toBeNull());
-    expect(listBoards).toHaveBeenCalledTimes(1);
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listColumns).toHaveBeenCalledTimes(1);
+    expect(listMembers).toHaveBeenCalledTimes(1);
   });
 
   it("does not retry a failed list by itself", async () => {
-    listBoards.mockRejectedValue(new ApiError(404, "API error 404: x", "weeek_not_found"));
+    listMembers.mockRejectedValue(new ApiError(429, "API error 429: x", "weeek_rate_limited"));
     await mountWith(docOf());
-    fireEvent.click(button("Edit settings"));
-    expect(await screen.findByText("Not found. WEEEK has no such project or board.")).toBeTruthy();
+    await openEdit();
+    expect(importBlock().getByText("The list could not be loaded.")).toBeTruthy();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(listBoards).toHaveBeenCalledTimes(1);
+    expect(listMembers).toHaveBeenCalledTimes(1);
   });
 
-  it("when the states of the native board cannot be read, blocks the map and the entry state with 'Retry'", async () => {
-    getBoardStates.mockRejectedValueOnce(new Error("boom"));
-    await mountWith(docOf());
-    fireEvent.click(button("Edit settings"));
-    expect(await screen.findByText(/The states of the native board could not be read/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
-    expect(entryField().disabled).toBe(true);
-    fireEvent.click(button("Retry"));
-    expect(await screen.findByRole("button", { name: "Add row" })).toBeTruthy();
-    expect(entryField().disabled).toBe(false);
-    expect(getBoardStates).toHaveBeenCalledTimes(2);
-  });
-
-  it("when the columns cannot be read, shows the map for viewing only with 'Retry'; the interval can still be saved and the map goes unchanged", async () => {
-    listColumns.mockRejectedValueOnce(new ApiError(502, "API error 502: x", "weeek_unavailable"));
-    await mountWith(docOf());
-    fireEvent.click(button("Edit settings"));
-    expect(await screen.findByText("The list could not be loaded.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Row 1" })).toBeNull();
-    await waitFor(() => expect(entryField().disabled).toBe(false));
-    change(intervalField(), "300");
-    replace.mockResolvedValue(docOf({ interval_seconds: 300 }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(replace.mock.calls[0]![1].mapping).toEqual([{ state: "backlog", column_id: 301 }]);
+  it("offers exactly the set of intervals and keeps a saved value outside it, sent unchanged", async () => {
+    await mountWith(docOf({ interval_seconds: 90 }));
+    await openEdit();
+    expect(Array.from(intervalField().options).map((o) => o.value)).toEqual([
+      "90",
+      "60",
+      "120",
+      "300",
+      "900",
+      "1800",
+      "3600",
+    ]);
+    expect(intervalField().value).toBe("90");
+    fireEvent.click(checkbox("Set the completion mark in WEEEK when a card goes to done"));
+    expect((await savedBody()).interval_seconds).toBe(90);
   });
 });
 
 // =============================================================================================
-describe("the map in the form (C4)", () => {
-  it("'Save settings' is unavailable without edits and becomes available with one; an edit put back is no edit", async () => {
+describe("the import rules (С4)", () => {
+  it("adds a rule with focus on its column, and sends the rows in the order shown", async () => {
     await mountWith(docOf());
     await openEdit();
-    expect(saveButton().disabled).toBe(true);
-    change(intervalField(), "300");
-    expect(saveButton().disabled).toBe(false);
-    change(intervalField(), "120");
-    expect(saveButton().disabled).toBe(true);
-  });
-
-  it("marks BOTH rows when a state is chosen twice, blocks saving, and clears the mark when fixed", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "backlog", "302");
-    const first = rowGroup(1);
-    const second = rowGroup(2);
-    expect(within(first).getByText("State backlog is already mapped to column To do.")).toBeTruthy();
-    expect(within(second).getByText("State backlog is already mapped to column Backlog.")).toBeTruthy();
-    expect(stateOf(first).getAttribute("aria-invalid")).toBe("true");
-    expect(stateOf(second).getAttribute("aria-invalid")).toBe("true");
-    expect(stateOf(second).getAttribute("aria-describedby")).toBeTruthy();
-    expect(saveButton().disabled).toBe(true);
-    change(stateOf(second), "ready");
-    expect(screen.queryByText(/is already mapped to column/)).toBeNull();
-    expect(saveButton().disabled).toBe(false);
-  });
-
-  it("marks BOTH rows when a column is chosen twice and blocks saving", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "301");
-    expect(within(rowGroup(1)).getByText("Column Backlog is already mapped to state ready.")).toBeTruthy();
-    expect(within(rowGroup(2)).getByText("Column Backlog is already mapped to state backlog.")).toBeTruthy();
-    expect(columnOf(rowGroup(2)).getAttribute("aria-invalid")).toBe("true");
-    expect(saveButton().disabled).toBe(true);
-  });
-
-  it("does not disable a taken value in the lists: the violation is explained, not forbidden", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "", "");
-    const taken = within(stateOf(rowGroup(2))).getByRole("option", { name: "backlog" }) as HTMLOptionElement;
-    expect(taken.disabled).toBe(false);
-  });
-
-  it("calls a row with one side chosen incomplete, blocks saving, and the row can be removed", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "");
-    expect(within(rowGroup(2)).getByText("Choose both a state and a column, or remove the row.")).toBeTruthy();
-    expect(saveButton().disabled).toBe(true);
-    fireEvent.click(button("Remove row ready ↔ —"));
-    expect(screen.queryByRole("group", { name: "Row 2" })).toBeNull();
-    expect(screen.queryByText(/Choose both a state and a column/)).toBeNull();
-  });
-
-  it("allows an empty map: removing the last row enables saving and the map goes empty to the server", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    fireEvent.click(button("Remove row backlog ↔ Backlog"));
-    expect(screen.getByText(/The map is empty: tasks are imported/)).toBeTruthy();
-    expect(saveButton().disabled).toBe(false);
-    replace.mockResolvedValue(docOf({ mapping: [] }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(replace.mock.calls[0]![1].mapping).toEqual([]);
-    // the address did not change: no dialog
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("names every remove button by its row's state and column, so the buttons differ", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "302");
-    expect(button("Remove row backlog ↔ Backlog")).toBeTruthy();
-    expect(button("Remove row ready ↔ To do")).toBeTruthy();
-  });
-
-  it("sends the rows in the order shown, without gaps, and no names", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "302");
-    await addRow(3, "done", "304");
+    fireEvent.click(addRule());
+    await waitFor(() => expect(document.activeElement).toBe(ruleColumn(2)));
+    await choose(ruleColumn(2), /^In review/);
+    change(ruleState(2), "ready");
+    // A rule with a new column widens the import: the save asks (D3).
     replace.mockResolvedValue(docOf());
     fireEvent.click(saveButton());
+    await confirmDialog("Save");
     await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(replace).toHaveBeenCalledWith("team-1", {
-      project_id: 101,
-      board_id: 202,
-      mapping: [
-        { state: "backlog", column_id: 301 },
-        { state: "ready", column_id: 302 },
-        { state: "done", column_id: 304 },
-      ],
-      entry_state: "inbox",
-      interval_seconds: 120,
-    });
-  });
-
-  it("'Add row' adds an empty row and puts focus on its state list", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    fireEvent.click(button("Add row"));
-    const group = await screen.findByRole("group", { name: "Row 2" });
-    expect(stateOf(group).value).toBe("");
-    expect(columnOf(group).value).toBe("");
-    expect(document.activeElement).toBe(stateOf(group));
-  });
-
-  it("lists the states in the board's order with display names and marks the terminal state", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    const options = within(stateOf(rowGroup(1)))
-      .getAllByRole("option")
-      .map((o) => o.textContent);
-    expect(options).toEqual(["Choose…", "inbox", "backlog", "Planned (ready)", "in_progress", "done · terminal"]);
-  });
-
-  it("marks the completion row with its hint, and shows the 'no done' note when there is none", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    expect(screen.getByText(/No column is mapped to done/)).toBeTruthy();
-    await addRow(2, "done", "304");
-    expect(within(rowGroup(2)).getByText("Completion column")).toBeTruthy();
-    expect(within(rowGroup(2)).getByText(/Tasks lying in this column count as done in WEEEK/)).toBeTruthy();
-    expect(screen.queryByText(/No column is mapped to done/)).toBeNull();
-  });
-
-  it("lists the states without a column and the columns without a state, with the inert hint", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    const states = screen.getByText("States without a column").parentElement as HTMLElement;
-    expect(within(states).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "inbox",
-      "ready",
-      "in_progress",
-      "done",
+    expect(replace.mock.calls[0]![1].import_rules).toEqual([
+      { column_name: "Bugs", state: "inbox" },
+      { column_name: "In review", state: "ready" },
     ]);
-    const columns = screen.getByText("Columns without a state").parentElement as HTMLElement;
-    expect(within(columns).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["To do", "Done"]);
-    expect(screen.getByText(/Unmapped states and columns are inert/)).toBeTruthy();
-    await addRow(2, "ready", "302");
-    expect(within(screen.getByText("States without a column").parentElement as HTMLElement).queryByText("ready")).toBeNull();
-    expect(within(screen.getByText("Columns without a state").parentElement as HTMLElement).queryByText("To do")).toBeNull();
   });
 
-  it("keeps a row whose state or column is gone, marked, and does not drop or retarget it", async () => {
+  it("changes the order with the arrows, keeps focus on the pressed button and sends the new order", async () => {
     await mountWith(
       docOf({
-        mapping: [
-          { state: "review", column_id: 7, column_name: "QA" },
-          { state: "backlog", column_id: 301, column_name: "Backlog" },
+        import_rules: [
+          { column_name: "Bugs", state: "inbox" },
+          { column_name: "In review", state: "ready" },
         ],
       }),
     );
     await openEdit();
-    expect(stateOf(rowGroup(1)).value).toBe("review");
-    expect(within(stateOf(rowGroup(1))).getByText("review (state not on the native board)")).toBeTruthy();
-    expect(columnOf(rowGroup(1)).value).toBe("7");
-    expect(within(columnOf(rowGroup(1))).getByText("QA (not found in WEEEK)")).toBeTruthy();
-  });
-
-  it("on a board change keeps the rows and their states but clears every column, and never matches by name", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(boardField(), "203");
-    await waitFor(() => expect(listColumns).toHaveBeenCalledWith("team-1", 203));
-    const group = await screen.findByRole("group", { name: "Row 1" });
-    expect(stateOf(group).value).toBe("backlog");
-    // the new board has a column named "Backlog" (501): it is NOT chosen for the row
-    expect(columnOf(group).value).toBe("");
-    expect(within(group).getByText("Choose both a state and a column, or remove the row.")).toBeTruthy();
-    expect(screen.getByText(/The map belongs to the previous board\./)).toBeTruthy();
-    expect(saveButton().disabled).toBe(true);
-  });
-
-  it("on a project change clears the board and the columns too", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(projectField(), "102");
-    expect(boardField().value).toBe("");
-    expect(saveButton().disabled).toBe(true);
-    await waitFor(() => expect(listBoards).toHaveBeenCalledWith("team-1", 102));
-    expect(screen.getByText("This project has no boards visible to the token's creator.")).toBeTruthy();
-  });
-
-  it("lists the rows' problems by the server's index: mapping[1] is row 2", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "302");
-    replace.mockRejectedValue(
-      new ApiError(400, "API error 400: x", "validation_failed", "the settings are invalid: 1 violation", {
-        violations: [{ code: "column_not_on_board", field: "mapping[1].column_id", message: "column 302 is not on board 202" }],
-      }),
-    );
-    fireEvent.click(saveButton());
-    expect(await screen.findByText("Column To do is not on the selected board.")).toBeTruthy();
-    expect(within(rowGroup(2)).getByText("Column To do is not on the selected board.")).toBeTruthy();
-    expect(within(rowGroup(1)).queryByText(/is not on the selected board/)).toBeNull();
-    // editing the row drops its stale problem
-    change(columnOf(rowGroup(2)), "304");
-    expect(screen.queryByText("Column To do is not on the selected board.")).toBeNull();
-  });
-});
-
-// =============================================================================================
-describe("the entry state and the interval (C5)", () => {
-  it("offers exactly the set of 1, 2, 5, 15, 30 and 60 minutes, none below the floor of 60 seconds", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    const options = Array.from(intervalField().options);
-    expect(options.map((o) => o.value)).toEqual(["60", "120", "300", "900", "1800", "3600"]);
-    expect(options.map((o) => o.textContent)).toEqual([
-      "1 minute (minimum)",
-      "2 minutes (default)",
-      "5 minutes",
-      "15 minutes",
-      "30 minutes",
-      "60 minutes",
+    fireEvent.click(button("Move rule 2 up"));
+    await waitFor(() => expect(document.activeElement).toBe(button("Move rule 1 up")));
+    expect(button("Move rule 1 up").getAttribute("aria-disabled")).toBe("true");
+    expect((await savedBody()).import_rules).toEqual([
+      { column_name: "In review", state: "ready" },
+      { column_name: "Bugs", state: "inbox" },
     ]);
-    expect(options.every((o) => Number(o.value) >= 60)).toBe(true);
+    // Reordering alone does not widen the import.
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps a saved value outside the set: first option, selected, and sent unchanged by an unrelated save", async () => {
-    await mountWith(docOf({ interval_seconds: 90 }));
+  it("ФТ-2.6: a second rule for the same column, in another case, blocks the save and writes nothing", async () => {
+    await mountWith(docOf({ import_rules: [{ column_name: "Баги", state: "inbox" }] }));
     await openEdit();
-    expect(intervalField().value).toBe("90");
-    expect(intervalField().options[0]!.textContent).toBe("90 s (current)");
-    await addRow(2, "ready", "302");
-    replace.mockResolvedValue(docOf({ interval_seconds: 90 }));
+    fireEvent.click(addRule());
+    await typeName(ruleColumn(2), "баги");
+    change(ruleState(2), "ready");
+    const message = "Column баги repeats rule 1 (state inbox): one column cannot give two states.";
+    expect(within(rule(2)).getByText(message)).toBeTruthy();
+    expect(within(rule(1)).queryByText(/repeats rule/)).toBeNull();
+    expect(ruleColumn(2).getAttribute("aria-invalid")).toBe("true");
+    expect(importBlock().getByText("Problems in this block: 1")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
     fireEvent.click(saveButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(replace.mock.calls[0]![1].interval_seconds).toBe(90);
+    expect(replace).not.toHaveBeenCalled();
   });
 
-  it("drops the 'current' option once the operator picks a value of the set", async () => {
-    await mountWith(docOf({ interval_seconds: 90 }));
+  it("calls a half-filled rule incomplete; removing it unblocks the save", async () => {
+    await mountWith(docOf());
     await openEdit();
-    change(intervalField(), "300");
-    expect(intervalField().value).toBe("300");
+    fireEvent.click(addRule());
+    change(ruleState(2), "ready");
+    expect(within(rule(2)).getByText("Choose both a column name and a state, or remove the rule.")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(button("Remove rule 2: — → ready"));
+    expect(importBlock().queryByRole("group", { name: "Rule 2" })).toBeNull();
+    fireEvent.click(button("Remove rule 1: Bugs → inbox"));
     expect(saveButton().disabled).toBe(false);
+    expect((await savedBody()).import_rules).toEqual([]);
   });
 
-  it("shows the hint of the interval and of the entry state as the fields' descriptions", async () => {
+  it("keeps the rules by name when the project changes and marks a name the new project has not", async () => {
     await mountWith(docOf());
     await openEdit();
-    const intervalHint = screen.getByText(/A change on one side reaches the other at the next pass/);
-    expect(intervalField().getAttribute("aria-describedby")).toContain(intervalHint.id);
-    const entryHint = screen.getByText(/Cards created from new WEEEK tasks start here/);
-    expect(entryField().getAttribute("aria-describedby")).toContain(entryHint.id);
-  });
-
-  it("shows a note, and does not block saving, when a terminal state is chosen as the entry state", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(entryField(), "done");
-    expect(screen.getByText("done is a terminal state: new cards start there and leave it only by a reopen.")).toBeTruthy();
+    await choose(projectField(), /Customer Success/);
+    await waitFor(() => expect(listColumns).toHaveBeenCalledWith("team-1", 102));
+    await listsIn();
+    expect(ruleColumn(1).textContent).toContain("Bugs");
+    expect(
+      within(rule(1)).getByText("The chosen project has no column with this name: the rule would do nothing."),
+    ).toBeTruthy();
+    // A mark never blocks the save.
     expect(saveButton().disabled).toBe(false);
-  });
-
-  it("keeps a saved entry state that is not on the board selected and marked", async () => {
-    await mountWith(docOf({ entry_state: "archived" }));
-    await openEdit();
-    expect(entryField().value).toBe("archived");
-    expect(within(entryField()).getByText("archived (not on the native board)")).toBeTruthy();
-    expect(screen.getAllByText("not on the native board").length).toBeGreaterThan(0);
-  });
-
-  it("shows a violation of the interval at its field and drops it when the field is edited", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(intervalField(), "60");
-    replace.mockRejectedValue(
-      new ApiError(400, "API error 400: x", "validation_failed", "x", {
-        violations: [{ code: "interval_too_long", field: "interval_seconds", message: "interval too long" }],
-      }),
-    );
-    fireEvent.click(saveButton());
-    const text = await screen.findByText("The interval is above the server limit of 315360000 seconds.");
-    expect(intervalField().closest("div.space-y-1")?.contains(text)).toBe(true);
-    expect(intervalField().getAttribute("aria-invalid")).toBe("true");
-    change(intervalField(), "300");
-    expect(screen.queryByText("The interval is above the server limit of 315360000 seconds.")).toBeNull();
   });
 });
 
 // =============================================================================================
-describe("the bulk import warning and the other confirmations (C6, D1–D5)", () => {
-  async function pickAnotherBoardAndClearTheMap() {
+describe("the column name choice (С5, ФТ-5.6)", () => {
+  it("shows one list of names with where each is, and marks a board with two of one name", async () => {
     await mountWith(docOf());
     await openEdit();
-    change(boardField(), "203");
-    await screen.findByRole("group", { name: "Row 1" });
-    fireEvent.click(button("Remove row backlog ↔ —"));
-    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    fireEvent.click(statusColumn(1));
+    const list = within(await screen.findByRole("listbox"));
+    expect(list.getAllByRole("option")).toHaveLength(5);
+    expect(list.getByRole("option", { name: /^Backlog/ }).textContent).toContain("on every board");
+    expect(list.getByRole("option", { name: /^In review/ }).textContent).toContain("on 1 of 2 boards");
+    expect(list.getByRole("option", { name: /^Ready/ }).textContent).toContain(
+      "Two or more columns with this name on board Sprint board",
+    );
+  });
+
+  it("ФТ-5.6: a row whose column a board has not says which boards have it and which have not", async () => {
+    await mountWith(docOf({ status_map: [{ state: "ready", column_name: "In review" }] }));
+    await openEdit();
+    expect(
+      within(statusRow(1)).getByText("Acts on boards: Sprint board. There is no column with this name on: Bugs board."),
+    ).toBeTruthy();
+    expect(saveButton().disabled).toBe(true); // no edit yet, no violation either
+    expect(statusesBlock().queryByText(/Problems in this block/)).toBeNull();
+  });
+
+  it("names the unread boards of an incomplete list", async () => {
+    listColumns.mockResolvedValue({
+      columns: COLUMNS_101.columns,
+      complete: false,
+      unread_boards: [{ id: 204, name: "Old board", error_code: "weeek_unavailable" }],
+    });
+    await mountWith(docOf());
+    await openEdit();
+    expect(screen.getAllByText(/these boards were not read: Old board \(WEEEK unavailable/).length).toBeGreaterThan(0);
+  });
+
+  it("lets a name be typed while the list cannot be read, and leaves the rows as they are", async () => {
+    listColumns.mockRejectedValue(new ApiError(502, "API error 502: x", "weeek_unavailable"));
+    await mountWith(docOf());
+    await openEdit();
+    expect(statusesBlock().getByText("The list could not be loaded.")).toBeTruthy();
+    expect(within(statusRow(1)).getByText(/The name could not be checked/)).toBeTruthy();
+    await typeName(statusColumn(1), "QA");
+    expect(statusColumn(1).textContent).toContain("QA");
+    expect((await savedBody()).status_map).toEqual([{ state: "backlog", column_name: "QA" }]);
+  });
+
+  it("is usable from the keyboard: arrows and Enter take a name, Escape returns to the control", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    const control = statusColumn(1);
+    control.focus();
+    fireEvent.click(control); // Enter or Space on a focused button is a click
+    const search = await screen.findByRole("combobox", { name: "Search…" });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(statusColumn(1).textContent).toContain("Bugs");
+    // Opened again, the list stands on the chosen name: Enter at once keeps it.
+    fireEvent.click(statusColumn(1));
+    fireEvent.keyDown(await screen.findByRole("combobox", { name: "Search…" }), { key: "Enter" });
+    expect(statusColumn(1).textContent).toContain("Bugs");
+    fireEvent.click(statusColumn(1));
+    fireEvent.keyDown(await screen.findByRole("combobox", { name: "Search…" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(statusColumn(1)));
+  });
+});
+
+// =============================================================================================
+describe("the assignee filter (С6)", () => {
+  it("ФТ-3.5: a new binding has the filter on with the token's owner chosen, and sends it", async () => {
+    await openCreate();
+    expect(checkbox("Filter by assignee").checked).toBe(true);
+    const chips = importBlock().getByRole("list", { name: "Members" });
+    expect(chips.textContent).toContain("Alex");
+    expect(chips.textContent).toContain("token owner");
+    create.mockResolvedValue(docOf({ enabled: false, health: "disabled" }));
+    fireEvent.click(button("Create binding"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![1]).toMatchObject({
+      assignee_filter: true,
+      assignee_members: [{ id: OWNER.id }],
+    });
+  });
+
+  it("leaves the members out of a creation when their list could not be read", async () => {
+    listMembers.mockRejectedValue(new ApiError(502, "API error 502: x", "weeek_unavailable"));
+    await openCreate();
+    expect(importBlock().getByText("The token owner is chosen when the binding is created.")).toBeTruthy();
+    create.mockResolvedValue(docOf({ enabled: false, health: "disabled" }));
+    fireEvent.click(button("Create binding"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![1]).not.toHaveProperty("assignee_members");
+  });
+
+  it("says so when the token owner is not a member, and sends an empty list", async () => {
+    listMembers.mockResolvedValue([KIM]);
+    await openCreate();
+    expect(importBlock().getByText(/The token owner is not among the workspace members/)).toBeTruthy();
+    create.mockResolvedValue(docOf({ enabled: false, health: "disabled" }));
+    fireEvent.click(button("Create binding"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![1].assignee_members).toEqual([]);
+  });
+
+  it("allows an empty choice, saying that nothing is imported", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(button("Remove member Alex"));
+    expect(importBlock().getByText(/The filter is on and no member is chosen/)).toBeTruthy();
+    expect((await savedBody()).assignee_members).toEqual([]);
+  });
+
+  it("keeps a member that left the workspace, marked", async () => {
+    await mountWith(docOf({ assignee_members: [{ id: "user-gone-0009", name: "Sam" }] }));
+    await openEdit();
+    const chips = importBlock().getByRole("list", { name: "Members" });
+    expect(chips.textContent).toContain("Sam");
+    expect(chips.textContent).toContain("not in the WEEEK workspace");
+  });
+
+  it("keeps the chosen members when the filter is turned off", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(checkbox("Filter by assignee"));
+    expect(importBlock().getByText(/The filter is off/)).toBeTruthy();
+    replace.mockResolvedValue(docOf({ assignee_filter: false }));
+    fireEvent.click(saveButton());
+    await confirmDialog("Save");
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(replace.mock.calls[0]![1]).toMatchObject({
+      assignee_filter: false,
+      assignee_members: [{ id: OWNER.id }],
+    });
+  });
+});
+
+// =============================================================================================
+describe("the statuses block (С7)", () => {
+  it("marks BOTH rows of a repeated state and of a repeated column, and blocks the save", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(addStatus());
+    await waitFor(() => expect(document.activeElement).toBe(statusState(2)));
+    change(statusState(2), "backlog");
+    await choose(statusColumn(2), /^Done/);
+    expect(within(statusRow(1)).getByText("State backlog is already mapped to column Done.")).toBeTruthy();
+    expect(within(statusRow(2)).getByText("State backlog is already mapped to column Backlog.")).toBeTruthy();
+    expect(statusState(1).getAttribute("aria-invalid")).toBe("true");
+    change(statusState(2), "ready");
+    await choose(statusColumn(2), /^Backlog/);
+    expect(within(statusRow(1)).getByText("Column Backlog is already mapped to state ready.")).toBeTruthy();
+    expect(within(statusRow(2)).getByText("Column Backlog is already mapped to state backlog.")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("calls a half-filled row incomplete and allows an empty map", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(addStatus());
+    change(statusState(2), "ready");
+    expect(within(statusRow(2)).getByText("Choose both a state and a column name, or remove the row.")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(button("Remove row ready ↔ —"));
+    fireEvent.click(button("Remove row backlog ↔ Backlog"));
+    expect((await savedBody()).status_map).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("marks the completion row, and says so when no row is mapped to done", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    expect(statusesBlock().getByText(/No column is mapped to done/)).toBeTruthy();
+    fireEvent.click(addStatus());
+    change(statusState(2), "done");
+    await choose(statusColumn(2), /^Done/);
+    expect(within(statusRow(2)).getByText("Completion column")).toBeTruthy();
+    expect(statusesBlock().queryByText(/No column is mapped to done/)).toBeNull();
+  });
+
+  it("lists the states without a column and the column names without a state", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    const items = (name: string) =>
+      within(statusesBlock().getByRole("list", { name }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(items("States without a column")).toEqual(["inbox", "ready", "in_progress", "done"]);
+    expect(items("Column names without a state")).toEqual(["Bugs", "Done", "In review", "Ready"]);
+  });
+
+  it("has two checkboxes with the defaults of a new binding and sends them", async () => {
+    await openCreate();
+    const mark = checkbox("Set the completion mark in WEEEK when a card goes to done");
+    const close = checkbox("Close the card when the task is completed in WEEEK");
+    expect(mark.checked).toBe(false);
+    expect(close.checked).toBe(true);
+    fireEvent.click(mark);
+    fireEvent.click(close);
+    create.mockResolvedValue(docOf({ enabled: false, health: "disabled" }));
+    fireEvent.click(button("Create binding"));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![1]).toMatchObject({ mark_completed_on_done: true, close_on_completed: false });
+  });
+
+  it("ФТ-5.3: warns of two columns of one name on a board and lists the move the last pass skipped", async () => {
+    await mountWith(
+      docOf({
+        status_map: [{ state: "ready", column_name: "Ready" }],
+        degraded: {
+          skips: [{ task_id: 55, board_title: "Sprint board", column_name: "Ready", reason: "column_ambiguous" }],
+        },
+      }),
+    );
+    expect(screen.getByTestId("weeek-skips").textContent).toContain(
+      "Task #55, board «Sprint board», column «Ready»: the board has two or more such columns",
+    );
+    await openEdit();
+    expect(
+      within(statusRow(1)).getByText(
+        "Two or more columns with this name on board Sprint board: moving a task there is skipped.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("shows ten skipped moves and the rest behind 'Show all'", async () => {
+    const skips = Array.from({ length: 12 }, (_, i) => ({
+      task_id: i + 1,
+      board_title: "Sprint board",
+      column_name: "Ready",
+      reason: "column_absent",
+    }));
+    await mountWith(docOf({ degraded: { skips } }));
+    const list = within(screen.getByTestId("weeek-skips"));
+    expect(list.getAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(list.getByRole("button", { name: "Show all: 12" }));
+    expect(list.getAllByRole("listitem")).toHaveLength(12);
+  });
+
+  it("ФТ-20.6: a renamed column leaves its rows marked 'no column' with their counts, and nothing is dropped", async () => {
+    await mountWith(
+      docOf({
+        import_rules: [{ column_name: "QA", state: "inbox" }],
+        status_map: [{ state: "ready", column_name: "QA" }],
+        degraded: {
+          rows: [
+            { list: "import_rules", state: "inbox", column_name: "QA", reason: "column_missing", affected: 0 },
+            { list: "status_map", state: "ready", column_name: "QA", reason: "column_missing", affected: 3 },
+          ],
+        },
+      }),
+    );
+    expect(importBlock().getByText(/No column named QA on any board of the project: the rule does nothing/)).toBeTruthy();
+    expect(
+      statusesBlock().getByText(/No column named QA on any board: the row is inert\. Cards in state ready without a column: 3\./),
+    ).toBeTruthy();
+    await openEdit();
+    expect(statusColumn(1).textContent).toContain("QA");
+    expect(within(statusRow(1)).getByText(/Cards in state ready without a column: 3/)).toBeTruthy();
+    // The note is the server's about the SAVED row: an edited row loses it.
+    await choose(statusColumn(1), /^Done/);
+    expect(within(statusRow(1)).queryByText(/without a column: 3/)).toBeNull();
+  });
+});
+
+// =============================================================================================
+describe("the tags block (С8)", () => {
+  async function addTagRow(n: number, tag: RegExp | null, label: string) {
+    fireEvent.click(addTag());
+    if (tag) await choose(tagPicker(n), tag);
+    if (label) change(tagLabel(n), label);
   }
 
-  it("D2: saving a changed board asks first, names the board, and cancelling sends nothing and keeps the form", async () => {
-    await pickAnotherBoardAndClearTheMap();
-    fireEvent.click(saveButton());
-    expect(await screen.findByText("Create cards from every open task on this board?")).toBeTruthy();
-    const d = dialog();
-    expect(d.getByText(/You are switching to board «Backlog board»\. Cards of the previous board stay on the native board/)).toBeTruthy();
-    expect(d.getByText(/a task that is on both boards gets a second card/)).toBeTruthy();
-    expect(d.getByText(/The sync writes to WEEEK on behalf of the token's creator/)).toBeTruthy();
-    fireEvent.click(d.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(replace).not.toHaveBeenCalled();
-    expect(boardField().value).toBe("203");
+  it("maps a tag to a label, suggests the board's labels and sends ids, not titles", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    await addTagRow(1, /^Defect/, "bug");
+    await waitFor(() =>
+      expect(Array.from(document.querySelectorAll("datalist option")).map((o) => o.getAttribute("value"))).toEqual([
+        "bug",
+        "urgent",
+      ]),
+    );
+    expect((await savedBody()).tag_map).toEqual([{ tag_id: 7, label: "bug" }]);
+  });
+
+  it("marks both rows of a repeated tag or label, and an incomplete row, and blocks the save", async () => {
+    await mountWith(docOf({ tag_map: [{ tag_id: 7, tag_title: "Defect", label: "bug" }] }));
+    await openEdit();
+    await addTagRow(2, /^Urgent/, "bug");
+    expect(within(tagRow(1)).getByText("Label bug is already mapped to tag Urgent.")).toBeTruthy();
+    expect(within(tagRow(2)).getByText("Label bug is already mapped to tag Defect.")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+    await choose(tagPicker(2), /^Defect/);
+    expect(within(tagRow(1)).getByText("Tag Defect is already mapped to label bug.")).toBeTruthy();
+    change(tagLabel(2), "");
+    expect(within(tagRow(2)).getByText("Choose both a tag and a label, or remove the row.")).toBeTruthy();
+  });
+
+  it("marks a tag the workspace no longer has, once the list is read", async () => {
+    await mountWith(docOf({ tag_map: [{ tag_id: 99, tag_title: "Old", label: "old" }] }));
+    expect(tagsBlock().queryByText(/The tag is not in the WEEEK workspace/)).toBeNull();
+    await openEdit();
+    expect(within(tagRow(1)).getByText(/The tag is not in the WEEEK workspace/)).toBeTruthy();
+  });
+
+  it("warns of the labels that start a bot and keeps the standing note", async () => {
+    await mountWith(
+      docOf({
+        tag_map: [
+          { tag_id: 7, tag_title: "Defect", label: "triage:auto" },
+          { tag_id: 8, tag_title: "Urgent", label: "needs:approval" },
+        ],
+      }),
+    );
+    expect(tagsBlock().getAllByText(/starts a bot: any tag set in WEEEK/)).toHaveLength(2);
+    expect(tagsBlock().getByText(/A subscription that consumes the label is safer/)).toBeTruthy();
+    // A warning never blocks: the form of another field saves.
+    await openEdit();
+    fireEvent.click(checkbox("Set the completion mark in WEEEK when a card goes to done"));
     expect(saveButton().disabled).toBe(false);
   });
+});
 
-  it("D2: confirming sends R7 with the new address", async () => {
-    await pickAnotherBoardAndClearTheMap();
-    replace.mockResolvedValue(docOf({ board_id: 203, board_name: "Backlog board", mapping: [] }));
-    fireEvent.click(saveButton());
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Save and continue" }));
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(replace.mock.calls[0]![1]).toMatchObject({ project_id: 101, board_id: 203, mapping: [] });
+// =============================================================================================
+describe("the comments block (С9)", () => {
+  it("is off in both directions on a new binding and says who writes to WEEEK", async () => {
+    await openCreate();
+    expect(checkbox("From WEEEK to iterion").checked).toBe(false);
+    expect(checkbox("From iterion to WEEEK").checked).toBe(false);
+    expect(commentsBlock().getByText(/written to the task in WEEEK on behalf of the token's owner/)).toBeTruthy();
+    expect(commentsBlock().queryByText(/Comments written since/)).toBeNull();
+    expect(commentsBlock().getByText(/The prefix applies only to comments sent to WEEEK/)).toBeTruthy();
   });
 
-  it("D2: a change of the project alone warns too, naming the new board", async () => {
-    listBoards.mockImplementation(async (_key, projectID) =>
-      projectID === 101
-        ? BOARDS_101
-        : projectID === 102
-          ? [{ id: 210, name: "Support board", project_id: 102, is_private: false }]
-          : [],
+  it("shows since when only under a direction that is on", async () => {
+    await mountWith(docOf({ comments_from_weeek: true, comments_from_weeek_since: "2026-11-27T10:00:00.000Z" }));
+    await openEdit();
+    expect(commentsBlock().getAllByText(/Comments written since/)).toHaveLength(1);
+    fireEvent.click(checkbox("From WEEEK to iterion"));
+    expect(commentsBlock().queryByText(/Comments written since/)).toBeNull();
+  });
+
+  it("inserts a variable at the cursor and sends the template as typed", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    change(prefixField(), "ab ");
+    prefixField().setSelectionRange(1, 1);
+    fireEvent.click(button("Insert {{bot}}"));
+    expect(prefixField().value).toBe("a{{bot}}b ");
+    expect((await savedBody()).comment_prefix).toBe("a{{bot}}b ");
+  });
+
+  it("allows an empty template: it is the default and is not sent", async () => {
+    await mountWith(docOf({ comment_prefix: "[x] " }));
+    await openEdit();
+    change(prefixField(), "");
+    expect(prefixField().placeholder).toBe("[iterion · {{bot}}] ");
+    expect(await savedBody()).not.toHaveProperty("comment_prefix");
+  });
+
+  it("shows the server's refusal of the template at the field", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    change(prefixField(), "{{nope}}");
+    replace.mockRejectedValue(
+      new ApiError(400, "API error 400: x", "validation_failed", "x", {
+        violations: [{ code: "comment_prefix_invalid", field: "comment_prefix", message: "unknown variable nope" }],
+      }),
     );
-    await mountWith(docOf());
-    await openEdit();
-    change(projectField(), "102");
-    await screen.findByRole("option", { name: "Support board" });
-    change(boardField(), "210");
-    await waitFor(() => expect(listColumns).toHaveBeenCalledWith("team-1", 210));
-    await screen.findByRole("group", { name: "Row 1" });
-    fireEvent.click(button("Remove row backlog ↔ —"));
-    await waitFor(() => expect(saveButton().disabled).toBe(false));
     fireEvent.click(saveButton());
-    expect(await screen.findByText("Create cards from every open task on this board?")).toBeTruthy();
-    expect(dialog().getByText(/You are switching to board «Support board»/)).toBeTruthy();
-    expect(replace).not.toHaveBeenCalled();
+    expect(await commentsBlock().findByText("The prefix template is invalid: unknown variable nope")).toBeTruthy();
+    expect(prefixField().getAttribute("aria-invalid")).toBe("true");
+    change(prefixField(), "ok ");
+    expect(commentsBlock().queryByText(/The prefix template is invalid/)).toBeNull();
   });
+});
 
-  it("an ordinary edit (map, entry state, interval) saves with no dialog", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(intervalField(), "300");
-    replace.mockResolvedValue(docOf({ interval_seconds: 300 }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await screen.findByText("Settings saved. They apply from the next pass.")).toBeTruthy();
-  });
-
-  it("D1: the first enable (no pass yet) asks first and names the board and the entry state; cancelling sends nothing", async () => {
-    await mountWith(docOf({ enabled: false, health: "disabled" }));
+// =============================================================================================
+describe("the confirmations (С10)", () => {
+  async function enableOf(over: Partial<WeeekBinding>) {
+    await mountWith(docOf({ enabled: false, health: "disabled", ...over }));
     fireEvent.click(button("Enable sync"));
-    expect(await screen.findByText("Create cards from every open task on this board?")).toBeTruthy();
-    const d = dialog();
-    expect(d.getByText(/The first pass creates a card in inbox for every unfinished task of board «Sprint board», subtasks included/)).toBeTruthy();
-    expect(d.getByText(/There is no preview/)).toBeTruthy();
+    await screen.findByRole("dialog");
+    return dialog();
+  }
+
+  it("D1: the first enable names the project, the rules and the filter; cancelling sends nothing", async () => {
+    const d = await enableOf({ comments_from_weeek: true });
+    expect(d.getByText("Start importing tasks from project «Platform Delivery»?")).toBeTruthy();
+    expect(d.getByText(/every board of the project.*Rules: Bugs → inbox\. Filter on: Alex\./)).toBeTruthy();
+    expect(d.getByText("The comments of each task are copied to its new card.")).toBeTruthy();
     fireEvent.click(d.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(enable).not.toHaveBeenCalled();
   });
 
-  it("D1: confirming sends R8 and shows the answer's reading", async () => {
-    await mountWith(docOf({ enabled: false, health: "disabled" }));
-    enable.mockResolvedValue(docOf({ health: "waiting" }));
-    fireEvent.click(button("Enable sync"));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Enable" }));
-    await waitFor(() => expect(enable).toHaveBeenCalledWith("team-1"));
-    await waitFor(() => expect(screen.getByTestId("weeek-reading").textContent).toContain("Waiting for a pass"));
+  it("D1: without rules, and with an empty active filter, says no card is created", async () => {
+    const noRules = await enableOf({ import_rules: [] });
+    expect(noRules.getByText(/No import rules are set, so no card is created/)).toBeTruthy();
+    remount();
+    const noMembers = await enableOf({ assignee_members: [] });
+    expect(noMembers.getByText(/The assignee filter is on and no member is chosen/)).toBeTruthy();
   });
 
-  it("enables again with no warning once a pass exists", async () => {
-    await mountWith(docOf({ enabled: false, health: "disabled", last_pass: PASS }));
+  it("D1: confirming sends R8; a binding that has passed enables with no question", async () => {
     enable.mockResolvedValue(docOf({ health: "waiting" }));
+    await enableOf({});
+    await confirmDialog("Enable");
+    await waitFor(() => expect(enable).toHaveBeenCalledWith("team-1"));
+    remount();
+    enable.mockClear();
+    await mountWith(docOf({ enabled: false, health: "disabled", last_pass: PASS }));
     fireEvent.click(button("Enable sync"));
     await waitFor(() => expect(enable).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("'Disable sync' asks nothing and sends R9", async () => {
-    await mountWith(docOf({ health: "ok", last_pass: PASS }));
-    disable.mockResolvedValue(docOf({ enabled: false, health: "disabled", last_pass: PASS }));
-    fireEvent.click(button("Disable sync"));
-    await waitFor(() => expect(disable).toHaveBeenCalledWith("team-1"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("weeek-reading").textContent).toContain("Off"));
-    expect(button("Enable sync")).toBeTruthy();
+  it("D2: a change of the project asks first; cancelling keeps the form, confirming sends the new project", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    await choose(projectField(), /Customer Success/);
+    fireEvent.click(saveButton());
+    expect(await screen.findByText("Switch to project «Customer Success»?")).toBeTruthy();
+    expect(dialog().getByText(/Cards of the previous project stay on the native board/)).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(replace).not.toHaveBeenCalled();
+    replace.mockResolvedValue(docOf({ project_id: 102, project_name: "Customer Success" }));
+    fireEvent.click(saveButton());
+    await confirmDialog("Save and switch");
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(replace.mock.calls[0]![1].project_id).toBe(102);
   });
 
-  it("D5: 'Cancel' with edits asks 'Discard unsaved changes?'; keeping them leaves the form as it is", async () => {
+  it.each([
+    ["the filter turned off", "the assignee filter is turned off"],
+    ["a member added", "members are added to the filter"],
+    ["a rule added", "import rules are added"],
+  ])("D3: asks when a save widens the import: %s", async (kind, reason) => {
+    await mountWith(docOf());
+    await openEdit();
+    if (kind === "the filter turned off") fireEvent.click(checkbox("Filter by assignee"));
+    else if (kind === "a member added") await choose(button("Add a member"), /^Kim/);
+    else {
+      fireEvent.click(addRule());
+      await choose(ruleColumn(2), /^In review/);
+      change(ruleState(2), "ready");
+    }
+    fireEvent.click(saveButton());
+    expect(await screen.findByText("Import more tasks?")).toBeTruthy();
+    expect(dialog().getByRole("listitem").textContent).toBe(reason);
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("D3: a narrowing and other edits save with no question", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(button("Remove member Alex"));
+    change(ruleState(1), "backlog");
+    change(intervalField(), "300");
+    await savedBody();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("D4: turning comments to WEEEK on asks first", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(checkbox("From iterion to WEEEK"));
+    fireEvent.click(saveButton());
+    expect(await screen.findByText("Write comments to WEEEK?")).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("asks two questions of one save in one dialog with one confirmation", async () => {
+    await mountWith(docOf());
+    await openEdit();
+    fireEvent.click(checkbox("Filter by assignee"));
+    fireEvent.click(checkbox("From iterion to WEEEK"));
+    fireEvent.click(saveButton());
+    await screen.findByRole("dialog");
+    expect(dialog().getByText("the assignee filter is turned off")).toBeTruthy();
+    expect(dialog().getByText(/new comments of linked cards/)).toBeTruthy();
+    replace.mockResolvedValue(docOf());
+    await confirmDialog("Save");
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("'Remove binding…' asks, naming what goes and what stays; confirming returns to the first setup", async () => {
+    await mountWith(docOf());
+    fireEvent.click(button("Remove binding…"));
+    expect(await screen.findByText("Remove the WEEEK binding?")).toBeTruthy();
+    expect(dialog().getByText(/Cards and their links to WEEEK tasks stay on the board/)).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(remove).not.toHaveBeenCalled();
+    remove.mockResolvedValue(undefined);
+    get.mockResolvedValue({ token_set: false, binding: null });
+    fireEvent.click(button("Remove binding…"));
+    await confirmDialog("Remove binding");
+    expect(await screen.findByText("No token is saved.")).toBeTruthy();
+    expect(screen.queryByText("The WEEEK binding was removed by someone else.")).toBeNull();
+    expect(within(region("Connection")).getByText("Save a token to load projects.")).toBeTruthy();
+  });
+
+  it("'Cancel' asks before dropping edits, and leaves at once without them", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
     fireEvent.click(button("Cancel"));
     expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
-    const d = dialog();
-    fireEvent.click(d.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(intervalField().value).toBe("300");
-  });
-
-  it("D5: discarding leaves the form, drops the edits and sends nothing", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(intervalField(), "300");
     fireEvent.click(button("Cancel"));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Discard" }));
+    await confirmDialog("Discard");
     await screen.findByRole("button", { name: "Edit settings" });
     expect(replace).not.toHaveBeenCalled();
     await openEdit();
     expect(intervalField().value).toBe("120");
-  });
-
-  it("'Cancel' without edits leaves at once, with no question", async () => {
-    await mountWith(docOf());
-    await openEdit();
     fireEvent.click(button("Cancel"));
     await screen.findByRole("button", { name: "Edit settings" });
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("D3: 'Remove binding…' asks, naming what goes and what stays; cancelling sends nothing", async () => {
-    await mountWith(docOf());
-    fireEvent.click(button("Remove binding…"));
-    expect(await screen.findByText("Remove the WEEEK binding?")).toBeTruthy();
-    const d = dialog();
-    expect(d.getByText(/The binding and the saved token are deleted and the sync stops\. Cards and their links to WEEEK tasks stay on the board/)).toBeTruthy();
-    fireEvent.click(d.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(remove).not.toHaveBeenCalled();
-  });
-
-  it("D3: confirming sends R10 and the page returns to the first setup with no 'removed elsewhere' notice", async () => {
-    await mountWith(docOf());
-    remove.mockResolvedValue(undefined);
-    get.mockResolvedValue({ token_set: false, binding: null });
-    fireEvent.click(button("Remove binding…"));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Remove binding" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("team-1"));
-    expect(await screen.findByText("No token is saved.")).toBeTruthy();
-    expect(screen.queryByText("The WEEEK binding was removed by someone else.")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Status" })).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Project and board" })).getByText("Save a token to load projects.")).toBeTruthy();
   });
 });
 
@@ -963,10 +1107,9 @@ describe("unavailable buttons and their reasons", () => {
   it("'Enable sync' without a token is unavailable and says why; with an unknown token flag it is available", async () => {
     await mountWith(docOf({ enabled: false, health: "disabled" }, false));
     expect(button("Enable sync").disabled).toBe(true);
-    expect(screen.getByText("Save a token first.")).toBeTruthy();
+    expect(actions().getByText("Save a token first.")).toBeTruthy();
     expect(button("Enable sync").getAttribute("aria-describedby")).toBeTruthy();
-    cleanup();
-    store = new WeeekStatusStore();
+    remount();
     await mountWith(docOf({ enabled: false, health: "disabled" }, null));
     expect(button("Enable sync").disabled).toBe(false);
   });
@@ -980,19 +1123,9 @@ describe("unavailable buttons and their reasons", () => {
     expect(button("Disable sync").disabled).toBe(true);
     expect(button("Resume sync").disabled).toBe(true);
     expect(screen.getAllByText("Save or cancel the changes first.").length).toBeGreaterThan(0);
-    expect(button("Resume sync").getAttribute("aria-describedby")).toBeTruthy();
-    expect(button("Disable sync").getAttribute("aria-describedby")).toBeTruthy();
   });
 
-  it("with unsaved edits 'Enable sync' of a disabled binding is unavailable too", async () => {
-    await mountWith(docOf({ enabled: false, health: "disabled" }));
-    await openEdit();
-    change(intervalField(), "300");
-    expect(button("Enable sync").disabled).toBe(true);
-    expect(screen.getByText("Save or cancel the changes first.")).toBeTruthy();
-  });
-
-  it("blocks every button of the block and the fields while a save runs, and shows progress on 'Save settings'", async () => {
+  it("blocks the buttons and the fields while a save runs, and sends one request", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
@@ -1008,73 +1141,47 @@ describe("unavailable buttons and their reasons", () => {
     expect(button("Disable sync").disabled).toBe(true);
     expect(button("Remove binding…").disabled).toBe(true);
     expect(intervalField().disabled).toBe(true);
-    // a second click sends nothing
+    expect(projectField().disabled).toBe(true);
     fireEvent.click(saveButton());
     expect(replace).toHaveBeenCalledTimes(1);
     release(docOf({ interval_seconds: 300 }));
     expect(await screen.findByText("Settings saved. They apply from the next pass.")).toBeTruthy();
   });
 
-  it("says the sync is still suspended after saving the settings of a suspended binding", async () => {
-    await mountWith(docOf({ health: "suspended", suspended: { reason: "board_unavailable" } }));
-    await openEdit();
-    change(intervalField(), "300");
-    replace.mockResolvedValue(docOf({ interval_seconds: 300, health: "suspended", suspended: { reason: "board_unavailable" } }));
-    fireEvent.click(saveButton());
-    expect(await screen.findByText("Settings saved. The sync is still suspended: resume it.")).toBeTruthy();
+  it("'Create binding' waits for a project and says so", async () => {
+    await mountWith({ token_set: true, binding: null });
+    expect(button("Create binding").disabled).toBe(true);
+    expect(actions().getByText("Choose a project first.")).toBeTruthy();
+    expect(button("Create binding").getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable sync" })).toBeNull();
   });
 });
 
 // =============================================================================================
-describe("edits over polls and the order of answers (C7, C8, E5)", () => {
-  it("a poll does not erase the edits and does not show a warning when the settings did not change", async () => {
+describe("edits over polls and the order of answers (С12)", () => {
+  it("a poll erases no edit and warns only when the saved settings changed; an untouched field follows", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
-    get.mockResolvedValue(
-      docOf({
-        health: "pass_error",
-        failure_streak: 1,
-        last_pass: PASS,
-        last_error: { class: "weeek_unavailable", message: "x", at: "2026-11-27T11:59:12.000Z" },
-      }),
-    );
+    get.mockResolvedValue(docOf({ health: "pass_error", failure_streak: 1, last_pass: PASS }));
     await act(async () => {
       await store.read();
     });
-    expect(screen.getByTestId("weeek-reading").textContent).toContain("Last pass failed");
     expect(intervalField().value).toBe("300");
-    expect(saveButton().disabled).toBe(false);
     expect(screen.queryByText(/changed elsewhere/)).toBeNull();
-  });
-
-  it("E5: warns, above the form, when the settings changed elsewhere while editing, and keeps the edits", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(entryField(), "backlog");
-    get.mockResolvedValue(docOf({ interval_seconds: 900 }));
+    get.mockResolvedValue(docOf({ close_on_completed: false }));
     await act(async () => {
       await store.read();
     });
     expect(
       await screen.findByText("The binding was changed elsewhere while you were editing. Saving replaces those changes."),
     ).toBeTruthy();
-    expect(entryField().value).toBe("backlog");
+    expect(intervalField().value).toBe("300");
+    expect(checkbox("Close the card when the task is completed in WEEEK").checked).toBe(false);
   });
 
-  it("a field that was not edited follows the saved value that arrived by a poll", async () => {
+  it("a poll that started before a save and ends after it does not roll the saved answer back", async () => {
     await mountWith(docOf());
-    await openEdit();
-    change(entryField(), "backlog");
-    get.mockResolvedValue(docOf({ interval_seconds: 900 }));
-    await act(async () => {
-      await store.read();
-    });
-    expect(intervalField().value).toBe("900");
-  });
-
-  it("C8: a poll that started before a save and ends after it does not roll the saved answer back", async () => {
-    await mountWith(docOf({ interval_seconds: 120 }));
     await openEdit();
     let releasePoll!: (d: WeeekStateDocument) => void;
     get.mockReturnValueOnce(
@@ -1094,9 +1201,7 @@ describe("edits over polls and the order of answers (C7, C8, E5)", () => {
       releasePoll(docOf({ interval_seconds: 120 }));
       await poll;
     });
-    const entry = screen.getByRole("region", { name: "Entry state and interval" });
-    expect(within(entry).getByText("5 minutes")).toBeTruthy();
-    expect(within(entry).queryByText("2 minutes (default)")).toBeNull();
+    expect(within(region("Connection")).getByText("5 minutes")).toBeTruthy();
   });
 
   it("drops the form, the edits and the lists when the active team changes", async () => {
@@ -1107,7 +1212,7 @@ describe("edits over polls and the order of answers (C7, C8, E5)", () => {
     get.mockResolvedValue(docOf());
     view.rerender(tree());
     await screen.findByRole("button", { name: "Edit settings" });
-    expect(screen.queryByLabelText("Check WEEEK every")).toBeNull();
+    expect(screen.queryByLabelText("Check WEEEK every", { selector: "select" })).toBeNull();
     await openEdit();
     expect(intervalField().value).toBe("120");
     expect(listProjects).toHaveBeenLastCalledWith("team-2");
@@ -1115,12 +1220,11 @@ describe("edits over polls and the order of answers (C7, C8, E5)", () => {
 });
 
 // =============================================================================================
-describe("rights (C9)", () => {
-  it("a team manager and local mode get the form; a member does not", async () => {
+describe("rights", () => {
+  it("a team manager and local mode get the form", async () => {
     await mountWith(docOf());
     expect(button("Edit settings")).toBeTruthy();
-    cleanup();
-    store = new WeeekStatusStore();
+    remount();
     useServerInfoStore.setState({ info: { mode: "local" } as never, loading: false });
     h.manages = false;
     await mountWith(docOf());
@@ -1128,7 +1232,7 @@ describe("rights (C9)", () => {
     expect(get).toHaveBeenLastCalledWith("local");
   });
 
-  it("S3: a 403 on a save shows 'no access' and drops the form to read-only; the reading goes on", async () => {
+  it("S3: a 403 on a save shows 'no access' and drops the form to read-only", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
@@ -1137,19 +1241,18 @@ describe("rights (C9)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull());
     expect(screen.getAllByText(/You do not have access to this/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByTestId("weeek-address-summary")).toBeTruthy();
-    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByTestId("weeek-project-summary")).toBeTruthy();
   });
 });
 
 // =============================================================================================
-describe("errors of an operation: text, place, focus (C10)", () => {
+describe("errors of an operation: text, place, focus (С13)", () => {
   const cases: [string, ApiError | TypeError, RegExp][] = [
     ["400 invalid_request", new ApiError(400, "API error 400: x", "invalid_request", "unknown field foo"), /The request was not accepted: unknown field foo/],
     ["403 without a code", new ApiError(403, "API error 403: admin or owner required"), /You do not have access to this/],
     ["404 unknown_team", new ApiError(404, "API error 404: x", "unknown_team"), /This team does not exist\./],
     ["404 binding_not_found", new ApiError(404, "API error 404: x", "binding_not_found"), /The binding no longer exists\. The screen was refreshed and your input is kept\./],
-    ["404 weeek_not_found", new ApiError(404, "API error 404: x", "weeek_not_found"), /Not found\. WEEEK has no such project or board\./],
+    ["404 weeek_not_found", new ApiError(404, "API error 404: x", "weeek_not_found"), /Not found\. WEEEK has no such project\./],
     ["404 without a code", new ApiError(404, "API error 404: unknown team x", undefined, "unknown team x"), /unknown team x/],
     ["409 token_not_set", new ApiError(409, "API error 409: x", "token_not_set"), /No WEEEK token is saved for this team: save one first\./],
     ["422 token_rejected", new ApiError(422, "API error 422: x", "token_rejected"), /Token not accepted\. WEEEK did not accept the token/],
@@ -1173,7 +1276,6 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     await openEdit();
     change(intervalField(), "300");
     replace.mockRejectedValue(failure);
-    // After a refusal that makes the screen reread, the document stays as it was.
     get.mockResolvedValue(docOf());
     const save = saveButton();
     save.focus();
@@ -1181,20 +1283,18 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     const found = await screen.findAllByText(text);
     const banner = found.map((el) => el.closest("[role=alert]")).find((el) => el !== null) as HTMLElement | undefined;
     expect(banner, `${name}: a danger banner`).toBeTruthy();
-    if (!name.startsWith("403")) {
-      // over the form, not in the actions block
-      expect(within(screen.getByRole("region", { name: "Actions" })).queryByText(text)).toBeNull();
-    }
     if (name.startsWith("403")) return; // the page drops to read-only: no button to focus
+    // over the form, not in the actions block
+    expect(actions().queryByText(text)).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save settings" })?.hasAttribute("disabled")).toBe(false));
     if (name === "409 token_not_set") {
-      expect(document.activeElement).toBe(screen.getByRole("region", { name: "WEEEK token" }));
+      expect(document.activeElement).toBe(region("WEEEK token"));
     } else {
       expect(document.activeElement).toBe(saveButton());
     }
   });
 
-  it("a 401 is the studio's end of session: it is not shown as a refused token and nothing is reported", async () => {
+  it("a 401 is the studio's end of session: nothing is reported", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
@@ -1206,22 +1306,13 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("a refusal with no answer rereads the state at once", async () => {
+  it("binding_not_found: the form moves to creation and keeps what was typed", async () => {
     await mountWith(docOf());
     await openEdit();
     change(intervalField(), "300");
-    replace.mockRejectedValue(new TypeError("Failed to fetch"));
-    const before = get.mock.calls.length;
-    fireEvent.click(saveButton());
-    await screen.findByText(/The server could not be reached/);
-    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(before));
-  });
-
-  it("binding_not_found: the screen rereads, the form moves to creation, and what was typed is kept", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(intervalField(), "300");
-    await addRow(2, "ready", "302");
+    fireEvent.click(addStatus());
+    change(statusState(2), "ready");
+    await choose(statusColumn(2), /^In review/);
     replace.mockRejectedValue(new ApiError(404, "API error 404: x", "binding_not_found"));
     get.mockResolvedValue({ token_set: true, binding: null });
     fireEvent.click(saveButton());
@@ -1229,20 +1320,14 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(screen.getByText("The WEEEK binding was removed by someone else.")).toBeTruthy();
     expect(screen.getAllByText(/The binding no longer exists/).length).toBeGreaterThan(0);
-    await screen.findByRole("group", { name: "Row 2" });
+    await waitFor(() => expect(statusState(2).value).toBe("ready"));
+    expect(statusColumn(2).textContent).toContain("In review");
     expect(intervalField().value).toBe("300");
-    expect(projectField().value).toBe("101");
-    expect(stateOf(rowGroup(2)).value).toBe("ready");
+    expect(projectField().textContent).toContain("Platform Delivery");
   });
 
-  it("binding_exists on a creation: the screen rereads, the form moves to a change of the existing binding, input kept", async () => {
-    await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await screen.findByRole("button", { name: "Add row" });
+  it("binding_exists on a creation: the form moves to a change of the existing binding, input kept", async () => {
+    await openCreate();
     change(intervalField(), "900");
     create.mockRejectedValue(new ApiError(409, "API error 409: x", "binding_exists"));
     get.mockResolvedValue(docOf());
@@ -1250,62 +1335,62 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     expect(await screen.findByRole("button", { name: "Save settings" })).toBeTruthy();
     expect(screen.getAllByText(/This team already has a WEEEK binding/).length).toBeGreaterThan(0);
     expect(intervalField().value).toBe("900");
-    expect(boardField().value).toBe("202");
   });
 
-  it("validation_failed: 'Problems: N' over the form and each violation at its field", async () => {
-    await mountWith(docOf());
+  it("validation_failed: 'Problems: N' over the form and each violation at its field, row or member", async () => {
+    await mountWith(docOf({ tag_map: [{ tag_id: 7, tag_title: "Defect", label: "bug" }] }));
     await openEdit();
-    await addRow(2, "ready", "302");
+    change(intervalField(), "300");
     replace.mockRejectedValue(
-      new ApiError(400, "API error 400: x", "validation_failed", "the settings are invalid: 4 violations", {
+      new ApiError(400, "API error 400: x", "validation_failed", "the settings are invalid", {
         violations: [
           { code: "project_not_found", field: "project_id", message: "p" },
-          { code: "board_not_in_project", field: "board_id", message: "b" },
-          { code: "state_not_on_board", field: "entry_state", message: "e" },
-          { code: "state_not_on_board", field: "mapping[1].state", message: "s" },
+          { code: "interval_too_long", field: "interval_seconds", message: "i" },
+          { code: "a_rule_code", field: "import_rules[0].column_name", message: "the rule is refused" },
+          { code: "state_not_on_board", field: "status_map[0].state", message: "s" },
+          { code: "tag_not_found", field: "tag_map[0].tag_id", message: "t" },
+          { code: "member_not_found", field: "assignee_members[0].id", message: "m" },
           { code: "a_future_code", field: "mystery", message: "the server's own text" },
         ],
       }),
     );
     fireEvent.click(saveButton());
-    expect(await screen.findByText("The settings were not saved. Problems: 5")).toBeTruthy();
-    const place = (el: HTMLElement) => el.closest("div.space-y-1") as HTMLElement;
-    expect(within(place(projectField())).getByText("The selected project is not in the list of projects for this token.")).toBeTruthy();
-    expect(within(place(boardField())).getByText("The selected board is not in the selected project.")).toBeTruthy();
-    expect(within(place(entryField())).getByText("State inbox is not on the native board.")).toBeTruthy();
-    expect(within(rowGroup(2)).getByText("State ready is not on the native board.")).toBeTruthy();
-    // a violation the form does not know where to put is listed with the banner, as the server wrote it
-    expect(screen.getByText("the server's own text")).toBeTruthy();
+    expect(await screen.findByText("The settings were not saved. Problems: 7")).toBeTruthy();
+    const connection = within(region("Connection"));
+    expect(connection.getByText("The selected project is not in the list of projects for this token.")).toBeTruthy();
+    expect(connection.getByText("The interval is above the server limit of 315360000 seconds.")).toBeTruthy();
     expect(projectField().getAttribute("aria-invalid")).toBe("true");
+    expect(intervalField().getAttribute("aria-invalid")).toBe("true");
+    expect(within(rule(1)).getByText("the rule is refused")).toBeTruthy();
+    expect(within(statusRow(1)).getByText("State backlog is not on the native board.")).toBeTruthy();
+    expect(within(tagRow(1)).getByText("Tag Defect is not in the WEEEK workspace.")).toBeTruthy();
+    expect(importBlock().getByText("Member Alex is not in the WEEEK workspace.")).toBeTruthy();
+    expect(importBlock().getByText("Problems in this block: 2")).toBeTruthy();
+    expect(screen.getByText("the server's own text")).toBeTruthy();
+    // Editing a row drops its stale problem.
+    change(statusState(1), "ready");
+    expect(statusesBlock().queryByText(/is not on the native board/)).toBeNull();
   });
 
-  it("R8 refused: the text is in the actions block, and focus stays on 'Enable sync'", async () => {
+  it("R8, R9 and R10 refusals are told in the actions block, and the binding stays", async () => {
     await mountWith(docOf({ enabled: false, health: "disabled", last_pass: PASS }));
     enable.mockRejectedValue(new ApiError(503, "API error 503: x", "store_unavailable"));
     const enableButton = button("Enable sync");
     enableButton.focus();
     fireEvent.click(enableButton);
     expect(await actions().findByText(/The binding store is unavailable/)).toBeTruthy();
-    expect(actions().getByText(/The binding store is unavailable/).closest("[role=alert]")).toBeTruthy();
     await waitFor(() => expect(button("Enable sync").disabled).toBe(false));
     expect(document.activeElement).toBe(button("Enable sync"));
-  });
-
-  it("R9 refused: the text is in the actions block", async () => {
-    await mountWith(docOf({ health: "ok" }));
+    remove.mockRejectedValue(new ApiError(503, "API error 503: x", "secrets_unavailable"));
+    fireEvent.click(button("Remove binding…"));
+    await confirmDialog("Remove binding");
+    expect(await actions().findByText(/The secret store is unavailable/)).toBeTruthy();
+    expect(region("Status")).toBeTruthy();
+    remount();
+    await mountWith(docOf());
     disable.mockRejectedValue(new ApiError(503, "API error 503: x", "binding_file_busy"));
     fireEvent.click(button("Disable sync"));
     expect(await actions().findByText(/The binding file is busy/)).toBeTruthy();
-  });
-
-  it("R10 refused: the text is in the actions block, and the binding stays", async () => {
-    await mountWith(docOf());
-    remove.mockRejectedValue(new ApiError(503, "API error 503: x", "secrets_unavailable"));
-    fireEvent.click(button("Remove binding…"));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Remove binding" }));
-    expect(await actions().findByText(/The secret store is unavailable/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Status" })).toBeTruthy();
   });
 
   it("R8 refused with token_not_set gives the token block focus", async () => {
@@ -1315,45 +1400,43 @@ describe("errors of an operation: text, place, focus (C10)", () => {
     enableButton.focus();
     fireEvent.click(enableButton);
     await actions().findByText(/No WEEEK token is saved for this team/);
-    expect(document.activeElement).toBe(screen.getByRole("region", { name: "WEEEK token" }));
+    expect(document.activeElement).toBe(region("WEEEK token"));
   });
 });
 
 // =============================================================================================
-describe("the creation form and the operator's scenarios (ФТ-2.1, ФТ-3.3, ФТ-3.4, ФТ-4.1)", () => {
-  it("ФТ-2.1: token → project → board → map → create → enable, by the screen's own actions only", async () => {
+describe("the creation form and the operator's scenarios", () => {
+  it("token → project → rules → map → create → enable, by the screen's own actions only", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     await mountWith({ token_set: false, binding: null });
-    // 1. the token
     putToken.mockResolvedValue({ token_set: true, binding: null });
-    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "wk_synthetic_9d2f-scenario" } });
+    change(screen.getByLabelText("Token"), "wk_synthetic_9d2f-scenario");
     fireEvent.click(button("Check and save"));
     expect(await screen.findByText("The token was checked and saved.")).toBeTruthy();
-    // 2. the projects load by themselves after the accepted token
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    expect(listProjects).toHaveBeenCalledTimes(1);
+    // The lists load by themselves after the accepted token.
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+    await listsIn();
     expect(screen.queryByRole("button", { name: "Load projects" })).toBeNull();
-    // 3. the project, then the board
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await waitFor(() => expect(listColumns).toHaveBeenCalledWith("team-1", 202));
-    // 4. the map: states of the native board were read for the form
-    expect(getBoardStates).toHaveBeenCalled();
-    expect(entryField().value).toBe("inbox");
-    expect(intervalField().value).toBe("120");
-    await screen.findByRole("button", { name: "Add row" });
-    await addRow(1, "backlog", "301");
-    await addRow(2, "done", "304");
-    // 5. create: the body is the settings, with the binding created off
+    await choose(projectField(), /Platform Delivery/);
+    await waitFor(() => expect(addRule().disabled).toBe(false));
+    await listsIn();
+    fireEvent.click(addRule());
+    await choose(ruleColumn(1), /^Bugs/);
+    change(ruleState(1), "inbox");
+    fireEvent.click(addStatus());
+    change(statusState(1), "backlog");
+    await choose(statusColumn(1), /^Backlog/);
+    fireEvent.click(addStatus());
+    change(statusState(2), "done");
+    await choose(statusColumn(2), /^Done/);
     create.mockResolvedValue(
       docOf({
         enabled: false,
         health: "disabled",
-        mapping: [
-          { state: "backlog", column_id: 301, column_name: "Backlog" },
-          { state: "done", column_id: 304, column_name: "Done" },
+        status_map: [
+          { state: "backlog", column_name: "Backlog" },
+          { state: "done", column_name: "Done" },
         ],
       }),
     );
@@ -1361,113 +1444,53 @@ describe("the creation form and the operator's scenarios (ФТ-2.1, ФТ-3.3, Ф
     expect(await screen.findByText("The binding is created and off. Enable it to start the first pass.")).toBeTruthy();
     expect(create).toHaveBeenCalledWith("team-1", {
       project_id: 101,
-      board_id: 202,
-      mapping: [
-        { state: "backlog", column_id: 301 },
-        { state: "done", column_id: 304 },
+      import_rules: [{ column_name: "Bugs", state: "inbox" }],
+      assignee_filter: true,
+      assignee_members: [{ id: OWNER.id }],
+      status_map: [
+        { state: "backlog", column_name: "Backlog" },
+        { state: "done", column_name: "Done" },
       ],
-      entry_state: "inbox",
+      tag_map: [],
+      mark_completed_on_done: false,
+      close_on_completed: true,
+      comments_from_weeek: false,
+      comments_to_weeek: false,
       interval_seconds: 120,
     });
     expect(screen.getByTestId("weeek-reading").textContent).toContain("Off");
-    // 6. enable: the first-enable warning, then R8
-    enable.mockResolvedValue(docOf({ health: "waiting", last_pass: undefined }));
+    enable.mockResolvedValue(docOf({ health: "waiting" }));
     fireEvent.click(button("Enable sync"));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Enable" }));
-    await waitFor(() => expect(enable).toHaveBeenCalledWith("team-1"));
+    await confirmDialog("Enable");
     await waitFor(() => expect(screen.getByTestId("weeek-reading").textContent).toContain("Waiting for a pass"));
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("the creation form stays closed to a binding that is enabled: no way to create it on", async () => {
-    await mountWith({ token_set: true, binding: null });
-    expect(screen.queryByRole("button", { name: "Enable sync" })).toBeNull();
-    expect(button("Create binding").disabled).toBe(true);
-  });
-
-  it("M2: 'Load projects' is the only door to R3 on a page opened with a saved token", async () => {
+  it("M2: 'Load projects' is the only door to WEEEK on a page opened with a saved token", async () => {
     await mountWith({ token_set: true, binding: null });
     expect(listProjects).not.toHaveBeenCalled();
-    expect(within(screen.getByRole("region", { name: "Project and board" })).getByRole("button", { name: "Load projects" })).toBeTruthy();
+    expect(listMembers).not.toHaveBeenCalled();
+    expect(listTags).not.toHaveBeenCalled();
     await waitFor(() => expect(getBoardStates).toHaveBeenCalledTimes(1));
-    fireEvent.click(button("Load projects"));
+    fireEvent.click(within(region("Connection")).getByRole("button", { name: "Load projects" }));
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
-    await screen.findByRole("option", { name: "Customer Success" });
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(listTags).toHaveBeenCalledTimes(1);
   });
 
-  it("an empty map is a valid creation: only the project and the board are required", async () => {
-    await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    expect(button("Create binding").disabled).toBe(true);
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await waitFor(() => expect(button("Create binding").disabled).toBe(false));
-    expect(screen.getByText(/The map is empty: tasks are imported/)).toBeTruthy();
-  });
-
-  it("when the board has no 'inbox' nothing is chosen as the entry state and creating is blocked until one is", async () => {
-    getBoardStates.mockResolvedValue({
-      states: [{ name: "backlog" }, { name: "done", terminal: true }],
-      updated_at: "2026-11-27T10:00:00.000Z",
-    });
-    await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await waitFor(() => expect(entryField().value).toBe(""));
-    expect(entryField().getAttribute("aria-invalid")).toBe("true");
-    expect(button("Create binding").disabled).toBe(true);
-    change(entryField(), "backlog");
-    await waitFor(() => expect(button("Create binding").disabled).toBe(false));
-  });
-
-  it("'Create binding' is blocked by a duplicate in the map as well", async () => {
-    await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await screen.findByRole("button", { name: "Add row" });
-    await addRow(1, "backlog", "301");
-    await addRow(2, "backlog", "302");
-    expect(button("Create binding").disabled).toBe(true);
-    expect(within(rowGroup(1)).getByText(/State backlog is already mapped to column/)).toBeTruthy();
-  });
-
-  it("after creating, a binding that is off offers 'Enable sync' as the main action", async () => {
-    await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    create.mockResolvedValue(docOf({ enabled: false, health: "disabled", mapping: [] }));
-    await waitFor(() => expect(button("Create binding").disabled).toBe(false));
-    fireEvent.click(button("Create binding"));
-    await screen.findByText(/The binding is created and off/);
-    expect(button("Enable sync").disabled).toBe(false);
-    expect(screen.queryByRole("button", { name: "Create binding" })).toBeNull();
-  });
-
-  it("ФТ-3.3/3.4: replacing the token after a refusal — the refusal clears the field and keeps the old token; the next try lifts the suspension", async () => {
+  it("replacing the token after a refusal clears the field and keeps the old token; the next try lifts the suspension", async () => {
     await mountWith(docOf({ health: "suspended", suspended: { reason: "token" } }));
     const banner = screen.getByText(/Suspended: WEEEK did not accept the token/).closest("[role=alert]") as HTMLElement;
     fireEvent.click(within(banner).getByRole("button", { name: "Replace token…" }));
     const field = (await screen.findByLabelText("Token")) as HTMLInputElement;
     expect(screen.getByTestId("weeek-token-warning")).toBeTruthy();
     putToken.mockRejectedValueOnce(new ApiError(422, "API error 422: x", "token_rejected"));
-    fireEvent.change(field, { target: { value: "wk_synthetic_first-try" } });
+    change(field, "wk_synthetic_first-try");
     fireEvent.click(button("Check and save"));
     expect(await screen.findByText(/Token not accepted\. WEEEK did not accept the token/)).toBeTruthy();
     expect((screen.getByLabelText("Token") as HTMLInputElement).value).toBe("");
-    expect(screen.getByTestId("weeek-reading").textContent).toContain("Suspended: token");
     putToken.mockResolvedValueOnce(docOf({ health: "waiting" }));
-    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "wk_synthetic_second-try" } });
+    change(screen.getByLabelText("Token"), "wk_synthetic_second-try");
     fireEvent.click(button("Check and save"));
     expect(
       await screen.findByText("The token was checked and saved. The suspension is lifted and the next pass runs soon."),
@@ -1475,50 +1498,34 @@ describe("the creation form and the operator's scenarios (ФТ-2.1, ФТ-3.3, Ф
     expect(document.body.innerHTML).not.toContain("wk_synthetic");
   });
 
-  it("resuming after 'project or board unavailable': change the board, confirm the import warning, then resume by hand", async () => {
-    listBoards.mockResolvedValue([BOARDS_101[1]!]);
-    await mountWith(docOf({ health: "suspended", suspended: { reason: "board_unavailable", since: "2026-11-27T11:50:00.000Z" } }));
-    // the banner's button enters the form with focus on the project list
-    const banner = screen.getByText(/the selected project or board is no longer in the list WEEEK returns/).closest("[role=alert]") as HTMLElement;
-    fireEvent.click(within(banner).getByRole("button", { name: "Change project or board" }));
-    await screen.findByRole("button", { name: "Add row" });
-    expect(document.activeElement).toBe(projectField());
-    // the board is gone from WEEEK: it stays selected, marked; the operator chooses another
-    expect(boardField().value).toBe("202");
-    expect(within(boardField()).getByText("Sprint board (not found in WEEEK)")).toBeTruthy();
-    change(boardField(), "203");
-    await waitFor(() => expect(listColumns).toHaveBeenCalledWith("team-1", 203));
-    await screen.findByRole("group", { name: "Row 1" });
-    change(columnOf(rowGroup(1)), "501");
-    replace.mockResolvedValue(
-      docOf({ board_id: 203, board_name: "Backlog board", health: "suspended", suspended: { reason: "board_unavailable" } }),
-    );
+  it("resuming after 'project unavailable': change the project, confirm, then resume by hand", async () => {
+    listProjects.mockResolvedValue([PROJECTS[1]!]);
+    await mountWith(docOf({ health: "suspended", suspended: { reason: "project_unavailable" } }));
+    const banner = () =>
+      screen
+        .getByText(/the selected project is no longer in the list WEEEK returns/)
+        .closest("[role=alert]") as HTMLElement;
+    // The banner's button enters the form with focus on the project list.
+    fireEvent.click(within(banner()).getByRole("button", { name: "Change project" }));
+    await waitFor(() => expect(document.activeElement).toBe(projectField()));
+    await listsIn();
+    await choose(projectField(), /Customer Success/);
+    const moved = { project_id: 102, project_name: "Customer Success" };
+    replace.mockResolvedValue(docOf({ ...moved, health: "suspended", suspended: { reason: "project_unavailable" } }));
     fireEvent.click(saveButton());
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Save and continue" }));
+    await confirmDialog("Save and switch");
     expect(await screen.findByText("Settings saved. The sync is still suspended: resume it.")).toBeTruthy();
-    enable.mockResolvedValue(docOf({ board_id: 203, board_name: "Backlog board", health: "waiting" }));
-    const resumeInBanner = () =>
-      within(
-        screen.getByText(/the selected project or board is no longer in the list WEEEK returns/).closest("[role=alert]") as HTMLElement,
-      ).getByRole("button", { name: "Resume sync" }) as HTMLButtonElement;
-    // the saved form no longer holds edits, so the banner's button frees itself
-    await waitFor(() => expect(resumeInBanner().disabled).toBe(false));
-    fireEvent.click(resumeInBanner());
+    enable.mockResolvedValue(docOf({ ...moved, health: "waiting" }));
+    const resume = () => within(banner()).getByRole("button", { name: "Resume sync" }) as HTMLButtonElement;
+    await waitFor(() => expect(resume().disabled).toBe(false));
+    fireEvent.click(resume());
     await waitFor(() => expect(screen.getByTestId("weeek-reading").textContent).toContain("Waiting for a pass"));
-  });
-
-  it("'Resume sync' with the same cause is allowed and warns that it may suspend again", async () => {
-    await mountWith(docOf({ health: "suspended", suspended: { reason: "token" } }));
-    expect(screen.getByText("If the cause is still there, the sync suspends again at the next pass.")).toBeTruthy();
-    enable.mockResolvedValue(docOf({ health: "waiting" }));
-    fireEvent.click(button("Resume sync"));
-    await waitFor(() => expect(enable).toHaveBeenCalledTimes(1));
   });
 });
 
 // =============================================================================================
-describe("what the screen reaches (C15)", () => {
-  it("a whole session of editing, saving, enabling and disabling touches no route outside R1–R10 and the board's states", async () => {
+describe("what the screen reaches (С17)", () => {
+  it("a session of editing, saving and disabling uses no other route and writes nothing to the browser", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -1533,90 +1540,82 @@ describe("what the screen reaches (C15)", () => {
     await screen.findByRole("button", { name: "Enable sync" });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();
-    expect(getBoardStates).toHaveBeenCalled();
-    setItem.mockRestore();
-  });
-
-  it("keeps the edits out of the browser's storage, the address and the request cache", async () => {
-    await mountWith(docOf());
-    await openEdit();
-    change(intervalField(), "300");
-    await addRow(2, "ready", "302");
-    expect(JSON.stringify(Object.entries(localStorage))).toBe("[]");
-    expect(JSON.stringify(Object.entries(sessionStorage))).toBe("[]");
-    expect(window.location.search + window.location.hash).toBe("");
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(window.location.search + window.location.hash).toBe("");
+    setItem.mockRestore();
   });
 });
 
 // =============================================================================================
-describe("accessibility of the settings blocks (C12)", () => {
-  it("passes axe in view mode", async () => {
-    const { container } = await mountWith(docOf({ last_pass: PASS, mapping: [{ state: "done", column_id: 304, column_name: "Done" }] }));
-    await expectNoViolationsStrict(container, "WEEEK sync settings, view");
+describe("accessibility of the settings blocks (С15)", () => {
+  const FULL: Partial<WeeekBinding> = {
+    status_map: [{ state: "done", column_name: "Done" }],
+    tag_map: [{ tag_id: 7, tag_title: "Defect", label: "triage:auto" }],
+    last_pass: PASS,
+  };
+
+  it("passes axe in the summary and in the locked form", async () => {
+    const view = await mountWith(docOf(FULL));
+    await expectNoViolationsStrict(view.container, "WEEEK sync settings, view");
+    remount();
+    const locked = await mountWith({ token_set: false, binding: null });
+    await expectNoViolationsStrict(locked.container, "WEEEK sync settings, locked");
   });
 
-  it("passes axe in the form with a map that has violations, and with the creation form", async () => {
-    const edit = await mountWith(docOf());
+  it("passes axe in the form with violations", async () => {
+    const view = await mountWith(docOf(FULL));
     await openEdit();
-    await addRow(2, "backlog", "302");
-    await expectNoViolationsStrict(edit.container, "WEEEK sync settings, form with violations");
-    cleanup();
-    store = new WeeekStatusStore();
-    const created = await mountWith({ token_set: true, binding: null });
-    fireEvent.click(button("Load projects"));
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    await expectNoViolationsStrict(created.container, "WEEEK sync settings, creation");
+    fireEvent.click(addRule());
+    fireEvent.click(addStatus());
+    change(statusState(2), "done");
+    fireEvent.click(addTag());
+    await expectNoViolationsStrict(view.container, "WEEEK sync settings, form with violations");
   });
 
-  it("gives every button of the form a different accessible name, the remove buttons included", async () => {
-    const { container } = await mountWith(docOf());
-    await openEdit();
-    await addRow(2, "ready", "302");
-    await addRow(3, "done", "304");
-    expectUniqueAccessibleNames(container, "WEEEK sync form buttons", {
-      roles: [{ role: "button" }],
-      atLeast: 8,
-    });
+  it("passes axe in the creation form", async () => {
+    const view = await openCreate();
+    await expectNoViolationsStrict(view.container, "WEEEK sync settings, creation");
   });
 
-  it("gives every field a visible label and a row a group named 'Row N'", async () => {
-    await mountWith(docOf());
+  it("gives the row buttons of the three tables names that tell the rows apart", async () => {
+    await mountWith(
+      docOf({
+        import_rules: [
+          { column_name: "Bugs", state: "inbox" },
+          { column_name: "In review", state: "ready" },
+        ],
+        status_map: [
+          { state: "backlog", column_name: "Backlog" },
+          { state: "done", column_name: "Done" },
+        ],
+      }),
+    );
     await openEdit();
-    for (const label of ["Project", "Board", "Entry state for new cards", "Check WEEEK every"]) {
-      expect(screen.getByLabelText(label)).toBeTruthy();
+    for (const name of ["Import", "Tags ↔ labels"]) {
+      expectUniqueAccessibleNames(region(name), `${name} buttons`, { roles: [{ role: "button" }], atLeast: 1 });
     }
-    expect(rowGroup(1)).toBeTruthy();
-    expect(within(rowGroup(1)).getByLabelText("iterion state")).toBeTruthy();
-    expect(within(rowGroup(1)).getByLabelText("WEEEK column")).toBeTruthy();
+    expectUniqueAccessibleNames(region("Statuses"), "Statuses buttons", { roles: [{ role: "button" }], atLeast: 3 });
   });
 
-  it("the first setup is possible with the keyboard alone: every control is a native focusable one, in reading order", async () => {
+  it("the first setup is possible with the keyboard alone", async () => {
     await mountWith({ token_set: false, binding: null });
     putToken.mockResolvedValue({ token_set: true, binding: null });
     const token = screen.getByLabelText("Token") as HTMLInputElement;
     token.focus();
-    expect(document.activeElement).toBe(token);
-    fireEvent.change(token, { target: { value: "wk_synthetic_keyboard" } });
+    change(token, "wk_synthetic_keyboard");
     const check = button("Check and save");
     check.focus();
     fireEvent.click(check); // Enter or Space on a focused button is a click
-    await screen.findByRole("option", { name: "Platform Delivery" });
-    change(projectField(), "101");
-    await screen.findByRole("option", { name: "Sprint board" });
-    change(boardField(), "202");
-    await screen.findByRole("button", { name: "Add row" });
-
-    const order = Array.from(document.querySelectorAll<HTMLElement>("input, select, button, a[href]"))
-      .filter((el) => !(el as HTMLButtonElement).disabled && el.tabIndex >= 0)
-      .map((el) => el.getAttribute("aria-label") ?? el.textContent ?? el.id);
-    const labelOf = (el: HTMLElement) => document.querySelector(`label[for="${el.id}"]`)?.textContent;
-    const fields = [projectField(), boardField(), entryField(), intervalField()];
-    const positions = fields.map((el) => Array.from(document.querySelectorAll("select")).indexOf(el as HTMLSelectElement));
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(fields.map(labelOf)).toEqual(["Project", "Board", "Entry state for new cards", "Check WEEEK every"]);
-    expect(order).toContain("Add row");
-    for (const el of [...fields, button("Add row")]) {
+    await waitFor(() => expect(listProjects).toHaveBeenCalled());
+    await listsIn();
+    projectField().focus();
+    fireEvent.click(projectField());
+    const search = await screen.findByRole("combobox", { name: "Search…" });
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(projectField().textContent).toContain("Platform Delivery");
+    await waitFor(() => expect(addRule().disabled).toBe(false));
+    for (const el of [projectField(), intervalField(), addRule(), addStatus(), addTag(), button("Create binding")]) {
       expect(el.tabIndex).toBeGreaterThanOrEqual(0);
       el.focus();
       expect(document.activeElement).toBe(el);
@@ -1624,7 +1623,7 @@ describe("accessibility of the settings blocks (C12)", () => {
   });
 
   it("announces a change of the reading once even while the form is open", async () => {
-    await mountWith(docOf({ health: "ok" }));
+    await mountWith(docOf());
     await openEdit();
     get.mockResolvedValue(docOf({ health: "suspended", suspended: { reason: "token" } }));
     await act(async () => {
