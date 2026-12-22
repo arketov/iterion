@@ -21,6 +21,8 @@ export interface ConnectionBlockProps extends BlockProps {
   /** "Load projects" is offered (a creation form, nothing loaded yet). */
   canLoadProjects: boolean;
   onLoadProjects: () => void;
+  /** "Retry" of a failed project list: reads that list only. */
+  onRetryProjects: () => void;
   onProject: (id: number) => void;
   /** "Change project" of the summary (a manager only). */
   onChange?: () => void;
@@ -110,7 +112,7 @@ export function ConnectionBlock(props: ConnectionBlockProps) {
           <ListNote
             list={projects}
             emptyText={t("address.projectsEmpty")}
-            onRetry={props.onLoadProjects}
+            onRetry={props.onRetryProjects}
             disabled={props.disabled}
           />
           {props.canLoadProjects && projects.status === "idle" && (

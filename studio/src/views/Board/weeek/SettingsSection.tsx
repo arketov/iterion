@@ -267,7 +267,9 @@ export function SettingsSection({
     startRequest();
     const hadBinding = hasBinding;
     const snapshot = form;
-    const includeMembers = hadBinding || !ownerPending;
+    // A creation whose members the operator left alone sends them only when the
+    // token's owner was found: otherwise the server puts the owner in itself.
+    const includeMembers = !membersUntouched || lists.members.items.some((m) => m.owner);
     const question = saveQuestion(hadBinding ? saved : null, snapshot, projectName(snapshot.projectId));
     if (question && !(await confirm(question))) return;
     setPending("save");
@@ -419,7 +421,8 @@ export function SettingsSection({
         {...block}
         token={token}
         canLoadProjects={mode === "create" && doc.token_set !== false}
-        onLoadProjects={mode === "create" ? loadWeeekLists : loadProjects}
+        onLoadProjects={loadWeeekLists}
+        onRetryProjects={loadProjects}
         onProject={chooseProject}
         onChange={canManage && mode === "view" ? () => enterEdit(true) : undefined}
       />
