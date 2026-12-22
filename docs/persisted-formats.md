@@ -527,6 +527,16 @@ audit. `iterion report` renders it, so an operator never has to open the raw
 stream to learn that a run spent past what it declared. See
 [dsl.md](dsl.md#budget-and-loop-back-edges).
 
+`run_started` and `run_resumed` carry `workspace_tracking_off` — `workflow` or
+`env`, naming who switched the run's workspace captures off — when the engine
+that wrote the event had a snapshot store attached and declined it
+([Turning it off](workspace-versioning.md#turning-it-off)). The key is absent
+otherwise: when the run captures its workspace, and on a path that attaches no
+snapshot store (the cloud runner, a root run of the dispatcher's own engine),
+whatever the workflow says. It is written for an isolated-worktree run too,
+where it changes nothing. A run working in place captured nothing from an event
+that carries it up to the next `run_resumed`, or the end of the stream.
+
 ## Artifacts
 
 `artifacts/<node_id>/<version>.json` stores published node outputs:

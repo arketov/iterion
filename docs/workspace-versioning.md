@@ -11,13 +11,16 @@ can undo that work.
 
 ## Why iterion owns it rather than delegating to git
 
-Per-node git snapshots already exist and are used for runs that declare
-`worktree: auto`. They cannot be generalised:
+Per-node git snapshots already exist and are used for runs with an isolated
+worktree (`worktree: auto`, the default). They cannot be generalised:
 
-- **The default run has no worktree.** It executes in place, so the workspace
-  *is* the operator's checkout. Capturing it with `git add -A` would stage
-  their own uncommitted work as a side effect of running a bot. This is not a
-  gap to fill later — it is a reason git cannot be the mechanism there.
+- **A run that works in place has no worktree.** A run that declares
+  `worktree: none`, starts in a folder that is not a git repository or has no
+  commits yet, or is a sub-bot working in its parent's tree executes in place,
+  so the workspace *is* the operator's checkout (or the parent's). Capturing it
+  with `git add -A` would stage uncommitted work as a side effect of running a
+  bot. This is not a gap to fill later — it is a reason git cannot be the
+  mechanism there.
 - **`.gitignore` is a packaging policy, not a recovery policy.** A repository
   ignores `dist/` because it should not be committed, not because iterion
   should be unable to undo writing it.
@@ -65,7 +68,8 @@ walk instead of waiting out a huge workspace. The `fail:`/`pause:` boundary take
 when a node stops runs under its own live context with a 10-second budget,
 because the durable status write waits behind it; a scan that outlasts the budget
 is abandoned, so a later rewind may report no snapshot for that boundary.
-`ITERION_WORKSPACE_TRACK=off` turns the versioning off altogether.
+A bot or an operator can switch the captures off — see
+[Turning it off](#turning-it-off).
 
 `pause:` and `fail:` also OPEN the one kind of interval in which **nothing of
 the run is executing**, and `resume:` CLOSES it. A file that appears in that
@@ -107,9 +111,50 @@ moved are re-hashed. The first capture of a run pays a full hash; later ones
 pay a directory walk plus the changed files. Content already in the pool is
 only read and hashed on that first capture: a temp file is written solely for
 new content (a pool miss), so re-running the same repository writes nothing to
-`workspace-objects`. The `pre:` marker costs nothing at
-all: nothing touches the workspace between one node finishing and the next
-starting, so it is a label pointing at the previous capture.
+`workspace-objects`. The `pre:` marker normally costs
+nothing: nothing touches the workspace between one node finishing and the next
+starting, so it is a label pointing at the previous capture. When the previous
+step left no boundary of its own — a router other than a `condition` one, a
+`human`, `compute`, `subbot`, `emit`, `wait` or `await_answers` node, or a
+failed capture — the marker takes a real capture.
+
+## Turning it off
+
+A bot whose workspace is large, and that does not need its files back, switches
+the captures off for its own runs with `workspace_tracking: off` in the
+`workflow` block. The mode is resolved in this order: the workflow block, then
+`ITERION_WORKSPACE_TRACK`, then on.
+
+| `workspace_tracking` | `ITERION_WORKSPACE_TRACK` | The run captures |
+|---|---|---|
+| `on` | any value | yes |
+| `off` | any value | no |
+| not declared | `off`, `0`, `false`, `no` | no |
+| not declared | anything else, or unset | yes |
+
+- **A run with the mode off never walks the workspace for a capture**: not at a
+  node boundary, a gate, a pause, a stop or a resume. That stretch of the run
+  has no snapshot to restore from.
+- **The mode is resolved again at every launch and resume**, from the workflow
+  being executed and the environment of the process executing it. When it is
+  off, the `run_started` or `run_resumed` event of that execution carries
+  [`workspace_tracking_off`](persisted-formats.md#eventsjsonl).
+- **Recorded snapshots stay.** Turning captures off deletes and hides nothing: a
+  process with `ITERION_WORKSPACE_TRACK=off` still lists and restores what was
+  captured.
+- **Each sub-bot decides for itself**, from its own `.bot` and the process
+  environment. A parent's `off` is not inherited, and a parent with `off` cannot
+  restore what its child wrote.
+
+The property changes nothing in these cases:
+
+- **Cloud runs, and root runs of the dispatcher's own engine**, attach no
+  snapshot store: they capture nothing, even with `on`. `on` means "do not opt
+  out", not "turn it on".
+- **A host that refuses versioning** for its studio service captures nothing,
+  whatever the workflow says.
+- **A run with an isolated worktree** (`worktree: auto`, the default) keeps its
+  per-node git refs: the property only concerns runs working in place.
 
 ## What is excluded
 
