@@ -1491,7 +1491,7 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 				// The workspace stays seed-pending: the next attempt recreates
 				// it and runs after_create again (CreateForDispatch).
 				entry.neverStarted.Store(true)
-				c.postFinished(entry.IssueID, fmt.Errorf("after_create hook: %w", err))
+				c.finishAttempt(entry, fmt.Errorf("after_create hook: %w", err))
 				return
 			}
 		}
@@ -1500,13 +1500,13 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 		// directory it worked in as an unseeded leftover.
 		if err := c.workspaces.ClearSeedPending(entry.IssueID, entry.WorkspaceGeneration); err != nil {
 			entry.neverStarted.Store(true)
-			c.postFinished(entry.IssueID, fmt.Errorf("after_create: record the workspace as seeded: %w", err))
+			c.finishAttempt(entry, fmt.Errorf("after_create: record the workspace as seeded: %w", err))
 			return
 		}
 	}
 	if err := hooks.BeforeRun.Run(ctx, c.logger, "before_run", entry.WorkspacePath, env); err != nil {
 		entry.neverStarted.Store(true)
-		c.postFinished(entry.IssueID, fmt.Errorf("before_run hook: %w", err))
+		c.finishAttempt(entry, fmt.Errorf("before_run hook: %w", err))
 		return
 	}
 
@@ -1520,6 +1520,12 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 	c.stampLastRun(entry.IssueID, entry)
 
 	dispatchErr := c.currentRunner().Dispatch(ctx, spec)
+
+	// Point 4: the engine has returned and written the run's status. The
+	// episode is recorded on the card now, on this worker goroutine, before the
+	// actor hears the attempt ended and decides the card's fate (the comment
+	// lands before the column change), and before any hook below delays it.
+	c.recordEpisode(entry.RunID)
 
 	// after_run is best-effort: log failures but don't override the
 	// dispatch result.

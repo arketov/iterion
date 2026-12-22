@@ -743,6 +743,10 @@ type Server struct {
 	// a record store AND the eventbus were wired at boot; the spine's sweep
 	// net is stopped by the shutdown join, not by this.
 	runOutcomeSpineCancel func(context.Context)
+	// spinePauses remembers the pauses whose auto-comment this replica has
+	// confirmed, so the spine sweep does not re-read long human-gate pauses
+	// every minute. In memory only; see pauseMemory.
+	spinePauses pauseMemory
 	// forgeProjSem bounds concurrent forge→board projection goroutines,
 	// held on the Server (not a package var) so tests spawning independent
 	// Server instances get independent semaphore state (#1477 follow-up Q4).
@@ -1430,6 +1434,11 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		}
 		if cfg.Alerts != nil {
 			svcOpts = append(svcOpts, runview.WithAlerts(*cfg.Alerts))
+		}
+		// The board outcome write goes through the store this process already
+		// has open (the studio's own), not a second one on the same folder.
+		if cfg.NativeTrackerStore != nil {
+			svcOpts = append(svcOpts, runview.WithEpisodeBoard(cfg.NativeTrackerStore.Root(), cfg.NativeTrackerStore))
 		}
 		if mcpStore, openErr := store.New(storeDir); openErr != nil {
 			logger.Warn("runs MCP: open store %s: %v — sandboxed runs.read disabled", storeDir, openErr)

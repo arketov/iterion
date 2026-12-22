@@ -298,6 +298,9 @@ func (s *Service) reconcileOrphans(parent context.Context) {
 			// would otherwise read a run that simply stopped mid-flight.
 			s.emitOrphanReaped(ctx, id, newStatus)
 			s.logger.Info("runview: reconciled orphan run %s → %s", id, newStatus)
+			// Point 7: the status the sweep just wrote is an episode of the run's
+			// task.
+			s.recordEpisode(id)
 		}
 		_ = lock.Unlock()
 	}
@@ -514,6 +517,9 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 				if r, lerr := s.store.LoadRun(store.TeamBlind(context.Background()), runID); lerr == nil {
 					end = classifyLogExit(r.Status)
 				}
+				// Point 2, after a reconnect: the runner is gone, so the record says
+				// how its episode ended.
+				s.recordEpisode(runID)
 				s.closeRunAndReleaseAlerts(runID)
 				if logBuf != nil {
 					logBuf.setLogEnd(end)
@@ -593,6 +599,7 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 func (s *Service) Stop(ctx context.Context) {
 	s.stopBackground(ctx, true)
 	s.manager.Stop(ctx)
+	s.closeEpisodeBoards()
 	s.stopEventTailers(ctx)
 }
 
@@ -851,6 +858,7 @@ func (s *Service) reconcileRun(ctx context.Context, runID string) (*store.Run, b
 	if s.logger != nil {
 		s.logger.Info("runview: reconciled orphan run %s on demand → %s", runID, newStatus)
 	}
+	s.recordEpisode(runID)
 	_, r3, reloadErr := store.LoadRunWithValueFormat(ctx, s.store, runID)
 	if store.IsValueFormatRefusal(reloadErr) {
 		return nil, false, reloadErr

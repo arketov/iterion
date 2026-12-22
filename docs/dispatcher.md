@@ -238,6 +238,12 @@ resumed out-of-band and then killed by a studio restart reads
 resumes the same run (table below). The cloud board coordinator runs the same
 sweep for cloud-launched cards.
 
+Before it moves a card, the sweep
+records the card's last-run episode (comment and last run result) for every
+episode status, so a run finished by `iterion resume` or the run console leaves
+its comment even when the card stays parked
+([architecture](features/board-task-sidebar/architecture.md)).
+
 That sweep only sees cards still in `awaiting_input`. When the resumed run
 moves its own card out of the column (to `blocked`, say) — or an operator
 drags the card back to `ready` — the pause's claim would stay for good, and a
@@ -387,7 +393,8 @@ Each tick (`polling.interval_ms`, default 30s):
    set (operator closed the GitHub issue, dragged the native card to
    "done"), cancel the worker. The dispatch is yielded back to the
    tracker as the source of truth.
-3. **Sweep the parked cards.** `reconcileParked` finishes the
+3. **Sweep the parked cards.** `reconcileParked` records the episode of each
+   parked card's last run and finishes the
    lifecycle of cards answered out of band; `reconcileSettledClaims`
    releases the claim a settled run left on a card that moved out of
    `awaiting_input`; `reconcileStrandedPaused` re-parks a paused
@@ -636,8 +643,8 @@ lifecycle hook failed first) is therefore **also written on the card**
 attempt, the minted run id and the log path; at most 20, newest last) and
 stays there until the card's next successful launch or until the operator
 reopens the card. The board card
-shows *did not start: after_create hook, exit code 128*, the card's Ticket tab
-lists every attempt under *Did not start* with *Show full error*, and the
+shows *did not start: after_create hook, exit code 128*, the Details tab of
+the card's task panel lists every attempt under *Did not start* with *Show full error*, and the
 *Runs* and *Dispatcher* pages list such cards in a *Did not start* panel even
 while no dispatcher is attached. The failure is not a run: nothing opens a run
 console or a diff for it.
@@ -898,12 +905,20 @@ git.
 4. The run's worktree directory is removed. The branch stays.
 
 So **nothing reaches the branch checked out in your project by itself.** The
-result is a branch you can look at, and the card shows a *Run* row for it.
+result is a branch you can look at, and the task panel's *Activity* tab shows a
+run entry for it.
+
+**What the card records.** When an attempt ends, before it moves the card, the
+dispatcher records the run's episode on the card — an `iterion` comment and, for
+an ending, the last run result — outside the decision loop. Its orphan-run
+watchdog and the sweep of the Awaiting input column do the same. Cards of
+external trackers record nothing
+([architecture](features/board-task-sidebar/architecture.md)).
 
 | Where | What you see |
 |---|---|
-| Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Card → *Worktree* row | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the card then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
+| Task panel (click the card) → **Activity** tab → the run's entry ([the Activity tab](features/board-task-sidebar/screens/activity-tab.md)) | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
+| Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the entry then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
@@ -1216,7 +1231,8 @@ takes the same flags for an existing card — see
 [native-tracker.md](native-tracker.md). The same fields are settable over
 REST (`POST /api/v1/native/issues` or `PATCH /api/v1/native/issues/{id}`
 with `{ "bot": "feature_dev", "bot_args": { "feature_prompt": "…" } }`), via
-the board MCP `set_bot`, or in the studio Launch modal. Operators can also
+the board MCP `set_bot`, or in the studio (the *Bot* block of the card's task
+panel, or the New issue dialog when creating a card). Operators can also
 route purely through `assignee_workflows:` + `assignee_dispatch:`.
 
 ### Per-assignee dispatch overrides
@@ -1382,6 +1398,7 @@ The kanban store iterion ships with. Storage lives at
 board.json                     # state + custom-field schema
 issues/<id>.json               # one file per issue
 events.jsonl                   # append-only audit log
+issues.lock                    # cross-process write lock
 weeek-binding.json             # WEEEK board sync binding, if one was created
 weeek-binding.json.lock        # its cross-process lock
 ```
@@ -1570,7 +1587,7 @@ when `server.port` is set — pass `iterion dispatch --no-server`.
 | `/api/v1/dispatcher/issues/{id}`                     | GET    | Per-issue dispatcher view.                |
 | `/api/v1/dispatcher/issues/{id}/cancel`              | POST   | Cancel an in-flight run.                 |
 | `/api/v1/dispatcher/retries/{id}/run-now`            | POST   | Make a queued retry due now, keeping its attempt and resume pointer (`202`, `{"issue_id","status":"due","paused"}`); `404` when the issue has no pending retry, `503` the request was cancelled before the dispatcher answered. |
-| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered. |
+| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered or the board's write lock stayed busy (`error_code: native_store_busy`). |
 | `/api/v1/dispatcher/ws`                              | WS     | Snapshot stream (push on each tick).     |
 | `/api/v1/native/*`                                  | —      | Kanban store CRUD (when native is wired).|
 | `/api/server/info`                                  | GET    | SPA bootstrap (flags `dispatcher_enabled`, `native_tracker_enabled`). |
@@ -1689,6 +1706,20 @@ resolve that misses re-reads the file or compares `issues/` with the index
 compares the directory listing with the index and reconciles on a
 difference. `GET /api/v1/native/issues?refresh=1` — the Board's **Refresh**
 button — re-reads every card and answers `500` if that scan fails.
+
+**The write lock (native board, `ITERION_NATIVE_LOCK_WAIT`).** Every write to
+the native store — cards, `board.json`, `events.jsonl` — by any process or
+store instance holds an OS lock on `<store-dir>/dispatcher/issues.lock`
+([board task panel — data model](features/board-task-sidebar/data-model.md)).
+A writer waits for it at most `ITERION_NATIVE_LOCK_WAIT`: a Go duration or a
+bare number of seconds, default `10s`; `0`, `0s` or `off` waits without a
+bound; anything else falls back to `10s`, and the store logs the value it
+ignored. A write that runs out of wait changes nothing and fails as busy: `503`
+with `error_code: native_store_busy` over REST, exit code 1 from `iterion
+issue`, a tool error from the board tools
+([contract](features/board-task-sidebar/contracts/file-store-busy.md)). On a
+filesystem that cannot lock, the store logs `native store: cross-process write
+lock unavailable …` once and orders writes within its own process only.
 
 **The un-leased horizon (cloud board).** A claim a mixed-fleet write
 stripped of its lease is only reclaimable once nothing has touched the

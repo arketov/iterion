@@ -66,6 +66,12 @@ func (c *Dispatcher) reconcileParked(ctx context.Context) {
 		if loadErr != nil {
 			continue
 		}
+		// Point 5: whatever episode the card's last run is in — any ending or
+		// pause, not only the ones this pass moves the card for — is written to
+		// the card. Runs before the pause check of tick(), so it works while
+		// dispatch is suspended; an episode already written (point 4) costs one
+		// read of the board's memory and no lock.
+		c.recordEpisodeRun(run)
 		switch run.Status {
 		case store.RunStatusRunning, store.RunStatusQueued:
 			// The operator answered and the run is working again: the card

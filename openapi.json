@@ -2268,6 +2268,33 @@
         ],
         "type": "object"
       },
+      "Event": {
+        "properties": {
+          "issue_id": {
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "timestamp",
+          "type"
+        ],
+        "type": "object"
+      },
       "ExecutionContext": {
         "properties": {
           "business_stores": {
@@ -3429,6 +3456,20 @@
           "state",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "IssueEventsResponse": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
         ],
         "type": "object"
       },
@@ -27438,6 +27479,37 @@
           }
         },
         "summary": "GET /api/v1/native/issues/{id}/dependency-graph",
+        "tags": [
+          "native"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/native/issues/{id}/events": {
+      "get": {
+        "operationId": "getV1NativeIssuesByIdEvents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueEventsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/v1/native/issues/{id}/events",
         "tags": [
           "native"
         ]

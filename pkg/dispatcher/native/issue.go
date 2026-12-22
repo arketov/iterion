@@ -491,4 +491,11 @@ type Comment struct {
 	Author    string    `json:"author,omitempty"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
+	// Episode is the run-episode key of an iterion auto-comment
+	// (run:<id>:end:<n>, run:<id>:pause:<n>, …): the "append if the key is
+	// absent" write (BoardStore.AddEpisodeComment) reads it so one episode
+	// yields one comment. Empty — and omitted from the JSON and the Mongo
+	// document — on every other comment. Only AddEpisodeComment sets it: no
+	// REST body field reaches it.
+	Episode string `json:"episode,omitempty" bson:"episode,omitempty"`
 }

@@ -56,8 +56,8 @@ run-token forge routes (`POST /api/v1/forge/publish-review`,
 `Spec: no` in the annex with the key of its reason — by design for the
 run-token and local-only surfaces, publication owed for the cloud families
 the offline spec build does not wire. The forge-facing
-`/api/v1/native/issues/*` routes and the dependency graph go through the
-published path.)
+`/api/v1/native/issues/*` routes, the dependency graph and
+`GET /api/v1/native/issues/{id}/events` go through the published path.)
 
 Authentication. Most routes accept any of:
 
@@ -1486,19 +1486,24 @@ audit row in [pkg/server/audit_helper.go](../pkg/server/audit_helper.go).
 
 ## Bot, plugin and board-card list reads
 
-Three list reads whose behaviour hangs on a query parameter or a response
-field a client cannot guess. `GET /api/v1/bots` and `GET /api/v1/plugins` are
+Three list reads and two board-card routes whose behaviour hangs on a query
+parameter, a response field or an author rule a client cannot guess.
+`GET /api/v1/bots` and `GET /api/v1/plugins` are
 in [openapi.json](../openapi.json), with the `include` parameter and the
 `load_skips` field declared; `GET /api/v1/native/issues` is not, because the
 `/api/v1/native` sub-tree bypasses the route recorder (see the note at the top
 of this page), so its `refresh` parameter lives here and in
-[native-tracker.md](native-tracker.md).
+[native-tracker.md](native-tracker.md). `GET /api/v1/native/issues/{id}/events`
+is registered literally beside the dependency graph and is in the spec;
+`POST /api/v1/native/issues/{id}/comments` is not.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/v1/bots` | session | The discovered bots with their vars schema, as `{bots, discovery_errors?}`. The catalog's roots are walked by the same pruning rule as `GET /api/files` (no hidden directory, `node_modules`, `testdata` or nested git checkout below a root; a bundle that is a clone is still listed). The default list is catalog + platform + team bots. `?include=all` (or `files`) also lists the single `.bot` files directly in the project folder that have no manifest (no walk of subfolders; files under `bots/`, `examples/` and `.botz/` are catalog entries): `origin: file`, reported enabled and not editable, and a file already covered by a catalog entry's path is not listed twice. Several tokens may be comma-separated; `builtin` is accepted and ignored (the binary's embedded recipes are not a listed bot source). The file scan is a local-workspace feature: a team-scoped caller never gets it, and neither does anyone on a cloud server (a user with no team, a service token) — the tree it would walk is the platform's — so `include` is ignored for them |
 | `GET` | `/api/v1/plugins` | session | The loaded plugin registry as `{plugins, load_skips}`. `load_skips` carries one `"<name>: <reason>"` per installed plugin that could not be loaded, and is always present (an empty array when none was skipped), so a plugin missing from `plugins` can be told from one that was never installed — see [plugins.md](plugins.md) |
 | `GET` | `/api/v1/native/issues` | session | The native board's cards, filtered by `state` and `label` (both repeatable) and `assignee`. Every list compares the card directory with the index; `?refresh=1` (also `true` or `yes`) first re-reads every card from disk, which is what the Board's refresh button sends, and a failure of that forced re-read is answered `500` instead of being ignored |
+| `GET` | `/api/v1/native/issues/{id}/events` | session (viewer of the card's team) | The card's journal events as `{events:[…]}`, in journal order (by `seq`), unfiltered and unpaged; `[]` for a card with none; a missing or invisible card is the same `404` — see [the events contract](features/board-task-sidebar/contracts/issue-events-api.md) |
+| `POST` | `/api/v1/native/issues/{id}/comments` | session (member of the card's team) | Appends a comment and answers the whole card. The author is the signed-in user's email, else the user id; `author` and `episode` in the body are ignored, and a leading `/command` never launches a bot in the cloud — see [the comments contract](features/board-task-sidebar/contracts/comments-api.md) |
 
 Sources: [pkg/server/bots_routes.go](../pkg/server/bots_routes.go) and
 [pkg/server/bots_sources.go](../pkg/server/bots_sources.go),

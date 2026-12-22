@@ -575,6 +575,9 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 	if err := s.store.SaveRun(ctx, run); err != nil {
 		return nil, fmt.Errorf("claim run for rewind: %w", err)
 	}
+	// Point 3: the rewind parks the run at cancelled with no process behind
+	// it — an ending of its task's episode.
+	s.recordEpisode(run.ID)
 	if err := runtime.RestoreReclaimedWorktree(ctx, s.store, run); err != nil {
 		return nil, err
 	}
