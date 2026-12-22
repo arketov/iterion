@@ -158,7 +158,9 @@ The property changes nothing in these cases:
 - **A host that refuses versioning** for its studio service captures nothing,
   whatever the workflow says.
 - **A run with an isolated worktree** (`worktree: auto`, the default) keeps its
-  per-node git refs: the property only concerns runs working in place.
+  per-node git refs whatever the property says. The property reaches it in one
+  case: after a resume that answers a pause, the engine records such a run with
+  snapshots instead of git refs, and with the mode off it records neither.
 
 ## What is excluded
 

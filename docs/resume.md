@@ -1219,8 +1219,12 @@ Otherwise the restore goes ahead from what was recorded, and a change made
 during the stretch follows the same rules as any change the run did not record.
 Snapshots recorded before or after the stretch stay available:
 `--list-snapshots` and `--restore-snapshot` work on them, whatever
-`ITERION_WORKSPACE_TRACK` says in the process that reads them. A
-`worktree: auto` run is restored from its git refs and is not affected.
+`ITERION_WORKSPACE_TRACK` says in the process that reads them.
+
+A restore of a `worktree: auto` run from its git refs is not affected. After a
+resume that answers a pause, though, the engine records such a run with
+snapshots instead of git refs, and a rewind that falls back to those snapshots
+applies the same checks before restoring from them.
 
 ## Human and agent interaction resume
 

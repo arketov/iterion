@@ -21,8 +21,8 @@ title: "Проектирование: Свойство workspace_tracking в .bo
 - `Service.engineOptions` не получает workflow. Остальные четыре места его видят.
 - Все движки создаёт `runtime.New` (`pkg/runtime/engine.go`), и workflow там известен всегда. Позже `e.workflow` подменяется один раз, копией с изменённой песочницей (`pkg/runtime/sandbox_floor.go`).
 - Трекер не подключают облачный раннер (`pkg/runner/loop.go`, `pkg/runner/subbot.go`) и собственный движок диспетчера для корневого run'а (`pkg/dispatcher/engine_runner.go`).
-- Run с изолированным worktree пишет git-ссылки, а трекер не использует (`snapshotAtNodeBoundary`, `markPreNodeBoundary`).
-- Изолированный worktree — значение по умолчанию (`defaultWorktreeMode` в `pkg/dsl/ir/compile.go`). Поэтому слепки делают только run'ы, идущие прямо в папке: `worktree: none`, папка без git или без коммитов, суб-бот в папке родителя (`pkg/runtime/engine_run.go`).
+- Run с изолированным worktree пишет git-ссылки (`snapshotAtNodeBoundary`, `markPreNodeBoundary`). Исключение: после resume, отвечающего на паузу, движок не восстанавливает признак worktree и до конца исполнения пишет слепки трекером (`pkg/runtime/resume.go`).
+- Изолированный worktree — значение по умолчанию (`defaultWorktreeMode` в `pkg/dsl/ir/compile.go`). Поэтому, кроме названного исключения, слепки делают только run'ы, идущие прямо в папке: `worktree: none`, папка без git или без коммитов, суб-бот в папке родителя (`pkg/runtime/engine_run.go`).
 
 Как работает переменная окружения:
 
