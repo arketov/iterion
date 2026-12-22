@@ -253,6 +253,7 @@ func (m *MemoryStore[T]) Put(ctx context.Context, rec T) error {
 		return err
 	}
 	defer unlock()
+	stampAfter(&rec, m.rec)
 	m.rec = &rec
 	return nil
 }
@@ -273,6 +274,7 @@ func (m *MemoryStore[T]) PutIfUnchanged(ctx context.Context, rec T, prevUpdatedA
 	case !updatedAtOf(m.rec).Equal(prevUpdatedAt):
 		return false, nil
 	}
+	stampAfter(&rec, m.rec)
 	m.rec = &rec
 	return true, nil
 }
@@ -332,23 +334,40 @@ type CASDeleter interface {
 // stampUpdatedAt sets the family record's UpdatedAt on write — in the
 // stores (covering every writer, incl. the CLI) rather than per handler.
 func stampUpdatedAt[T any](rec *T) {
+	setUpdatedAt(rec, time.Now().UTC())
+}
+
+// stampAfter keeps the stamp of a write strictly after the one of the record it
+// replaces (nil: there is none). The stamp is the token of PutIfUnchanged, and
+// the wall clock is coarse on some hosts (Windows): two writes of one clock tick
+// would share it, and a writer holding the replaced record would still win.
+func stampAfter[T any](rec, replaced *T) {
+	if replaced == nil {
+		return
+	}
+	if last := updatedAtOf(replaced); !updatedAtOf(rec).After(last) {
+		setUpdatedAt(rec, last.Add(time.Nanosecond))
+	}
+}
+
+func setUpdatedAt[T any](rec *T, at time.Time) {
 	switch v := any(rec).(type) {
 	case *Maintenance:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *BotRoles:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *Sandbox:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *BotVars:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *RunnerPools:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *RoutingPolicyRecord:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *RunPolicyRecord:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	case *budgetfloor.Policy:
-		v.UpdatedAt = time.Now().UTC()
+		v.UpdatedAt = at
 	}
 }
 
