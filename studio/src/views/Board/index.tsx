@@ -362,7 +362,15 @@ export default function BoardView() {
   );
 
   // "New issue" state + create and delete.
-  const { creating, setCreating, onCreate, deleteWithConfirm, onDelete } = useIssueActions({
+  const {
+    creating,
+    setCreating,
+    createState,
+    openCreateIn,
+    onCreate,
+    deleteWithConfirm,
+    onDelete,
+  } = useIssueActions({
     refresh,
     setError,
     confirm,
@@ -562,6 +570,7 @@ export default function BoardView() {
         dispatcherPaused={dispatcherPaused}
         activeLabels={filters.labelFilter}
         columns={columns}
+        onCreateInColumn={openCreateIn}
         onColumnDrop={onColumnDrop}
         onCardClick={onCardClick}
         onCardDragStart={onCardDragStart}
@@ -612,6 +621,7 @@ export default function BoardView() {
       <IssueModalHost
         board={board}
         creating={creating}
+        createState={createState}
         allAssignees={allAssignees}
         onCreate={onCreate}
         onCloseCreate={() => setCreating(false)}
