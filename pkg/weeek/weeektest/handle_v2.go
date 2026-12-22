@@ -17,8 +17,8 @@ type createdComment struct {
 }
 
 // serveV2 serves the calls 9–14 by the state. Defaults repeat the reference
-// of the API (calls 9–12) and the assumed contract (calls 13 and 14), not a
-// live observation; the contract variants break them on purpose.
+// of the API, not a live observation; the contract variants break them on
+// purpose.
 func (w *World) serveV2(req Req, rt route, chosen *Rule) *Reply {
 	switch rt.name {
 	case "members":
@@ -32,7 +32,7 @@ func (w *World) serveV2(req Req, rt route, chosen *Rule) *Reply {
 	case "settags":
 		return w.serveSetTags(rt, req.Body, chosen)
 	case "comments":
-		return w.serveComments(rt)
+		return w.serveComments(req, rt)
 	}
 	return w.serveCreateComment(req, rt)
 }
@@ -122,7 +122,7 @@ func (w *World) serveSetTags(rt route, body []byte, chosen *Rule) *Reply {
 	return rp
 }
 
-func (w *World) serveComments(rt route) *Reply {
+func (w *World) serveComments(req Req, rt route) *Reply {
 	if _, ok := w.tasks[rt.taskID]; !ok {
 		return failReply(http.StatusNotFound, "Task not found", nil)
 	}
@@ -130,32 +130,49 @@ func (w *World) serveComments(rt route) *Reply {
 	case CommentsReadNoEndpoint:
 		return failReply(http.StatusNotFound, "Not found", nil)
 	case CommentsReadBadBody:
-		rp := okReply([]byte(`{"success":true,"comments":"not a list"}`), nil)
+		rp := okReply([]byte(`{"comments":"not a list","hasMore":false}`), nil)
 		rp.BadBody = "comments is not a list"
 		return rp
 	}
-	items := []json.RawMessage{}
-	typed := []client.Comment{}
-	unsupported := false
-	for _, c := range w.comments[rt.taskID] {
-		if c.hidden {
-			continue
+	limit, offset := 50, 0
+	if v := req.Query.Get("limit"); v != "" {
+		n, ok := digitsID(v)
+		if !ok || n < 1 || n > client.CommentPageSize {
+			return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"limit": {"The limit must be from 1 to 100."}})
 		}
+		limit = int(n)
+	}
+	if v := req.Query.Get("offset"); v != "" {
+		n, ok := digitsID(v)
+		if !ok {
+			return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"offset": {"The offset must be at least 0."}})
+		}
+		offset = int(n)
+	}
+	var shown []*CommentSpec
+	for _, c := range w.comments[rt.taskID] {
+		if !c.hidden {
+			shown = append(shown, c)
+		}
+	}
+	// The broken pagination ignores the offset and always announces more.
+	hasMore := w.contracts[client.CapCommentsRead] == CommentsReadHasMore
+	if !hasMore {
+		shown = shown[min(offset, len(shown)):]
+		hasMore = len(shown) > limit
+		shown = shown[:min(limit, len(shown))]
+	}
+	items := []json.RawMessage{}
+	typed := client.CommentPage{Comments: []client.Comment{}, HasMore: hasMore}
+	unsupported := false
+	for _, c := range shown {
 		items = append(items, w.renderComment(c))
-		typed = append(typed, typedComment(c))
+		typed.Comments = append(typed.Comments, typedComment(c))
 		unsupported = unsupported || len(c.Override) > 0
 	}
-	obj := map[string]any{"success": true, "comments": items}
-	hasMore := w.contracts[client.CapCommentsRead] == CommentsReadHasMore
-	if hasMore {
-		obj["hasMore"] = true
-	}
-	body, _ := json.Marshal(obj)
+	body, _ := json.Marshal(map[string]any{"comments": items, "hasMore": hasMore})
 	rp := okReply(body, typed)
 	rp.Unsupported = unsupported
-	if hasMore {
-		rp.BadBody = "a list without pagination announces more items"
-	}
 	return rp
 }
 
@@ -168,14 +185,14 @@ func (w *World) serveCreateComment(req Req, rt route) *Reply {
 	case CommentsWriteNoEndpoint:
 		return failReply(http.StatusMethodNotAllowed, "Method not allowed", nil)
 	case CommentsWriteRejects:
-		return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"text": {"The text is not accepted."}})
+		return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"markdown": {"The markdown is not accepted."}})
 	}
 	var in struct {
-		Text json.RawMessage `json:"text"`
+		Markdown json.RawMessage `json:"markdown"`
 	}
 	var text string
-	if err := json.Unmarshal(req.Body, &in); err != nil || json.Unmarshal(in.Text, &text) != nil || text == "" {
-		return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"text": {"The text field is required."}})
+	if err := json.Unmarshal(req.Body, &in); err != nil || json.Unmarshal(in.Markdown, &text) != nil || text == "" {
+		return failReply(http.StatusUnprocessableEntity, "Validation failed", map[string][]string{"markdown": {"The markdown field is required."}})
 	}
 	stored := text
 	if variant == CommentsWriteWrapped {
@@ -190,7 +207,7 @@ func (w *World) serveCreateComment(req Req, rt route) *Reply {
 	if variant == CommentsWriteNoComment {
 		rp = okReply([]byte(`{"success":true}`), createdComment{})
 	} else {
-		body, _ := json.Marshal(map[string]any{"success": true, "comment": w.renderComment(c)})
+		body, _ := json.Marshal(map[string]any{"comment": w.renderComment(c)})
 		rp = okReply(body, createdComment{comment: typedComment(c), ok: true})
 		rp.Unsupported = len(c.Override) > 0
 	}

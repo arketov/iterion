@@ -343,8 +343,11 @@ type call struct {
 	// write selects the classification of the confirming read and the writes.
 	write bool
 	// ack: the answer is the acknowledgement of a write (success or sucess).
-	ack    bool
-	taskID int64
+	ack bool
+	// optionalSuccess: the reference gives the answer no success flag (the
+	// comment calls); a flag that is there and false still refuses.
+	optionalSuccess bool
+	taskID          int64
 	// candidate is the token of a check before saving; empty for the opened
 	// token.
 	candidate string
@@ -505,7 +508,11 @@ func (c *Client) fail(cl call, e *Error) error {
 
 // checkSuccess evaluates the success flag of a 2xx answer.
 func (c *Client) checkSuccess(cl call, obj map[string]json.RawMessage) error {
-	if cl.ack {
+	_, flagged := obj["success"]
+	if _, typo := obj["sucess"]; cl.optionalSuccess && !flagged && !typo {
+		return nil
+	}
+	if cl.ack || cl.optionalSuccess {
 		return parseAck(obj)
 	}
 	raw, ok := obj["success"]

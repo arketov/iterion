@@ -63,14 +63,17 @@ parallel (`t.Setenv`).
 - **Routes 9–14.** `/ws/members`, `/user/me`, `/ws/tags`, `PUT /tm/tasks/{id}`
   (the body `{"tags": [...]}` replaces the set; other keys of the body are noted
   in the journal), `GET` and `POST /tm/tasks/{id}/comments` (the author of a
-  created comment is the owner of the token of the request). Their defaults follow
-  the API reference and the assumed comment contract, not a live observation, and
-  the fake's own test says so.
+  created comment is the owner of the token of the request). The comment routes
+  take and give the text as `markdown`, list it as `{comments, hasMore}` paged by
+  `limit` (1–100, default 50) and `offset`, and send no `success` key. All these
+  defaults follow the API reference, not a live observation, and the fake's own
+  test says so.
 - **Contract switches.** `w.SetContract(client.CapCommentsRead | CapCommentsWrite |
   CapTagsWrite, weeektest.<Variant>)`. One per capability — reading comments, creating a
   comment, writing the tag set — "right" by default; each wrong variant (no
   endpoint, 422 on any text, a 2xx without a recognizable comment, written but not
-  shown on read, text returned in another form, `hasMore` true, a write that
+  shown on read, text returned in another form, a list that always announces more
+  and never moves on, a write that
   erases the title, a 2xx that leaves the set unchanged, 405) is data the test
   sets and changes between passes.
 - **Injection.** `w.AddRule(Rule{Method, Path, Query, Nth, Times, Action, Delay,
@@ -113,11 +116,9 @@ parallel (`t.Setenv`).
   `complete` / `un-complete` are idempotent, an unknown route is 404 and marked.
 
 The fake's own tests (`server_test.go`, `server_v2_test.go`) pin those defaults and
-the behaviour of each switch variant; the defaults of the calls 9–12 are named
-`TestServerReference_…` and those of the calls 13 and 14 `TestServerAssumed_…`,
-because the first repeat the API reference and the second the assumed comment
-contract, not a live observation. Change a default only together with the client
-contract.
+the behaviour of each switch variant; the defaults of the calls 9–14 are named
+`TestServerReference_…`, because they repeat the API reference, not a live
+observation. Change a default only together with the client contract.
 
 ## Guard О10 in the client tests
 

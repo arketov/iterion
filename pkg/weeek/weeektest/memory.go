@@ -366,16 +366,33 @@ func (m *Memory) Comments(ctx context.Context, taskID int64) ([]client.Comment, 
 	if e := m.gates.Blocked(client.CapCommentsRead, "GET "+path, taskID); e != nil {
 		return nil, e
 	}
-	rp, err := m.do(ctx, client.ScopeTask, client.KindComments, "GET", path, nil, nil, taskID, m.token)
-	if err != nil {
+	var list client.CommentList
+	observe := func(err error) ([]client.Comment, error) {
 		var ce *client.Error
 		if errors.As(err, &ce) {
 			m.gates.Observe(client.CapCommentsRead, ce)
 		}
 		return nil, err
 	}
+	for done := false; !done; {
+		q := url.Values{
+			"limit":  {strconv.Itoa(client.CommentPageSize)},
+			"offset": {strconv.Itoa(list.Offset())},
+		}
+		rp, err := m.do(ctx, client.ScopeTask, client.KindComments, "GET", path, q, nil, taskID, m.token)
+		if err != nil {
+			return observe(err)
+		}
+		if done, err = list.Add(rp.Typed.(client.CommentPage)); err != nil {
+			m.mu.Lock()
+			err = m.fail(client.ScopeTask, &client.Error{Class: client.ClassContractViolation, Call: "GET " + path,
+				Status: rp.Status, TaskID: taskID, Reason: err.Error()})
+			m.mu.Unlock()
+			return observe(err)
+		}
+	}
 	m.gates.Succeeded(client.CapCommentsRead)
-	return rp.Typed.([]client.Comment), nil
+	return list.Comments(), nil
 }
 
 // CreateComment implements client.ProjectAPI.
@@ -384,7 +401,7 @@ func (m *Memory) CreateComment(ctx context.Context, taskID int64, text string) (
 	if e := m.gates.Blocked(client.CapCommentsWrite, "POST "+path, taskID); e != nil {
 		return client.CommentCreation{}, e
 	}
-	body, _ := json.Marshal(map[string]string{"text": text})
+	body, _ := json.Marshal(map[string]string{"markdown": text})
 	rp, err := m.do(ctx, client.ScopeTask, client.KindWrite, "POST", path, nil, body, taskID, m.token)
 	var created client.Comment
 	if err == nil {

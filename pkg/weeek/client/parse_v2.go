@@ -24,8 +24,8 @@ type Tag struct {
 	Title string
 }
 
-// Comment is a comment of a task as WEEEK returns it. The text is as it came:
-// no trimming and no change of markup.
+// Comment is a comment of a task as WEEEK returns it. The text is the Markdown
+// of the answer as it came: no trimming and no change of markup.
 type Comment struct {
 	// ID is the identifier as JSON text (12 or "abc"): opaque, never compared
 	// with a number.
@@ -153,12 +153,12 @@ func parseComment(raw json.RawMessage) (Comment, error) {
 			return Comment{}, badResponse("a comment has an invalid authorId")
 		}
 	}
-	t, present := m["text"]
+	t, present := m["markdown"]
 	if !present || isNull(t) {
-		return Comment{}, badResponse("a comment has no text")
+		return Comment{}, badResponse("a comment has no markdown")
 	}
 	if json.Unmarshal(t, &c.Text) != nil {
-		return Comment{}, badResponse("the text of a comment is not a string")
+		return Comment{}, badResponse("the markdown of a comment is not a string")
 	}
 	if r, present := m["createdAt"]; present && !isNull(r) {
 		var s string
@@ -177,21 +177,83 @@ func parseComment(raw json.RawMessage) (Comment, error) {
 	return c, nil
 }
 
-func parseComments(obj map[string]json.RawMessage) ([]Comment, error) {
+// CommentPageSize is the page size of the comment list: the largest the
+// reference of the API allows.
+const CommentPageSize = 100
+
+// CommentPage is one page of the comment list of a task (call 13).
+type CommentPage struct {
+	Comments []Comment
+	HasMore  bool
+}
+
+// CommentList gathers the pages of the comment list of one task; the client and
+// the in-memory twin share it. The zero value is an empty list.
+type CommentList struct {
+	comments []Comment
+	seen     map[string]bool
+	offset   int
+}
+
+// Offset is the offset of the next page: the number of entries received.
+func (l *CommentList) Offset() int { return l.offset }
+
+// Comments is the list gathered so far, in the order of the answers, each
+// comment once.
+func (l *CommentList) Comments() []Comment {
+	if l.comments == nil {
+		return []Comment{}
+	}
+	return l.comments
+}
+
+// Add appends a page and tells whether the list is whole. A comment that comes
+// again (the list moved between two pages) is kept once. A page that announces
+// more and gives nothing new is not by the contract: asking again would never
+// end.
+func (l *CommentList) Add(p CommentPage) (done bool, err error) {
+	if l.seen == nil {
+		l.seen = map[string]bool{}
+	}
+	fresh := 0
+	for _, c := range p.Comments {
+		if l.seen[c.ID] {
+			continue
+		}
+		l.seen[c.ID] = true
+		l.comments = append(l.comments, c)
+		fresh++
+	}
+	l.offset += len(p.Comments)
+	switch {
+	case !p.HasMore:
+		return true, nil
+	case fresh == 0:
+		return false, badResponse("the comment list announces more items and gives nothing new")
+	}
+	return false, nil
+}
+
+func parseCommentPage(obj map[string]json.RawMessage) (CommentPage, error) {
 	items, err := parseList(obj, "comments")
 	if err != nil {
-		return nil, err
+		return CommentPage{}, err
 	}
-	if err := noMore(obj); err != nil {
-		return nil, err
+	rawMore, ok := obj["hasMore"]
+	if !ok {
+		return CommentPage{}, badResponse("the comment list has no hasMore")
 	}
-	out := make([]Comment, 0, len(items))
+	more, ok := parseBool(rawMore)
+	if !ok || strings.TrimSpace(string(rawMore)) == "1" || strings.TrimSpace(string(rawMore)) == "0" {
+		return CommentPage{}, badResponse("hasMore is not a boolean")
+	}
+	out := CommentPage{Comments: make([]Comment, 0, len(items)), HasMore: more}
 	for _, it := range items {
 		c, err := parseComment(it)
 		if err != nil {
-			return nil, err
+			return CommentPage{}, err
 		}
-		out = append(out, c)
+		out.Comments = append(out.Comments, c)
 	}
 	return out, nil
 }
