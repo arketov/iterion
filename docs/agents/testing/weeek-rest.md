@@ -12,6 +12,10 @@ a stand-in: the sign-in, the two rungs of the right and the audit line.
 | Golden Г3 — the success bodies of R2…R12 and the error body of every catalog row | `TestAnswerBodies_MatchGoldenG3` | `pkg/weeek/api/testdata/answer_bodies.golden` |
 | The same sequence over the real server, the `Origin` check of the changing routes, the cloud ladder, the registry of the reference, the readers of the registrations | `weeek_routes_test.go` | `pkg/server` |
 | Guard О7 — the routes are exactly the eleven of the contract (R1…R12 without R4), no route of the boards, no webhook, no listener | `guard_routes_test.go` | `pkg/weeek` |
+| Golden Г4 — the CLI of the same family, both branches: the JSON of every command, errors and exit statuses, the human form of `show`; and the help check (no `boards` command, no flag or key of the first format). Rewritten only with `-update-weeek-cli-golden` | `weeek_cli_test.go` | `cmd/iterion`, `testdata/weeek_cli_*.golden` |
+
+Golden Г5, the error texts of the client and of the token, is beside its code:
+`TestErrorTexts_MatchGoldenG5` in `pkg/weeek/client` and in `pkg/weeek/token`.
 
 - **The rig** (`rig_test.go`) builds one `*rig` per scenario: a local or cloud mode,
   a memory binding store on a controlled clock, a native board in a temp dir, a
@@ -33,5 +37,5 @@ a stand-in: the sign-in, the two rungs of the right and the audit line.
   `task openapi:gen` (the schema needs the studio's `node_modules`),
   `docs/cloud-rest-api-generated.md` by `task restapi:gen`. The registrations of
   this package are read by the annex generator and by `internal/routescan` from
-  `pkg/weeek/api` (ОВ-8.1): spell a route as one literal pattern on `mux.Handle`
+  `pkg/weeek/api` (ОВ-8.1 of the first version's specification): spell a route as one literal pattern on `mux.Handle`
   or those readers do not see it; guard О7 refuses a registration they cannot read.

@@ -410,7 +410,8 @@ iterion remote weeek show --check || echo "needs attention: $?"
   flag or an argument that does not parse); `2` an input error found by the
   command (`--interval`, the form of a `--import-rule`, `--status-map` or
   `--tag-map` row, an identifier, a list flag with its `--no-…`, `unbind` without
-  `--yes`, an empty token variable); `3` only `show --check`. `--json` prints the
+  `--yes`, an empty token or token variable, a token that fails the form rule);
+  `3` only `show --check`. `--json` prints the
   state document (the server's body, unchanged), the list bodies of `projects`,
   `columns`, `members` and `tags`, `{"deleted": true}` for `unbind`; a refusal with
   violations (`validation_failed`) prints the server's error body and exits `1`.

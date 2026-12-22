@@ -238,7 +238,7 @@ erDiagram
         object import_rules "an ARRAY of column_name and state rows, the operator's order"
         bool assignee_filter "stored always, default true"
         object assignee_members "an ARRAY of id (string) and name (cache) rows"
-        object member_names "an ARRAY of id (string) and name rows: all workspace members, written by a save only, shown nowhere"
+        object member_names "an ARRAY of id (string) and name rows: all workspace members, written by a save only, not in the state document; signs the comments copied from WEEEK"
         object status_map "an ARRAY of state and column_name rows"
         object tag_map "an ARRAY of tag_id, tag_title (cache) and label rows"
         bool mark_completed_on_done "stored always, default false"

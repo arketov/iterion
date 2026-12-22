@@ -960,6 +960,7 @@ record and of the token record:
     "last_pass": { "started_at": "…", "finished_at": "…", "outcome": "partial",  // ok | partial | error
                    "counters": { "created": 2, "moved": 1, "forced_done": 0, "conflicts": 0, "refused": 0, "errors": 0 },
                    "failures": [ { "kind": "board", "operation": "…", "class": "…", "message": "…", "board_title": "…" } ],  // only with partial
+                   "blocker_skips": { "total": 1, "items": [ { "task_id": 4802, "parent_task_id": 4711, "reason": "cycle" } ] },  // only with skips
                    "comment_cursor": 4711 },
     "last_error": { "class": "token_rejected", "message": "…", "at": "…" },
     "unconfirmed": { "streak": 2 },
@@ -976,7 +977,11 @@ works with every board of the project, and a board that appears later is picked
 up by the next pass. The lists are always present, possibly empty; the four
 checkboxes are always explicit. `health: partial` is an enabled, unsuspended
 binding whose last pass ended `partial`: the part it could not process is in
-`last_pass.failures`, the full list, never truncated.
+`last_pass.failures`, the full list, never truncated. A failure's `kind` is
+`board`, `task`, `comments`, `capability` or `resource`; `board_title` comes
+with `board`, `task_id` with `task` and `comments`. A degraded row's `reason` is
+`column_missing` or `state_missing`, a skipped move's `column_absent` or
+`column_ambiguous`.
 
 The token is never shown: the API says only that one is set (no tail, no
 fingerprint, no time, no workspace name), the token is accepted by R2 alone and
@@ -1072,8 +1077,9 @@ when only one of them exists, and answers `204` whenever neither is left.
 `200` with `binding: null` (it also answers "is a token set"), not `404`;
 `POST` creates the binding **disabled** and `enabled` is not a field; an
 explicit `interval_seconds: 0` is refused as `interval_too_short` (neither "off"
-nor "not set"); a second binding is `409 binding_exists`; names and ids are never
-taken from the request; and the routes mount in the local mode too.
+nor "not set"); a second binding is `409 binding_exists`; the names of the
+project, the members and the tags are never taken from the request; and the
+routes mount in the local mode too.
 
 **Audit (cloud).** Every successful action writes a team audit row —
 `weeek.token.saved`, `weeek.token.deleted`, `weeek.binding.created`,

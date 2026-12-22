@@ -1,4 +1,4 @@
-# The WEEEK sync's end-to-end acceptance: token guard О2, coexistence ФТ-2.3, the matrix
+# The WEEEK sync's end-to-end acceptance: token guard О2, coexistence with GitHub, the matrix
 
 The closing checks of the WEEEK board sync, over the real handlers, the real
 passes on a controlled clock and the fake WEEEK server
@@ -19,7 +19,7 @@ plus the texts of the comments in the fake and on the cards and the prefix
 
 | step | searched |
 |---|---|
-| 3, 10 | every answer of R1–R12 (without R4), status, headers and body, the errors included |
+| 3, 10 | every answer the scenario gets (R1–R3, R5, R6, R8–R12; it does not call R7), status, headers and body, the errors included |
 | 4 | the server log at `LevelTrace`, which carries the pass lines |
 | 5 | every record the log hook receives — the one seam `pkg/errtrack` hangs on. The tracker itself is a once-per-process global, so a test of a shared package does not turn it on |
 | 6 | every byte and name under the directories of the local studio |
@@ -28,8 +28,8 @@ plus the texts of the comments in the fake and on the cards and the prefix
 Each value is searched in every form of the algorithm (raw, base64 four ways, hex
 in both cases, URL- and JSON-escaped), plus the last four characters as the value
 of a field and the 16-character hex fingerprint of the SHA-256. **Step 14, the
-negative control, runs first:** the scanner must find the value in a planted file,
-a planted answer and each form, or the test fails — a zero result proves nothing
+negative control, runs before the verdict:** the scanner must find the value in a
+planted file, a planted answer and each form, or the test fails — a zero result proves nothing
 unless the scanner can see. The mutation that reddens it: the value in an error
 text, a log line or a file.
 
@@ -39,9 +39,10 @@ Steps that live elsewhere: the CLI output and the process list (3) —
 runs and secret routes (11), the address lock (12), the blob (13) —
 `pkg/weeek/token`, `pkg/weeek/client`.
 
-## Coexistence with the GitHub binding — ФТ-2.3 (`pkg/server/weeek_github_coexistence_test.go`)
+## Coexistence with the GitHub binding (`pkg/server/weeek_github_coexistence_test.go`)
 
-The real GitHub project pass (`ImportProjectBoard` over this package's fake board
+The row is ФТ-2.3 of the FIRST version's specification (in the second version's
+numbering ФТ-2.3 is the order of the import rules). The real GitHub project pass (`ImportProjectBoard` over this package's fake board
 client) and the real WEEEK service (worker, election, pass) over one native
 board. The test proves: the GitHub pass is unchanged for a card WEEEK knows
 nothing of (a control run without a WEEEK binding gives the same card); a task

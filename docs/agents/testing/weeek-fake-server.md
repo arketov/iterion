@@ -92,7 +92,8 @@ parallel (`t.Setenv`).
   `AcceptToken`, …): "between two pages", "between the write and the confirming
   read", "token replaced between requests", "stop the pass after request n".
 - **Delay.** A fixed delay per request and a delay per rule, in two modes: real
-  (the server waits; only the load test of НФТ-6 uses it) and virtual (the server
+  (the server waits; the load tests of `pkg/weeek`, the client's timeout and
+  parallelism tests and the fake's own tests use it) and virtual (the server
   advances the controlled clock the worker and the pass share, without waiting;
   the tests of the term, the lease and the cursor use it): `vc :=
   weeektest.NewVirtualClock(start); w.SetVirtualDelay(vc)` makes `vc.Now` the clock of

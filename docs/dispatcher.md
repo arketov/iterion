@@ -1412,11 +1412,11 @@ full reference.
 The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
 adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
 dispatcher takes no work from WEEEK. The sync fills the **native** board from
-the boards of a WEEEK project (cards created from open tasks, status, labels
-and comments moved both ways — except the dispatcher's own service comments,
-those written as `dispatcher`, which never leave the board) and the
-dispatcher then picks those cards up like any other card of the board, by the
-same claim rules.
+the boards of a WEEEK project (cards created from open tasks by the operator's
+import rules; status, the labels of the tag map and — once switched on — new
+comments moved both ways, except the dispatcher's own service comments, those
+written as `dispatcher`, which never leave the board) and the dispatcher then
+picks those cards up like any other card of the board, by the same claim rules.
 
 ### `tracker.kind: github`
 

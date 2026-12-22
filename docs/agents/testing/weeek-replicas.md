@@ -148,3 +148,9 @@ cursor is erased only by a pass that reaches the end of the circle — the one r
 after the delay is taken away.
 Spec: [testing.md](../../features/weeek-sync-v2/spec/testing.md), "Нагрузочный
 тест НФТ-6" and Т-5, Т-7.
+
+The same file still runs the two load tests of the first version's НФТ-7
+(`TestLoadNFT7_…`), with a real 200 ms per request and the same 120 s limit: a
+first pass that makes 1000 cards from one board in 13 requests, and a pass over
+1000 linked cards with 100 moves in 213 requests. Both are skipped under
+`-short`.

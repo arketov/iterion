@@ -1058,10 +1058,10 @@ WEEEK — does not get a second door: when a person moves the external item out
 of a *parking* state (a terminal state other than `done`, `blocked` by default)
 into a working one, the sync relays that gesture as a `Reopen`, and only then.
 The relay is deliberately narrow. It happens only when the card itself has not
-moved since the last pass (and, for WEEEK, only while the task is not
-completed, because the forced `done` would close the reopened card at once);
-if the card moved too, or the machine parked it, the card stays parked and the
-refusal is kept on the card (`board_link.conflict` for WEEEK). The completion
+moved since the last pass (and, for WEEEK, only while the task is not marked
+completed, whatever the close-on-completed switch says); if the card moved
+too, or the machine parked it, the card stays parked and the refusal is kept on
+the card (`board_link.conflict` for WEEEK). The completion
 column is never reopened from an external board: a move out of `done` is
 refused, the external item is put back to the column the card's state maps to
 (when the map has a row for it), and the operator reopens the card in
