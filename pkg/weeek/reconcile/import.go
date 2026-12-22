@@ -62,6 +62,10 @@ type importPlan struct {
 	// active are the cards of the class "with a card", by task.
 	active map[int64]*native.Issue
 
+	// created are the tasks whose card this pass created: their labels and base
+	// agreed at creation, the step of the labels leaves them alone.
+	created map[int64]bool
+
 	// What P5 wrote, for the placing of the blocker links: the links of the
 	// cards it created or restored, the subtasks whose flag it dropped, and the
 	// cards that turned out to be gone. Nothing of it needs a second read of
@@ -127,7 +131,7 @@ func stepReadCards(ctx context.Context, p *Pass) error {
 func planImport(p *Pass, sv *survey, cards []*native.Issue) (plan *importPlan, waiting map[int]int) {
 	key := p.Binding.TeamID
 	plan = &importPlan{
-		key: key, choices: map[int64]choice{}, active: map[int64]*native.Issue{},
+		key: key, choices: map[int64]choice{}, active: map[int64]*native.Issue{}, created: map[int64]bool{},
 		written: map[int64]native.BoardLink{}, dropped: map[int64]bool{}, lost: map[int64]bool{},
 	}
 	waiting = map[int]int{}
@@ -162,12 +166,18 @@ func planImport(p *Pass, sv *survey, cards []*native.Issue) (plan *importPlan, w
 					waiting[row]++
 				}
 			}
+			if v == verdictCreate && !tagsKnown(p, t.task) {
+				v = verdictTagsUnknown
+				numbers.DeferredTags++
+			}
 			if v == verdictCreate {
 				candidates = append(candidates, t.task)
 				plan.choices[id] = ch
 			}
 		case classLostLink:
-			if at, ok := boardByPlaces(p.Binding.ImportRules, t.places); ok {
+			// A link restored without the tags would start with an empty base, and
+			// the first divergence would take labels off the card: it waits too.
+			if at, ok := boardByPlaces(p.Binding.ImportRules, t.places); ok && tagsKnown(p, t.task) {
 				plan.restore = append(plan.restore, restoreItem{card: card, task: t.task, at: at})
 			}
 		case classForeignLink:
@@ -282,6 +292,14 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 			Kind: LinkKind, BoardID: r.at.board, TaskID: r.task.ID, State: r.card.State,
 			ColumnID: r.at.column, Completed: r.task.Completed, ParentTaskID: r.task.ParentID,
 		}
+		// The base of a restored link is what both sides hold now.
+		if _, tagged, pairs := p.creationLabels(r.task); len(pairs) > 0 {
+			held := cardSet(pairs, r.card.Labels)
+			for i := range held {
+				held[i] = held[i] && tagged[i]
+			}
+			link.LabelBase = agreedBase(pairs, held)
+		}
 		if _, err := p.Native.Update(r.card.ID, native.Patch{BoardLink: link}); err != nil {
 			if errors.Is(err, tracker.ErrNotFound) {
 				plan.lost[r.task.ID] = true
@@ -320,7 +338,8 @@ func writeImport(ctx context.Context, p *Pass, plan *importPlan) error {
 }
 
 // createCard creates the card of a candidate in one write, together with its
-// link: a card without the link, and a failure between the two, cannot happen.
+// labels, its link and the base of the labels: a card without the link, or with
+// labels and no base, and a failure between the two, cannot happen.
 func createCard(p *Pass, plan *importPlan, t client.Task) error {
 	ch := plan.choices[t.ID]
 	title := strings.TrimSpace(t.Title)
@@ -331,9 +350,11 @@ func createCard(p *Pass, plan *importPlan, t client.Task) error {
 		Kind: LinkKind, BoardID: ch.board, TaskID: t.ID, State: ch.state,
 		ColumnID: ch.column, ParentTaskID: t.ParentID,
 	}
+	labels, held, pairs := p.creationLabels(t)
+	link.LabelBase = agreedBase(pairs, held)
 	id := CardID(plan.key, t.ID)
 	_, err := p.Native.Create(native.Issue{
-		ID: id, Title: title, Body: t.Description, State: ch.state, BoardLink: &link,
+		ID: id, Title: title, Body: t.Description, State: ch.state, Labels: labels, BoardLink: &link,
 	})
 	if err != nil {
 		// The stores have no typed "the identifier is taken": the card is read.
@@ -345,6 +366,7 @@ func createCard(p *Pass, plan *importPlan, t client.Task) error {
 		return Native("create a card", err)
 	}
 	plan.written[t.ID] = link
+	plan.created[t.ID] = true
 	p.Wrote = true
 	p.Stats.Created++
 	return nil

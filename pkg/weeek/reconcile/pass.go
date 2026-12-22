@@ -153,6 +153,17 @@ type Pass struct {
 	// own board: the written and confirmed values, else the snapshot's. A task
 	// without an entry is where the snapshot read it.
 	Positions map[int64]TaskPosition
+	// unplaced are the tasks stage B wrote to, or set out to, and did not
+	// confirm: where they lie is unknown. vanished are the ones its confirming
+	// read found deleted: the later steps take no decision about them.
+	unplaced, vanished map[int64]bool
+	// view is the working view of the cards: the card as the last write of the
+	// pass into the native board returned it (architecture spec, "Рабочий вид
+	// карточек и запись связи").
+	view map[string]*native.Issue
+	// pairs are the rows of the tag map in force, worked out once (tagPairs).
+	pairs     []tagPair
+	pairsDone bool
 	// UnconfirmedKey is the key of "the same write" (part 5) a step sets
 	// before it returns an unconfirmed-write error; the core counts the
 	// passes in a row by it. A step that goes on to the other tasks records its
@@ -189,6 +200,26 @@ type Pass struct {
 type TaskPosition struct {
 	Column    int64
 	Completed bool
+}
+
+// noteCard keeps the card a write of the pass returned.
+func (p *Pass) noteCard(c *native.Issue) {
+	if c == nil {
+		return
+	}
+	if p.view == nil {
+		p.view = map[string]*native.Issue{}
+	}
+	p.view[c.ID] = c
+}
+
+// current is the card as the pass knows it now: a step that writes the link
+// takes it from here, so it does not undo what an earlier step advanced.
+func (p *Pass) current(c *native.Issue) *native.Issue {
+	if u, ok := p.view[c.ID]; ok {
+		return u
+	}
+	return c
 }
 
 // unconfirmedWrite is a write the confirming read did not confirm: the key of

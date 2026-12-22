@@ -284,7 +284,12 @@ workspace's tags) and an iterion **label**. A tag appears in one row and a label
 in one row. Only mapped tags and labels sync; every other tag and label is never
 read or changed, and the sync never creates a tag in WEEEK.
 
-- **At creation**, the new card gets the labels of the task's mapped tags.
+- **At creation**, the new card gets the labels of the task's mapped tags, in the
+  order of the map, in the same write as the card. While a tag map is set, a task
+  whose tags are not known (the tag list was not read, or the answer carried no
+  tags for the task) is not imported, and a lost card link is not restored: a
+  later pass does it once the tags are read. With an empty map the import does not
+  look at tags.
 - **Afterwards**, adding and removing go both ways. The pairs both sides agreed
   on at the last pass are kept on the card's link (the *label base*). Each pass
   compares the mapped tags of the task and the mapped labels of the card with it:
@@ -293,11 +298,28 @@ read or changed, and the sync never creates a tag in WEEEK.
   clocks (WEEEK gives no label times); both changed to the same set — nothing is
   written. The base moves only when the two sides are equal, so an interrupted
   write is read next time as "already agreed", never as a removal.
+- **A map set over cards that already exist starts from an empty base.** If the
+  task holds **at least one** mapped tag, the WEEEK set wins: the card's mapped
+  labels become exactly that set, so **every mapped label whose tag the task lacks
+  comes off the card** (task tag A, card labels A and B: B comes off). The card's
+  mapped labels are written to the task only when the task holds **no** mapped
+  tag. Align such cards before setting the map if the labels matter.
+- **Rows added to an existing map** do not empty the base: it only lacks the pairs
+  of the new rows. While the task's mapped set equals the base, nothing comes off
+  the card: its set, labels of the new rows included, is written to the task. Card
+  labels come off when the task's set differs from the base (for example, the task
+  carries the tag of a new row) and also differs from the card's set: the card
+  then gets the task's set. Align such cards before adding the rows if the labels
+  matter.
 - **Writes** go to the card by the relative operation only; a label that a bot
   subscription *consumes* is never re-armed by a rewrite.
 - **A row whose tag vanished from WEEEK is inert**: the label stays on cards until
   you remove the row. A renamed tag keeps working (it is known by its id); the
-  new name is shown at the next pass.
+  new name is shown at the next pass. A row whose label or tag cannot act (an
+  edit of the record outside the API) is inert too; each inert row gets one
+  warning in the server log per pass.
+- **A row that changed its tag or its label** is a new row: it does not inherit
+  what the old one agreed on. Removing a row removes no label and no tag.
 - **Trigger labels.** A label that a bot subscribes to (`triage:auto`,
   `needs:approval` are the ones the screen warns about) starts that bot whenever
   WEEEK sets the mapped tag — and **anyone with access to the project can set a
@@ -306,8 +328,13 @@ read or changed, and the sync never creates a tag in WEEEK.
 
 Writing the tags of a task is the one WEEEK call whose contract is not confirmed
 by a live write (it replaces the whole set of the task's tags). Every such write
-is read back; if WEEEK does not behave as expected twice, the sync switches that
-call off for the rest of the pass and lists it ([section 11](#11-suspension-degradation-and-a-partial-pass)).
+is read back; if WEEEK does not behave as expected twice — or once, when the write
+changed something else of the task (its title, description, parent, column or
+completed flag) — the sync switches that call off for the rest of the pass and
+lists it ([section 11](#11-suspension-degradation-and-a-partial-pass)). An
+unconfirmed tag write never suspends the binding: statuses keep working. When the
+status of a task was written and not confirmed in the same pass, its tags wait for
+the next one.
 
 ---
 
@@ -515,7 +542,8 @@ other comments went, and the failed one is not sent twice. If **no** board could
 be read at all, the pass is still partial with every board listed.
 
 **A call switched off.** WEEEK's contract for writing tags and for comments is
-not confirmed by a live write. After two surprises the sync closes that
+not confirmed by a live write. After two surprises (a tag write that changed
+something else of its task: after one) the sync closes that
 one call for the rest of the pass and lists it; status, import and the other call
 keep working. The next pass tries again.
 
@@ -631,7 +659,8 @@ skipped*); the write was not confirmed (`write_unconfirmed`); or the binding is
 suspended or paused. **A task has no card.** It is completed, deleted or vanished;
 its column has no import rule, or its name changed; it did not pass the assignee
 filter; the rule's state is missing from the board; its board was not read; it was
-skipped for a defect (the log names the first one); or the first pass has not run
+skipped for a defect (the log names the first one); a tag map is set and the tags
+of the task are not known; or the first pass has not run
 yet. **A tag or a label did not cross.** The row is not in the tag map, or its
 tag is gone from WEEEK (inert); WEEEK also changed the set in the same interval
 (WEEEK wins); or the tag list could not be read. **A comment did not cross.** The
