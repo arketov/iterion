@@ -8421,12 +8421,19 @@ export interface components {
             blocker_placed?: boolean;
             board_id: number;
             column_id?: number;
+            comment_pairs?: components["schemas"]["BoardLinkComment"][];
             completed?: boolean;
             conflict?: components["schemas"]["BoardLinkConflict"];
             kind: string;
+            label_base?: components["schemas"]["BoardLinkLabel"][];
             parent_task_id?: number;
             state: string;
             task_id: number;
+        };
+        BoardLinkComment: {
+            card_comment_id?: string;
+            external_id?: string;
+            fingerprint: string;
         };
         BoardLinkConflict: {
             /** Format: date-time */
@@ -8435,6 +8442,10 @@ export interface components {
             from: string;
             reason?: string;
             to: string;
+        };
+        BoardLinkLabel: {
+            external_key: string;
+            label: string;
         };
         BotRoles: {
             brancher?: string;
@@ -8764,6 +8775,7 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
+            episode?: string;
             id: string;
         };
         ConfigShareSpec: {

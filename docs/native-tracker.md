@@ -192,7 +192,7 @@ build that does not know the field still reads the card: Mongo writes only the
 keys the build knows, so the link survives its updates; the file store rewrites
 the card file and drops the link. Both stores apply the same checks on write
 (`kind` per its rule, identifiers in range, `state` non-empty, every base pair
-with a label free of edge spaces and a non-empty key and no pair repeated,
+with a non-empty label free of edge spaces and a non-empty key, no pair repeated,
 every comment entry with at least one id, a fingerprint and no id repeated — a
 refused link refuses the whole write) and deep-copy the link. Writing a link
 equal to the stored one (every field but `conflict.at`; the base and the

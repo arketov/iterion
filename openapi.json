@@ -489,6 +489,12 @@
           "column_id": {
             "type": "integer"
           },
+          "comment_pairs": {
+            "items": {
+              "$ref": "#/components/schemas/BoardLinkComment"
+            },
+            "type": "array"
+          },
           "completed": {
             "type": "boolean"
           },
@@ -497,6 +503,12 @@
           },
           "kind": {
             "type": "string"
+          },
+          "label_base": {
+            "items": {
+              "$ref": "#/components/schemas/BoardLinkLabel"
+            },
+            "type": "array"
           },
           "parent_task_id": {
             "type": "integer"
@@ -513,6 +525,23 @@
           "board_id",
           "task_id",
           "state"
+        ],
+        "type": "object"
+      },
+      "BoardLinkComment": {
+        "properties": {
+          "card_comment_id": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint"
         ],
         "type": "object"
       },
@@ -538,6 +567,21 @@
         "required": [
           "from",
           "to"
+        ],
+        "type": "object"
+      },
+      "BoardLinkLabel": {
+        "properties": {
+          "external_key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "external_key"
         ],
         "type": "object"
       },
@@ -1438,6 +1482,9 @@
           },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "episode": {
             "type": "string"
           },
           "id": {
