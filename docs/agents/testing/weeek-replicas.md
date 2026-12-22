@@ -141,7 +141,7 @@ weight.
 Two more tests of the same set count requests and time nothing, and are skipped
 under `-short` too. The page-rounding edge (29 boards of 101 tasks and one of 71,
 59 pages) makes 1092 reads. The truncated passes (Т-7) run with a lease of 120 s
-while a rule of the fake moves the controlled clock by 200 ms per request: each
+while rules of the fake move the controlled clock by 200 ms per request: each
 pass starts its comment reads at the cursor of the record, and all 1000 tasks are
 read in no more than six passes. The walk goes round from the cursor, so the
 cursor is erased only by a pass that reaches the end of the circle — the one run

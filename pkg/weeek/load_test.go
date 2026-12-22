@@ -416,7 +416,12 @@ func TestLoadNFT6_TruncatedPassesGoOnFromTheCursorUntilEveryTaskIsRead(t *testin
 	}
 	l, linked := newBudget(t, sizes)
 	t.Setenv(reconcile.EnvPassLease, "120")
-	slow := l.world.AddRule(weeektest.Rule{After: func(*weeektest.World) { l.clock.Advance(200 * time.Millisecond) }})
+	// A rule names its path: one for each request a pass of this set makes.
+	var slow []*weeektest.Rule
+	for _, path := range []string{"/tm/projects", "/tm/boards", "/tm/board-columns", "/tm/tasks", "/ws/tags", "/tm/tasks/{id}/comments"} {
+		slow = append(slow, l.world.AddRule(weeektest.Rule{Path: path,
+			After: func(*weeektest.World) { l.clock.Advance(200 * time.Millisecond) }}))
+	}
 
 	pass := func() (reads []int64, cursor int64, line string) {
 		t.Helper()
@@ -453,7 +458,9 @@ func TestLoadNFT6_TruncatedPassesGoOnFromTheCursorUntilEveryTaskIsRead(t *testin
 		next = cursor
 	}
 
-	l.world.CancelRule(slow)
+	for _, rule := range slow {
+		l.world.CancelRule(rule)
+	}
 	reads, cursor, _ := pass()
 	if reads[0] != next || len(reads) != budgetLinked || cursor != 0 {
 		t.Fatalf("the whole walk after the delay: starts at %d (cursor %d), %d reads, cursor %d after it",
