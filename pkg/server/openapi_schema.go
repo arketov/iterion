@@ -791,6 +791,10 @@ func routeSchemas() map[string]routeOp {
 		},
 		"GET /api/v1/pipeline-board/tasks/{id}/dependency-graph": {response: DependencyGraphResponse{}},
 		"GET /api/v1/native/issues/{id}/dependency-graph":        {response: DependencyGraphResponse{}},
+		// One card's journal events, oldest first (the task panel's Activity
+		// feed). The rest of the /api/v1/native subtree stays outside the spec;
+		// this and dependency-graph are the exceptions.
+		"GET /api/v1/native/issues/{id}/events": {response: native.IssueEventsResponse{}},
 		"POST /api/v1/pipeline-board/bulk/ready": {
 			request:  pipelineBulkReadyRequest{},
 			response: pipelineBulkReadyResponse{},

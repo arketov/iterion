@@ -1,6 +1,6 @@
 import { ResumeEffect } from "@/components/Runs/conversation/HumanPromptForm";
 import { errorMessage } from "@/lib/errorHints";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { isForceResumeRequiredError, resumeRun } from "@/api/runs";
 import { Button, Textarea } from "@/components/ui";
@@ -34,6 +34,11 @@ interface Props {
   // action. The run console leaves this unset and retains the normal
   // immediate-resume behaviour.
   onStage?: (submission: StagedPauseSubmission) => void;
+  // The kanban panel keeps what the operator typed by run id: `restoredValues`
+  // seeds the fields when the form is mounted again, `onValuesChange` reports
+  // every edit. Both are unused by the run console.
+  restoredValues?: Record<string, string | string[]>;
+  onValuesChange?: (values: Record<string, string>) => void;
 }
 
 export interface StagedPauseSubmission {
@@ -69,6 +74,8 @@ export default function PauseForm({
   sourceOverride,
   onSubmitted,
   onStage,
+  restoredValues,
+  onValuesChange,
 }: Props) {
   const canAct = useRunCanAct();
   const marker = useMemo(() => permissionMarker(questions ?? {}), [questions]);
@@ -81,7 +88,12 @@ export default function PauseForm({
     [questions],
   );
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fieldNames.map((k) => [k, ""])),
+    Object.fromEntries(
+      fieldNames.map((k) => {
+        const kept = restoredValues?.[k];
+        return [k, typeof kept === "string" ? kept : ""];
+      }),
+    ),
   );
   // Reset draft/error/retry state when the question payload changes (e.g. a
   // second pause on the same run, including reserved-only permission prompts)
@@ -98,12 +110,20 @@ export default function PauseForm({
   // Form retries deliberately read the live values state when clicked, while
   // one-click decisions retain the exact permission/option token selected.
   const [forceRetry, setForceRetry] = useState<ForceRetry | null>(null);
+  // The mount itself is not a change: it keeps restored values.
+  const settledKey = useRef(`${runId}|${questionKey}`);
   useEffect(() => {
+    const key = `${runId}|${questionKey}`;
+    if (settledKey.current === key) return;
+    settledKey.current = key;
     setValues(Object.fromEntries(fieldNames.map((k) => [k, ""])));
     setError(null);
     setForceRetry(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, questionKey]);
+  useEffect(() => {
+    onValuesChange?.(values);
+  }, [values, onValuesChange]);
   const currentSource = useDocumentStore((s) => s.currentSource);
   // An explicit prop (including null) wins over the editor buffer; null →
   // undefined so the resume carries no source and the server falls back to

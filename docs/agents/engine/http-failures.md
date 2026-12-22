@@ -8,6 +8,22 @@ goes through `pkg/log`, whose existing `pkg/errtrack` hook reports it. Stable
 4xx refusals keep their actionable payload. Readiness probes use `WriteJSON`:
 their operational states are intentional public data, not driver errors.
 
+A write the local file store refused because the board write lock stayed held
+past `ITERION_NATIVE_LOCK_WAIT` answers `503` with `error_code:
+native_store_busy` in exactly that 5xx shape: no message, no `retryable`, no
+`Retry-After`; the text (`native store busy: the board write lock <path> was
+not released within <wait>; nothing was written — retry`) goes to the log, like
+`bot_tree_busy`. The code is `native.CodeStoreBusy`, the answer is
+`native.WriteStoreBusy` (`pkg/dispatcher/native/http.go`), and a route that maps
+a store error to a status of its own asks `IsStoreBusy` first — `pipeline-board`
+routes through `Server.refuseStoreBusy`, the retry-queue drop through
+`WriteStoreBusy` — so no route turns the refusal into a 400, 409, 502 or 500. A
+step a route only logs is not asked
+([contract](../../features/board-task-sidebar/contracts/file-store-busy.md)).
+Witnesses: `pkg/dispatcher/native/http_busy_test.go`,
+`pkg/server/pipeline_board_busy_test.go`,
+`pkg/dispatcher/retry_actions_busy_test.go`.
+
 A 4xx message never names the host's directories either. `WriteErrorJSON` runs
 the "error", "detail" and "hint" text of every 4xx map payload through the
 redactor the server installs

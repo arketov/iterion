@@ -319,18 +319,18 @@ func (s *Service) ListChildren(ctx context.Context, parentRunID string) ([]RunSu
 // listing surface carries the same derived fields (source-kind
 // classification, shard tuple, active flag).
 func (s *Service) summarize(r *store.Run) RunSummary {
-	return summarizeRun(r, s.manager.Active(r.ID))
+	return summarizeRun(r, s.manager.Active(r.ID), s.Pausable(r.ID))
 }
 
 // summarizeRun is the manager-free core of summarize: it projects a
-// persisted Run into a RunSummary given a precomputed active flag. Shared
-// by the Service (which knows liveness via its manager) and the cross-store
+// persisted Run into a RunSummary given precomputed active and pausable
+// flags. Shared by the Service (which knows liveness via its manager) and the cross-store
 // read path (BuildChildrenFromStore, where runs are owned by another daemon
 // and thus never active in this process). A summary carries no credential
 // stamp, so no reader of it is shown a credential identity: its Error is the
 // run's through store.WithoutCredentialIdentities (the run's snapshot is
 // where an administrator of the run's credentials reads them).
-func summarizeRun(r *store.Run, active bool) RunSummary {
+func summarizeRun(r *store.Run, active, pausable bool) RunSummary {
 	return RunSummary{
 		ID:                r.ID,
 		BirthID:           r.BirthID,
@@ -352,6 +352,7 @@ func summarizeRun(r *store.Run, active bool) RunSummary {
 		FailureCode:       r.FailureCode,
 		EndReason:         r.EndReason,
 		Active:            active,
+		Pausable:          pausable,
 		FinalCommit:       r.FinalCommit,
 		FinalBranch:       r.FinalBranch,
 		FinalBranchError:  r.FinalBranchError,
@@ -428,7 +429,7 @@ func BuildChildrenFromStore(ctx context.Context, s store.RunStore, parentRunID s
 		if err != nil {
 			continue
 		}
-		out = append(out, summarizeRun(l.Run, false))
+		out = append(out, summarizeRun(l.Run, false, false))
 	}
 	return out, nil
 }
@@ -565,7 +566,16 @@ func (s *Service) SnapshotCtx(ctx context.Context, runID string) (*RunSnapshot, 
 		_, _ = s.reconcileOutOfBandMerge(bound, r, mergeRepoRoot(r), "",
 			[]store.MergeStatus{store.MergeStatusPending})
 	}
-	return BuildSnapshot(ctx, s.store, runID)
+	return s.withPausable(BuildSnapshot(ctx, s.store, runID))
+}
+
+// withPausable stamps the live pause capability onto a freshly built
+// snapshot's run header (see RunHeader.Pausable); an error passes through.
+func (s *Service) withPausable(snap *RunSnapshot, err error) (*RunSnapshot, error) {
+	if err == nil && snap != nil {
+		snap.Run.Pausable = s.Pausable(snap.Run.ID)
+	}
+	return snap, err
 }
 
 // SnapshotWithoutReconcileCtx is SnapshotCtx without the out-of-band merge
@@ -575,7 +585,7 @@ func (s *Service) SnapshotCtx(ctx context.Context, runID string) (*RunSnapshot, 
 // load is refused rather than written; every other snapshot — a run
 // socket's included — reconciles.
 func (s *Service) SnapshotWithoutReconcileCtx(ctx context.Context, runID string) (*RunSnapshot, error) {
-	return BuildSnapshot(ctx, s.store, runID)
+	return s.withPausable(BuildSnapshot(ctx, s.store, runID))
 }
 
 // MaxEventsPerPage caps the number of events any single LoadEvents

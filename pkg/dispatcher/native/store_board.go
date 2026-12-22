@@ -39,6 +39,10 @@ func (s *Store) SetBoard(b *Board) (err error) {
 		return err
 	}
 	clone := cloneBoard(b)
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SetBoard", &err)
@@ -127,6 +131,10 @@ func (s *Store) migrateStateLocked(from, to, reason string) (int, error) {
 // operator reorders afterward via ReorderStates. Rejects an empty or
 // duplicate name. No issue migration.
 func (s *Store) AddState(st State) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("AddState", &err)
@@ -149,9 +157,16 @@ func (s *Store) AddState(st State) (err error) {
 // mid-cascade failure leaves a renamed column with some issues still
 // carrying the old name (they land in "__unmapped__" until retried).
 func (s *Store) RenameState(from, to string) (touched int, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("RenameState", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	if from == "" || to == "" {
 		return 0, errors.New("native store: state name cannot be empty")
 	}
@@ -186,9 +201,16 @@ func (s *Store) RenameState(from, to string) (touched int, err error) {
 // then the column is dropped, so no issue is ever left in a column that
 // no longer exists. Returns the number of issues migrated.
 func (s *Store) DeleteState(name, migrateTo string) (touched int, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("DeleteState", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	if s.board.stateIndex(name) < 0 {
 		return 0, fmt.Errorf("native store: unknown state %q", name)
 	}
@@ -283,6 +305,10 @@ type StatePatch struct {
 // flags. It never renames (that cascades — use RenameState) and never
 // migrates issues.
 func (s *Store) UpdateState(name string, p StatePatch) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("UpdateState", &err)
@@ -319,6 +345,10 @@ func (s *Store) UpdateState(name string, p StatePatch) (err error) {
 // of the current state names (same set, no missing/extra/duplicate
 // entries). Never migrates issues.
 func (s *Store) ReorderStates(order []string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ReorderStates", &err)
@@ -334,35 +364,57 @@ func (s *Store) ReorderStates(order []string) (err error) {
 // loadOrInitBoard runs at construction time, before s is exposed to any
 // concurrent caller, so it does not lock.
 func (s *Store) loadOrInitBoard() error {
-	p := filepath.Join(s.root, boardFile)
-	data, err := os.ReadFile(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		s.board = DefaultBoard()
-		return s.writeBoardLocked()
-	}
+	b, needsWrite, err := s.readBoardFile()
 	if err != nil {
-		return fmt.Errorf("native store: read board: %w", err)
+		return err
 	}
-	var b Board
-	if err := json.Unmarshal(data, &b); err != nil {
-		return fmt.Errorf("native store: parse board: %w", err)
+	if !needsWrite {
+		s.board = b
+		return nil
 	}
-	if err := b.Validate(); err != nil {
-		return fmt.Errorf("native store: invalid board: %w", err)
+	// A board to create or to upgrade is a write of the store, so it takes the
+	// write lock; the file is read again under it, because another process may
+	// have done the same first. A store that only reads never reaches here.
+	if err := s.lockWrite(); err != nil {
+		return err
 	}
-	s.board = &b
-	// Boards persisted by an older iterion may predate the `inbox` /
-	// `awaiting_input` states — apply the shared schema upgrade once and
-	// persist, so bots emitting findings and the dispatcher's paused-run
-	// parking work without manual board.json edits.
-	if UpgradeBoardSchema(s.board) {
-		if err := s.writeBoardLocked(); err != nil {
-			return fmt.Errorf("native store: persist board schema upgrade: %w", err)
-		}
+	defer s.unlockWrite()
+	b, needsWrite, err = s.readBoardFile()
+	if err != nil {
+		return err
+	}
+	s.board = b
+	if !needsWrite {
+		return nil
+	}
+	if err := s.writeBoardLocked(); err != nil {
+		return fmt.Errorf("native store: persist board: %w", err)
 	}
 	return nil
 }
 
+// readBoardFile reads and validates board.json. needsWrite is true when the file
+// is absent (the default board stands in) or predates the `inbox` /
+// `awaiting_input` states — the shared schema upgrade is applied to the returned
+// board and must be persisted, so bots emitting findings and the dispatcher's
+// paused-run parking work without manual board.json edits.
+func (s *Store) readBoardFile() (b *Board, needsWrite bool, err error) {
+	data, err := os.ReadFile(filepath.Join(s.root, boardFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return DefaultBoard(), true, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("native store: read board: %w", err)
+	}
+	var parsed Board
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, false, fmt.Errorf("native store: parse board: %w", err)
+	}
+	if err := parsed.Validate(); err != nil {
+		return nil, false, fmt.Errorf("native store: invalid board: %w", err)
+	}
+	return &parsed, UpgradeBoardSchema(&parsed), nil
+}
 func (s *Store) writeBoardLocked() error {
 	s.board.UpdatedAt = time.Now().UTC()
 	data, err := json.MarshalIndent(s.board, "", "  ")

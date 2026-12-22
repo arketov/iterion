@@ -108,7 +108,10 @@ ship on the spine**:
   web-notifications work); a direct-mode subscription chains the next
   bot (`Actor` = upstream bot id), and the `usernotify` dispatcher
   consumes `run.paused`+terminals for browser push notifications
-  ([docs/notifications.md](../../notifications.md)).
+  ([docs/notifications.md](../../notifications.md)). In the cloud the
+  board-card outcome receiver also reads the terminals and `run.paused`
+  and records each episode on the card (an `iterion` comment, plus the
+  last-run result on an ending) — [native tracker](../../native-tracker.md).
 - **scheduled** — `trigger.Scheduler` ticks schedule-kind subscriptions
   on their `Cron` and keepalive-kind ones on `interval_seconds`
   (sub-minute; `Subscription.NextFire` owns both cadences) — local

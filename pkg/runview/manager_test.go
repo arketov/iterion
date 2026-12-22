@@ -442,3 +442,38 @@ func TestExpectHandoff_MakesAChildResumeWaitRatherThanFail(t *testing.T) {
 		}
 	})
 }
+
+// Pausable is the capability behind the studio's Pause button: only an
+// in-process handle carries a pause channel. A detached runner is Active yet
+// not Pausable, and RequestPause on it refuses with ErrRunNotActive.
+func TestManagerPausable(t *testing.T) {
+	m := NewManager()
+	if _, err := m.Register(context.Background(), "r1"); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := m.RegisterDetached("r2", 4242, func() {}, make(chan struct{})); err != nil {
+		t.Fatalf("RegisterDetached: %v", err)
+	}
+	if !m.Pausable("r1") {
+		t.Errorf("Pausable(in-process) = false, want true")
+	}
+	if m.Pausable("r2") {
+		t.Errorf("Pausable(detached) = true, want false")
+	}
+	if !m.Active("r2") {
+		t.Errorf("Active(detached) = false, want true")
+	}
+	if m.Pausable("nope") {
+		t.Errorf("Pausable(unknown) = true, want false")
+	}
+	if err := m.RequestPause("r2"); !errors.Is(err, ErrRunNotActive) {
+		t.Errorf("RequestPause(detached) = %v, want ErrRunNotActive", err)
+	}
+	if err := m.RequestPause("r1"); err != nil {
+		t.Errorf("RequestPause(in-process) = %v, want nil", err)
+	}
+	m.Deregister("r1")
+	if m.Pausable("r1") {
+		t.Errorf("Pausable after Deregister = true, want false")
+	}
+}

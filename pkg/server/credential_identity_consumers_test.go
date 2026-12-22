@@ -102,7 +102,7 @@ func TestRunOutcomeSpine_ParkErrorWithoutItsKey(t *testing.T) {
 	now := time.Now().UTC()
 	f.seedRun(t, "run-parked-outcome", tenantID, scheduleID,
 		store.RunStatusFailed, consumerParkError(), store.FailureCredSlotWait, now.Add(-30*time.Minute))
-	f.srv.stampRunOutcome(context.Background(), "run-parked-outcome", time.Time{})
+	f.srv.stampRunOutcome(context.Background(), "run-parked-outcome", time.Time{}, offerEverywhere)
 	got, err := f.sched.Get(context.Background(), scheduleID)
 	if err != nil {
 		t.Fatal(err)

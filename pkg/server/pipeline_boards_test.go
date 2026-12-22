@@ -626,6 +626,23 @@ func TestPipelineBoardColumnBucketing(t *testing.T) {
 	}
 }
 
+// A running root held by no handle of this process (a detached runner, a
+// cloud run, another process's run) must not carry Pausable: the board offers
+// Pause only on it, and POST /api/runs/{id}/pause would answer 409.
+func TestPipelineBoardRunningRunWithoutLocalHandleIsNotPausable(t *testing.T) {
+	env := newPipelineBoardTestEnv(t)
+	env.seedRun(t, "r-foreign", "review", store.RunStatusRunning, func(run *store.Run) {
+		run.FilePath = env.botPath
+	})
+	card := findPipelineCard(t, env.projection(t).Cards, "run:r-foreign")
+	if card.Status != store.RunStatusRunning {
+		t.Fatalf("status = %q, want running", card.Status)
+	}
+	if card.Pausable {
+		t.Errorf("Pausable = true for a run no handle of this process holds")
+	}
+}
+
 // Progress = distinct node_started / total nodes; finished clamps to 100%;
 // DONE surfaces the final_answer artifact.
 func TestPipelineBoardProgressAndOutput(t *testing.T) {
