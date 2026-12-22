@@ -339,7 +339,9 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 		}
 	}
 	// The assignee filter is off: the tasks of this scenario have no assignees.
-	if rec := call("POST", "", `{"project_id":10,"assignee_filter":false,"import_rules":[{"column_name":"Todo","state":"inbox"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}]}`); rec.Code != http.StatusCreated {
+	// Both comment directions are on, with a prefix template: the texts that
+	// cross are among the outputs searched below.
+	if rec := call("POST", "", `{"project_id":10,"comments_from_weeek":true,"comments_to_weeek":true,"comment_prefix":"[{{author}}] ","assignee_filter":false,"import_rules":[{"column_name":"Todo","state":"inbox"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}]}`); rec.Code != http.StatusCreated {
 		t.Fatalf("R6: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := call("POST", "/enable", ""); rec.Code != http.StatusOK {
@@ -359,6 +361,11 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 	world.OperatorCreate(weeektest.TaskSpec{ID: 5003, Title: "Third", Places: []weeektest.Place{{Board: 20, Column: 100}}})
 	if _, err := board.SetState(cards[0].ID, native.StateInProgress); err != nil {
 		t.Fatalf("move a card: %v", err)
+	}
+	// A comment on each side, written after the directions were switched on.
+	world.OperatorAddComment(5001, owner, "a note written in WEEEK", clock.Now().Add(time.Minute))
+	if _, _, err := board.AddComment(cards[1].ID, "Operator", "a note written on the card"); err != nil {
+		t.Fatalf("comment a card: %v", err)
 	}
 	pass()
 	pass()
@@ -495,6 +502,29 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 		}
 	}
 
+	// The texts of the comments on both sides, the carried copies with their
+	// prefix included.
+	var inWEEEK, onCards []o2Output
+	for _, task := range []int64{5001, 5002, 5003} {
+		for _, c := range world.Comments(task) {
+			inWEEEK = append(inWEEEK, o2Output{name: fmt.Sprintf("a comment of task %d in WEEEK", task), text: c.Text})
+		}
+	}
+	all, err := board.List(native.ListFilter{})
+	if err != nil {
+		t.Fatalf("list the cards: %v", err)
+	}
+	for _, card := range all {
+		for _, c := range card.Comments {
+			onCards = append(onCards, o2Output{name: "a comment of the card " + card.ID, text: c.Author + " " + c.Body})
+		}
+	}
+	// Each side holds its own note and the copy of the other one, or the search
+	// of the comments proves nothing.
+	if len(inWEEEK) < 2 || len(onCards) < 2 {
+		t.Fatalf("the comments did not cross: %d in WEEEK, %d on the cards", len(inWEEEK), len(onCards))
+	}
+
 	// The verdict: steps 3, 4, 5, 6, 8 and 10 find nothing.
 	files := scan.scanDir(t, root)
 	logs := []o2Output{{name: "the log of the server and of the passes", text: logSink.text()}}
@@ -506,6 +536,8 @@ func TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario(t *testing.T) {
 		{"step 4 (the log)", logs},
 		{"step 5 (the intake of the tracker)", tracker.outputs()},
 		{"step 8 (the panic output)", crashes},
+		{"the comments in WEEEK", inWEEEK},
+		{"the comments on the cards", onCards},
 	} {
 		if len(group.outs) == 0 {
 			t.Fatalf("%s: nothing was collected, the search proves nothing", group.step)

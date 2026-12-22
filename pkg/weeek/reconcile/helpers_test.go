@@ -141,6 +141,8 @@ func newHarness(t *testing.T) *harness {
 		w.AddTask(weeektest.TaskSpec{ID: int64(5001 + i), Title: "Task", Places: []weeektest.Place{{Board: bid, Column: col}}})
 	}
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over every test of the pass.
+	weeektest.Watch(t, w, 1, tok)
 
 	board, err := native.NewStore(t.TempDir())
 	if err != nil {

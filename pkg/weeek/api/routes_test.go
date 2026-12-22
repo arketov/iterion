@@ -1427,6 +1427,9 @@ func TestRest_NoKeyOfTheV1BindingAndNoCacheOfTheNames(t *testing.T) {
 		if rp := r.do("PUT", r.base(), body); rp.Status != 400 || rp.code(t) != "invalid_request" {
 			t.Errorf("%s: %d %s", body, rp.Status, rp.Body)
 		}
+		if rp := r.bind(body); rp.Status != 400 || rp.code(t) != "invalid_request" {
+			t.Errorf("the creation with %s: %d %s", body, rp.Status, rp.Body)
+		}
 	}
 }
 

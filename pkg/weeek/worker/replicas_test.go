@@ -133,6 +133,8 @@ func newWorld(t *testing.T, pair storePair) *world {
 		w.AddTask(weeektest.TaskSpec{ID: bd.task, Title: "Task", Places: []weeektest.Place{{Board: bd.id, Column: bd.todo}}})
 	}
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over every test of the pass.
+	weeektest.Watch(t, w, 1, tok)
 
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)

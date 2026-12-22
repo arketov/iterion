@@ -12,19 +12,21 @@ import (
 	"testing"
 )
 
-// The traceability matrix of the WEEEK sync (spec testing.md, "Матрица
-// прослеживаемости"): every statement of an acceptance line has a test, and a
-// row that names a test that does not exist is a defect of the matrix, not a
-// debt. This file is the matrix in the form a test can check: each row names
-// the tests that prove it, and the test below fails when a named test is gone
-// (renamed, deleted) or a row of the matrix has none.
+// The traceability matrix of the sync of a WEEEK project (testing spec,
+// "Матрица прослеживаемости"): every statement of an acceptance line has a
+// test, and a row that names a test that does not exist is a defect of the
+// matrix, not a debt. This file is the matrix in the form a test can check:
+// each row names the tests that prove it, and the test below fails when a named
+// test is gone (renamed, deleted) or a row of the matrix has none. The rows are
+// those of the second version of the sync, which replaced the matrix of the
+// first one.
 //
 // It proves that the named tests EXIST, not that they pass: the layers run in
 // their own jobs (`task test`, `task test:race`, `mongo-conformance`,
 // `studio:test`).
 //
-// Rows whose proof is a review of the diff (О8) say so in matrixReviewed; the
-// matrix check does not hide them.
+// Rows whose proof includes a review of the diff (О8, О11) say so in
+// matrixReviewed; the matrix check does not hide them.
 
 type matrixTest struct {
 	// pkg is the directory of the test, from the root of the repository.
@@ -43,105 +45,177 @@ const (
 	pAPI       = "pkg/weeek/api"
 	pBinding   = "pkg/weeek/binding"
 	pClient    = "pkg/weeek/client"
-	pToken     = "pkg/weeek/token"
+	pFake      = "pkg/weeek/weeektest"
 	pServer    = "pkg/server"
-	pCLI       = "pkg/cli"
 	pCmd       = "cmd/iterion"
+	pLink      = "pkg/dispatcher/boardmongo"
 
 	sScreen = "studio/src/views/Board/weeek/SettingsSection.test.tsx"
-	sModel  = "studio/src/views/Board/weeek/settingsModel.test.ts"
+)
+
+// The tests that stand in many rows.
+const (
+	tFresh      = "TestR6_AFreshBindingIsTheTokenTheProjectAndTheDefaults"
+	tExamples   = "TestProjectImport_TheExamplesOfTheRulesAndTheFilter"
+	tFilter     = "TestProjectImport_TheAssigneeFilter"
+	tBothWays   = "TestComments_BothDirectionsCarryOnceAndThenNothing"
+	tService    = "TestComments_OldServiceAndCopiedCommentsStayWhereTheyAre"
+	tReads      = "TestComments_TheReadsOfAPassOverAProjectOfManyTasks"
+	tUnread     = "TestOutcome_ABoardThatCannotBeReadMakesThePassPartialAndTheNextPassReadsIt"
+	tO3         = "TestGuardO3_AHundredPassesOverTagsAndCommentsAtRestWriteNothing"
+	tLoad       = "TestLoadNFT6_APassOfTheBudgetSetWith50msPerRequestMakes1063ReadsWithin120Seconds"
+	tEmptyMap   = "TestStatusNames_AnEmptyMapMovesNothingAndTheSwitchesStillAct"
+	tNoRules    = "TestProjectImport_NoRulesCreateNoCardAndLeaveTheLinkedOnes"
+	tRename     = "TestProjectImport_ARenamedColumnDegradesItsRowsUntilTheNameIsBack"
+	tFollowed   = "TestStatusNames_ATaskThatLeftItsBoardIsFollowedOnTheNewOneByItsOneCard"
+	tAbsentPair = "TestLabels_APairAbsentOnBothSidesWritesNothingAndCreatesNoTag"
 )
 
 // matrixRows is the matrix: the id of a row, and the tests that prove it. A
 // test that proves several rows stands in each of them.
 var matrixRows = map[string][]matrixTest{
-	"ФТ-1.1":  {gt(pWeeek, "TestService_NoBindingForTenMinutesMakesNoClientAndNoCall"), gt(pWeeek, "TestService_ADisabledBindingForTenMinutesMakesNoClientAndNoCall")},
-	"ФТ-1.2":  {gt(pWeeek, "TestService_DisablingTheBindingStopsThePassesAndKeepsTheCards"), gt(pAPI, "TestR8R9_AreIdempotentAndDisableKeepsTheCards")},
-	"ФТ-2.1":  {gt(sScreen, "ФТ-2.1: token → project → board"), gt(pAPI, "TestSequence_TokenListsBindEnable_OnTheRealHandlers"), gt(pServer, "TestWeeekRoutes_TheSequenceOnTheRealServer")},
-	"ФТ-2.2":  {gt(pAPI, "TestR6_ASecondBindingIsRefusedBeforeAnyRead"), gt(pBinding, "TestBindingContract_Memory")},
-	"ФТ-2.3":  {gt(pServer, "TestCoexistence_FT23_AMoveInWEEEKReachesTheGitHubBoardAndAMoveOnGitHubReachesWEEEK"), gt(pServer, "TestCoexistence_FT23_AStateNoMapCarriesEndsTheChain")},
-	"ФТ-3.1":  {gt(pAPI, "TestR2_EachRefusalIsDistinctAndWritesNothing"), gt(pClient, "TestToken_ATokenTheServerDoesNotKnowIsRejectedOnTheFirstCall"), gt(pClient, "TestErrorTexts_MatchGoldenG5")},
-	"ФТ-3.2":  {gt(pAPI, "TestR2_EachRefusalIsDistinctAndWritesNothing"), gt(pClient, "TestErrors_ACutConnectionAndACutBodyAreUnavailableAndStopTheClient"), gt(pClient, "TestErrorTexts_MatchGoldenG5")},
-	"ФТ-3.3":  {gt(pAPI, "TestLists_QueryParametersAndRefusals"), gt(pAPI, "TestSequence_TokenListsBindEnable_OnTheRealHandlers"), gt(sScreen, "ФТ-3.3/3.4")},
-	"ФТ-3.4":  {gt(pToken, "TestWarning_TextsAreFixedAndLanguageFollowsTheInterface"), gt(pCmd, "TestWeeekCLI_TokenWarningIsOnStandardErrorOnlyByEveryWayIn"), gt(sScreen, "ФТ-3.3/3.4")},
-	"ФТ-4.1":  {gt(pBinding, "TestBindingContract_Memory"), gt(pAPI, "TestR6_TheFirstLayerListsEveryViolationAndReadsNothing"), gt(sModel, "marks BOTH rows when a state is chosen twice")},
-	"ФТ-4.2":  {gt(pReconcile, "TestPlan_S10_AStateWithoutAColumnWritesNothing"), gt(pReconcile, "TestStageB_ACardMovedToAStateWithoutAColumnWritesNothing")},
-	"ФТ-5.1":  {gt(pReconcile, "TestImport_FiveOpenAndThreeCompletedTasksGiveExactlyFiveCardsInInbox")},
-	"ФТ-5.2":  {gt(pReconcile, "TestImport_APassOverAnUnchangedStateWritesNothingAnywhere"), gt(pReconcile, "TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker")},
-	"ФТ-5.3":  {gt(pReconcile, "TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards")},
-	"ФТ-6.1":  {gt(pReconcile, "TestStageB_ACardMovedInIterionPutsTheTaskInTheColumnOfItsStateWithOneConfirmingRead"), gt(pWeeek, "TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks")},
-	"ФТ-6.2":  {gt(pReconcile, "TestPlan_S4_BothSidesSayTheSameAndNothingIsWritten"), gt(pReconcile, "TestPlan_S11_TheStatesAreEqualOnlyTheFlagIsProjected"), gt(pReconcile, "TestStatus_S11_BothSidesMovedToTheSameStateAndNothingIsWritten")},
-	"ФТ-7.1":  {gt(pReconcile, "TestPlan_S5_ATaskMovedIsCarriedToTheCardWithTheReasonWeeekMoved"), gt(pReconcile, "TestStatus_S5_ATaskMovedIsCarriedToTheCardWithTheReasonWeeekMoved")},
-	"ФТ-7.2":  {gt(pReconcile, "TestPlan_S7_AParkedCardWhoseTaskLeftTheParkingIsReopened"), gt(pReconcile, "TestStatus_S7_AParkedCardWhoseTaskLeftTheParkingIsReopened")},
-	"ФТ-7.3":  {gt(pReconcile, "TestPlan_S12_ACardParkedByADecisionStaysParkedWhenTheTaskLeftTheParking"), gt(pReconcile, "TestStatus_S12_ACardParkedByADecisionStaysParkedWhenTheTaskLeftTheParking")},
-	"ФТ-7.4":  {gt(pReconcile, "TestPlan_S8_AParkedCardWithACompletedTaskStaysParked"), gt(pReconcile, "TestStatus_S8_AParkedCardWithACompletedTaskStaysParked")},
-	"ФТ-7.5":  {gt(pReconcile, "TestPlan_S6_ATaskMovedOutOfDoneDoesNotReopenTheCardAndIsAlignedBack"), gt(pReconcile, "TestStatus_S6_ATaskMovedOutOfDoneDoesNotReopenTheCard")},
-	"ФТ-8.1":  {gt(pReconcile, "TestPlan_S13_TheNewerMoveWins_TheCardWhenItIsLater"), gt(pReconcile, "TestPlan_S13_TheNewerMoveWins_WEEEKWhenItIsLater")},
-	"ФТ-8.2":  {gt(pReconcile, "TestPlan_S13_ATieGoesToWEEEK"), gt(pReconcile, "TestPlan_S13_AnUnknownTimeGoesToWEEEK")},
-	"ФТ-8.3":  {gt(pReconcile, "TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard")},
-	"ФТ-9.1":  {gt(pReconcile, "TestPlan_S1_ForcedDoneOfEachStateNotInWorkWhenTheTaskIsCompleted"), gt(pReconcile, "TestStatus_S1_ACardNotInWorkWhoseTaskIsCompletedIsClosedWithoutAWriteToWEEEK")},
-	"ФТ-9.2":  {gt(pReconcile, "TestPlan_S1_TheStatesInWorkAreNotClosed"), gt(pReconcile, "TestStatus_S1_TheStatesInWorkAreNotClosed")},
-	"ФТ-10.1": {gt(pReconcile, "TestPlan_S6_ATaskMovedOutOfDoneDoesNotReopenTheCardAndIsAlignedBack"), gt(pReconcile, "TestStageB_ATaskMovedOutOfDoneIsPutBackInItsColumnAndTheRefusalIsRecorded")},
-	"ФТ-10.2": {gt(pReconcile, "TestPlan_S2_AReopenedCardIsNotClosedAgainBeforeTheProjectionRuns"), gt(pReconcile, "TestPlan_S10_AReopenClearsTheFlagFirstThenMovesTheColumn")},
-	"ФТ-11.1": {gt(pReconcile, "TestImport_DeletedAndVanishedTasksLeaveTheirCardsAloneAndAReturnedTaskIsNotDuplicated"), gt(pReconcile, "TestPlan_S0_ATaskTheSnapshotLacksIsSkippedAndTheCardIsNotTouched")},
-	"ФТ-11.2": {gt(pReconcile, "TestImport_DeletedAndVanishedTasksLeaveTheirCardsAloneAndAReturnedTaskIsNotDuplicated")},
-	"ФТ-11.3": {gt(pReconcile, "TestPass_AMissingBoardOrProjectSuspendsTheBindingAndWritesNothing"), gt(pAPI, "TestSuspended_R1ShowsItR7KeepsItAndR8Resumes")},
-	"ФТ-11.4": {gt(pReconcile, "TestPass_503IsWEEEKUnavailableAndDoesNotSuspend")},
-	"ФТ-12.1": {gt(pAPI, "TestR6_TheIntervalDefaultAndTheFloor"), gt(pCmd, "TestWeeekCLI_AcceptanceOfTheTokenAndOfTheInterval"), gt(pCLI, "TestParseWeeekInterval_WholeSecondsAndNeverOff")},
-	"ФТ-12.2": {gt(pAPI, "TestR6_TheIntervalDefaultAndTheFloor"), gt(pBinding, "TestBindingContract_Memory")},
-	"ФТ-12.3": {gt(pWeeek, "TestGuardO5_TheWordIsOnlyInTheClosedListOfPlaces"), gt(pWeeek, "TestGuardO7_TheRoutesAreExactlyR1ToR10AndThereIsNoWebhook")},
-	"ФТ-13.1": {gt(pReconcile, "TestPlan_S10_ATaskOnlyRenamedChangesNothing")},
-	"ФТ-13.2": {gt(pReconcile, "TestImport_ACardHasNoLabelsNeitherATrustStampNorAMarkOfTheSource")},
-	"ФТ-14.1": {gt(pReconcile, "TestPass_401WithAnUnchangedTokenSuspendsWithTheTokenReasonAndLeaksNothing"), gt(pAPI, "TestStateDocuments_MatchGoldenG2")},
-	"ФТ-14.2": {gt(pReconcile, "TestPass_429WithRetryAfterPausesUntilTheHintAndKeepsTheBindingOn"), gt(pReconcile, "TestPass_5xxWithoutAHintPausesByTheGrowingSeriesUpToTheCeiling"), gt(pWorker, "TestReplicas_Memory")},
-	"ФТ-14.3": {gt(pServer, "TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario"), gt(pClient, "TestErrorTexts_MatchGoldenG5")},
-	"ФТ-15.1": {gt(pReconcile, "TestStageB_AColumnAndTheFlagOfDoneAreWrittenColumnFirstAndTheFlagLast"), gt(pReconcile, "TestPlan_S10_DoneSetsTheFlagWhetherOrNotDoneHasAColumn")},
-	"ФТ-15.2": {gt(pReconcile, "TestStageB_AReopenedCardClearsTheFlagFirstAndMovesTheColumnLast")},
-	"ФТ-15.3": {gt(pReconcile, "TestPlan_AfterAnItemIsCarriedOutTheNextPlanOfTheSameCardWritesNothing"), gt(pReconcile, "TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard")},
-	"ФТ-15.4": {gt(pReconcile, "TestStatus_S1_ACardNotInWorkWhoseTaskIsCompletedIsClosedWithoutAWriteToWEEEK")},
-	"ФТ-16.1": {gt(pReconcile, "TestImport_TwoHundredFiftyTasksAtAPageOfHundredAreThreeListRequestsAndExactly250Cards")},
-	"ФТ-16.2": {gt(pReconcile, "TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll")},
-	"ФТ-17.1": {gt(pReconcile, "TestImport_SubtasksAreOrdinaryCardsAndACompletedSubtaskGetsNone")},
-	"ФТ-17.2": {gt(pReconcile, "TestImport_SubtasksAreOrdinaryCardsAndACompletedSubtaskGetsNone")},
-	"ФТ-17.3": {gt(pReconcile, "TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker")},
-	"ФТ-18.1": {gt(pReconcile, "TestStageB_ASuccessThatChangedNothingIsNotConfirmedAndNothingAdvances"), gt(pClient, "TestConfirm_SuccessWithoutChangeIsAWriteNotConfirmed")},
-	"ФТ-18.2": {gt(pReconcile, "TestStageB_TheThirdPassInARowWithTheSameUnconfirmedWriteSuspendsTheBinding"), gt(pReconcile, "TestPass_TheThirdUnconfirmedWriteInARowSuspendsWithWriteUnconfirmed")},
-	"ФТ-18.3": {gt(pClient, "TestConfirm_ExactlyOneReadPerTaskWithWrites")},
-	"ФТ-19.1": {gt(pReconcile, "TestBlockers_ParentAndTwoOpenSubtasksGiveThreeCardsAndTheParentBlockedByBoth"), gt(pReconcile, "TestBlockers_TheExampleOfTheAcceptance")},
-	"ФТ-19.2": {gt(pReconcile, "TestBlockers_TheAdmissionOfTheParentIsShutUntilBothSubtasksAreDone")},
-	"ФТ-19.3": {gt(pReconcile, "TestBlockers_TheExampleOfTheAcceptance")},
-	"ФТ-19.4": {gt(pReconcile, "TestImport_SubtasksAreOrdinaryCardsAndACompletedSubtaskGetsNone")},
-	"ФТ-19.5": {gt(pReconcile, "TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker")},
+	"ФТ-1.1": {gt(pAPI, tFresh), gt(pAPI, "TestRest_NoKeyOfTheV1BindingAndNoCacheOfTheNames")},
+	"ФТ-1.2": {gt(pReconcile, "TestProjectImport_ABoardThatAppearsIsImportedWithoutAChangeOfTheSettings")},
 
-	"НФТ-1.1": {gt(pServer, "TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario")},
-	"НФТ-1.2": {gt(pToken, "TestTokenRecord_LocalStores"), gt(pToken, "TestTokenRecord_Mongo")},
-	"НФТ-2.1": {gt(pReconcile, "TestStatus_AStateWithoutNewDivergencesWritesNothingToEitherBoard"), gt(pReconcile, "TestImport_APassOverAnUnchangedStateWritesNothingAnywhere")},
-	"НФТ-2.2": {gt(pReconcile, "TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard")},
-	"НФТ-2.3": {gt(pReconcile, "TestPass_TheOperatorChangesTheBoardDuringThePassAndItsResultIsRejectedByTheAddress"), gt(pBinding, "TestBindingContract_Memory")},
-	"НФТ-3.1": {gt(pBinding, "TestBindingContract_Memory"), gt(pBinding, "TestBindingContract_File"), gt(pBinding, "TestBindingContract_Mongo")},
-	"НФТ-3.2": {gt(pWorker, "TestReplicas_Memory"), gt(pWorker, "TestReplicas_File"), gt(pWorker, "TestReplicas_Mongo")},
-	"НФТ-4.1": {gt(pWeeek, "TestGuardO4_OnlyTheThreePlacesImportTheIntegrationAndItImportsNothingUpward")},
-	"НФТ-4.2": {gt(pWeeek, "TestGuardO4_OnlyTheThreePlacesImportTheIntegrationAndItImportsNothingUpward"), gt(pWeeek, "TestGuardO5_TheWordIsOnlyInTheClosedListOfPlaces")},
-	"НФТ-5.1": {gt(pReconcile, "TestPass_429WithRetryAfterPausesUntilTheHintAndKeepsTheBindingOn"), gt(pWorker, "TestReplicas_Memory")},
-	"НФТ-5.2": {gt(pReconcile, "TestPass_503IsWEEEKUnavailableAndDoesNotSuspend"), gt(pAPI, "TestR1_ABindingStoreThatFails")},
-	"НФТ-6.1": {gt(pWorker, "TestPassLines_MatchGoldenG1"), gt(pReconcile, "TestStats_MovedIsTheSumOfTheThreeKinds")},
-	"НФТ-6.2": {gt(pWeeek, "TestGuardO6_TheIntegrationReachesTheTrackerOnlyThroughTheLog")},
-	"НФТ-7.1": {gt(pWeeek, "TestLoadNFT7_AFirstPassOver1000OpenTasksWithoutCardsMakes13RequestsAndCreates1000Cards"), gt(pWeeek, "TestLoadNFT7_APassOver1000LinkedCardsWith100MovesMakes213Requests")},
+	"ФТ-2.1": {gt(pReconcile, tExamples)},
+	"ФТ-2.2": {gt(pReconcile, "TestColumnKey_BugsInThreeSpellingsIsOneNameByTheRuleOfTheStore"), gt(pReconcile, tExamples)},
+	"ФТ-2.3": {gt(pReconcile, "TestProjectImport_TheOrderOfTheRulesDecides"), gt(pReconcile, "TestFirstRule_AndTheBoardByThePlaces")},
+	"ФТ-2.4": {gt(pReconcile, tExamples)},
+	"ФТ-2.5": {gt(pReconcile, tNoRules)},
+	"ФТ-2.6": {gt(pBinding, "TestBindingContract_Memory"), gt(sScreen, "ФТ-2.6: a second rule for the same column")},
+	"ФТ-2.7": {gt(pReconcile, tExamples), gt(pReconcile, "TestImport_APassOverAnUnchangedStateWritesNothingAnywhere")},
+
+	"ФТ-3.1": {gt(pAPI, tFresh), gt(pAPI, "TestR6_TheOwnerOfTheTokenIsSubstitutedOnlyWhenTheBodyNamesNoList"), gt(pAPI, "TestSave_TheCacheOfTheNamesOfTheParticipants")},
+	"ФТ-3.2": {gt(pReconcile, tFilter), gt(pReconcile, "TestPassesFilter_TheTableOfTheAssigneeFilter")},
+	"ФТ-3.3": {gt(pReconcile, tFilter)},
+	"ФТ-3.4": {gt(pReconcile, tFilter)},
+	"ФТ-3.5": {gt(sScreen, "ФТ-3.5: a new binding has the filter on")},
+
+	"ФТ-4.1": {gt(pReconcile, tExamples)},
+	"ФТ-4.2": {gt(pReconcile, tExamples)},
+
+	"ФТ-5.1": {gt(pReconcile, "TestStatusNames_ATaskOnTwoBoardsIsMovedOnlyOnItsOwnBoard")},
+	"ФТ-5.2": {gt(pReconcile, tFollowed)},
+	"ФТ-5.3": {gt(pReconcile, "TestStatusNames_ADuplicateNameSkipsTheMoveUnlessTheTaskAlreadyLiesInOne"), gt(sScreen, "ФТ-5.3: warns of two columns of one name")},
+	"ФТ-5.4": {gt(pReconcile, "TestStatusNames_ATaskOnTwoBoardsIsMovedOnlyOnItsOwnBoard"), gt(pReconcile, "TestStageB_ACardMovedInIterionPutsTheTaskInTheColumnOfItsStateWithOneConfirmingRead")},
+	"ФТ-5.5": {gt(pReconcile, "TestStatus_S5_ATaskMovedIsCarriedToTheCardWithTheReasonWeeekMoved")},
+	"ФТ-5.6": {gt(pReconcile, "TestStatusNames_ABoardWithoutTheColumnSkipsTheMoveUntilTheColumnAppears"), gt(sScreen, "ФТ-5.6: a row whose column a board has not")},
+	"ФТ-5.7": {gt(pReconcile, "TestStatusNames_ABoardWithoutTheColumnSkipsTheMoveUntilTheColumnAppears")},
+	"ФТ-5.8": {gt(pReconcile, tEmptyMap)},
+
+	"ФТ-6.1": {gt(pReconcile, "TestStatusNames_WithTheFlagSwitchOffNeitherDoneNorAReopenWritesTheFlag")},
+	"ФТ-6.2": {gt(pReconcile, "TestStageB_AColumnAndTheFlagOfDoneAreWrittenColumnFirstAndTheFlagLast"), gt(pReconcile, "TestStageB_AReopenedCardClearsTheFlagFirstAndMovesTheColumnLast")},
+	"ФТ-6.3": {gt(pReconcile, tO3), gt(pReconcile, "TestPlan_AfterAnItemIsCarriedOutTheNextPlanOfTheSameCardWritesNothing")},
+	"ФТ-6.4": {gt(pAPI, tFresh)},
+
+	"ФТ-7.1": {gt(pReconcile, "TestStatusNames_ACompletedTaskClosesOnlyACardNotInWorkAndOnlyWithTheSwitchOn"), gt(pReconcile, "TestPlan_S1_ForcedDoneOfEachStateNotInWorkWhenTheTaskIsCompleted")},
+	"ФТ-7.2": {gt(pReconcile, "TestStatusNames_ACompletedTaskClosesOnlyACardNotInWorkAndOnlyWithTheSwitchOn")},
+	"ФТ-7.3": {gt(pReconcile, "TestStatus_S1_TheStatesInWorkAreNotClosed"), gt(pReconcile, "TestPlan_S1_TheStatesInWorkAreNotClosed")},
+	"ФТ-7.4": {gt(pAPI, tFresh)},
+
+	"ФТ-8.1": {gt(pReconcile, "TestPlan_S13_TheNewerMoveWins_TheCardWhenItIsLater"), gt(pReconcile, "TestPlan_S13_TheNewerMoveWins_WEEEKWhenItIsLater"), gt(pReconcile, "TestPlan_S6_ATaskMovedOutOfDoneDoesNotReopenTheCardAndIsAlignedBack")},
+
+	"ФТ-9.1": {gt(pReconcile, "TestLabels_TagsAndLabelsOfNoRowStayWhateverThePasses")},
+	"ФТ-9.2": {gt(pReconcile, "TestLabels_AnEmptyMapReadsNoTagsAndWritesNothing")},
+
+	"ФТ-10.1": {gt(pReconcile, "TestLabels_ACardStartsWithTheLabelsOfItsMappedTagsInTheOrderOfTheMap")},
+
+	"ФТ-11.1": {gt(pReconcile, "TestLabels_ATagAddedInWeeekBecomesALabelByOneWrite")},
+	"ФТ-11.2": {gt(pReconcile, "TestLabels_ALabelTakenOffInIterionTakesTheTagOffTheTask")},
+	"ФТ-11.3": {gt(pReconcile, "TestLabels_WhenBothSidesMovedApartWeeekWinsWithTheWholeSet")},
+	"ФТ-11.4": {gt(pReconcile, "TestLabels_ASecondAndAHundredthPassOverTwoBoardsWriteNothing"), gt(pReconcile, tO3)},
+
+	"ФТ-12.1": {gt(pReconcile, tAbsentPair)},
+	"ФТ-12.2": {gt(pReconcile, "TestLabels_TagsAndLabelsOfNoRowStayWhateverThePasses")},
+	"ФТ-12.3": {gt(pReconcile, tAbsentPair), gt(pFake, "TestServerJournalV2_TheGuardSeesACreationOfATagAndOtherCallsOutsideTheTable"), gt(pFake, "TestServerJournalV2_TheWatchdogFindsEachKindOfViolation")},
+
+	"ФТ-13.1": {gt(pAPI, tFresh)},
+	"ФТ-13.2": {gt(pReconcile, "TestComments_WithBothDirectionsOffNothingIsReadAndTheCursorIsCleared")},
+	"ФТ-13.3": {gt(pReconcile, "TestComments_TheDirectionFromWeeekAloneSendsNothing")},
+	"ФТ-13.4": {gt(pReconcile, "TestComments_TheDirectionIntoWeeekAloneReadsOnlyTasksWithSomethingToSend")},
+
+	"ФТ-14.1": {gt(pReconcile, tService)},
+	"ФТ-14.2": {gt(pReconcile, tService)},
+	"ФТ-14.3": {gt(pReconcile, tService)},
+	"ФТ-14.4": {gt(pReconcile, "TestComments_ANewCardIsCreatedWithTheCopiesAndTheirPairs")},
+	"ФТ-14.5": {gt(pReconcile, "TestComments_EditsAndDeletionsInWeeekAreNotCarried")},
+	"ФТ-14.6": {gt(pReconcile, tBothWays)},
+
+	"ФТ-15.1": {gt(pReconcile, tBothWays)},
+	"ФТ-15.2": {gt(pReconcile, tBothWays)},
+	"ФТ-15.3": {gt(pReconcile, tBothWays), gt(pReconcile, tO3)},
+
+	"ФТ-16.1": {gt(pReconcile, "TestCommentText_ThePrefixOfTheTemplateGoesBeforeTheUnchangedBody"), gt(pReconcile, tService)},
+	"ФТ-16.2": {gt(pReconcile, tBothWays), gt(pReconcile, "TestComments_ALostAnswerIsRecognisedInAChangedFormUnderAnotherTemplate")},
+
+	"ФТ-17.1": {gt(pReconcile, "TestCommentText_TheSignatureNamesTheAuthorFromTheCacheOfMembers"), gt(pAPI, "TestSave_TheCacheOfTheNamesOfTheParticipants"), gt(pReconcile, "TestGuardO9_TheCacheOfTheNamesReachesNeitherTheLogNorAnotherPlaceOfTheBoard")},
+	"ФТ-17.2": {gt(pReconcile, tBothWays)},
+
+	"ФТ-18.1": {gt(pWeeek, "TestService_NoBindingForTenMinutesMakesNoClientAndNoCall"), gt(pWeeek, "TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks"), gt(pReconcile, "TestImport_DeletedAndVanishedTasksLeaveTheirCardsAloneAndAReturnedTaskIsNotDuplicated"), gt(pReconcile, "TestBlockers_TheExampleOfTheAcceptance")},
+	"ФТ-18.2": {gt(pReconcile, "TestProjectImport_ARenameOfTheTaskAfterTheCreationDoesNotTouchTheCard")},
+
+	"ФТ-19.1": {gt(pBinding, "TestBindingContract_File"), gt(pBinding, "TestBindingContract_Mongo"), gt(pBinding, "TestRawKeys_FindAPlantedV1Key")},
+	"ФТ-19.2": {gt(pAPI, "TestRest_NoKeyOfTheV1BindingAndNoCacheOfTheNames"), gt(pAPI, "TestAnswerBodies_MatchGoldenG3")},
+	"ФТ-19.3": {gt(pCmd, "TestWeeekCLI_HelpOfBothBranchesNamesNoFlagOrKeyOfTheFirstFormat")},
+	"ФТ-19.4": {gt(pAPI, "TestCardRest_TheLinkKeepsItsBoardAndColumnAndIsReadOnly")},
+	"ФТ-19.5": {gt(pBinding, "TestFileStore_Version1FileIsRefusedUntouched")},
+
+	"ФТ-20.1": {gt(pReconcile, tExamples)},
+	"ФТ-20.2": {gt(pReconcile, tExamples), gt(pReconcile, tFilter)},
+	"ФТ-20.3": {gt(pReconcile, tNoRules), gt(pReconcile, tEmptyMap), gt(pReconcile, "TestLabels_AnEmptyMapReadsNoTagsAndWritesNothing")},
+	"ФТ-20.4": {gt(pReconcile, tAbsentPair), gt(pReconcile, "TestLabels_ADeletedTagLeavesTheLabelAndTheOtherRowsWork")},
+	"ФТ-20.5": {gt(pReconcile, tBothWays)},
+	"ФТ-20.6": {gt(pReconcile, tRename), gt(sScreen, "ФТ-20.6: a renamed column leaves its rows marked")},
+	"ФТ-20.7": {gt(pReconcile, tRename)},
+	"ФТ-20.8": {gt(pWeeek, "TestMatrix_EveryRowNamesAnExistingTest")},
+
+	"ФТ-21.1": {gt(pReconcile, tFollowed), gt(pReconcile, "TestImport_ATaskOnTwoBoardsKeepsOneCardAndAMoveBetweenBoardsMakesNoDuplicates")},
+	"ФТ-21.2": {gt(pReconcile, "TestProjectImport_ATaskOnTwoBoardsOrMovedToAnotherOneHasOneCard")},
+
+	"НФТ-1.1": {gt(pReconcile, tReads)},
+	"НФТ-1.2": {gt(pReconcile, tReads)},
+	"НФТ-1.3": {gt(pReconcile, "TestComments_WithBothDirectionsOffNothingIsReadAndTheCursorIsCleared")},
+	"НФТ-1.4": {gt(pWeeek, tLoad)},
+
+	"НФТ-2.1": {gt(pReconcile, tO3), gt(pReconcile, "TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard")},
+
+	"НФТ-3.1": {gt(pReconcile, "TestComments_ALostAnswerIsRecognisedAndNothingIsSentAgain")},
+	"НФТ-3.2": {gt(pReconcile, "TestComments_PairsThatWereNotWrittenAreRestoredWithoutASecondCopy"), gt(pWorker, "TestReplicasV2_Memory"), gt(pWorker, "TestReplicasV2_File"), gt(pWorker, "TestReplicasV2_Mongo")},
+	"НФТ-3.3": {gt(pReconcile, "TestLabels_AStopBetweenTheLabelsAndTheBaseIsFinishedWithoutASecondWrite"), gt(pReconcile, "TestLabels_ALostAnswerOfTheTagWriteDoesNotWriteTheTagAgain")},
+
+	"НФТ-4.1": {gt(pReconcile, "TestOutcome_429OnAnyReadStopsTheRequestsAndPausesUntilTheHint"), gt(pReconcile, "TestLabels_A429OnTheTagsStopsThePassAndAdvancesNothing"), gt(pReconcile, "TestComments_ATooManyRequestsAnswerKeepsTheCursorOnTheTask"), gt(pWorker, "TestReplicasV2_Memory")},
+	"НФТ-4.2": {gt(pReconcile, "TestPass_429WithRetryAfterPausesUntilTheHintAndKeepsTheBindingOn"), gt(pAPI, "TestStateDocuments_MatchGoldenG2")},
+	"НФТ-4.3": {gt(pReconcile, "TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll"), gt(pReconcile, "TestLabels_WithoutTheTagsNothingIsDecided")},
+
+	"НФТ-5.1": {gt(pBinding, "TestBindingContract_File"), gt(pBinding, "TestBindingContract_Mongo"), gt(pBinding, "TestBindingMongo_V2TypesAndForeignFieldsInTheDocument"), gt(pLink, "TestNativeStore_BoardLinkListsConformance"), gt(pLink, "TestMongoStore_BoardLinkListsConformance")},
+	"НФТ-5.2": {gt(pServer, "TestGuardO2_TheTokenIsFoundNowhereAfterTheWholeScenario")},
+	"НФТ-5.3": {gt(pServer, "TestCoexistence_FT23_AMoveInWEEEKReachesTheGitHubBoardAndAMoveOnGitHubReachesWEEEK"), gt(pWeeek, "TestGuardO4_OnlyTheThreePlacesImportTheIntegrationAndItImportsNothingUpward")},
+
+	"НФТ-6.1": {gt(pWeeek, tLoad)},
+	"НФТ-6.2": {gt(pWeeek, tLoad), gt(pWeeek, "TestLoadNFT6_ThePageBoundarySetStaysWithin1093Reads")},
+	"НФТ-6.3": {gt(pWeeek, tLoad)},
+	"НФТ-6.4": {gt(pWorker, "TestReplicasV2_Memory"), gt(pWorker, "TestReplicasV2_File"), gt(pWorker, "TestReplicasV2_Mongo")},
+
+	"НФТ-7.1": {gt(pReconcile, tUnread)},
+	"НФТ-7.2": {gt(pReconcile, tUnread)},
+	"НФТ-7.3": {gt(pReconcile, "TestComments_AFailedCreationOfOneTaskLeavesTheOthersGoing"), gt(pReconcile, "TestComments_ALostAnswerIsRecognisedAndNothingIsSentAgain")},
+	"НФТ-7.4": {gt(pReconcile, "TestOutcome_401OnAnyRequestSuspendsWithTheTokenReason")},
 }
 
 // matrixReviewed are the rows whose proof is, besides a test, a review of the
-// diff of the branch (guard О8): the tests of the GitHub sync are not edited
-// and no code outside the integration branches on it. The review is the
-// reviewer's, not an automatic check; the row's test covers the part that is
-// automatic (the graph of imports and the closed list of the word).
-var matrixReviewed = []string{"НФТ-4.1", "НФТ-4.2"}
+// diff of the branch: the tests of the GitHub sync are not edited (guard О8)
+// and the scenarios of the first version for the statuses and the closing of
+// cards are not weakened by the move to the names of columns (guard О11). The
+// review is the reviewer's, not an automatic check.
+var matrixReviewed = []string{"ФТ-8.1", "ФТ-18.1", "НФТ-5.3"}
 
 // matrixShape is the number of statements of the acceptance lines per
 // requirement, as the spec counts them: ФТ-N has so many rows, НФТ-N too.
 var matrixShape = map[string]int{
-	"ФТ-1": 2, "ФТ-2": 3, "ФТ-3": 4, "ФТ-4": 2, "ФТ-5": 3, "ФТ-6": 2, "ФТ-7": 5, "ФТ-8": 3, "ФТ-9": 2, "ФТ-10": 2,
-	"ФТ-11": 4, "ФТ-12": 3, "ФТ-13": 2, "ФТ-14": 3, "ФТ-15": 4, "ФТ-16": 2, "ФТ-17": 3, "ФТ-18": 3, "ФТ-19": 5,
-	"НФТ-1": 2, "НФТ-2": 3, "НФТ-3": 2, "НФТ-4": 2, "НФТ-5": 2, "НФТ-6": 2, "НФТ-7": 1,
+	"ФТ-1": 2, "ФТ-2": 7, "ФТ-3": 5, "ФТ-4": 2, "ФТ-5": 8, "ФТ-6": 4, "ФТ-7": 4, "ФТ-8": 1, "ФТ-9": 2, "ФТ-10": 1,
+	"ФТ-11": 4, "ФТ-12": 3, "ФТ-13": 4, "ФТ-14": 6, "ФТ-15": 3, "ФТ-16": 2, "ФТ-17": 2, "ФТ-18": 2, "ФТ-19": 5,
+	"ФТ-20": 8, "ФТ-21": 2,
+	"НФТ-1": 4, "НФТ-2": 1, "НФТ-3": 3, "НФТ-4": 3, "НФТ-5": 3, "НФТ-6": 4, "НФТ-7": 4,
 }
 
 func repoRoot(t *testing.T) string {
@@ -200,8 +274,8 @@ func TestMatrix_EveryRowNamesAnExistingTest(t *testing.T) {
 			total++
 		}
 	}
-	if total != 71 {
-		t.Fatalf("the shape lists %d rows, the matrix has 57 rows of ФТ and 14 of НФТ", total)
+	if total != 99 {
+		t.Fatalf("the shape lists %d rows, the matrix has 77 rows of ФТ and 22 of НФТ", total)
 	}
 	for id := range want {
 		if len(matrixRows[id]) == 0 {

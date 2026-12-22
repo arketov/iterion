@@ -102,6 +102,8 @@ func newLocal(t *testing.T) *local {
 	w.AddColumn(weeektest.ColumnSpec{ID: colDone, BoardID: bid, Name: "Finished"})
 	w.AddTask(weeektest.TaskSpec{ID: 5001, Title: "Task", Places: []weeektest.Place{{Board: bid, Column: colTodo}}})
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over every test of the pass.
+	weeektest.Watch(t, w, 1, tok)
 
 	board, err := native.NewStore(filepath.Join(dir, "dispatcher"))
 	if err != nil {
@@ -245,12 +247,14 @@ const tenMinutes = 10 * time.Minute
 
 // О1 and ФТ-1.1: a server with no binding works ten minutes of controlled
 // time and the client of WEEEK is never created: the counter of the client
-// calls of the process stays 0 and the journal of the fake server is empty.
+// calls of the process stays 0, the journal of the fake server is empty, and
+// neither the native board nor the store of the binding is written.
 // Mutation: the client is built at start or on an empty tick → the clients
 // built or the counter is above 0.
 func TestService_NoBindingForTenMinutesMakesNoClientAndNoCall(t *testing.T) {
 	l := newLocal(t)
 	before := client.ProcessCounters()
+	cards := l.cards()
 	svc, ticks := l.runWith(tenMinutes)
 
 	if ticks < 40 {
@@ -264,6 +268,12 @@ func TestService_NoBindingForTenMinutesMakesNoClientAndNoCall(t *testing.T) {
 	}
 	if n := len(l.world.Log()); n != 0 {
 		t.Fatalf("the fake WEEEK saw %d requests", n)
+	}
+	if after := l.cards(); after != cards {
+		t.Fatal("the native board changed")
+	}
+	if exists(binding.FilePath(l.dir)) {
+		t.Fatal("the store of the binding was written")
 	}
 }
 

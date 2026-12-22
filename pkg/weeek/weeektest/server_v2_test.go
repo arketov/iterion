@@ -474,6 +474,43 @@ func TestServerJournalV2_TheGuardSeesACreationOfATagAndOtherCallsOutsideTheTable
 	}
 }
 
+// The negative controls of the watchdog every test of a pass runs (О10): each
+// kind of violation planted in a journal is found, and a journal of lawful
+// calls gives none.
+func TestServerJournalV2_TheWatchdogFindsEachKindOfViolation(t *testing.T) {
+	w, s, tok := newWorldV2(t, 1)
+	do(t, s, "GET", "/tm/projects", tok, "")
+	if v := w.Violations(1, tok); len(v) != 0 {
+		t.Fatalf("a lawful call: %v", v)
+	}
+	want := func(what string, w *World, found []string) {
+		t.Helper()
+		for _, v := range found {
+			if strings.Contains(v, what) {
+				return
+			}
+		}
+		t.Errorf("the watchdog does not see %q: %v", what, found)
+	}
+
+	do(t, s, "POST", "/ws/tags", tok, `{"title":"x"}`)
+	want("unknown route: POST /ws/tags", w, w.Violations(1, tok))
+	do(t, s, "PUT", "/tm/tasks/1", tok, `{"tags":[],"title":"renamed"}`)
+	want("besides tags", w, w.Violations(1, tok))
+	do(t, s, "GET", "/tm/projects?q="+tok, tok, "")
+	want("a token value", w, w.Violations(1, tok))
+
+	p, ps, ptok := newWorldV2(t, 1)
+	p.SetDelay(60 * time.Millisecond)
+	done := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() { st, _, _ := do(t, ps, "GET", "/ws/members", ptok, ""); done <- st }()
+	}
+	<-done
+	<-done
+	want("requests in flight", p, p.Violations(1, ptok))
+}
+
 func TestServerJournalV2_ConcurrentCountsParallelReadsAndNoTokenIsKept(t *testing.T) {
 	w, s, tok := newWorldV2(t, 3)
 	w.SetDelay(60 * time.Millisecond)
