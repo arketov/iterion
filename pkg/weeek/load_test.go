@@ -397,3 +397,66 @@ func TestLoadNFT6_ThePageBoundarySetStaysWithin1093Reads(t *testing.T) {
 		t.Fatalf("%d reads (%+v), want 1092, within %d", reads, got, budgetMaxReads)
 	}
 }
+
+// Т-7, truncation, the cursor and a change of replica on the budget set: a
+// lease of 120 s leaves a pass 60 s, and every request moves the controlled
+// clock by 200 ms, so that a pass reads only a part of the 1000 linked tasks.
+// Each pass, run by a new worker over the same store, starts its comment reads
+// at the cursor of the record, and in no more than six passes every task is
+// read. The walk goes round from the cursor (architecture, "Срок, усечение и
+// курсор"), so the cursor is erased by the first pass that reaches the end of
+// the circle: the one that runs after the delay is gone.
+func TestLoadNFT6_TruncatedPassesGoOnFromTheCursorUntilEveryTaskIsRead(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the set of the budget creates 1000 cards in the real local store")
+	}
+	sizes := make([]int, 30)
+	for i := range sizes {
+		sizes[i] = 100
+	}
+	l, linked := newBudget(t, sizes)
+	t.Setenv(reconcile.EnvPassLease, "120")
+	slow := l.world.AddRule(weeektest.Rule{After: func(*weeektest.World) { l.clock.Advance(200 * time.Millisecond) }})
+
+	pass := func() (reads []int64, cursor int64, line string) {
+		t.Helper()
+		mark := len(l.world.Log())
+		_, _, line = budgetPass(t, l, 0)
+		for _, e := range l.world.Log()[mark:] {
+			if e.Method == "GET" && strings.HasSuffix(e.Path, "/comments") {
+				reads = append(reads, e.TaskID)
+			}
+		}
+		rec, err := l.bindings.Get(ctx, binding.LocalKey)
+		if err != nil || rec.LastPass == nil || rec.LastPass.Outcome != binding.OutcomeOK || len(reads) == 0 {
+			t.Fatalf("a truncated pass: %d reads of comments, %+v (%v)", len(reads), rec.LastPass, err)
+		}
+		return reads, rec.LastPass.CommentCursor, line
+	}
+
+	read := map[int64]bool{}
+	next := linked[0]
+	for n := 1; len(read) < budgetLinked; n++ {
+		if n > 6 {
+			t.Fatalf("%d of %d tasks read after six passes", len(read), budgetLinked)
+		}
+		reads, cursor, line := pass()
+		if reads[0] != next {
+			t.Fatalf("pass %d starts its reads at task %d, the cursor is %d", n, reads[0], next)
+		}
+		for _, id := range reads {
+			read[id] = true
+		}
+		if cursor == 0 || len(reads) >= budgetLinked || !strings.Contains(line, " cut=comments") {
+			t.Fatalf("pass %d was not cut in the comments: cursor %d, %d reads, %s", n, cursor, len(reads), line)
+		}
+		next = cursor
+	}
+
+	l.world.CancelRule(slow)
+	reads, cursor, _ := pass()
+	if reads[0] != next || len(reads) != budgetLinked || cursor != 0 {
+		t.Fatalf("the whole walk after the delay: starts at %d (cursor %d), %d reads, cursor %d after it",
+			reads[0], next, len(reads), cursor)
+	}
+}
