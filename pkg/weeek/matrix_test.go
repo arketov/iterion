@@ -151,7 +151,7 @@ var matrixRows = map[string][]matrixTest{
 	"ФТ-17.1": {gt(pReconcile, "TestCommentText_TheSignatureNamesTheAuthorFromTheCacheOfMembers"), gt(pAPI, "TestSave_TheCacheOfTheNamesOfTheParticipants"), gt(pReconcile, "TestGuardO9_TheCacheOfTheNamesReachesNeitherTheLogNorAnotherPlaceOfTheBoard")},
 	"ФТ-17.2": {gt(pReconcile, tBothWays)},
 
-	"ФТ-18.1": {gt(pWeeek, "TestService_NoBindingForTenMinutesMakesNoClientAndNoCall"), gt(pWeeek, "TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks"), gt(pReconcile, "TestImport_DeletedAndVanishedTasksLeaveTheirCardsAloneAndAReturnedTaskIsNotDuplicated"), gt(pReconcile, "TestBlockers_TheExampleOfTheAcceptance")},
+	"ФТ-18.1": {gt(pWeeek, "TestService_NoBindingForTenMinutesMakesNoClientAndNoCall"), gt(pWeeek, "TestService_RollbackAndReturnContinueFromTheAgreedValuesOfTheLinks"), gt(pReconcile, "TestImport_DeletedAndVanishedTasksLeaveTheirCardsAloneAndAReturnedTaskIsNotDuplicated"), gt(pReconcile, "TestBlockers_TheExampleOfTheAcceptance"), gt(pServer, "TestCoexistence_FT23_AMoveInWEEEKReachesTheGitHubBoardAndAMoveOnGitHubReachesWEEEK")},
 	"ФТ-18.2": {gt(pReconcile, "TestProjectImport_ARenameOfTheTaskAfterTheCreationDoesNotTouchTheCard")},
 
 	"ФТ-19.1": {gt(pBinding, "TestBindingContract_File"), gt(pBinding, "TestBindingContract_Mongo"), gt(pBinding, "TestRawKeys_FindAPlantedV1Key")},
