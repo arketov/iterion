@@ -20,7 +20,7 @@ import (
 )
 
 // `iterion remote weeek …` and `iterion weeek …` — the binding of a team (or of
-// the local project) to a WEEEK board (contracts.md, "CLI").
+// the local project) to a WEEEK project (contracts.md, "CLI").
 //
 // The two branches run the same commands over one interface, WeeekBackend: the
 // remote branch speaks the routes of a server, the local branch runs
@@ -40,6 +40,8 @@ type WeeekBackend interface {
 	SetToken(ctx context.Context, value string) ([]byte, error)
 	Projects(ctx context.Context) ([]byte, error)
 	Columns(ctx context.Context, projectID int64) ([]byte, error)
+	Members(ctx context.Context) ([]byte, error)
+	Tags(ctx context.Context) ([]byte, error)
 	Create(ctx context.Context, s api.WeeekSettings) ([]byte, error)
 	Update(ctx context.Context, s api.WeeekSettings) ([]byte, error)
 	Enable(ctx context.Context) ([]byte, error)
@@ -442,11 +444,242 @@ func RunWeeekColumns(ctx context.Context, open WeeekOpen, p *Printer, project st
 	return nil
 }
 
-// WeeekSettingsFlags are the flags of `bind` and `update`. A nil pointer is a
-// flag that was not given (`--interval ""` is a mistake, not "not given").
+// RunWeeekMembers lists the participants of the workspace with the owner of the
+// token marked (R11).
+func RunWeeekMembers(ctx context.Context, open WeeekOpen, p *Printer) error {
+	b, done, err := open()
+	if err != nil {
+		return err
+	}
+	defer done()
+	raw, err := b.Members(ctx)
+	if err != nil {
+		return weeekFail(p, err)
+	}
+	if p.Format == OutputJSON {
+		PrintRemoteJSON(p, raw)
+		return nil
+	}
+	var out api.WeeekMembers
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("decode the members: %w", err)
+	}
+	rows := make([][]string, 0, len(out.Members))
+	for _, m := range out.Members {
+		mark := ""
+		if m.Owner {
+			mark = "token owner"
+		}
+		rows = append(rows, []string{m.ID, m.Name, mark})
+	}
+	p.Table([]string{"ID", "NAME", ""}, rows)
+	return nil
+}
+
+// RunWeeekTags lists the tags of the workspace (R12).
+func RunWeeekTags(ctx context.Context, open WeeekOpen, p *Printer) error {
+	b, done, err := open()
+	if err != nil {
+		return err
+	}
+	defer done()
+	raw, err := b.Tags(ctx)
+	if err != nil {
+		return weeekFail(p, err)
+	}
+	if p.Format == OutputJSON {
+		PrintRemoteJSON(p, raw)
+		return nil
+	}
+	var out api.WeeekTags
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("decode the tags: %w", err)
+	}
+	rows := make([][]string, 0, len(out.Tags))
+	for _, t := range out.Tags {
+		rows = append(rows, []string{strconv.FormatInt(t.ID, 10), t.Title})
+	}
+	p.Table([]string{"ID", "TITLE"}, rows)
+	return nil
+}
+
+// WeeekSettingsFlags are the flags of `bind` and `update`, one block of the
+// settings each. A nil pointer, an empty list and a false No… are a flag that
+// was not given (`--interval ""` is a mistake, not "not given"). The rows of a
+// repeatable flag are in the order of the command line, which is the order they
+// are sent in: the order of the import rules is their priority.
 type WeeekSettingsFlags struct {
-	Project  *string
-	Interval *string
+	Project *string
+	// ImportRules are STATE=NAME; NoImportRules clears the list.
+	ImportRules    []string
+	NoImportRules  bool
+	AssigneeFilter *bool
+	// Assignees are member ids; NoAssignees clears the list.
+	Assignees   []string
+	NoAssignees bool
+	// StatusMap are STATE=NAME; NoStatusMap clears the map.
+	StatusMap           []string
+	NoStatusMap         bool
+	MarkCompletedOnDone *bool
+	CloseOnCompleted    *bool
+	// TagMap are TAG_ID=LABEL; NoTagMap clears the map.
+	TagMap            []string
+	NoTagMap          bool
+	CommentsFromWeeek *bool
+	CommentsToWeeek   *bool
+	// CommentPrefix is the template; empty is the default of the server.
+	CommentPrefix *string
+	Interval      *string
+}
+
+// listFlag holds a repeatable flag against its --no- twin: naming the rows and
+// clearing the list in one command says two things.
+func listFlag(name, clearName string, rows []string, clearList bool) error {
+	if clearList && len(rows) > 0 {
+		return UserInputError(fmt.Errorf("--%s and --%s together: name the rows of the new list, or clear it, not both", name, clearName))
+	}
+	return nil
+}
+
+// splitRow reads one STATE=NAME row. The split is at the first "=": a column
+// name may hold one, a state does not.
+func splitRow(flag, raw string) (state, name string, err error) {
+	state, name, ok := strings.Cut(raw, "=")
+	if !ok || state == "" {
+		return "", "", UserInputError(fmt.Errorf("--%s %q must be STATE=NAME: a native state, \"=\", the name of a WEEEK column", flag, raw))
+	}
+	return state, name, nil
+}
+
+// splitTagRow reads one TAG_ID=LABEL row, at the first "=".
+func splitTagRow(raw string) (api.WeeekTagRowInput, error) {
+	bad := func() (api.WeeekTagRowInput, error) {
+		return api.WeeekTagRowInput{}, UserInputError(fmt.Errorf("--tag-map %q must be TAG_ID=LABEL: the id of a WEEEK tag (an integer from 1 to %d), \"=\", a native label", raw, binding.MaxID))
+	}
+	id, label, ok := strings.Cut(raw, "=")
+	if !ok {
+		return bad()
+	}
+	n, err := parseWeeekID("tag-map", id)
+	if err != nil {
+		return bad()
+	}
+	return api.WeeekTagRowInput{TagID: n, Label: label}, nil
+}
+
+// parse checks the form of every flag given and returns what writes them into
+// a body: a flag that was not given leaves its field as it is. It reads and
+// sends nothing, so an input error comes before any open. What the values mean
+// (a repeated name, an unknown tag, a bad template) is the server's to check.
+func (f WeeekSettingsFlags) parse() (func(*api.WeeekSettings), error) {
+	var writes []func(*api.WeeekSettings)
+	write := func(w func(*api.WeeekSettings)) { writes = append(writes, w) }
+
+	if f.Project != nil {
+		project, err := parseWeeekID("project", *f.Project)
+		if err != nil {
+			return nil, err
+		}
+		write(func(s *api.WeeekSettings) { s.ProjectID = &project })
+	}
+
+	if err := listFlag("import-rule", "no-import-rules", f.ImportRules, f.NoImportRules); err != nil {
+		return nil, err
+	}
+	if len(f.ImportRules) > 0 || f.NoImportRules {
+		rules := make([]ops.WeeekImportRule, 0, len(f.ImportRules))
+		for _, raw := range f.ImportRules {
+			state, name, err := splitRow("import-rule", raw)
+			if err != nil {
+				return nil, err
+			}
+			rules = append(rules, ops.WeeekImportRule{ColumnName: name, State: state})
+		}
+		write(func(s *api.WeeekSettings) { s.ImportRules = rules })
+	}
+
+	if v := f.AssigneeFilter; v != nil {
+		filter := *v
+		write(func(s *api.WeeekSettings) { s.AssigneeFilter = &filter })
+	}
+	if err := listFlag("assignee", "no-assignees", f.Assignees, f.NoAssignees); err != nil {
+		return nil, err
+	}
+	if len(f.Assignees) > 0 || f.NoAssignees {
+		members := make([]api.WeeekAssigneeInput, 0, len(f.Assignees))
+		for _, id := range f.Assignees {
+			if id == "" {
+				return nil, UserInputError(errors.New("--assignee needs the id of a participant (`members` prints them)"))
+			}
+			members = append(members, api.WeeekAssigneeInput{ID: id})
+		}
+		write(func(s *api.WeeekSettings) { s.AssigneeMembers = &members })
+	}
+
+	if err := listFlag("status-map", "no-status-map", f.StatusMap, f.NoStatusMap); err != nil {
+		return nil, err
+	}
+	if len(f.StatusMap) > 0 || f.NoStatusMap {
+		rows := make([]ops.WeeekStatusRow, 0, len(f.StatusMap))
+		for _, raw := range f.StatusMap {
+			state, name, err := splitRow("status-map", raw)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, ops.WeeekStatusRow{State: state, ColumnName: name})
+		}
+		write(func(s *api.WeeekSettings) { s.StatusMap = rows })
+	}
+
+	if v := f.MarkCompletedOnDone; v != nil {
+		mark := *v
+		write(func(s *api.WeeekSettings) { s.MarkCompletedOnDone = mark })
+	}
+	if v := f.CloseOnCompleted; v != nil {
+		closeCard := *v
+		write(func(s *api.WeeekSettings) { s.CloseOnCompleted = &closeCard })
+	}
+
+	if err := listFlag("tag-map", "no-tag-map", f.TagMap, f.NoTagMap); err != nil {
+		return nil, err
+	}
+	if len(f.TagMap) > 0 || f.NoTagMap {
+		rows := make([]api.WeeekTagRowInput, 0, len(f.TagMap))
+		for _, raw := range f.TagMap {
+			row, err := splitTagRow(raw)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, row)
+		}
+		write(func(s *api.WeeekSettings) { s.TagMap = rows })
+	}
+
+	if v := f.CommentsFromWeeek; v != nil {
+		from := *v
+		write(func(s *api.WeeekSettings) { s.CommentsFromWeeek = from })
+	}
+	if v := f.CommentsToWeeek; v != nil {
+		to := *v
+		write(func(s *api.WeeekSettings) { s.CommentsToWeeek = to })
+	}
+	if v := f.CommentPrefix; v != nil {
+		prefix := *v
+		write(func(s *api.WeeekSettings) { s.CommentPrefix = prefix })
+	}
+	if f.Interval != nil {
+		secs, err := parseWeeekInterval(*f.Interval)
+		if err != nil {
+			return nil, err
+		}
+		write(func(s *api.WeeekSettings) { s.IntervalSeconds = &secs })
+	}
+
+	return func(s *api.WeeekSettings) {
+		for _, w := range writes {
+			w(s)
+		}
+	}, nil
 }
 
 // RunWeeekBind creates the binding (R6): disabled, until `enable`. The body
@@ -455,18 +688,12 @@ func RunWeeekBind(ctx context.Context, open WeeekOpen, p *Printer, f WeeekSettin
 	if f.Project == nil {
 		return UserInputError(errors.New("bind needs --project"))
 	}
-	project, err := parseWeeekID("project", *f.Project)
+	apply, err := f.parse()
 	if err != nil {
 		return err
 	}
-	s := api.WeeekSettings{ProjectID: &project}
-	if f.Interval != nil {
-		secs, err := parseWeeekInterval(*f.Interval)
-		if err != nil {
-			return err
-		}
-		s.IntervalSeconds = &secs
-	}
+	var s api.WeeekSettings
+	apply(&s)
 	b, done, err := open()
 	if err != nil {
 		return err
@@ -514,20 +741,12 @@ func weeekSettingsOf(b ops.WeeekBinding) api.WeeekSettings {
 }
 
 // RunWeeekUpdate replaces the settings (R7): it reads the state (R1), replaces
-// what the flags name and sends all the settings.
+// what the flags name and sends all the settings. Two concurrent replacements
+// have no version to tell them apart: the last one wins.
 func RunWeeekUpdate(ctx context.Context, open WeeekOpen, p *Printer, f WeeekSettingsFlags) error {
-	var project int64
-	var interval int
-	var err error
-	if f.Project != nil {
-		if project, err = parseWeeekID("project", *f.Project); err != nil {
-			return err
-		}
-	}
-	if f.Interval != nil {
-		if interval, err = parseWeeekInterval(*f.Interval); err != nil {
-			return err
-		}
+	apply, err := f.parse()
+	if err != nil {
+		return err
 	}
 
 	b, done, err := open()
@@ -548,12 +767,7 @@ func RunWeeekUpdate(ctx context.Context, open WeeekOpen, p *Printer, f WeeekSett
 	}
 
 	s := weeekSettingsOf(*doc.Binding)
-	if f.Project != nil {
-		s.ProjectID = &project
-	}
-	if f.Interval != nil {
-		s.IntervalSeconds = &interval
-	}
+	apply(&s)
 
 	out, err := b.Update(ctx, s)
 	if err != nil {
@@ -622,7 +836,7 @@ func RunWeeekUnbind(ctx context.Context, open WeeekOpen, p *Printer, yes bool) e
 // Human output of `show` (not a stable contract: scripts read --json)
 // ---------------------------------------------------------------------------
 
-func weeekRow(p *Printer, name, value string) { p.Line("%-14s%s", name, value) }
+func weeekRow(p *Printer, name, value string) { p.Line("%-15s%s", name, value) }
 
 // suspensionName is the name of a reason of suspension; an unknown one is
 // printed as it is.
@@ -649,7 +863,7 @@ func healthName(b *ops.WeeekBinding) string {
 	case ops.HealthOK:
 		return fmt.Sprintf("ok (enabled), interval %d s", b.IntervalSeconds)
 	case ops.HealthPartial:
-		return fmt.Sprintf("partial (enabled), interval %d s, the last pass did not process everything", b.IntervalSeconds)
+		return fmt.Sprintf("partial (enabled), interval %d s", b.IntervalSeconds)
 	case ops.HealthPassError:
 		return fmt.Sprintf("pass error (enabled), interval %d s, failed %d times in a row", b.IntervalSeconds, b.FailureStreak)
 	case ops.HealthSuspended:
@@ -703,8 +917,12 @@ func printWeeekState(p *Printer, team string, doc ops.WeeekState) {
 		if bs := lp.BlockerSkips; bs != nil && bs.Total > 0 {
 			weeekRow(p, "Skipped links:", fmt.Sprintf("%d blocker links were not placed", bs.Total))
 		}
+		failed := make([]string, 0, len(lp.Failures))
 		for _, f := range lp.Failures {
-			weeekRow(p, "Not processed:", failureText(f))
+			failed = append(failed, failureText(f))
+		}
+		if len(failed) > 0 {
+			printWeeekList(p, "Not processed:", failed)
 		}
 	}
 	if le := b.LastError; le == nil {
@@ -716,11 +934,15 @@ func printWeeekState(p *Printer, team string, doc ops.WeeekState) {
 		weeekRow(p, "Unconfirmed:", fmt.Sprintf("a write was not confirmed in %d passes in a row", u.Streak))
 	}
 	if d := b.Degraded; d != nil {
+		var lines []string
 		for _, r := range d.Rows {
-			weeekRow(p, "Degraded:", degradedRowText(r))
+			lines = append(lines, degradedRowText(r))
 		}
 		for _, sk := range d.Skips {
-			weeekRow(p, "Degraded:", fmt.Sprintf("task %d on board %q: column %q — %s", sk.TaskID, sk.BoardTitle, sk.ColumnName, degradedReason(sk.Reason)))
+			lines = append(lines, degradedSkipText(sk))
+		}
+		if len(lines) > 0 {
+			printWeeekList(p, "Degraded:", lines)
 		}
 	}
 	if b.CardsWithConflict == nil {
@@ -817,19 +1039,21 @@ func failureText(f ops.WeeekFailure) string {
 	if len(about) == 0 {
 		about = append(about, f.Kind)
 	}
-	return fmt.Sprintf("%s: %s (%s): %s", strings.Join(about, " on "), f.Class, f.Operation, f.Message)
+	text := fmt.Sprintf("%s: %s (%s)", strings.Join(about, " on "), f.Class, f.Operation)
+	if f.Message != "" {
+		text += ": " + f.Message
+	}
+	return text
 }
 
+// degradedReason words why a row is degraded; an unknown reason is printed as
+// it is (the lists of the document are open).
 func degradedReason(reason string) string {
 	switch reason {
 	case "column_missing":
-		return "the column is missing in WEEEK"
+		return "column is missing"
 	case "state_missing":
-		return "the state is missing on the native board"
-	case "column_absent":
-		return "the board has no column of this name"
-	case "column_ambiguous":
-		return "the column is ambiguous on the board"
+		return "state is missing"
 	}
 	return reason
 }
@@ -839,9 +1063,18 @@ func degradedRowText(r ops.WeeekDegradedRow) string {
 	if r.List == "import_rules" {
 		list, arrow = "import rule", "<-"
 	}
-	cards := "cards"
-	if r.Affected == 1 {
-		cards = "card"
+	return fmt.Sprintf("%s %s %s %q: %s, %d affected", list, r.State, arrow, r.ColumnName, degradedReason(r.Reason), r.Affected)
+}
+
+// degradedSkipText is a task whose status was not carried to WEEEK: its own
+// board has no column of the name, or more than one.
+func degradedSkipText(sk ops.WeeekDegradedSkip) string {
+	why := "— " + sk.Reason
+	switch sk.Reason {
+	case "column_absent":
+		why = "is missing"
+	case "column_ambiguous":
+		why = "is ambiguous"
 	}
-	return fmt.Sprintf("%s %s %s %q: %s, %d %s affected", list, r.State, arrow, r.ColumnName, degradedReason(r.Reason), r.Affected, cards)
+	return fmt.Sprintf("task %d on board %q: column %q %s", sk.TaskID, sk.BoardTitle, sk.ColumnName, why)
 }

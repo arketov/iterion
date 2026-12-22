@@ -80,6 +80,14 @@ func (r *remoteWeeek) Columns(ctx context.Context, projectID int64) ([]byte, err
 	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/columns?project_id="+strconv.FormatInt(projectID, 10), nil)
 }
 
+func (r *remoteWeeek) Members(ctx context.Context) ([]byte, error) {
+	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/members", nil)
+}
+
+func (r *remoteWeeek) Tags(ctx context.Context) ([]byte, error) {
+	return r.call(ctx, "GET", "/api/teams/{id}/weeek-binding/tags", nil)
+}
+
 func (r *remoteWeeek) Create(ctx context.Context, s api.WeeekSettings) ([]byte, error) {
 	return r.call(ctx, "POST", "/api/teams/{id}/weeek-binding", s)
 }
@@ -198,6 +206,30 @@ func (l *localWeeek) Columns(ctx context.Context, projectID int64) ([]byte, erro
 		return nil, l.fail(err, false)
 	}
 	return answer(api.ColumnsAnswer(union, unread))
+}
+
+func (l *localWeeek) Members(ctx context.Context) ([]byte, error) {
+	list, err := l.ops.Members(ctx, api.LocalKey)
+	if err != nil {
+		return nil, l.fail(err, false)
+	}
+	out := api.WeeekMembers{Members: make([]api.WeeekMember, 0, len(list))}
+	for _, m := range list {
+		out.Members = append(out.Members, api.WeeekMember{ID: m.ID, Name: m.Name, Owner: m.Owner})
+	}
+	return answer(out)
+}
+
+func (l *localWeeek) Tags(ctx context.Context) ([]byte, error) {
+	list, err := l.ops.Tags(ctx, api.LocalKey)
+	if err != nil {
+		return nil, l.fail(err, false)
+	}
+	out := api.WeeekTags{Tags: make([]api.WeeekTag, 0, len(list))}
+	for _, t := range list {
+		out.Tags = append(out.Tags, api.WeeekTag{ID: t.ID, Title: t.Title})
+	}
+	return answer(out)
 }
 
 func (l *localWeeek) Create(ctx context.Context, s api.WeeekSettings) ([]byte, error) {
