@@ -118,6 +118,10 @@ From the **Bots** page, **Launch** on a bot's page skips steps 1–2.
 Goal: hand a task to a bot through the Board and let the dispatcher run it.
 
 1. **Board → + New issue.** Give it a title and a body (the bot reads both).
+   To start the card in another column, open that column's **Column options**
+   menu (⋮) and pick **New issue here…**: the same dialog opens with that
+   column preselected in **State**, which you can still change. Grouped views
+   (swimlanes) have no column menu.
 2. **Assign a bot.** Set the **Assignee** (the name of one of your project's
    bots, such as `my-helper`) or the **Bot** field — in the New issue dialog, or
    later in the card's task panel (the fields save when you leave them; the Bot
