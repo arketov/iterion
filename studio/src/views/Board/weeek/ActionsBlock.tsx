@@ -22,8 +22,10 @@ export interface ActionsBlockProps {
   tokenSet: boolean | null;
   /** Unsaved edits are in the form. */
   dirty: boolean;
-  /** Nothing in the form blocks a save (no client violations, address and entry chosen). */
+  /** Nothing in the form blocks a save (no client violations, the project chosen). */
   canSubmit: boolean;
+  /** No project is chosen yet: "Create binding" says so. */
+  needsProject: boolean;
   pending: PendingAction | null;
   /** Another request of the page runs (the banner's "Resume sync"). */
   externalBusy: boolean;
@@ -48,6 +50,8 @@ export function ActionsBlock(props: ActionsBlockProps) {
   const needsToken = props.tokenSet === false;
   const hintSave = `${ids}-needs-save`;
   const hintToken = `${ids}-needs-token`;
+  const hintProject = `${ids}-needs-project`;
+  const noProject = mode === "create" && props.needsProject;
 
   const enableBlocked = busy || needsSave || needsToken;
   const enableDescribed = [needsSave ? hintSave : null, needsToken ? hintToken : null]
@@ -88,6 +92,7 @@ export function ActionsBlock(props: ActionsBlockProps) {
             size="md"
             loading={pending === "save"}
             disabled={busy || !props.canSubmit}
+            aria-describedby={noProject ? hintProject : undefined}
             onClick={props.onCreate}
           >
             {t("action.create")}
@@ -169,6 +174,11 @@ export function ActionsBlock(props: ActionsBlockProps) {
         )}
       </div>
 
+      {noProject && (
+        <p id={hintProject} className="text-micro text-fg-muted">
+          {t("block.needsProject")}
+        </p>
+      )}
       {needsSave && (
         <p id={hintSave} className="text-micro text-fg-muted">
           {t("action.enableNeedsSave")}

@@ -1,8 +1,8 @@
-// The settings blocks of the WEEEK sync screen — "Project and board", "Column
-// map", "Entry state and interval" and "Actions" — and the layer of edits that
-// holds what the operator typed over the saved settings (spec/screens.md,
-// "Слой правок", "Состояния экрана", "Ошибки операций", "Повторы и
-// параллельность").
+// The settings of the WEEEK sync screen — the blocks "Connection", "Import",
+// "Statuses", "Tags ↔ labels", "Comments" and "Actions" — and the layer of
+// edits that holds what the operator typed over the saved settings
+// (spec/screens.md, "Раскладка экрана", "Диалоги подтверждения", "Ошибки и
+// нарушения"). The five blocks are ONE form and one replace of the settings.
 //
 // What this component owns:
 //   - the mode: a summary (a binding exists), the form over a binding
@@ -11,13 +11,15 @@
 //     saved value, so a poll never erases or blinks what was typed; edits live
 //     in memory only and are dropped when the page or the team changes;
 //   - the warning when the saved settings changed elsewhere meanwhile;
-//   - the confirmations D1 (first enable), D2 (address change), D3 (unbind),
-//     D5 (discard); D4 (delete the token) belongs to the token block;
+//   - the confirmations D1 (first enable), D2 (project change), D3 (widening),
+//     D4 (comments to WEEEK), D5 (unbind), D7 (discard); D6 (delete the token)
+//     belongs to the token block;
 //   - the requests R6–R10 through the shared store, one at a time, and where
 //     each failure is shown (above the form, at the field or row, in "Actions").
-// The lists (R3–R5, the native board's states) come from `useSettingsLists`.
+// The lists (R3, R5, R11, R12, the native board's states and labels) come from
+// `useSettingsLists`.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   createWeeekBinding,
@@ -27,33 +29,35 @@ import {
   replaceWeeekSettings,
   type WeeekFailure,
   type WeeekStateDocument,
-  type WeeekViolation,
 } from "@/api/weeek";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { useConfirm } from "@/hooks/useConfirm";
 import { ActionsBlock, type ActionNotice, type PendingAction } from "./ActionsBlock";
-import { AddressBlock, boardName, type BlockMode } from "./AddressBlock";
-import { EntryIntervalBlock } from "./EntryIntervalBlock";
+import type { BlockMode, BlockProps } from "./blockParts";
+import { CommentsBlock } from "./CommentsBlock";
+import { ConnectionBlock, PROJECT_CONTROL_ID } from "./ConnectionBlock";
+import { enableQuestion, saveQuestion } from "./dialogs";
 import { failureText, type FailureText } from "./errorText";
-import { MapBlock } from "./MapBlock";
+import { ImportBlock } from "./ImportBlock";
 import {
-  addressChanged,
   applyEdits,
   buildSettings,
-  checkRows,
-  columnLabel,
-  DEFAULT_ENTRY_STATE,
+  hasClientErrors,
   isDirty,
+  isGone,
   placeViolations,
-  rowsInvalid,
   sameSettings,
   savedValues,
+  sentRows,
   violationLine,
-  type DraftRow,
+  type PlacedViolation,
   type SettingsEdits,
   type SettingsValues,
+  type ViolationPlace,
 } from "./settingsModel";
+import { StatusesBlock } from "./StatusesBlock";
 import type { WeeekStatusStore } from "./statusStore";
+import { TagsBlock } from "./TagsBlock";
 import { t } from "./texts";
 import { useSettingsLists } from "./useSettingsLists";
 
@@ -63,7 +67,9 @@ export interface SettingsSectionProps {
   teamKey: string;
   canManage: boolean;
   store: WeeekStatusStore;
-  /** Raise the counter to enter the form with focus on the project list ("Change project or board"). */
+  /** The token block: it is part of the "Connection" block. */
+  token?: ReactNode;
+  /** Raise the counter to enter the form with focus on the project list ("Change project"). */
   addressSignal?: number;
   /** Another request of the page runs (the banner's "Resume sync"). */
   externalBusy?: boolean;
@@ -75,15 +81,12 @@ export interface SettingsSectionProps {
   onFocusToken?: () => void;
 }
 
-function clearColumns(rows: DraftRow[]): DraftRow[] {
-  return rows.map((r) => ({ ...r, columnId: null }));
-}
-
 export function SettingsSection({
   doc,
   teamKey,
   canManage,
   store,
+  token = null,
   addressSignal = 0,
   externalBusy = false,
   onDirtyChange,
@@ -93,7 +96,7 @@ export function SettingsSection({
   const binding = doc.binding;
   const hasBinding = binding !== null;
   const lists = useSettingsLists(teamKey);
-  const { loadProjects, loadBoards, loadColumns, loadStates, clearBoards, clearColumns: dropColumns, reset } = lists;
+  const { loadProjects, loadColumns, loadMembers, loadTags, loadStates, loadLabels, reset } = lists;
   const { confirm, dialog } = useConfirm();
 
   const [editing, setEditing] = useState(false);
@@ -102,51 +105,32 @@ export function SettingsSection({
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [notice, setNotice] = useState<ActionNotice>(null);
   const [formError, setFormError] = useState<FailureText | null>(null);
-  const [violations, setViolations] = useState<WeeekViolation[]>([]);
+  const [violations, setViolations] = useState<PlacedViolation[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [focusRowKey, setFocusRowKey] = useState<number | null>(null);
 
-  const nextKey = useRef(1);
-  const projectRef = useRef<HTMLSelectElement | null>(null);
-  const wantProjectFocus = useRef(false);
+  const focusTarget = useRef<string | null>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
 
   const saved = useMemo(() => savedValues(binding), [binding]);
   const mode: "create" | "view" | "edit" = !hasBinding ? "create" : editing ? "edit" : "view";
   const locked = canManage && !hasBinding && doc.token_set === false;
 
-  // The effective values: the edit when there is one, else the saved value. A new
-  // binding's entry state is `inbox` — unless the board has none: then nothing is
-  // chosen, because the server would reject the default (state_not_on_board).
+  // A new binding's filter holds the token's owner until the operator touches it.
+  const membersUntouched = !hasBinding && edits.members === undefined;
   const form: SettingsValues = useMemo(() => {
     const v = applyEdits(saved, edits);
-    if (
-      !hasBinding &&
-      edits.entryState === undefined &&
-      lists.states.status === "ok" &&
-      !lists.states.items.some((s) => s.name === DEFAULT_ENTRY_STATE)
-    ) {
-      return { ...v, entryState: "" };
-    }
-    return v;
-  }, [saved, edits, hasBinding, lists.states.status, lists.states.items]);
+    if (!membersUntouched || lists.members.status !== "ok") return v;
+    const owner = lists.members.items.find((m) => m.owner);
+    return { ...v, members: owner ? [{ id: owner.id, name: owner.name }] : [] };
+  }, [saved, edits, membersUntouched, lists.members.status, lists.members.items]);
 
-  const savedColumnNames = useMemo(() => {
-    const names = new Map<number, string>();
-    for (const row of binding?.mapping ?? []) if (row.column_name) names.set(row.column_id, row.column_name);
-    return names;
-  }, [binding]);
+  const ownerPending = canManage && membersUntouched && lists.members.status !== "ok";
+  const ownerMissing =
+    canManage && !hasBinding && lists.members.status === "ok" && !lists.members.items.some((m) => m.owner);
 
-  const columnItems = lists.columns.status === "ok" ? lists.columns.items : null;
-  const checks = useMemo(
-    () => checkRows(form.rows, columnItems, savedColumnNames),
-    [form.rows, columnItems, savedColumnNames],
-  );
-  const canSubmit =
-    !rowsInvalid(checks) && form.projectId !== null && form.boardId !== null && form.entryState !== "";
+  const canSubmit = form.projectId !== null && !hasClientErrors(form);
   const dirty = canManage && editing && hasBinding && isDirty(saved, form);
   const changedElsewhere = canManage && editing && hasBinding && baseline !== null && !sameSettings(baseline, saved);
-  const boardChanged = hasBinding && mode === "edit" && form.boardId !== saved.boardId && form.rows.length > 0;
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -161,18 +145,25 @@ export function SettingsSection({
     if (!binding && baseline !== null) setBaseline(null);
   }, [editing, binding, baseline, saved]);
 
-  // The creation form reads the native board's states when it opens, and the
-  // projects once a token has just been accepted (never on a plain page open).
+  // The creation form reads the native board when it opens; WEEEK is read once a
+  // token has just been accepted, or on "Load projects" (never on a plain open).
   const unlocked = canManage && !hasBinding && doc.token_set !== false;
   useEffect(() => {
-    if (unlocked) loadStates();
-  }, [unlocked, loadStates]);
+    if (!unlocked) return;
+    loadStates();
+    loadLabels();
+  }, [unlocked, loadStates, loadLabels]);
+  const loadWeeekLists = useCallback(() => {
+    loadProjects();
+    loadMembers();
+    loadTags();
+  }, [loadProjects, loadMembers, loadTags]);
   const tokenSet = doc.token_set;
   const previousToken = useRef(tokenSet);
   useEffect(() => {
-    if (previousToken.current !== true && tokenSet === true && !hasBinding && canManage) loadProjects();
+    if (previousToken.current !== true && tokenSet === true && !hasBinding && canManage) loadWeeekLists();
     previousToken.current = tokenSet;
-  }, [tokenSet, hasBinding, canManage, loadProjects]);
+  }, [tokenSet, hasBinding, canManage, loadWeeekLists]);
 
   // After a request: focus goes back to the control that started it.
   useEffect(() => {
@@ -182,17 +173,28 @@ export function SettingsSection({
     if (el.isConnected) el.focus();
   }, [pending]);
 
-  // After entering the form from "Change project or board": focus on the project list.
+  // Focus asked for an element the next render brings (a new row, a moved row, the project list).
   useEffect(() => {
-    if (wantProjectFocus.current && editing && projectRef.current) {
-      projectRef.current.focus();
-      wantProjectFocus.current = false;
-    }
+    if (focusTarget.current === null) return;
+    const el = document.getElementById(focusTarget.current);
+    if (!el) return;
+    focusTarget.current = null;
+    el.focus();
   });
-
-  const dropViolations = useCallback((match: (field: string) => boolean) => {
-    setViolations((vs) => vs.filter((v) => !match(v.field)));
+  const focus = useCallback((elementId: string) => {
+    focusTarget.current = elementId;
   }, []);
+
+  const dropViolations = useCallback((touched: (place: ViolationPlace) => boolean) => {
+    setViolations((vs) => vs.filter((p) => !touched(p.place)));
+  }, []);
+  const change = useCallback(
+    (patch: SettingsEdits, touched?: (place: ViolationPlace) => boolean) => {
+      setEdits((prev) => ({ ...prev, ...patch }));
+      if (touched) dropViolations(touched);
+    },
+    [dropViolations],
+  );
 
   // ---- entering and leaving the form --------------------------------------------------
   const enterEdit = useCallback(
@@ -205,15 +207,15 @@ export function SettingsSection({
       setFormError(null);
       setViolations([]);
       setActionError(null);
-      wantProjectFocus.current = focusProject;
+      if (focusProject) focus(PROJECT_CONTROL_ID);
       // Every entry reads the lists again: nothing is cached between entries.
       reset();
-      loadProjects();
-      loadBoards(binding.project_id);
-      loadColumns(binding.board_id);
+      loadWeeekLists();
+      loadColumns(binding.project_id);
       loadStates();
+      loadLabels();
     },
-    [binding, saved, reset, loadProjects, loadBoards, loadColumns, loadStates],
+    [binding, saved, focus, reset, loadWeeekLists, loadColumns, loadStates, loadLabels],
   );
 
   const leaveEdit = useCallback(() => {
@@ -230,51 +232,15 @@ export function SettingsSection({
     if (addressSignal === lastSignal.current) return;
     lastSignal.current = addressSignal;
     if (!binding || !canManage) return;
-    if (editing) projectRef.current?.focus();
+    if (editing) document.getElementById(PROJECT_CONTROL_ID)?.focus();
     else enterEdit(true);
   }, [addressSignal, binding, canManage, editing, enterEdit]);
 
-  // ---- editing the fields -------------------------------------------------------------
-  const chooseProject = (id: number | null) => {
+  // A change of the project reads its column names; the rows keep their names.
+  const chooseProject = (id: number) => {
     if (id === form.projectId) return;
-    const patch: SettingsEdits = { ...edits, projectId: id, boardId: null };
-    if (form.boardId !== null) patch.rows = clearColumns(form.rows);
-    setEdits(patch);
-    clearBoards();
-    dropColumns();
-    if (id !== null) loadBoards(id);
-    dropViolations((f) => f === "project_id" || f === "board_id" || f.startsWith("mapping["));
-  };
-  const chooseBoard = (id: number | null) => {
-    if (id === form.boardId) return;
-    // A board change clears the columns of every row; nothing is matched by name.
-    setEdits({ ...edits, boardId: id, rows: clearColumns(form.rows) });
-    dropColumns();
-    if (id !== null) loadColumns(id);
-    dropViolations((f) => f === "board_id" || f.startsWith("mapping["));
-  };
-  const changeRow = (key: number, patch: Partial<Pick<DraftRow, "state" | "columnId">>) => {
-    const index = form.rows.findIndex((r) => r.key === key);
-    setEdits({ ...edits, rows: form.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
-    dropViolations((f) => f.startsWith(`mapping[${index}]`));
-  };
-  const removeRow = (key: number) => {
-    setEdits({ ...edits, rows: form.rows.filter((r) => r.key !== key) });
-    // Later rows shift up: every violation by row index is stale.
-    dropViolations((f) => f.startsWith("mapping["));
-  };
-  const addRow = () => {
-    const key = nextKey.current++;
-    setEdits({ ...edits, rows: [...form.rows, { key, state: "", columnId: null }] });
-    setFocusRowKey(key);
-  };
-  const setEntry = (state: string) => {
-    setEdits({ ...edits, entryState: state });
-    dropViolations((f) => f === "entry_state");
-  };
-  const changeInterval = (seconds: number) => {
-    setEdits({ ...edits, intervalSeconds: seconds });
-    dropViolations((f) => f === "interval_seconds");
+    change({ projectId: id }, (p) => p.at === "field" && p.field === "project_id");
+    loadColumns(id);
   };
 
   // ---- requests -------------------------------------------------------------------------
@@ -282,12 +248,10 @@ export function SettingsSection({
     restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   };
 
-  const boardLabel = (id: number | null): string => {
-    const found = lists.boards.items.find((b) => b.id === id);
-    if (found) return found.name;
-    if (binding && id === binding.board_id) return boardName(binding);
-    return t("address.unnamedBoard", { id: id ?? 0 });
-  };
+  const projectName = (id: number | null): string =>
+    lists.projects.items.find((p) => p.id === id)?.name ||
+    (binding && id === binding.project_id && binding.project_name) ||
+    t("address.unnamedProject", { id: id ?? 0 });
 
   const failedActionText = (failure: WeeekFailure): string | null => {
     const text = failureText(failure);
@@ -303,20 +267,14 @@ export function SettingsSection({
     startRequest();
     const hadBinding = hasBinding;
     const snapshot = form;
-    if (hadBinding && addressChanged(saved, snapshot)) {
-      // D2: a changed project or board makes the next pass import a whole board.
-      const ok = await confirm({
-        title: t("dialog.import.title"),
-        message: t("dialog.import.boardChange", { board: boardLabel(snapshot.boardId), entry: snapshot.entryState }),
-        confirmLabel: t("dialog.import.confirm"),
-      });
-      if (!ok) return;
-    }
+    const includeMembers = hadBinding || !ownerPending;
+    const question = saveQuestion(hadBinding ? saved : null, snapshot, projectName(snapshot.projectId));
+    if (question && !(await confirm(question))) return;
     setPending("save");
     setFormError(null);
     setViolations([]);
     setNotice(null);
-    const settings = buildSettings(snapshot);
+    const settings = buildSettings(snapshot, includeMembers);
     const res = hadBinding
       ? await store.operate((key) => replaceWeeekSettings(key, settings))
       : await store.operate((key) => createWeeekBinding(key, settings));
@@ -331,16 +289,14 @@ export function SettingsSection({
     }
     const failure = res.failure;
     const text = failureText(failure);
-    if (failure.kind === "http" && failure.code === "validation_failed") setViolations(failure.violations);
+    if (failure.kind === "http" && failure.code === "validation_failed") {
+      setViolations(placeViolations(failure.violations, sentRows(snapshot)));
+    }
     if (failure.kind === "http" && (failure.code === "binding_not_found" || failure.code === "binding_exists")) {
       // The form keeps what was typed: it moves to creation or to a change of the existing binding.
-      setEdits({
-        projectId: snapshot.projectId,
-        boardId: snapshot.boardId,
-        rows: snapshot.rows,
-        entryState: snapshot.entryState,
-        intervalSeconds: snapshot.intervalSeconds,
-      });
+      const kept: SettingsEdits = { ...snapshot };
+      if (!includeMembers) delete kept.members;
+      setEdits(kept);
       if (failure.code === "binding_exists") {
         setEditing(true);
         setBaseline(null);
@@ -357,15 +313,8 @@ export function SettingsSection({
   async function enable() {
     if (pending !== null || !binding) return;
     startRequest();
-    if (!binding.last_pass) {
-      // D1: the first pass on this address creates cards.
-      const ok = await confirm({
-        title: t("dialog.import.title"),
-        message: t("dialog.import.firstEnable", { board: boardName(binding), entry: binding.entry_state }),
-        confirmLabel: t("dialog.import.enable"),
-      });
-      if (!ok) return;
-    }
+    // D1: only the first pass of the binding asks.
+    if (!binding.last_pass && !(await confirm(enableQuestion(binding)))) return;
     setPending("enable");
     setActionError(null);
     setNotice(null);
@@ -413,7 +362,7 @@ export function SettingsSection({
   async function cancel() {
     if (pending !== null) return;
     if (dirty) {
-      // D5: the common studio confirmation.
+      // D7: the common studio confirmation.
       const ok = await confirm({
         title: "Discard unsaved changes?",
         message: "You have unsaved changes that will be lost.",
@@ -426,29 +375,22 @@ export function SettingsSection({
   }
 
   // ---- rendering ------------------------------------------------------------------------
-  const places = useMemo(() => placeViolations(violations), [violations]);
-  const lines = (list: WeeekViolation[] | undefined) => (list ?? []).map((v) => violationLine(v));
-  const rowProblems = useMemo(() => {
-    const out = new Map<number, string[]>();
-    places.rows.forEach((vs, i) => {
-      const row = form.rows[i];
-      const params: Record<string, string> = {
-        state: row?.state ?? "",
-        column: row?.columnId != null ? columnLabel(row.columnId, columnItems, savedColumnNames.get(row.columnId)) : "",
-      };
-      out.set(
-        i,
-        vs.map((v) => violationLine(v, params)),
-      );
-    });
-    return out;
-  }, [places.rows, form.rows, columnItems, savedColumnNames]);
-
   if (!hasBinding && !canManage) return null;
 
   const blockMode: BlockMode = !canManage ? "view" : locked ? "locked" : mode === "view" ? "view" : "edit";
-  const saving = pending === "save";
-  const viewRows = blockMode === "view" ? saved.rows : form.rows;
+  const block: BlockProps = {
+    mode: blockMode,
+    values: blockMode === "view" ? saved : form,
+    saved,
+    binding,
+    lists,
+    violations: blockMode === "edit" ? violations : [],
+    disabled: pending === "save",
+    change,
+    focus,
+  };
+  // A violation whose row or member left the form is listed above it, as sent.
+  const orphans = violations.filter((p) => p.place.at === "other" || isGone(p.place, form));
 
   return (
     <>
@@ -461,66 +403,30 @@ export function SettingsSection({
         <InlineBanner tone="danger" layout="inline">
           <p>{formError.text}</p>
           {formError.detail && <p className="mt-1">{formError.detail}</p>}
-          {places.other.length > 0 && (
+          {orphans.length > 0 && (
             <ul className="mt-1 list-disc pl-4">
-              {places.other.map((v, i) => (
-                <li key={`${v.field}-${i}`}>{violationLine(v)}</li>
+              {orphans.map((p, i) => (
+                <li key={`${p.v.field}-${i}`}>
+                  {p.place.at === "other" ? violationLine(p, form) : p.v.message}
+                </li>
               ))}
             </ul>
           )}
         </InlineBanner>
       )}
 
-      <AddressBlock
-        mode={blockMode}
-        binding={binding}
-        projectId={form.projectId}
-        boardId={form.boardId}
-        projects={lists.projects}
-        boards={lists.boards}
-        disabled={saving}
-        projectProblems={lines(places.fields.get("project_id"))}
-        boardProblems={lines(places.fields.get("board_id"))}
-        canLoadProjects={mode === "create"}
-        onLoadProjects={loadProjects}
-        onRetryProjects={loadProjects}
-        onRetryBoards={() => form.projectId !== null && loadBoards(form.projectId)}
+      <ConnectionBlock
+        {...block}
+        token={token}
+        canLoadProjects={mode === "create" && doc.token_set !== false}
+        onLoadProjects={mode === "create" ? loadWeeekLists : loadProjects}
         onProject={chooseProject}
-        onBoard={chooseBoard}
         onChange={canManage && mode === "view" ? () => enterEdit(true) : undefined}
-        projectRef={projectRef}
       />
-      <MapBlock
-        mode={blockMode}
-        binding={binding}
-        rows={viewRows}
-        checks={checks}
-        states={lists.states}
-        columns={lists.columns}
-        savedColumnNames={savedColumnNames}
-        boardChanged={boardChanged}
-        disabled={saving}
-        rowProblems={rowProblems}
-        focusRowKey={focusRowKey}
-        onRow={changeRow}
-        onRemove={removeRow}
-        onAdd={addRow}
-        onRetryStates={loadStates}
-        onRetryColumns={() => form.boardId !== null && loadColumns(form.boardId)}
-        boardChosen={form.boardId !== null}
-      />
-      <EntryIntervalBlock
-        mode={blockMode}
-        binding={binding}
-        entryState={form.entryState}
-        intervalSeconds={form.intervalSeconds}
-        states={lists.states}
-        disabled={saving}
-        entryProblems={(places.fields.get("entry_state") ?? []).map((v) => violationLine(v, { state: form.entryState }))}
-        intervalProblems={lines(places.fields.get("interval_seconds"))}
-        onEntry={setEntry}
-        onInterval={changeInterval}
-      />
+      <ImportBlock {...block} ownerPending={ownerPending} ownerMissing={ownerMissing} />
+      <StatusesBlock {...block} />
+      <TagsBlock {...block} />
+      <CommentsBlock {...block} />
       {canManage && !locked && (
         <ActionsBlock
           mode={mode}
@@ -528,6 +434,7 @@ export function SettingsSection({
           tokenSet={doc.token_set}
           dirty={dirty}
           canSubmit={canSubmit}
+          needsProject={form.projectId === null}
           pending={pending}
           externalBusy={externalBusy}
           notice={notice}

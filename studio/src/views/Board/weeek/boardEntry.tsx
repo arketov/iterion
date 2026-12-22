@@ -10,10 +10,10 @@
 //     board's "Refresh"; it never polls. Any failure — no support on the
 //     server, no right, no network, an old reading — keeps it silently hidden:
 //     the chip must never hinder the board and never shows an error.
-//   - A card's badge and the section's refusal show only for an ACTIVE link
-//     (the link's board equals the binding's board) that carries a `conflict`:
-//     a link of a previous board may keep its block forever, and a badge on it
-//     would be a false alarm.
+//   - A card's badge and the section's refusal show for a WEEEK link that
+//     carries a `conflict`, once the binding is known. The screen does not tell
+//     an "active" link from an inert one: the server decides that by the card's
+//     id, and a link's board is the task's own board.
 //   - The section only reads: the link and the refusal are never edited here.
 
 import { createContext, useContext } from "react";
@@ -41,17 +41,11 @@ export const WEEEK_LINK_KIND = "weeek";
 export interface WeeekReading {
   /** The shared reading succeeded and there is a binding. */
   known: boolean;
-  /** The board the binding syncs; null while unknown. */
-  boundBoardId: number | null;
-  /** The bound board's name, when the document carries it. */
-  boundBoardName: string | null;
 }
 
-export const UNKNOWN_READING: WeeekReading = {
-  known: false,
-  boundBoardId: null,
-  boundBoardName: null,
-};
+export const UNKNOWN_READING: WeeekReading = { known: false };
+
+const KNOWN_READING: WeeekReading = { known: true };
 
 export const WeeekReadingContext = createContext<WeeekReading>(UNKNOWN_READING);
 
@@ -73,13 +67,7 @@ export function goodDocument(snap: StatusSnapshot, key: string | null): WeeekSta
 
 /** The reading the card places use. */
 export function readingOf(snap: StatusSnapshot, key: string | null): WeeekReading {
-  const binding = goodDocument(snap, key)?.binding;
-  if (!binding) return UNKNOWN_READING;
-  return {
-    known: true,
-    boundBoardId: binding.board_id,
-    boundBoardName: binding.board_name ? binding.board_name : null,
-  };
+  return goodDocument(snap, key)?.binding ? KNOWN_READING : UNKNOWN_READING;
 }
 
 // --- the chip ----------------------------------------------------------------
@@ -147,14 +135,9 @@ export function isWeeekLink(link: BoardLink | undefined | null): link is BoardLi
   return !!link && link.kind === WEEEK_LINK_KIND;
 }
 
-/** The link is to a task of the bound board: it is syncing. */
-export function isActiveLink(link: BoardLink, reading: WeeekReading): boolean {
-  return reading.known && reading.boundBoardId !== null && link.board_id === reading.boundBoardId;
-}
-
-/** An active link that carries a refused move: the badge and the banner show. */
+/** A WEEEK link with a refused move, the binding known: the badge and the banner show. */
 export function hasRefusedMove(link: BoardLink | undefined | null, reading: WeeekReading): boolean {
-  return isWeeekLink(link) && !!link.conflict && isActiveLink(link, reading);
+  return isWeeekLink(link) && !!link.conflict && reading.known;
 }
 
 /** The text of the refusal's reason: by the table, an unknown text as is. */
@@ -202,33 +185,30 @@ export function RefusedMoveBadge({ cardId, onOpen }: { cardId: string; onOpen: (
 // --- the section of the card window ---------------------------------------------
 
 /**
- * The "WEEEK" section of the card window. No section for a card without a
- * link of kind `weeek`; a link with the binding unknown shows the link only; an
- * active link shows the link (and the refused move when it carries one); a link
- * of another board is inert.
+ * The "WEEEK" section of the card window, for a card with a link of kind
+ * `weeek`: the task and its own board, the labels kept in step with WEEEK tags,
+ * the number of comments carried both ways, and the refused move when the
+ * binding is known.
  */
 export function WeeekCardSection({ link }: { link: BoardLink | undefined | null }) {
   const reading = useWeeekReading();
   if (!isWeeekLink(link)) return null;
 
-  const active = isActiveLink(link, reading);
-  const inert = reading.known && !active;
-  const board =
-    active && reading.boundBoardName ? reading.boundBoardName : String(link.board_id);
-  const refused = active && link.conflict ? link.conflict : null;
+  const labels = (link.label_base ?? []).map((pair) => pair.label);
+  // A record still on its way has only one of the two ids: it is not counted.
+  const comments = (link.comment_pairs ?? []).filter((pair) => pair.card_comment_id && pair.external_id).length;
+  const refused = hasRefusedMove(link, reading) ? link.conflict : null;
 
   return (
     <section className="space-y-2" data-testid="weeek-card-section" aria-labelledby="weeek-card-h">
       <h3 id="weeek-card-h" className="text-xs font-medium text-fg-muted">
         WEEEK
       </h3>
-      {inert ? (
-        <p className="text-sm text-fg-muted">{t("card.inert")}</p>
-      ) : (
-        <p className="text-sm text-fg-default">
-          {t("card.link", { task: link.task_id, board })}
-        </p>
+      <p className="text-sm text-fg-default">{t("card.link", { task: link.task_id, board: link.board_id })}</p>
+      {labels.length > 0 && (
+        <p className="text-sm text-fg-default">{t("card.labels", { labels: labels.join(", ") })}</p>
       )}
+      {comments > 0 && <p className="text-sm text-fg-default">{t("card.comments", { n: comments })}</p>}
       {refused && (
         <InlineBanner tone="warning" layout="inline" title={t("card.refused")}>
           {refused.reason ? <span className="block">{refusalReasonText(refused.reason)}</span> : null}

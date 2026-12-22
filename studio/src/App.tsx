@@ -860,7 +860,7 @@ function AuthedApp() {
             <Route path="/board/weeek">
               <FeatureUnavailable
                 title="WEEEK sync"
-                description="Sync of a WEEEK board with the native kanban tracker."
+                description="Sync of a WEEEK project with the native kanban tracker."
                 reason="The native kanban tracker isn't wired on this server."
                 ctaLabel="Open Runs"
                 ctaHref="/runs"

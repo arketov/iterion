@@ -7,12 +7,13 @@
 
 import { memo, type ReactNode } from "react";
 
-import type { WeeekBinding, WeeekDegradedRow, WeeekStateDocument } from "@/api/weeek";
+import type { WeeekBinding, WeeekPassFailure, WeeekStateDocument } from "@/api/weeek";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { absoluteWhen, passDurationText, relativeUntil, relativeWhen } from "./weeekTime";
-import { lastErrorClassText } from "./errorText";
+import { CollapsibleList } from "./blockParts";
+import { failureClassText, lastErrorClassText } from "./errorText";
 import { FORCED_DONE_ANCHOR } from "./settingsModel";
 import { hasText, t, tDynamic } from "./texts";
 
@@ -32,14 +33,54 @@ export function readingText(binding: WeeekBinding): string {
   return hasText(key) ? tDynamic(key) : binding.health;
 }
 
-const SUSPENSION_BANNER: Record<string, "banner.suspended.token" | "banner.suspended.board" | "banner.suspended.write"> = {
+const SUSPENSION_BANNER: Record<
+  string,
+  "banner.suspended.token" | "banner.suspended.project" | "banner.suspended.write"
+> = {
   token: "banner.suspended.token",
-  board_unavailable: "banner.suspended.board",
+  project_unavailable: "banner.suspended.project",
   write_unconfirmed: "banner.suspended.write",
 };
 
-function columnLabel(row: WeeekDegradedRow): string {
-  return row.column_name || `#${row.column_id}`;
+/** What one unprocessed item of a pass was; an unknown kind is shown as it is. */
+function failureLine(f: WeeekPassFailure): string {
+  switch (f.kind) {
+    case "board":
+      return t("failures.board", { board: f.board_title ?? "" });
+    case "task":
+      return t("failures.task", { task: f.task_id ?? "" });
+    case "comments":
+      return t("failures.comments", { task: f.task_id ?? "" });
+    case "capability":
+      return t("failures.capability", { operation: f.operation });
+    case "resource":
+      return t("failures.resource");
+    default:
+      return t("failures.unknown", { kind: f.kind, operation: f.operation });
+  }
+}
+
+/** "Not processed in the last pass": every item, the first ten until "Show all". */
+function Failures({ failures, muted }: { failures: WeeekPassFailure[]; muted: boolean }) {
+  return (
+    <div className={`space-y-1 ${muted ? "text-fg-muted" : ""}`} data-testid="weeek-failures">
+      <h3 className="text-micro font-medium text-fg-default">{t("failures.heading")}</h3>
+      <CollapsibleList
+        label={t("failures.heading")}
+        items={failures.map((f, i) => (
+          <li key={`${f.kind}-${f.operation}-${i}`} className="rounded border border-border-default px-2 py-1">
+            <p>{failureLine(f)}</p>
+            <p className="text-micro text-fg-muted">{t("failures.reason", { reason: failureClassText(f.class) })}</p>
+            {f.message && (
+              <p className="break-words font-mono text-micro text-fg-muted">
+                {t("failures.detail", { message: f.message })}
+              </p>
+            )}
+          </li>
+        ))}
+      />
+    </div>
+  );
 }
 
 export interface StatusBlockProps {
@@ -49,7 +90,7 @@ export interface StatusBlockProps {
   canManage: boolean;
   /** The "Replace token…" button of the token suspension. */
   onReplaceToken?: () => void;
-  /** The "Change project or board" button of the board suspension (the settings block). */
+  /** The "Change project" button of the project suspension (the settings block). */
   onChangeAddress?: () => void;
   /** "Resume sync" (R8). */
   onResume?: () => void;
@@ -98,8 +139,12 @@ function StatusBlockImpl({
     </Button>
   );
 
-  // ---- banners, top to bottom: suspension, pass error, degradation, refused,
-  // skipped links, unconfirmed write, missing token ------------------------
+  // ---- banners, top to bottom: suspension, pass error, partial, degradation
+  // (rows, then skips), refused, skipped links, unconfirmed write, missing
+  // token ------------------------------------------------------------------
+  const failures = lastPass?.failures ?? [];
+  const degradedRows = binding.degraded?.rows?.length ?? 0;
+  const skippedMoves = binding.degraded?.skips?.length ?? 0;
   const banners: ReactNode[] = [];
 
   if (suspended) {
@@ -119,9 +164,9 @@ function StatusBlockImpl({
                   {t("token.replace")}
                 </Button>
               )}
-              {reason === "board_unavailable" && onChangeAddress && (
+              {reason === "project_unavailable" && onChangeAddress && (
                 <Button size="sm" variant="secondary" onClick={onChangeAddress}>
-                  {t("address.change")}
+                  {t("conn.change")}
                 </Button>
               )}
               {resumeButton}
@@ -161,34 +206,28 @@ function StatusBlockImpl({
     );
   }
 
-  if (!disabled) {
-    (binding.degraded?.rows ?? []).forEach((row, i) => {
-      if (row.reason === "column_missing" || row.reason === "state_missing") {
-        banners.push(
-          <InlineBanner key={`degraded-${i}`} tone="warning" layout="inline">
-            {t(row.reason === "column_missing" ? "banner.degradedColumn" : "banner.degradedState", {
-              state: row.state,
-              column: columnLabel(row),
-              n: row.affected,
-            })}
-          </InlineBanner>,
-        );
-      } else {
-        // An unknown reason is shown as it is, never an error.
-        banners.push(
-          <InlineBanner key={`degraded-${i}`} tone="warning" layout="inline">
-            {`${row.state} ↔ ${columnLabel(row)}: ${row.reason}`}
-          </InlineBanner>,
-        );
-      }
-    });
-    if (binding.degraded?.entry) {
-      banners.push(
-        <InlineBanner key="degraded-entry" tone="warning" layout="inline">
-          {t("banner.degradedEntry", { state: binding.entry_state })}
-        </InlineBanner>,
-      );
-    }
+  if (binding.health === "partial") {
+    banners.push(
+      <InlineBanner key="partial" tone="warning" layout="inline">
+        <p>{t("banner.partial", { n: failures.length })}</p>
+        <p className="mt-1">{t("status.retrying")}</p>
+      </InlineBanner>,
+    );
+  }
+
+  if (!disabled && degradedRows > 0) {
+    banners.push(
+      <InlineBanner key="degraded-rows" tone="warning" layout="inline">
+        {t("banner.degradedRows", { n: degradedRows })}
+      </InlineBanner>,
+    );
+  }
+  if (!disabled && skippedMoves > 0) {
+    banners.push(
+      <InlineBanner key="skips" tone="warning" layout="inline">
+        {t("banner.skips", { n: skippedMoves })}
+      </InlineBanner>,
+    );
   }
 
   if ((binding.cards_with_conflict ?? 0) > 0) {
@@ -298,13 +337,9 @@ function StatusBlockImpl({
           </p>
         </div>
       )}
-      {disabled &&
-        (binding.degraded?.rows ?? []).map((row, i) => (
-          <p key={`h-degraded-${i}`}>{`${row.state} ↔ ${columnLabel(row)}: ${row.reason}`}</p>
-        ))}
-      {disabled && binding.degraded?.entry && (
-        <p>{t("banner.degradedEntry", { state: binding.entry_state })}</p>
-      )}
+      {lastPass?.comment_cursor != null && <p>{t("status.cursor", { task: lastPass.comment_cursor })}</p>}
+      {disabled && degradedRows > 0 && <p>{t("banner.degradedRows", { n: degradedRows })}</p>}
+      {disabled && skippedMoves > 0 && <p>{t("banner.skips", { n: skippedMoves })}</p>}
     </div>
   );
 
@@ -323,6 +358,7 @@ function StatusBlockImpl({
 
       {banners.length > 0 && <div className="space-y-2">{banners}</div>}
       {actionError}
+      {failures.length > 0 && <Failures failures={failures} muted={disabled} />}
 
       <div className="space-y-3">
         <p className="font-medium" data-testid="weeek-reading">
