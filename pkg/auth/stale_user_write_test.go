@@ -63,6 +63,11 @@ func (d *injectOnUserWrite) PatchUser(ctx context.Context, id string, p identity
 	return d.Store.PatchUser(ctx, id, p)
 }
 
+func (d *injectOnUserWrite) RecordFailedLogin(ctx context.Context, id string, threshold int, lockUntil time.Time) (identity.User, error) {
+	d.inject(id)
+	return d.Store.RecordFailedLogin(ctx, id, threshold, lockUntil)
+}
+
 func (d *injectOnUserWrite) assertInjected() {
 	d.t.Helper()
 	if !d.fired {
@@ -216,7 +221,7 @@ func TestSwitchTeamDoesNotRestoreARevokedSuperAdmin(t *testing.T) {
 		cur.IsSuperAdmin = false
 		cur.PasswordHash = rotated
 	})
-	if _, err := svc.SwitchTeam(ctx, Identity{Credential: CredentialAccessToken, UserID: u.ID}, res.ActiveTeamID); err != nil {
+	if _, err := svc.SwitchTeam(ctx, liveAccess(t, svc, u.ID), res.ActiveTeamID); err != nil {
 		t.Fatalf("SwitchTeam: %v", err)
 	}
 	d.assertInjected()
@@ -307,7 +312,7 @@ func TestBestEffortUserWritesCannotUndoADeactivation(t *testing.T) {
 			cur.IsSuperAdmin = false
 			cur.PasswordHash = rotated
 		})
-		if _, err := svc.SwitchOrg(ctx, Identity{Credential: CredentialAccessToken, UserID: u.ID}, org2.ID); err != nil {
+		if _, err := svc.SwitchOrg(ctx, liveAccess(t, svc, u.ID), org2.ID); err != nil {
 			t.Fatalf("SwitchOrg: %v", err)
 		}
 		d.assertInjected()

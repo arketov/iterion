@@ -86,6 +86,9 @@ func (s *Server) registerPipelineBoardRoutes() {
 	s.mux.Handle("GET /api/v1/pipeline-board/tasks/{id}/dependency-graph", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardDependencyGraph)))
 	// Also under /api/v1/native for CLI/MCP consumers that already use that prefix.
 	s.mux.Handle("GET /api/v1/native/issues/{id}/dependency-graph", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardDependencyGraph)))
+	// One card's journal events (the task panel's Activity feed) — a read
+	// under the viewer rung, in the spec beside the dependency graph.
+	s.mux.Handle("GET /api/v1/native/issues/{id}/events", s.boardWriteAuth(http.HandlerFunc(s.handleNativeIssueEvents)))
 	// Input thumbnails: a ticket's bot_args may reference images living in the
 	// studio workdir (e.g. a character-reference list) — this endpoint lets the
 	// card sidebar actually SHOW them instead of printing bare paths.
@@ -108,4 +111,20 @@ func (s *Server) resolvePipelineBoardStore(r *http.Request) (native.BoardStore, 
 		return s.cloudBoardResolve(r)
 	}
 	return nil, nil
+}
+
+// refuseStoreBusy answers 503 native_store_busy when err is the file store's
+// refusal of a write that ran out of wait for the board write lock, and reports
+// whether it did. The body is the project's 5xx form with the code and no
+// text — the text goes to the log. A route asks it BEFORE mapping a store
+// error to a status of its own (400, 409, 502, 500, a skipped_why entry): none
+// of them may stand in for the refusal. Steps already written stay; the client
+// re-reads and repeats the rest (contracts/file-store-busy.md). A step whose
+// failure the route only logs does not call it.
+func (s *Server) refuseStoreBusy(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !native.IsStoreBusy(err) {
+		return false
+	}
+	s.httpErrorCode(w, r, http.StatusServiceUnavailable, native.CodeStoreBusy, "%v", err)
+	return true
 }

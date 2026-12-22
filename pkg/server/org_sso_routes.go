@@ -49,6 +49,12 @@ type orgSSOProviderReq struct {
 	Grants        []orgsso.GitHubTeamGrant `json:"grants"`
 }
 
+// Include only public settings. The input of a credential replacement
+// never becomes an idempotency field.
+func (req orgSSOProviderReq) publicInputs(id string) []string {
+	return []string{id, req.Kind, req.DisplayName, rosterInput(req.Enabled), req.IssuerURL, req.ClientID, rosterInput(req.Scopes), req.DefaultRole, rosterInput(req.AutoLinkOnEmail), rosterInput(req.AutoProvision), rosterInput(req.Grants)}
+}
+
 // orgSSOProviderView is the response shape: the stored row (SealedSecret is
 // json:"-") plus the redirect URI an admin registers at their IdP.
 type orgSSOProviderView struct {
@@ -113,11 +119,20 @@ func (s *Server) handleCreateOrgSSOProvider(w http.ResponseWriter, r *http.Reque
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := s.applyOrgSSOReq(r.Context(), &row, req, true, id.IsSuperAdmin); err != nil {
+	if err := s.applyOrgSSOReq(r.Context(), &row, req, true, s.mayExercisePlatform(r.Context(), id)); err != nil {
 		httpError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
-	if err := s.orgSSO.Create(store.WithTenant(r.Context(), teamID), row); err != nil {
+	replayed, err := s.memberMutation(r.Context(), auth.GrantChange{Kind: "create_provider", OrgID: orgID, OrgOnly: true, TeamID: teamID, BindingFields: req.publicInputs("")}, func(tx context.Context) error { return s.orgSSO.Create(store.WithTenant(tx, teamID), row) })
+	if replayed && err == nil {
+		actDone(w, r)
+		return
+	}
+	if err != nil {
+		if isGrantRefusal(err) {
+			s.authError(w, r, err)
+			return
+		}
 		s.writeOrgSSOError(w, err)
 		return
 	}
@@ -152,11 +167,20 @@ func (s *Server) handleUpdateOrgSSOProvider(w http.ResponseWriter, r *http.Reque
 	req.Kind = string(row.Kind)
 	row.Enabled = req.Enabled
 	row.UpdatedAt = time.Now().UTC()
-	if err := s.applyOrgSSOReq(r.Context(), &row, req, false, id.IsSuperAdmin); err != nil {
+	if err := s.applyOrgSSOReq(r.Context(), &row, req, false, s.mayExercisePlatform(r.Context(), id)); err != nil {
 		httpError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
-	if err := s.orgSSO.Update(ctx, row); err != nil {
+	replayed, err := s.memberMutation(r.Context(), auth.GrantChange{Kind: "update_provider", OrgID: orgID, OrgOnly: true, TeamID: teamID, BindingFields: req.publicInputs(providerID)}, func(tx context.Context) error { return s.orgSSO.Update(store.WithTenant(tx, teamID), row) })
+	if replayed && err == nil {
+		actDone(w, r)
+		return
+	}
+	if err != nil {
+		if isGrantRefusal(err) {
+			s.authError(w, r, err)
+			return
+		}
 		s.writeOrgSSOError(w, err)
 		return
 	}
@@ -183,7 +207,16 @@ func (s *Server) handleDeleteOrgSSOProvider(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if err := s.orgSSO.Delete(ctx, providerID); err != nil {
+	replayed, err := s.memberMutation(r.Context(), auth.GrantChange{Kind: "delete_provider", OrgID: orgID, OrgOnly: true, TeamID: teamID, BindingFields: []string{providerID}}, func(tx context.Context) error { return s.orgSSO.Delete(store.WithTenant(tx, teamID), providerID) })
+	if replayed && err == nil {
+		actDone(w, r)
+		return
+	}
+	if err != nil {
+		if isGrantRefusal(err) {
+			s.authError(w, r, err)
+			return
+		}
 		httpError(w, http.StatusInternalServerError, "delete provider: %v", err)
 		return
 	}
@@ -214,7 +247,7 @@ func (s *Server) handleTestOrgSSOProvider(w http.ResponseWriter, r *http.Request
 		httpError(w, http.StatusBadRequest, "test is only supported for oidc providers")
 		return
 	}
-	conn, err := s.buildOrgOIDCConnector(row)
+	conn, err := s.buildOrgOIDCConnector(r.Context(), row)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "open secret")
 		return
@@ -290,11 +323,19 @@ func (s *Server) loadTenantOrgSSORow(ctx context.Context, w http.ResponseWriter,
 	return row, true
 }
 
+// githubSSOOrigin is the forge origin GitHub SSO logins authenticate
+// against (pkg/auth/oidc's github.com endpoints): an org of that name on any
+// other GitHub instance is another org.
+var githubSSOOrigin = forgeOrigin{scheme: "https", host: "github.com"}
+
 // teamControlsGitHubOrg reports whether the team has proven control of a GitHub
-// org — an active forge GitHub connection whose token is an org admin. This is
-// the proof gate for GitHub SSO grants (an admin may only allow-list teams of a
-// GitHub org they actually administer, closing H-8). Returns false when forge
-// isn't wired or no connection proves control.
+// org — an active forge GitHub connection to github.com whose token is an org
+// admin. This is the proof gate for GitHub SSO grants (an admin may only
+// allow-list teams of a GitHub org they actually administer, closing H-8). A
+// connection to another GitHub instance proves nothing: a team admin creates
+// connections to any host, and that host answers what it likes about an org
+// of the same name. Returns false when forge isn't wired or no connection
+// proves control.
 func (s *Server) teamControlsGitHubOrg(ctx context.Context, teamID, org string) bool {
 	if s.forgeConnections == nil || s.sealer == nil || org == "" {
 		return false
@@ -307,16 +348,20 @@ func (s *Server) teamControlsGitHubOrg(ctx context.Context, teamID, org string) 
 		if conn.Provider != forge.ProviderGitHub || conn.Status != forge.StatusActive {
 			continue
 		}
-		token, err := connection.ForgeAdminToken(s.sealer, conn)
+		if o, oerr := canonicalForgeBase(conn.BaseURL()); oerr != nil || o != githubSSOOrigin {
+			continue
+		}
+		token, err := connection.ForgeAdminToken(ctx, s.credentialUses(), s.sealer, conn)
 		if err != nil {
 			continue
 		}
-		httpClient := s.forgeHTTPClient()
+		var installation int64
 		if conn.Kind == forge.KindGitHubApp {
 			// A github_app connection's sealed token is its installation's.
-			httpClient = forge.InstallationClient(httpClient, conn.InstallationID)
+			installation = conn.InstallationID
 		}
-		role, active, err := forgegithub.New(httpClient, conn.BaseURL(), token).OrgMembershipRole(ctx, org)
+		cred := forgeCredentialForConnection(conn, token, s.outboundStrict())
+		role, active, err := forgegithub.New(forge.InstallationClient(s.forgeEgressClient(cred), installation), conn.BaseURL(), cred.token).OrgMembershipRole(ctx, org)
 		if err == nil && active && role == "admin" {
 			return true
 		}

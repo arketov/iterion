@@ -18,7 +18,6 @@ import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { isVarMissing } from "@/lib/varValidation";
 import { useAllBots, useBotsStore } from "@/store/bots";
 
-import { ApproveTriageBanner } from "./ApproveTriage";
 import { BotTab } from "./issueModal/BotTab";
 import { RepositoryField } from "./issueModal/RepositoryField";
 import { TicketTab } from "./issueModal/TicketTab";
@@ -32,67 +31,52 @@ export type IssueDraft = Partial<Omit<NativeIssue, "external">> & {
 
 interface Props {
   board: NativeBoard;
-  initial: NativeIssue | null;
   onSubmit: (input: IssueDraft) => Promise<void> | void;
   onClose: () => void;
-  onDelete?: () => void;
-  // When set, the issue is in a pre-dispatch lane (inbox/backlog) and a
-  // "Let's go" button is shown that transitions it into the dispatch
-  // lane so the running dispatcher picks it up. Omitted otherwise.
-  onDispatch?: () => void;
   // Existing assignees across the board, seeding the assignee autocomplete.
   allAssignees: string[];
 }
 
-export default function IssueModal({ board, initial, onSubmit, onClose, onDelete, onDispatch, allAssignees }: Props) {
+// IssueModal is the "New issue" dialog. An existing issue is shown and edited
+// in the board's task panel (views/Board/taskPanel), not here.
+export default function IssueModal({ board, onSubmit, onClose, allAssignees }: Props) {
   const [tab, setTab] = useState<"ticket" | "bot">("ticket");
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [body, setBody] = useState(initial?.body ?? "");
-  const [state, setState] = useState(initial?.state ?? board.states[0]?.name ?? "");
-  const [labels, setLabels] = useState<string[]>(initial?.labels ?? []);
-  const [priority, setPriority] = useState(initial?.priority ?? 0);
-  const [assignee, setAssignee] = useState(initial?.assignee ?? "");
-  const [bot, setBot] = useState(initial?.bot ?? "");
-  const [botArgs, setBotArgs] = useState<Record<string, string>>(
-    initial?.bot_args ?? {},
-  );
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [state, setState] = useState(board.states[0]?.name ?? "");
+  const [labels, setLabels] = useState<string[]>([]);
+  const [priority, setPriority] = useState(0);
+  const [assignee, setAssignee] = useState("");
+  const [bot, setBot] = useState("");
+  const [botArgs, setBotArgs] = useState<Record<string, string>>({});
   const submitAction = useAsyncAction();
   const [fields, setFields] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
-    for (const f of board.fields ?? []) {
-      const v = initial?.fields?.[f.name];
-      out[f.name] = v == null ? "" : String(v);
-    }
+    for (const f of board.fields ?? []) out[f.name] = "";
     return out;
   });
 
   // Repo-first scoping: the picker is fed by the same connected-repos list
-  // the sidebar switcher uses (cloud-only, gated on `enabled`). A card
-  // already synced from its forge (external.number/url present) locks the
-  // picker into a read-only "synced from forge" note.
+  // the sidebar switcher uses (cloud-only, gated on `enabled`).
   const {
     activeRepo,
     overview,
     repos: connectedRepos,
     enabled: repoScopeEnabled,
   } = useActiveRepo();
+  // A new card in cloud mode is pre-filled from the sidebar's active repo
+  // (skipped in overview mode — the operator explicitly wants no default).
   const initialRepoKey = useMemo(() => {
-    // Existing external → match by (connection_id, repo). Falls through to
-    // the forgeTeamRepoKey format even when the repo has been disconnected
-    // — RepositoryField surfaces it as a legacy option so save doesn't
-    // silently drop the link.
-    const ex = initial?.external;
-    if (ex?.connection_id && ex.repo) {
-      return `${ex.connection_id}::${ex.repo}`;
-    }
-    // New card in cloud mode: pre-fill from the sidebar's active repo
-    // (skip in overview mode — operator explicitly wants no default).
-    if (!initial && repoScopeEnabled && !overview && activeRepo) {
+    if (repoScopeEnabled && !overview && activeRepo) {
       return forgeTeamRepoKey(activeRepo);
     }
     return "";
-  }, [initial, repoScopeEnabled, overview, activeRepo]);
+  }, [repoScopeEnabled, overview, activeRepo]);
   const [repoKey, setRepoKey] = useState(initialRepoKey);
+  // The connected repos may arrive after the dialog opens: follow the default.
+  useEffect(() => {
+    setRepoKey(initialRepoKey);
+  }, [initialRepoKey]);
 
   // Bots catalog. Shared zustand store — fetched once across all consumers
   // (Home, BotPicker, Inspector, Catalog manager). Loading + error
@@ -105,26 +89,6 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
   useEffect(() => {
     if (bots === null) void fetchBots();
   }, [bots, fetchBots]);
-
-  // Re-seed when the parent swaps to a different issue without unmount.
-  useEffect(() => {
-    setTab("ticket");
-    setTitle(initial?.title ?? "");
-    setBody(initial?.body ?? "");
-    setState(initial?.state ?? board.states[0]?.name ?? "");
-    setLabels(initial?.labels ?? []);
-    setPriority(initial?.priority ?? 0);
-    setAssignee(initial?.assignee ?? "");
-    setBot(initial?.bot ?? "");
-    setBotArgs(initial?.bot_args ?? {});
-    setRepoKey(initialRepoKey);
-    const out: Record<string, string> = {};
-    for (const f of board.fields ?? []) {
-      const v = initial?.fields?.[f.name];
-      out[f.name] = v == null ? "" : String(v);
-    }
-    setFields(out);
-  }, [initial, board, initialRepoKey]);
 
   // Assignee suggestions: people already on the board plus every enabled
   // catalog bot — the dispatcher routes an assignee named like a bot to
@@ -143,34 +107,14 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
     return bots.find((b) => b.name === bot || b.path === bot) ?? null;
   }, [bot, bots]);
 
-  // A card is "synced from forge" once the server has stamped a number or a
-  // URL onto its external link — from that point re-linking would break the
-  // upstream sync, so the picker locks read-only.
-  const syncedExternal = useMemo(() => {
-    const ex = initial?.external;
-    if (!ex) return null;
-    return ex.number > 0 || ex.url ? ex : null;
-  }, [initial]);
-
   // Repository picker: only offered in cloud mode with at least one
-  // connected repo (or an existing external link, so we don't hide the
-  // linkage). Outside cloud mode: no repo affordance.
+  // connected repo. Outside cloud mode: no repo affordance.
   const repositoryField = useMemo(() => {
-    if (!repoScopeEnabled) return undefined;
-    const hasAffordance =
-      connectedRepos.length > 0 || syncedExternal !== null || !!initial?.external;
-    if (!hasAffordance) return undefined;
-    const legacyLabel = initial?.external?.repo ?? null;
+    if (!repoScopeEnabled || connectedRepos.length === 0) return undefined;
     return (
-      <RepositoryField
-        repos={connectedRepos}
-        value={repoKey}
-        onChange={setRepoKey}
-        synced={syncedExternal}
-        legacyLinkedLabel={legacyLabel}
-      />
+      <RepositoryField repos={connectedRepos} value={repoKey} onChange={setRepoKey} />
     );
-  }, [repoScopeEnabled, connectedRepos, syncedExternal, initial, repoKey]);
+  }, [repoScopeEnabled, connectedRepos, repoKey]);
 
   const botRequiredMissing = useMemo(() => {
     if (!selectedBot?.vars?.fields) return false;
@@ -201,31 +145,16 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
     if (Object.keys(typedFields).length > 0) {
       out.fields = typedFields;
     }
-    // Repo-first scoping. Only surface `external` when the picker was
-    // available AND the operator picked a repo — "No repository" (empty
-    // key) omits the field so the server leaves any prior link unchanged
-    // (there is no clear-link semantic today). A synced card ships its
-    // untouched external so the store's pointer-nil "unchanged" rule
-    // preserves the sync-owned number/url/state.
-    if (repositoryField) {
-      if (syncedExternal) {
-        // Locked picker — never re-link.
-      } else if (repoKey) {
-        const picked = connectedRepos.find((r) => forgeTeamRepoKey(r) === repoKey);
-        if (picked) {
-          out.external = {
-            provider: picked.provider,
-            connection_id: picked.connection_id,
-            repo: picked.repo_full_name,
-          };
-        } else if (initial?.external && repoKey === `${initial.external.connection_id}::${initial.external.repo}`) {
-          // Legacy option: keep the disconnected repo linkage intact.
-          out.external = {
-            provider: initial.external.provider,
-            connection_id: initial.external.connection_id,
-            repo: initial.external.repo,
-          };
-        }
+    // Repo-first scoping: `external` is sent only when the picker was
+    // available AND the operator picked a repo ("No repository" omits it).
+    if (repositoryField && repoKey) {
+      const picked = connectedRepos.find((r) => forgeTeamRepoKey(r) === repoKey);
+      if (picked) {
+        out.external = {
+          provider: picked.provider,
+          connection_id: picked.connection_id,
+          repo: picked.repo_full_name,
+        };
       }
     }
     await submitAction.run(() => Promise.resolve(onSubmit(out)));
@@ -237,17 +166,11 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
-      title={initial ? "Edit issue" : "New issue"}
+      title="New issue"
       widthClass="max-w-[42rem]"
     >
       <form onSubmit={submit} className="max-h-[80vh] overflow-auto">
         <div className="px-4 pt-2">
-          {initial && (
-            <ApproveTriageBanner
-              iss={{ ...initial, labels }}
-              onApproved={setLabels}
-            />
-          )}
           <Tabs
             value={tab}
             onValueChange={(v) => setTab(v as "ticket" | "bot")}
@@ -282,7 +205,6 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
               ticket: (
                 <TicketTab
                   board={board}
-                  initial={initial}
                   title={title}
                   setTitle={setTitle}
                   body={body}
@@ -323,34 +245,7 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
             </InlineBanner>
           </div>
         )}
-        <footer className="px-4 py-2.5 border-t border-border-default flex items-center justify-between bg-surface-0">
-          <div className="flex items-center gap-3">
-            {onDispatch && (
-              <Button
-                type="button"
-                variant="success"
-                size="sm"
-                onClick={onDispatch}
-                disabled={submitAction.busy}
-              >
-                ▶ Let's go
-              </Button>
-            )}
-            {onDispatch && onDelete && (
-              <span className="h-4 w-px bg-border-default" aria-hidden="true" />
-            )}
-            {onDelete && (
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                onClick={onDelete}
-                disabled={submitAction.busy}
-              >
-                Delete
-              </Button>
-            )}
-          </div>
+        <footer className="px-4 py-2.5 border-t border-border-default flex items-center justify-end bg-surface-0">
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -362,7 +257,7 @@ export default function IssueModal({ board, initial, onSubmit, onClose, onDelete
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="sm" loading={submitAction.busy}>
-              {initial ? "Save" : "Create"}
+              Create
             </Button>
           </div>
         </footer>

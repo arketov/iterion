@@ -1,11 +1,12 @@
-import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
-import { Redirect, Route, Router, Switch, useLocation } from "wouter";
+import { Suspense, lazy, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Redirect, Route, Router, Switch, useLocation, useSearch } from "wouter";
 
 import AppShell from "@/components/shared/AppShell";
 import BootLoading from "@/components/shared/BootLoading";
 import KeychainLocked from "@/components/shared/KeychainLocked";
 import ServerUnreachable from "@/components/shared/ServerUnreachable";
 import SignedOutNotice from "@/components/shared/SignedOutNotice";
+import WorkspaceBoundary from "@/views/botWorkspace/WorkspaceBoundary";
 import SignOutUnconfirmed from "@/components/shared/SignOutUnconfirmed";
 
 // Routes are React.lazy'd so each view ships its own chunk and the
@@ -26,14 +27,14 @@ const LaunchDocStoreProvider = lazy(
 const RunsTabsView = lazy(() => import("@/components/Runs/RunsTabsView"));
 const BotsView = lazy(() => import("@/views/Bots"));
 const BotHomeView = lazy(() => import("@/views/Bots/BotHome"));
+const BotWorkspaceView = lazy(() => import("@/views/botWorkspace"));
 const BotBuilderView = lazy(() => import("@/views/Bots/BotBuilder"));
 const BoardView = lazy(() => import("@/views/Board"));
 const PipelineBoardView = lazy(() => import("@/views/PipelineBoard"));
-const PipelineCardPageView = lazy(
-  () => import("@/views/PipelineBoard/PipelineCardPage"),
-);
+const PipelineCardPage = lazy(() => import("@/views/PipelineBoard/PipelineCardPage"));
 const LabelsView = lazy(() => import("@/views/Board/Labels"));
 const FieldsView = lazy(() => import("@/views/Board/Fields"));
+const WeeekSyncView = lazy(() => import("@/views/Board/weeek"));
 const RunsAnalyticsView = lazy(() => import("@/views/RunsAnalytics"));
 const DispatcherView = lazy(() => import("@/views/Dispatcher"));
 const TriggersView = lazy(() => import("@/views/Triggers"));
@@ -53,7 +54,7 @@ const SettingsPage = lazy(() => import("@/views/account/SettingsPage"));
 const TeamPage = lazy(() => import("@/views/teams/TeamPage"));
 const IntegrationsPage = lazy(() => import("@/views/integrations/IntegrationsPage"));
 const ConnectRepoWizardView = lazy(() => import("@/views/integrations/ConnectRepoWizard"));
-const BindBotWizardView = lazy(() => import("@/views/integrations/BindBotWizard"));
+const BindRedirectView = lazy(() => import("@/views/addToRepo/BindRedirect"));
 const RepoDetailView = lazy(() => import("@/views/RepoDetail"));
 const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 
@@ -62,6 +63,7 @@ const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 const ForcedPasswordChange = lazy(() => import("@/views/auth/ForcedPasswordChange"));
 const ForgotPassword = lazy(() => import("@/views/auth/ForgotPassword"));
 const ResetPassword = lazy(() => import("@/views/auth/ResetPassword"));
+const ConfirmEmail = lazy(() => import("@/views/auth/ConfirmEmail"));
 const AcceptInvitation = lazy(() => import("@/views/auth/AcceptInvitation"));
 const Login = lazy(() => import("@/views/Login"));
 const LegalPage = lazy(() => import("@/views/Legal"));
@@ -79,6 +81,7 @@ import ToastContainer from "@/components/shared/Toast";
 import MissingCLIBanner from "@/components/MissingCLIBanner";
 import CloudLanding, { PublicTopBar } from "@/views/CloudLanding";
 const RestrictedShell = lazy(() => import("@/views/RestrictedShell"));
+const VigiePortal = lazy(() => import("@/views/VigiePortal"));
 const ConfigEditorShell = lazy(() => import("@/views/ConfigEditorShell"));
 const CliAuthPage = lazy(() => import("@/views/CliAuthPage"));
 const ConfigShareView = lazy(() => import("@/views/ConfigShare"));
@@ -90,7 +93,16 @@ import { onDesktopEvent } from "@/lib/desktopBridge";
 import { DesktopEvent } from "@/lib/desktopEvents";
 import { STUDIO_BASE, isScopedPane, scopePrefix } from "@/lib/scope";
 import { showRunAlertNotification, type RunAlertPayload } from "@/lib/desktopNotify";
+import { managesTeam } from "@/hooks/useTenantSubject";
 import { AuthProvider, useAuth } from "@/auth/AuthContext";
+import { initializeBackendDetect } from "@/store/backendDetect";
+import { currentSignIn, subscribeSignIn } from "@/auth/signInAttempt";
+import { proofReturn } from "@/auth/freshProof";
+import VerifySignIn, { ProofReturn } from "@/auth/VerifySignIn";
+import { FactorDeliveryProvider } from "@/views/account/FactorDelivery";
+import ActNotices from "@/components/shared/ActNotices";
+
+const SecurityPage = lazy(() => import("@/views/account/SecurityPage"));
 import type { ServerInfo } from "@/api/types";
 import { signInURL } from "@/auth/returnTo";
 import { setUnauthorizedHandler } from "@/api/client";
@@ -110,7 +122,10 @@ function activeEditorDocStore() {
 export default function App() {
   return (
     <AuthProvider>
-      <AuthGate />
+      <ActNotices />
+      <FactorDeliveryProvider>
+        <AuthGate />
+      </FactorDeliveryProvider>
       {/* Pinned over whatever the gate renders, and mutually exclusive by
           construction: a sign-out sets no notice, and a notice sets no
           sign-out mark (AuthContext). */}
@@ -165,8 +180,9 @@ function isUnderStudioBase(location: string): boolean {
   return location === STUDIO_BASE || location.startsWith(STUDIO_BASE + "/");
 }
 
-// PasswordDoors are the password side-doors: they authenticate on the token
-// in the URL, not on the session, so they answer whatever the session is.
+// PasswordDoors are the credential side-doors (the password ones and the
+// email-change confirmation): they authenticate on the token in the URL, not
+// on the session, so they answer whatever the session is.
 // otherwise renders for an /auth/ path that names none of them.
 function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
   return (
@@ -175,6 +191,7 @@ function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
         <Route path="/auth/password/change" component={ForcedPasswordChange} />
         <Route path="/auth/forgot-password" component={ForgotPassword} />
         <Route path="/auth/reset" component={ResetPassword} />
+        <Route path="/auth/email/confirm" component={ConfirmEmail} />
         <Route>{otherwise}</Route>
       </Switch>
     </Suspense>
@@ -260,7 +277,7 @@ function identityIndependentDoor(location: string, serverInfo: ServerInfo | null
   if (location === "/login") {
     return <Suspense fallback={<BootLoading />}><Login /></Suspense>;
   }
-  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset") {
+  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset" || location === "/auth/email/confirm") {
     return <PasswordDoors otherwise={null} />;
   }
   if (location.startsWith("/config/")) {
@@ -285,7 +302,8 @@ function identityIndependentDoor(location: string, serverInfo: ServerInfo | null
 // session so the AuthGate consults the URL when it sees the
 // "anonymous" state and dispatches to the matching public view.
 function AuthGate() {
-  const { status, signOut, isRestricted, activeRole, retryConnection, retryKeychainUnlock, signOutUnconfirmed } = useAuth();
+  const attempt = useSyncExternalStore(subscribeSignIn, currentSignIn);
+  const { status, signOut, isRestricted, mfaRestricted, mfaStateUnknown, sessionLineage, activeRole, retryConnection, retryKeychainUnlock, signOutUnconfirmed } = useAuth();
   const [location] = useLocation();
   const serverInfo = useServerInfoStore((s) => s.info);
 
@@ -296,6 +314,9 @@ function AuthGate() {
     return () => setUnauthorizedHandler(null);
   }, [signOut]);
 
+  if (attempt && status !== "signing_out") {
+    return <VerifySignIn key={attempt.version} attempt={attempt} />;
+  }
   if (status === "loading") {
     return <BootLoading />;
   }
@@ -333,12 +354,15 @@ function AuthGate() {
     return (
       <ServerUnreachable
         onRetry={retryConnection}
-        title="Your identity is unavailable"
-        message="You are still signed in, but the server could not load your account and organizations right now. Retrying automatically…"
+        title={mfaStateUnknown ? "MFA status is unavailable" : "Your identity is unavailable"}
+        message={mfaStateUnknown
+          ? "Access is paused until the server can check your sign-in requirements. Retrying automatically…"
+          : "You are still signed in, but the server could not load your account and organizations right now. Retrying automatically…"}
         secondaryAction={{ label: "Sign out", onClick: signOut }}
       />
     );
   }
+  if (location === proofReturn) return <ProofReturn />;
   if (status === "anonymous") {
     // A workspace pane (iframe) can't run its own auth — the desktop owns the
     // token jar. On expiry, ask the shell (parent frame) to prompt re-login,
@@ -360,6 +384,7 @@ function AuthGate() {
           <Route path="/auth/password/change" component={ForcedPasswordChange} />
           <Route path="/auth/forgot-password" component={ForgotPassword} />
           <Route path="/auth/reset" component={ResetPassword} />
+          <Route path="/auth/email/confirm" component={ConfirmEmail} />
           <Route path="/invitations/accept" component={AcceptInvitation} />
           {/* Self-authenticating config-share editor. Renders shell-less
               (no AppShell/Sidebar/Header) — the visitor is NOT an
@@ -420,6 +445,9 @@ function AuthGate() {
   // anonymous visitor does — shell-less, never carried under /studio.
   if (location.startsWith("/legal/")) {
     return <LegalDoor signedIn />;
+  }
+  if (mfaRestricted && !location.startsWith("/auth/") && !location.startsWith("/config/")) {
+    return <Suspense fallback={<BootLoading />}><SecurityPage restricted /></Suspense>;
   }
   // Authenticated paths that don't belong in the AppShell go here (the
   // invitation accept needs the AuthContext but not the full shell). Kept
@@ -511,7 +539,7 @@ function AuthGate() {
   // /x/<id>/studio/… with nothing else to change.
   return (
     <Router base={STUDIO_BASE}>
-      <StudioShell activeRole={activeRole} isRestricted={isRestricted} />
+      <StudioShell key={sessionLineage} activeRole={activeRole} isRestricted={isRestricted} />
     </Router>
   );
 }
@@ -536,6 +564,14 @@ function StudioShell({
   // A workspace pane records its route so a window reload (Ctrl+R) reopens it
   // where the author was, not on the home. No-op outside a pane.
   usePaneLocationMemory();
+  const { activeTeamID, orgs, user } = useAuth();
+  const curatorOnly = activeRole === "config_curator" && !managesTeam(orgs, !!user?.is_super_admin, activeTeamID ?? "");
+  const [location] = useLocation();
+  const search = useSearch();
+  if ((curatorOnly || isRestricted || activeRole === "config_editor") &&
+      location === "/account" && new URLSearchParams(search).get("tab") === "security") {
+    return <Suspense fallback={<BootLoading />}><SecurityPage /></Suspense>;
+  }
   return (
     <>
       {
@@ -545,7 +581,11 @@ function StudioShell({
         // for them), so this branch must sit ABOVE the isRestricted check. The
         // auth side-doors above (/invitations/accept, /cli-auth, /config/:id)
         // stay reachable for them.
-        activeRole === "config_editor" ? (
+        curatorOnly && location !== "/veilles" ? (
+          <Redirect to={`/veilles${search ? `?${search}` : ""}`} replace />
+        ) : curatorOnly || location === "/veilles" ? (
+          <Suspense fallback={<BootLoading />}><VigiePortal /></Suspense>
+        ) : activeRole === "config_editor" ? (
           <Suspense fallback={<BootLoading />}>
             <ConfigEditorShell />
           </Suspense>
@@ -564,6 +604,9 @@ function StudioShell({
 }
 
 function AuthedApp() {
+  // Host backend information belongs to the confirmed workspace only.
+  // Never run the probe while deciding who owns this session.
+  useEffect(initializeBackendDetect, []);
   const [location] = useLocation();
   const { isDesktop, ready, firstRunPending, refresh, pickAndAddProject } =
     useDesktop();
@@ -725,7 +768,7 @@ function AuthedApp() {
           </Route>
           <Route path="/runs/:id">
             <ErrorBoundary area="Run view">
-              <RunsTabsView />
+              <WorkspaceBoundary><RunsTabsView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/runs">
@@ -739,9 +782,12 @@ function AuthedApp() {
               <BotBuilderView />
             </ErrorBoundary>
           </Route>
+          <Route path="/bots/:name/workspace">
+            <ErrorBoundary area="Bot workspace"><BotWorkspaceView /></ErrorBoundary>
+          </Route>
           <Route path="/bots/:name">
             <ErrorBoundary area="Bot home view">
-              <BotHomeView />
+              <WorkspaceBoundary><BotHomeView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/bots">
@@ -753,11 +799,11 @@ function AuthedApp() {
           <Route path="/orgs/:id" component={OrgPage} />
           <Route path="/teams/:id" component={TeamPage} />
           <Route path="/integrations/connect" component={ConnectRepoWizardView} />
-          <Route path="/integrations/bind" component={BindBotWizardView} />
-          <Route path="/integrations" component={IntegrationsPage} />
+          <Route path="/integrations/bind" component={BindRedirectView} />
+          <Route path="/integrations"><WorkspaceBoundary><IntegrationsPage /></WorkspaceBoundary></Route>
           <Route path="/repos/:key">
             <ErrorBoundary area="Repository view">
-              <RepoDetailView />
+              <WorkspaceBoundary><RepoDetailView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           {/* The whole admin console behind one authorization gate
@@ -798,6 +844,23 @@ function AuthedApp() {
               <FeatureUnavailable
                 title="Board fields"
                 description="Custom card fields of the native kanban tracker."
+                reason="The native kanban tracker isn't wired on this server."
+                ctaLabel="Open Runs"
+                ctaHref="/runs"
+              />
+            </Route>
+          )}
+          {serverInfo?.native_tracker_enabled ? (
+            <Route path="/board/weeek">
+              <ErrorBoundary area="WEEEK sync view">
+                <WeeekSyncView />
+              </ErrorBoundary>
+            </Route>
+          ) : (
+            <Route path="/board/weeek">
+              <FeatureUnavailable
+                title="WEEEK sync"
+                description="Sync of a WEEEK board with the native kanban tracker."
                 reason="The native kanban tracker isn't wired on this server."
                 ctaLabel="Open Runs"
                 ctaHref="/runs"
@@ -859,13 +922,29 @@ function AuthedApp() {
               />
             </Route>
           )}
-          {/* The dedicated card page every pipeline card click and the
-              assistant's "Open pipeline" link navigate to. */}
-          <Route path="/pipelines/cards/:kind/:id">
-            <ErrorBoundary area="Pipeline card view">
-              <PipelineCardPageView />
-            </ErrorBoundary>
-          </Route>
+          {/* The dedicated card page every "open full page" link and
+              assistant action navigates to (cardRoutePath). The Switch
+              reuses one boundary instance across routes, so resetKey clears
+              a crash (an id segment holding %25 throws a URIError) as soon
+              as the location changes. */}
+          {serverInfo?.native_tracker_enabled ? (
+            <Route path="/pipelines/cards/:kind/:id">
+              <ErrorBoundary area="Pipeline card view" resetKey={location}>
+                <PipelineCardPage />
+              </ErrorBoundary>
+            </Route>
+          ) : (
+            <Route path="/pipelines/cards/:kind/:id">
+              <FeatureUnavailable
+                title="Pipeline card"
+                description="Dedicated page of one pipeline task and its in-flight run."
+                reason="The pipeline board sits on the native kanban tracker, which isn't wired on this server."
+                ctaLabel="Open Runs"
+                ctaHref="/runs"
+                ctaHint="Runs launched on this server remain visible in the Runs view."
+              />
+            </Route>
+          )}
           {serverInfo?.native_tracker_enabled ? (
             <Route path="/pipelines">
               <ErrorBoundary area="Pipeline board view">
@@ -974,7 +1053,7 @@ function AuthedApp() {
           </Route>
           <Route path="/config-editor">
             <ErrorBoundary area="Config editor view">
-              <ConfigEditorView />
+              <WorkspaceBoundary><ConfigEditorView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/" component={HomeView} />

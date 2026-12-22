@@ -181,7 +181,13 @@ func (e *Engine) resumeReviewGate(ctx context.Context, r *store.Run, cp *store.C
 		}
 
 		// Otherwise keep the dialogue going — re-pause with the full thread.
-		return e.pauseReviewGate(rs, nodeID, hn, companion, turns)
+		// The resume ends on that pause as every other resume does: with
+		// ErrRunPaused, which its caller reads as "waits again" (the warm
+		// holder keeps the sandbox, a runner acknowledges a paused run).
+		if err := e.pauseReviewGate(rs, nodeID, hn, companion, turns); err != nil {
+			return err
+		}
+		return ErrRunPaused
 	}
 }
 
@@ -375,19 +381,23 @@ func (e *Engine) persistGateMerge(ctx context.Context, runID, finalCommit, final
 	if err != nil {
 		return fmt.Errorf("load run for merge persist: %w", err)
 	}
-	if finalCommit != "" {
-		r.FinalCommit = finalCommit
+	applyMerge := func(doc *store.Run) error {
+		if finalCommit != "" {
+			doc.FinalCommit = finalCommit
+		}
+		if finalBranch != "" {
+			doc.FinalBranch = finalBranch
+		}
+		doc.MergedInto = mergedInto
+		doc.MergedCommit = mergedCommit
+		doc.MergeStatus = store.MergeStatus(status)
+		if strategy != "" {
+			doc.MergeStrategy = store.MergeStrategy(strategy)
+		}
+		return nil
 	}
-	if finalBranch != "" {
-		r.FinalBranch = finalBranch
-	}
-	r.MergedInto = mergedInto
-	r.MergedCommit = mergedCommit
-	r.MergeStatus = store.MergeStatus(status)
-	if strategy != "" {
-		r.MergeStrategy = store.MergeStrategy(strategy)
-	}
-	if err := e.store.SaveRun(ctx, r); err != nil {
+	_ = applyMerge(r) // cannot fail: the error is saveRunOwned's signature
+	if err := e.saveRunOwned(ctx, r, applyMerge); err != nil {
 		return fmt.Errorf("persist gate merge: %w", err)
 	}
 	return nil

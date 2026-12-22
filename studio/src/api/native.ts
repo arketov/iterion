@@ -63,6 +63,8 @@ export interface NativeIssue {
    *  last_run_id/last_workdir remain the single-pointer back-compat view.
    *  Absent on records written before run history was tracked. */
   runs?: RunRef[];
+  /** Append-only discussion thread, oldest first (mirrors Go's `comments`). */
+  comments?: IssueComment[];
   /** Dispatch attempts that never became a run (a lifecycle hook failed
    *  first), newest-last, kept on the card until its next successful launch
    *  — so the reason outlives the dispatcher's in-memory retry queue. */
@@ -72,8 +74,57 @@ export interface NativeIssue {
    *  for the card's PR/CI panel + push semantics (replaces the legacy
    *  fields["forge:*"] shape). */
   external?: ExternalLink;
+  /** Parent card id (mirrors Go's parent_id). */
+  parent_id?: string;
+  /** Dispatcher give-up stamp (mirrors Go's gave_up); current only while the
+   *  card still sits in `gave_up.state` and, for a run give-up, still points
+   *  at `gave_up.run_id`. */
+  gave_up?: GiveUp;
+  /** When the card last changed column (UTC; the zero time on a card written
+   *  before the field existed). */
+  state_at?: string;
+  /** Link to a task of an external board (mirrors Go's `board_link`), written
+   *  only by an integration. Returned on reads; the create and patch bodies
+   *  below do not declare it, so a client cannot set, change or clear it. */
+  board_link?: BoardLink;
   created_at: string;
   updated_at: string;
+}
+
+// GiveUp mirrors Go's native.GiveUp: the dispatcher exhausted its attempts on
+// run_id (or never got to start one: `launch`) and moved the card to `state`.
+export interface GiveUp {
+  run_id?: string;
+  state?: string;
+  attempts?: number;
+  reason?: string;
+  launch?: boolean;
+  at?: string;
+}
+
+// BoardLinkConflict mirrors Go's native.BoardLinkConflict: the last move the
+// integration could not apply to the card.
+export interface BoardLinkConflict {
+  from: string;
+  to: string;
+  column_id?: number;
+  reason?: string;
+  at?: string;
+}
+
+// BoardLink mirrors Go's native.BoardLink: which task of which external board
+// a card mirrors and the values both sides last agreed on. `kind` names the
+// integration; nothing in the studio branches on it.
+export interface BoardLink {
+  kind: string;
+  board_id: number;
+  task_id: number;
+  state: string;
+  column_id?: number;
+  completed?: boolean;
+  conflict?: BoardLinkConflict;
+  parent_task_id?: number;
+  blocker_placed?: boolean;
 }
 
 // LaunchFailure mirrors Go's native.LaunchFailure: one dispatch attempt that
@@ -95,6 +146,29 @@ export interface LaunchFailure {
   shell?: string;
   shell_path?: string;
   shell_source?: string;
+}
+
+// IssueComment mirrors Go's native.Comment. `episode` is the run-episode key of
+// an iterion auto-comment; only that field — never the author — says a comment
+// was written by iterion itself.
+export interface IssueComment {
+  id: string;
+  author?: string;
+  body: string;
+  created_at: string;
+  episode?: string;
+}
+
+// NativeIssueEvent is one record of the issue's event journal, as the events
+// route returns it (docs: issue-events-api). `payload` is omitted when the
+// record has no data; `seq` may repeat in old journals, so the position in the
+// response — not seq, not timestamp — is the order.
+export interface NativeIssueEvent {
+  seq: number;
+  timestamp: string;
+  type: string;
+  issue_id: string;
+  payload?: Record<string, unknown>;
 }
 
 // RunRef is one entry in an issue's run history (mirrors Go's native.RunRef).
@@ -283,6 +357,16 @@ export function getIssue(id: string): Promise<NativeIssue> {
   return request(`/issues/${encodeURIComponent(id)}`);
 }
 
+// getIssueEvents reads the WHOLE journal of one issue in one response (no
+// paging, no filtering), oldest first. The array is always present; anything
+// else is treated as an empty journal.
+export async function getIssueEvents(id: string): Promise<NativeIssueEvent[]> {
+  const res = await request<{ events?: NativeIssueEvent[] | null }>(
+    `/issues/${encodeURIComponent(id)}/events`,
+  );
+  return Array.isArray(res?.events) ? res.events : [];
+}
+
 export function patchIssue(id: string, patch: NativeIssuePatch): Promise<NativeIssue> {
   return request(`/issues/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -357,6 +441,9 @@ export type MergeMethod = "merge" | "squash" | "rebase";
 // MergeIssuePullBody controls how a linked PR is merged. All fields optional —
 // the forge applies its defaults when omitted.
 export interface MergeIssuePullBody {
+  // sha is the head commit being merged (the PR's head_sha): the server
+  // refuses the merge when the head moved since.
+  sha: string;
   method?: MergeMethod;
   commit_title?: string;
   commit_message?: string;
@@ -367,7 +454,7 @@ export interface MergeIssuePullBody {
 export function mergeIssuePull(
   id: string,
   number: number,
-  body: MergeIssuePullBody = {},
+  body: MergeIssuePullBody,
 ): Promise<PullRef> {
   return request(`/issues/${encodeURIComponent(id)}/pulls/${number}/merge`, {
     method: "POST",

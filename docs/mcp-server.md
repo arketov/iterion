@@ -143,14 +143,14 @@ to log in.
 
 | Tool | Access | What it does |
 |------|--------|--------------|
-| `remote_status` | read | Instance + account + active org/team, `client_version`, and what the instance runs (`server.version`, `server.commit`, from `GET /api/server/info`) — or `server_info_error` saying why it is unknown; the status still answers. |
+| `remote_status` | read | Instance + account + active org/team, `client_version`, and what the instance runs (`server.version`, `server.commit`, from `GET /api/server/info`) — or `server_info_error` saying why it is unknown; the status still answers. Against another major release, `major_mismatch` says so and the account stays unread. |
 | `remote_runs_list` / `remote_run_get` / `remote_run_events` / `remote_run_log` / `remote_run_artifacts` | read | Follow cloud runs. |
 | `remote_bots_list` / `remote_bots_get` | read | The instance's bot catalog. |
 | `remote_issues_list` | read | The remote native board. |
 | `remote_routes` / `remote_openapi` | read | **Discovery**: the live route table and OpenAPI spec (always pass `path_prefix` — the full spec is large). |
 | `remote_runs_launch` | write | Launch from a catalog `bot_id` or a local `.bot` sent inline. |
 | `remote_runs_resume` / `remote_runs_cancel` | write | Lifecycle actions. |
-| `remote_issue_create` / `remote_issue_update` / `remote_issue_transition` / `remote_issue_comment` | write | Board mutations (update is a strict PATCH: only provided fields change). |
+| `remote_issue_create` / `remote_issue_update` / `remote_issue_transition` / `remote_issue_comment` | write | Board mutations (update is a strict PATCH: only provided fields change). On a cloud server the comment's author is the token's user. |
 | `remote_api` | escape hatch | **Any** authenticated request (`method` + `path` + JSON `body`) — the MCP twin of `iterion remote api`. With `remote_routes`/`remote_openapi` this makes the whole cloud surface reachable without a dedicated tool per endpoint. GET-only under `--read-only`. |
 
 ## How-to / cookbook

@@ -52,6 +52,10 @@ func (a *Adapter) ListCandidates(ctx context.Context) ([]tracker.Issue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Safety net for D3: release waiting_deps cards whose blockers are all
+	// done but that no blocker transition will ever announce. Best-effort —
+	// a failed sweep must not stop the poll.
+	_ = SweepWaitingDeps(a.store)
 	eligible, err := a.LaunchStates()
 	if err != nil {
 		return nil, err
@@ -500,3 +504,14 @@ var (
 	_ tracker.ClaimLeaser = (*Adapter)(nil)
 	_ tracker.ClaimReaper = (*Adapter)(nil)
 )
+
+// LocalBoard is the file-backed task store the adapter wraps, nil when the
+// board lives anywhere else (the Mongo store of the cloud). The dispatcher's
+// local outcome write (pkg/dispatcher/episode) goes to a board it can reach on
+// disk only; in the cloud the server's outcome receiver owns that write.
+func (a *Adapter) LocalBoard() BoardStore {
+	if s, ok := a.store.(*Store); ok && s != nil {
+		return s
+	}
+	return nil
+}

@@ -77,8 +77,15 @@ func (s *Store) RenameLabel(from, to string) (int, error) {
 	if from == to {
 		return 0, nil
 	}
+	if err := s.lockWrite(); err != nil {
+		return 0, err
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshIndexLocked(); err != nil {
+		return 0, err
+	}
 	return s.applyLabelRewriteLocked(func(labels []string) ([]string, bool) {
 		out := make([]string, 0, len(labels))
 		changed := false
@@ -113,8 +120,15 @@ func (s *Store) MergeLabels(from, to string) (int, error) {
 	if from == to {
 		return 0, nil
 	}
+	if err := s.lockWrite(); err != nil {
+		return 0, err
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshIndexLocked(); err != nil {
+		return 0, err
+	}
 	return s.applyLabelRewriteLocked(func(labels []string) ([]string, bool) {
 		out := make([]string, 0, len(labels))
 		changed := false
@@ -140,8 +154,15 @@ func (s *Store) DeleteLabel(label string) (int, error) {
 	if label == "" {
 		return 0, ErrLabelEmpty
 	}
+	if err := s.lockWrite(); err != nil {
+		return 0, err
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshIndexLocked(); err != nil {
+		return 0, err
+	}
 	return s.applyLabelRewriteLocked(func(labels []string) ([]string, bool) {
 		out := make([]string, 0, len(labels))
 		changed := false

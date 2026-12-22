@@ -85,6 +85,10 @@ type detachedSpec struct {
 	// AcceptScratchLoss forwards ResumeSpec.AcceptScratchLoss as the CLI's
 	// --accept-scratch-loss (Resume only).
 	AcceptScratchLoss bool
+	// Automatic forwards ResumeSpec.Automatic as the CLI's --automatic
+	// (Resume only): the attempt the subprocess opens records a capacity
+	// retry, as the in-process resume's does (ADR-184).
+	Automatic bool
 	// AllowUnknownInputs forwards the run-level #1757 opt-out as the CLI's
 	// --allow-unknown-inputs flag: the subprocess re-runs the input check
 	// from scratch, so anything not passed here refuses where the
@@ -214,6 +218,9 @@ func buildRunnerCmd(ctx context.Context, bin string, spec detachedSpec) (*exec.C
 		}
 		if spec.AcceptScratchLoss {
 			args = append(args, "--accept-scratch-loss")
+		}
+		if spec.Automatic {
+			args = append(args, "--automatic")
 		}
 		args = appendDetachedBudgetArgs(args, spec.Budget)
 		for k, v := range spec.Answers {
@@ -426,6 +433,10 @@ func waitDetachedExit(s *Service, runID string, logBuf *RunLogBuffer, wait func(
 	if pidS := store.AsPIDStore(s.store); pidS != nil {
 		_ = pidS.RemovePIDFile(runID)
 	}
+	// Point 2: the runner process is gone; the run record says how its
+	// episode ended (a runner that resumed itself by --auto-resume shows
+	// only its last status here — ОВ-1).
+	s.recordEpisode(runID)
 	// Mirror spawnRun's pause handling: a paused runner exits like a
 	// terminal one, but the run is only dormant — keep WS subscribers so
 	// the pause/resume events reach them (the resume's tailers publish to
@@ -626,6 +637,7 @@ func (s *Service) resumeDetached(parent context.Context, spec ResumeSpec, permis
 		Permission:        permission,
 		Force:             spec.Force,
 		AcceptScratchLoss: spec.AcceptScratchLoss,
+		Automatic:         spec.Automatic,
 		Timeout:           spec.Timeout,
 		// E2 (#652 review round 1): forward the resume-time budget
 		// override so the detached CLI subprocess raises the cap too.

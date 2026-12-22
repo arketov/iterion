@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -181,7 +183,16 @@ func (s *Server) handleMarketplaceSubmit(w http.ResponseWriter, r *http.Request)
 		s.httpErrorFor(w, r, http.StatusBadRequest, "marketplace: icon exceeds %d bytes", marketplaceIconMaxBytes)
 		return
 	}
-	info, err := marketplace.InspectSource(r.Context(), req.RepoURL, req.Ref, req.Path)
+	// A cloud submitter does not own this host: the source is a repository,
+	// never a server path, and it is read without its links.
+	inspect := s.marketplaceInspect
+	if inspect == nil {
+		inspect = marketplace.InspectSource
+		if cloud {
+			inspect = marketplace.InspectRemoteSource
+		}
+	}
+	info, err := inspect(r.Context(), req.RepoURL, req.Ref, req.Path)
 	if err != nil {
 		s.httpErrorFor(w, r, http.StatusBadRequest, "marketplace: inspect: %v", err)
 		return
@@ -220,6 +231,10 @@ func (s *Server) handleMarketplaceSubmit(w http.ResponseWriter, r *http.Request)
 		s.httpErrorFor(w, r, http.StatusBadRequest, "marketplace: %s has no name", info.Kind)
 		return
 	}
+	if err := marketplace.CheckNameSlug(slug); err != nil {
+		s.httpErrorFor(w, r, http.StatusBadRequest, "%v", err)
+		return
+	}
 	if cloud {
 		// Resolve + validate the requested scope, land the entry pending,
 		// and stamp the submitter. Org-scoped slugs are namespaced by org
@@ -231,23 +246,45 @@ func (s *Server) handleMarketplaceSubmit(w http.ResponseWriter, r *http.Request)
 		entry.SubmittedBy = submitter.UserID
 		entry.OrgID = submitter.TeamID
 		if entry.Scope == marketplace.ScopeOrg && submitter.TeamID != "" {
-			entry.Slug = slug + "@" + submitter.TeamID
+			entry.Slug = slug + marketplace.OrgSlugSeparator + submitter.TeamID
 			slug = entry.Slug
 		}
 	}
-	// A slug can't change kind through a re-submit: a bot slug stays a
-	// bot, a plugin slug stays a plugin (409 instead of a silent morph).
-	existing, exists, err := s.marketplace.Get(r.Context(), slug)
+	// One guarded write decides the re-submit: a slug keeps its kind (a bot
+	// slug stays a bot, a plugin slug stays a plugin), and a cloud entry is
+	// replaced only by its submitter, by a teammate of the team owning an
+	// org-scoped entry, or by a super-admin; a replace keeps the entry's
+	// submitter and owning team. The local host's sole operator writes any
+	// entry of the same kind.
+	guard := marketplace.WriteGuard{Any: true}
+	if cloud {
+		guard = marketplace.WriteGuard{UserID: submitter.UserID, TeamID: submitter.TeamID, Any: s.mayExercisePlatform(r.Context(), submitter)}
+	}
+	write := func(ctx context.Context) error { return s.marketplace.UpsertGuarded(ctx, entry, guard) }
+	privileged := cloud && guard.Any && s.authSvc.RecordsEnabled()
+	if privileged {
+		inputs := []string{slug, entry.OrgID, string(entry.Kind), string(entry.Scope), pluginSourceIdentity(entry.RepoURL), entry.Ref, entry.Subpath, entry.Icon}
+		var replay bool
+		replay, err = s.platformMutation(r.Context(), "marketplace.submit", append(inputs, entry.Tags...), write)
+		if replay && err == nil {
+			actDone(w, r)
+			return
+		}
+	} else {
+		err = write(r.Context())
+	}
 	if err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "marketplace: get: %v", err)
-		return
-	}
-	if exists && marketplace.EffectiveKind(*existing) != marketplace.EffectiveKind(entry) {
-		s.httpErrorFor(w, r, http.StatusConflict, "marketplace: slug %q already exists as a %s entry", slug, marketplace.EffectiveKind(*existing))
-		return
-	}
-	if err := s.marketplace.Upsert(r.Context(), entry); err != nil {
-		s.httpErrorFor(w, r, http.StatusInternalServerError, "marketplace: upsert: %v", err)
+		var kindErr *marketplace.KindConflictError
+		switch {
+		case errors.As(err, &kindErr):
+			s.httpErrorFor(w, r, http.StatusConflict, "%v", kindErr)
+		case errors.Is(err, marketplace.ErrNotOwner):
+			s.httpErrorFor(w, r, http.StatusConflict, "marketplace: slug %q belongs to another submitter", slug)
+		case privileged:
+			s.authError(w, r, err)
+		default:
+			s.httpErrorFor(w, r, http.StatusInternalServerError, "marketplace: upsert: %v", err)
+		}
 		return
 	}
 	// Re-read so the response carries the canonical persisted entry
@@ -273,7 +310,7 @@ func (s *Server) handleMarketplaceSubmit(w http.ResponseWriter, r *http.Request)
 // entry and installs per its kind: a bot forwards to botinstall.Install
 // (into the workspace's .botz/, workspace required); a plugin — a
 // binary-adjacent, host-global install under ~/.iterion/plugins/ — is
-// super-admin gated and forwards to plugin.InstallWith. Both bump the
+// super-admin gated and uses the same reversible install. Both bump the
 // install counter and return the refreshed entry. Local-mode only
 // (same constraint as POST /api/v1/bots/install).
 func (s *Server) handleMarketplaceInstall(w http.ResponseWriter, r *http.Request) {
@@ -306,16 +343,10 @@ func (s *Server) handleMarketplaceInstall(w http.ResponseWriter, r *http.Request
 		// Plugins land in ~/.iterion/plugins/ (host-global, affects every
 		// workspace this binary serves) — super-admin only. No workspace
 		// is required for this branch.
-		if !s.platformAuthorityStands(w, r) {
-			return
-		}
-		name, err := plugin.InstallWith(r.Context(), plugin.InstallOptions{
-			Source:  entry.RepoURL,
-			Ref:     entry.Ref,
-			Subpath: entry.Subpath,
-		})
-		if err != nil {
-			s.httpErrorFor(w, r, http.StatusBadRequest, "marketplace: install plugin: %v", err)
+		name, ok := s.pluginChange(w, r, "marketplace.plugin.install", plugin.Installing(plugin.InstallOptions{
+			Source: entry.RepoURL, Ref: entry.Ref, Subpath: entry.Subpath,
+		}), slug, entry.Name, pluginSourceIdentity(entry.RepoURL), entry.Ref, entry.Subpath)
+		if !ok {
 			return
 		}
 		resp.Plugin = s.pluginViewAfterInstall(name)
@@ -426,13 +457,7 @@ func (s *Server) handleMarketplaceUninstall(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if marketplace.EffectiveKind(*entry) == marketplace.KindPlugin {
-		if !s.platformAuthorityStands(w, r) {
-			return
-		}
-		// Plugins install under their manifest name (entry.Name), not
-		// the registry slug.
-		if err := plugin.Uninstall(entry.Name); err != nil {
-			s.httpErrorFor(w, r, http.StatusBadRequest, "marketplace: uninstall plugin: %v", err)
+		if _, ok := s.pluginChange(w, r, "marketplace.plugin.uninstall", plugin.Removing(entry.Name), slug, entry.Name); !ok {
 			return
 		}
 		projected := marketplace.ForViewer(*entry, s.marketplaceViewer(r))

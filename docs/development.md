@@ -32,6 +32,13 @@ pnpm` works without enable).
 
 ## Build and checks
 
+The Go test tasks default to a 20-minute **per-package** timeout. On a loaded
+machine, `ITERION_TEST_TIMEOUT=40m devbox run -- task ci:gate` extends the
+budget for `test`, `test:verbose`, `test:race` and `test:e2e` without skipping
+tests. The same override applies through `task check`. The `iterion_exact`
+lane (`task test:exact`) is the exception: each of its two invocations runs
+several packages in one `go test`, and both default to 30 minutes.
+
 ```bash
 task build             # build studio, sync embedded dispatcher bots, then ./iterion
 task lint              # go fmt (REWRITES source) + go vet + golangci-lint
@@ -40,7 +47,9 @@ task test              # all Go unit tests
 task test:e2e          # deterministic/stub E2E suite
 task test:goldens      # recorded bot-schema/invariant replays; no credentials
 task studio:check      # ESLint + TypeScript + Vitest
-task check             # lint + the free layer: unit, goldens, studio, pi extension, brand, DSL and map checks
+task deadcode          # no dead function outside scripts/ci/deadcode/{allowlist,baseline}.tsv — the ratchet below
+task vuln              # govulncheck over the Go module — reachable CVEs only; needs the network
+task check             # lint + deadcode + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
 ```
 
 **A script that reads a task's exit code needs `task -x`.** Measured on the
@@ -61,7 +70,7 @@ in through ldflags from `package.json` and git.
 Useful narrower gates:
 
 ```bash
-task check:fast           # the fast inner-iteration layer: fmt + vet + golangci --fast-only + bot fmt + dsl + map + positioning (a red here is worth fixing first, but `task check` stays owed)
+task check:fast           # the fast inner-iteration layer: fmt + vet + golangci --fast-only + bot fmt + dsl + map + positioning (a red here is worth fixing first; the CI runs `task check`'s commands as the gate, `brand:check` aside)
 task test:race
 task test:bundle
 task test:live:compile     # compile every -tags=live test in the whole repo (`./...`, so any live-tagged file outside ./e2e is covered too) without running/cost; also runs in CI as a step of the required `test` job, so a refactor that breaks the live layer's compilation reddens the PR
@@ -97,6 +106,141 @@ go test -race -mod=vendor -count=1 ./pkg/<tree>/...                    # one tre
 
 `-count=1` matters whenever a child process builds code (e.g. `cmd/iterion`
 e2e binaries): Go replays cached `ok` results for inputs it cannot see.
+
+### The dead-code gate
+
+`task deadcode` (a member of `task check`, and a step of the required
+`golangci` job, inlined by its row of `.github/ci-gate-map.yaml`) runs `golang.org/x/tools/cmd/deadcode`, pinned by
+the `tool` directive of `go.mod` and vendored, as
+`go tool deadcode -test -generated -tags live,integration,clilive -json ./...`:
+the whole module, test executables included (a function only a test reaches
+is live), files headed `// Code generated ... DO NOT EDIT.` judged like any
+other, with the build tags of the live, integration and clilive layers.
+`scripts/ci/deadcode` judges the report against two committed files next to
+it, and refuses (exit 1) on three findings:
+
+- **NEW dead code** — a function the analyser reports that neither list holds.
+  Delete it or call it; the baseline never grows to absorb it.
+- **FIXED, still in the baseline** — a `baseline.tsv` line the analyser no
+  longer reports. Remove the line: `task deadcode:prune` drops every such line
+  and only ever removes. A baseline that kept a fixed entry would hide the
+  function if it died again.
+- **STALE allowlist entry** — an `allowlist.tsv` pattern that matches no dead
+  function any more. Remove it.
+
+`allowlist.tsv` is `package-pattern<TAB>reason`: an import path, or one ending
+in `/...` for its subtree, and an argument for why dead code there is
+accepted — a build the analysis cannot see, or a tree with a dated removal.
+`baseline.tsv` is `package-path<TAB>function` (receiver-qualified, positions
+are not compared): the dead functions the module carried when the gate was
+introduced, outside the allowlist. The ratchet moves one way — each deletion
+removes its line, nothing adds one — and the gate reaches its goal, nothing
+outside the allowlist, when the file is empty. The gate accepts whatever
+`baseline.tsv` holds, so its length is pinned by `committedBaselineEntries` in
+`scripts/ci/deadcode/main_test.go` (`task test`): a prune lowers the pin with
+the file, and raising it is the edit the ratchet forbids. The same tests
+refuse an allowlist pattern over the module or a whole top-level tree
+(`pkg/...`, `cmd/...`). The helper exits 2 when the gate could not judge (an
+unreadable list, a baseline entry inside an allowlist pattern, an analyser
+that failed to load the program), which does not mean the tree is clean;
+`task deadcode` runs it through `go run`, which exits 1 for any failure after
+printing `exit status 2`, so through the task that printed line is what tells
+"could not judge" from "refused".
+
+The analysis is valid for one GOOS/GOARCH and one tag set: code built only
+under another tag (the `desktop` tag of `cmd/iterion-desktop`, for one) is
+invisible to it, which is what its allowlist entry says.
+
+## The Windows lane
+
+Windows (CLI and desktop) is a maintained platform. Its proof is
+`.github/workflows/windows.yml` (#3580): the Go tests, run on
+`windows-latest`, of the store (`./pkg/store/...`), of the desktop
+(`-tags desktop ./cmd/iterion-desktop/...`) and of every other package that
+carries code Go compiles for Windows and not for Linux (a `*_windows.go`
+file, a `//go:build !unix` or `!linux` file — no workflow runs Go tests on
+Darwin, so the lane is the only CI for the `!linux` files Darwin shares). Suites gated on `ITERION_TEST_MONGO_URI` or
+`ITERION_TEST_NATS_URI` skip there as they do in a plain `go test` on Linux, and the
+quarantined flakes are skipped as in `tests.yml`.
+
+- **A ratchet (#4265).** `scripts/ci/test-windows-known.tsv` lists the tests
+  known red on Windows in the packages whose Windows suite runs to its end,
+  each area owned by an open ticket, a sub-issue of #4265; they were read
+  from `main`'s run 49353726668. The
+  lane skips them beside the flakes, in one `testquarantine -list … -list …
+  -skip` value, so a listed test does not redden it and any other failure
+  does. That list is the baseline. Porting a test — fixing the code where
+  Windows should behave so, gating or rewriting the test where it assumes
+  Unix — removes its row in the same change; only the Windows lane reads
+  the list, so every row still runs on Linux.
+
+- **When it runs.** A pull request or a push to `main` that touches a package
+  of the lane or a package not ported yet, the claw test helper
+  (`pkg/claw/internal/testutil`), `go.mod`/`go.sum`, the workflow itself,
+  either list it skips or `scripts/ci/testquarantine`, plus a nightly
+  witness (02:37 UTC) for the changes that filter does not see. A pull request
+  asks for it as it asks for the light layer: the `ci:run` (or `ci:full`)
+  label — bots' and forks' pull requests run it without one. A newer commit
+  cancels the run of the older one on a pull request. On `main` a run in
+  progress always concludes; at most one run per event waits behind it, and
+  a newer push replaces the waiting one.
+- **It is advisory.** No ruleset requires its checks, so a red run blocks no
+  merge; nothing in it uses `continue-on-error`, so red means red.
+- **Its build cache.** `actions/setup-go` saves the Go build cache only
+  after a green job (`post-if: success()`), and the lane's two jobs share
+  one cache key: while every job is red, no run saves it, so each run
+  compiles cold, bounded by its job's 60-minute ceiling. Once the first
+  green job saves that key, every job that restores it skips the save (a
+  hit on the primary key), so no job saves again until `go.mod` (the file
+  `setup-go` hashes into the key) or the Go version changes the key or the
+  cache is evicted: the other jobs keep compiling their own packages cold.
+- **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
+  owner reads this lane and files a ticket when a test that passed in the
+  previous run on `main` fails (the push witness or the nightly). With the
+  ratchet a red job is such a failure: the list is the baseline, and a
+  failing test that is not on it is new.
+- **Not run on Windows yet.** A package whose Windows suite does not run to
+  its end is not run by the lane at all, since no list of known failures can
+  make it honest: `internal/ciguard`'s `windowsLaneNotPorted` names each one
+  with the ticket that owns its port, and its Windows code is untested until
+  then. The test binaries of `pkg/backend/tool`, `pkg/bundle`, `pkg/runview`
+  and `pkg/scripthost` do not compile for Windows (`syscall.Mkfifo`,
+  `syscall.Mknod`, `syscall.Kill`, a unix-only test helper, in tests without
+  a `!windows` constraint; #4265). In `pkg/backend/model` (#4309),
+  `pkg/cli` (#4308), `pkg/dispatcher` (#4311), `pkg/server` (#4310) and
+  `pkg/sandbox/kubernetes` (#4307) a test panics or hangs and stops the test
+  binary, hiding every test after it (in `pkg/server`, 4,190 of 4,741). A
+  port starts with that failure; the package then joins `windows-code` with
+  its remaining failures in the list.
+- **What holds it.** `internal/ciguard/windows_lane_test.go` keeps its
+  pull request predicate byte for byte equal to `tests.yml`'s, fails when a
+  package gains a Windows-only file the lane does not test (or does not
+  compile on windows/amd64 with its tags) unless the guard exempts the
+  package by name with a reason (`e2e`) or names it not ported with its
+  ticket, refuses a list row of a package no lane job runs, keeps both
+  `paths` filters equal, free of negations, over every package of the lane,
+  both lists and `scripts/ci/testquarantine`, keeps its
+  pull request branch filters equal to `tests.yml`'s, pins every step's
+  script to one template — `set -euo pipefail`, the skip read in `-skip` mode
+  from `scripts/ci/test-quarantine.tsv` and `scripts/ci/test-windows-known.tsv`
+  together, then one `go test
+  -mod=vendor -count=1 -timeout <d> [-tags <tags>] -skip "$quarantine"`
+  over package paths, whose `-tags` names only tags the `//go:build` line
+  of a Windows-only file of those packages names (today `desktop`; `race`
+  is refused) — so no other command or argument can filter a step's tests
+  or hide their failure, and refuses what would change a step from outside
+  its script (an `env:` key other than `CGO_ENABLED`, an action
+  other than checkout and setup-go or an input of theirs that checks out
+  another commit or installs another Go, a step shell, a step condition, a
+  key of the workflow the guard does not read such as `working-directory:`, a
+  `needs:`), keeps its workflow name its own (no other workflow's, no
+  `workflow_run` listener's, so its concurrency group never holds a
+  `🧪 Tests` run), keeps one daily schedule and a `contents: read` token,
+  keeps every job's check name off the required and held contexts, and
+  requires `-count=1` on every `go test` of every workflow.
+
+Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
+-mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).
 
 ## Running the Mongo conformance harness locally
 
@@ -257,6 +401,26 @@ ignores one that is not there).
 
 Desktop, chart, image, and cross-platform packaging tasks are listed by `task --list-all`; use their dedicated runbooks before releasing: [desktop build](desktop-build.md), [desktop release](desktop-release-checklist.md), and [cloud deployment](cloud-deployment.md).
 
+## npm release age
+
+**What is enforced, and where.**
+- **pnpm.** `pnpm-workspace.yaml` sets `minimumReleaseAge: 4320`. When pnpm resolves a version, it refuses any npm release less than three days old, transitive ones included.
+- **Renovate.** `renovate.json` extends `security:minimumReleaseAgeNpm`, which waits the same three days before it raises an npm update.
+
+**What is not covered: the npm CLI.** npm does not read `pnpm-workspace.yaml`, so these paths resolve without the age:
+- the `llm-clis` stage of `Dockerfile`, which runs `npm install` with no lockfile, so every transitive dependency resolves at build time;
+- the global installs in `Dockerfile.runner-devbox` and `.devcontainer/devcontainer.json`;
+- `task docker:pin-llm-clis`, which pins the latest published versions;
+- the relock of `scripts/ultra11y-engine/package-lock.json`.
+
+**Security updates.** Renovate raises them at once, but pnpm still applies its own age when Renovate rewrites the lock. Two cases follow for a fix younger than three days:
+- **The fix changes `package.json`** (a pinned version, or a version outside the range): its pull request fails with an artifact error, where it can be seen.
+- **The fix fits the existing range:** only the lock would change. Renovate opens no pull request and only logs a warning in its run, until the version is past the window.
+
+**Taking a version sooner.** Add it as `name@version` under `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, in the change that needs it. Drop the entry once the version is past the window.
+
+**Locked versions.** On pnpm 10, the age applies only when pnpm resolves a version: a version the lockfile already pins installs as it is. pnpm 11 re-checks the lockfile on a frozen install. A bump to pnpm 11 therefore needs `trustLockfile` (pnpm 11.3 and later), or an exclude entry for each locked version still inside the window.
+
 ## Repository structure
 
 ```text
@@ -299,6 +463,6 @@ The labels `schedule-related`, `cloud-related`, and `extensions/state` above are
 - `pkg/server` registers the HTTP route table that generates `openapi.json`; `task openapi:check` guards the committed spec and studio types.
 - `bots/` is the editable full catalogue; the binary does not embed it.
 - Studio's production build is copied into `pkg/server/static` and embedded into the Go binary.
-- The in-process multi-provider runtime lives in `pkg/claw`, folded from [`claw-code-go`](https://github.com/SocialGouv/claw-code-go) and maintained here as first-party code ([the fold](agents/backends/clawfold.md)): change it like any other package. Keep `go.mod`, `go.sum`, and `vendor/` consistent.
+- The in-process multi-provider runtime lives in `pkg/claw`, folded from [`claw-code-go`](https://github.com/iterion-cloud/claw-code-go) and maintained here as first-party code ([the fold](agents/backends/clawfold.md)): change it like any other package. Keep `go.mod`, `go.sum`, and `vendor/` consistent.
 
 Before opening a change, run the gates your diff concerns (the narrower block above; `task check:fast` covers the cheap cross-cutting layer) and finish with `devbox run -- task check` when practical. Changes to OpenAPI, the SDK, Helm, desktop, or live-test declarations also need their domain-specific checks above.
