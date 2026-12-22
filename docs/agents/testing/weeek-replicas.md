@@ -34,18 +34,27 @@ on its own goroutine behind a single gate, so claims really race. The scenarios:
 - a 429 with `Retry-After`: `retry_not_before` is not earlier than the hint and
   no replica takes the binding before it;
 - a 503 without a hint: the next term grows 1, 2, 4, 8, 16, 30, 30 intervals;
-- one binding failing with 503, its neighbour passing in the same tick;
+- one binding failing with 503, its neighbour passing in the same tick.
+
+The passes that carry comments have their own suite on the same three stores
+(`replicas_v2_test.go`, `TestReplicasV2_Memory`, `_File`, `_Mongo`), over a set
+of nine linked tasks — what it holds does not depend on the size:
+
 - two simultaneous passes of one binding do not start (НФТ-6): the first pass is
   held in a hook of the fake on a comment read, the clock runs past the interval,
   the second replica tries the claim on every tick — one request for the list of
   projects in the journal while the pass holds, the claim refused by the live lease;
 - a 429 on each of the nine kinds of request of a pass (НФТ-4): no later request
-  in that pass, `retry_not_before` not earlier than the answer plus the hint, no
-  replica takes the binding before it, the native board still accepts a human's
-  move, the neighbour binding (another token) passes in the same tick;
-- the comment cursor across replicas: replicas alternate between truncated passes
-  (a lease of 120 s and a virtual delay of 200 ms), each continues at the cursor
-  of the record, and every linked task is read within a finite number of passes;
+  with that token in that pass, `retry_not_before` not earlier than the answer
+  plus the hint (600 s, longer than the interval, so that the refusal to claim is
+  the pause's), no replica takes the binding before it, no card is made or
+  changed by a pass that ended on a read of the snapshot, the native board still
+  accepts a human's move, the neighbour binding (another token and project)
+  passes in the same tick;
+- the comment cursor across replicas: replicas alternate between passes cut by
+  their deadline (each comment read takes 90 s of the controlled clock), each
+  continues at the cursor of the record, and the pass without the delay reads
+  every task and erases the cursor;
 - a replica stopped after a comment was written to WEEEK and before the pair was
   saved: the lease runs out, one replica takes the binding, one comment in WEEEK.
 
@@ -101,6 +110,7 @@ keys of the v1 record are gone) and О10 (the journal guard) are in
 | Test | What it keeps | Where |
 |---|---|---|
 | О3 `TestGuardO3_AHundredPassesOverAnUnchangedStateWriteNothingToEitherBoard` | one pair of every kind of divergence the status table resolves (rows С-1, С-2, С-5…С-13, with and without a column), then a hundred passes over the state it left: 0 writes and 0 task reads in the fake journal, 0 writes through the counting native store, the board byte-identical, every counter zero but `unchanged`, no refusal line logged again (negative controls: the first pass over the same state writes, and so does a pass after one new divergence); and `TestGuardO3_AHundredPassesAfterTheImport…` — after an import of 5 open tasks (2 subtasks) a hundred passes create no card, write nothing and leave the blockers as they were (control: the first pass creates the cards, a new task creates one more) | `pkg/weeek/reconcile/guard_noop_test.go` |
+| О3 `TestGuardO3_AHundredPassesOverTagsAndCommentsAtRestWriteNothing` | the same for tags and comments (ФТ-6.3, ФТ-11.4, ФТ-15.3): after the pass that carries them, a hundred passes write nothing to WEEEK or to the board (control: that first pass writes a column, the flag of done and a comment) | `pkg/weeek/reconcile/guard_noop_test.go` |
 
 The status itself is layer П over the fake server, the real local board and the
 real client: `status_pass_test.go` (stage A, the rows that write nothing to
@@ -126,9 +136,15 @@ of about 2.2, so a red result on a loaded runner is re-priced by [the load-margi
 rules](load-margins.md), not widened blindly. The test runs in `task test`
 without `-short` and is skipped under `-short`; under `-race` it keeps the same
 limit. The package's row in `scripts/ci/test-shards-weights.tsv` carries its
-weight. The page-rounding edge (29 boards of 101 tasks and one of 71, 59 pages,
-1092 reads) and the truncated passes with the cursor run on the **virtual** delay
-of the fake (a lease of 120 s, 200 ms per request), which moves the shared
-controlled clock and waits for nothing.
+weight.
+
+Two more tests of the same set count requests and time nothing, and are skipped
+under `-short` too. The page-rounding edge (29 boards of 101 tasks and one of 71,
+59 pages) makes 1092 reads. The truncated passes (Т-7) run with a lease of 120 s
+while a rule of the fake moves the controlled clock by 200 ms per request: each
+pass starts its comment reads at the cursor of the record, and all 1000 tasks are
+read in no more than six passes. The walk goes round from the cursor, so the
+cursor is erased only by a pass that reaches the end of the circle — the one run
+after the delay is taken away.
 Spec: [testing.md](../../features/weeek-sync-v2/spec/testing.md), "Нагрузочный
 тест НФТ-6" and Т-5, Т-7.

@@ -15,8 +15,8 @@ The suite is `runSuite` in `suite_test.go`. It ends with `runSuiteV2`
 (`suite_v2_test.go`): the checks `v2_01…v2_28`, numbered as in the
 specification's list
 ([data-model.md](../../features/weeek-sync-v2/spec/data-model.md), "Требования к
-контрактному набору"). The `check01…` ones before it are the v1 record's and stay
-while the v1 fields do (below). Each check builds its own store through a
+контрактному набору"). The `check01…check28` ones before it are the list of the
+first version, run over the same record. Each check builds its own store through a
 `newHarness` (a fresh temp directory, or a fresh database for Mongo, so the list
 and the due scan never see another check's records). Add a behaviour once, as a
 check; every implementation then has to pass it.
@@ -26,15 +26,7 @@ decoding (the file's JSON, the Mongo document; the memory store has no
 serialized form, so the JSON of the record). The "no v1 key" and "always stored"
 checks read it: a key written and never read back would otherwise go unnoticed.
 
-**Two record shapes, for now.** The operations, the REST and the CLI speak v2.
-`Binding` still keeps `board_id`, `board_name`, `mapping` and `entry_state`
-(marked Deprecated, omitted when empty), the reason `board_unavailable` and the
-degradation by column id. A record with none of the
-four fields is a v2 record: it serializes none of the v1 keys and refuses the v1
-reason and the v1 degradation. A record with any of them is a v1 record and
-behaves as before.
-
-What the v2 record adds to the suite:
+What the `v2_` checks hold of the record:
 
 - **Record shape.** The field list equals the specification's; no key `board_id`,
   `board_name`, `entry_state`, `mapping` or `column_id` exists at any depth of the

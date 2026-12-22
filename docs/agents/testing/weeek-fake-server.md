@@ -107,9 +107,16 @@ parallel (`t.Setenv`).
   `w.Window("a", "b")`, `weeektest.WindowCounts`: "per pass" is the difference
   between two marks). `w.Counts()` is compared
   with `client.Counters()`; `w.MaxConcurrent()` proves "at most N requests in
-  flight"; `w.UnknownRoutes()` must be empty at the end of every pass-layer test
-  (guard О10) — a client that writes anything but the five writes, or creates a
-  tag, shows there.
+  flight"; `w.UnknownRoutes()` is what a client that writes anything but the
+  five writes, or creates a tag, leaves there.
+- **Guard О10 over the passes.** `weeektest.Watch(t, w, limit, tokens...)` fails
+  the test at its end when the journal holds an unknown route, a tag write with a
+  body key besides `tags`, more than `limit` requests of one token in flight
+  (not counted in a journal with a cut or hung request) or a value of a token;
+  `w.Violations` is the same list on demand, with its negative control in
+  `server_v2_test.go`. The harnesses of the passes call it: the reconcile
+  harness, the world of the worker's replicas and the local studio of
+  `pkg/weeek`.
 - **Defaults follow the live observations** the client contract stands on: a task
   list without `perPage` serves 20, `boards` / `board-columns` / `tasks` without
   their id parameter are 422, a move into a column of another board is 422,

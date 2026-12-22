@@ -66,7 +66,10 @@ named test is renamed or deleted and when a row has none. It proves the tests
 `mongo-conformance`, `studio:test`). The rows are those of
 [testing.md](../../features/weeek-sync-v2/spec/testing.md), "Матрица
 прослеживаемости"; the coexistence test above stays under the row ФТ-18.1 (the
-v1 scenarios pass on v2).
+v1 scenarios pass on v2). The rows ФТ-8.1, ФТ-18.1 and НФТ-5.3 are listed in
+`matrixReviewed`: their proof also takes a review of the branch diff (О8, the
+GitHub-sync tests are not edited; О11, the scenarios of the first version are not
+weakened).
 
 ## The guards of v2 (`pkg/weeek`)
 
@@ -90,8 +93,10 @@ and [weeek-rest.md](weeek-rest.md)); each has a negative control.
   answer that repeats an id, in another letter case too, leaves the first
   occurrence, lowercase, and the store does not refuse; a change of project or of
   the token leaves the cache, a repeated save replaces it.
-- **О10 — the journal guard.** At the end of every pass-layer test the journal of
-  the fake holds no unknown route (a tag creation among them), no request outside
-  the fourteen calls of the client, no value of the token, and no more requests in
-  flight than the parallelism the test set. The negative control plants one
-  unknown request.
+- **О10 — the journal guard.** At the end of every test that runs whole passes
+  the journal of the fake holds no unknown route (a tag creation among them, and
+  any request outside the calls of the client), no tag write with another body
+  key, no value of the token, and no more requests in flight than the parallelism
+  the test set (`weeektest.Watch`,
+  [weeek-fake-server.md](weeek-fake-server.md)). The negative control plants each
+  breach and expects the guard to find it.
