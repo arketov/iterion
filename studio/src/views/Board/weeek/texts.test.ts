@@ -62,11 +62,11 @@ describe("the text catalog (C11)", () => {
       "status.asOf", "status.neverPassed", "status.lastPass", "status.durationUnknown", "status.nextAttempt",
       "status.streak", "status.unconfirmed", "status.retrying", "status.unknown", "status.history",
       "health.disabled", "health.waiting", "health.ok", "health.pass_error", "health.suspended",
-      "suspend.token", "suspend.board_unavailable", "suspend.write_unconfirmed",
+      "suspend.token", "suspend.project_unavailable", "suspend.write_unconfirmed",
       "counter.created", "counter.moved", "counter.forced_done", "counter.conflicts", "counter.refused",
       "counter.errors", "counter.forced_done.hint", "counter.conflicts.hint", "counter.refused.hint",
-      "banner.suspended.token", "banner.suspended.board", "banner.suspended.write", "resume.sameCause",
-      "banner.degradedColumn", "banner.degradedState", "banner.degradedEntry", "banner.refused",
+      "banner.suspended.token", "banner.suspended.project", "banner.suspended.write", "resume.sameCause",
+      "banner.partial", "banner.degradedRows", "banner.skips", "banner.refused",
       "banner.blockerSkips", "banner.blockerSkips.item", "banner.blockerSkips.more", "token.missingWithBinding",
       "token.heading", "token.set", "token.notSet", "token.unknown", "token.warning", "token.field", "token.check",
       "token.replace", "token.checking", "token.saved", "token.savedResumed",
@@ -74,20 +74,38 @@ describe("the text catalog (C11)", () => {
       "action.resume", "action.unbind", "action.deleteToken", "action.loadProjects", "action.retry",
       "action.details", "action.enableNeedsToken", "action.enableNeedsSave",
       "created.next", "saved", "saved.stillSuspended",
-      "address.heading", "address.change", "address.needsToken", "map.heading", "map.remove", "map.boardChanged",
-      "entry.label", "interval.label", "interval.1", "interval.60", "interval.current", "interval.hint",
+      "address.needsToken", "map.terminal", "conn.project", "conn.change",
+      "interval.label", "interval.1", "interval.60", "interval.current", "interval.hint",
       "problem.token_rejected", "problem.internal_error", "problem.native_board_unavailable",
       "error.tokenShape", "error.network", "error.unknownCode",
       "violation.interval_too_long", "violation.state_not_on_board",
-      "card.link", "card.inert", "card.refused", "card.refused.at",
+      "card.link", "card.labels", "card.comments", "card.refused", "card.refused.at",
       "reason.fromDone", "reason.completed", "reason.alsoMoved", "reason.boardRefused",
-      "dialog.import.confirm", "dialog.import.enable", "dialog.unbind.title", "dialog.unbind.confirm",
+      "dialog.enable.title", "dialog.enable.confirm", "dialog.unbind.title", "dialog.unbind.confirm",
       "dialog.deleteToken.title", "dialog.deleteToken.confirm",
-      "hint.forcedDone", "hint.forcedDone.title", "dialog.import.title", "dialog.import.firstEnable",
-      "dialog.import.boardChange", "dialog.unbind", "dialog.deleteToken",
+      "hint.forcedDone", "hint.forcedDone.title", "dialog.unbind", "dialog.deleteToken",
+      "conn.heading", "import.heading", "smap.heading", "tags.heading", "comments.heading",
+      "list.loading", "list.showAll", "list.showLess", "states.unavailable",
+      "rule.heading", "union.duplicate", "filter.label", "skips.heading",
+      "comments.prefix", "health.partial", "failures.heading", "class.unknown", "status.cursor",
+      "dialog.project.title", "dialog.widen.title", "dialog.commentsTo.title",
+      "violation.member_not_found", "violation.owner_not_found", "violation.tag_not_found",
+      "violation.comment_prefix_invalid",
     ];
     const missing = required.filter((k) => !hasText(k));
     expect(missing).toEqual([]);
+  });
+
+  it("has no key of the removed board, mapping and entry texts", () => {
+    const removed = [
+      "address.board", "address.boardsEmpty", "address.private", "address.unnamedBoard", "address.heading",
+      "address.change", "map.heading", "map.remove", "map.boardChanged", "map.row",
+      "entry.label", "banner.suspended.board", "banner.degradedColumn", "banner.degradedState",
+      "banner.degradedEntry", "suspend.board_unavailable", "problem.board_unavailable",
+      "violation.board_not_in_project", "violation.column_not_on_board", "dialog.import.title",
+      "dialog.import.firstEnable", "dialog.import.boardChange", "card.inert",
+    ];
+    expect(removed.filter((k) => hasText(k))).toEqual([]);
   });
 
   it("shows the English set today", () => {
@@ -110,12 +128,17 @@ describe("the token warning equals the token document's text (C3)", () => {
 });
 
 describe("the long texts of the spec's catalog carry their substitutions", () => {
-  it("fills the first-enable and board-change dialogs", () => {
-    expect(weeekText("en", "dialog.import.firstEnable", { entry: "inbox", board: "Sprint" })).toContain(
-      "a card in inbox for every unfinished task of board «Sprint»",
-    );
-    expect(weeekText("ru", "dialog.import.boardChange", { entry: "inbox", board: "Спринт" })).toContain(
-      "«Спринт»",
-    );
+  it("fills the enable and project-change dialogs", () => {
+    expect(weeekText("en", "dialog.enable.title", { project: "Delivery" })).toContain("Delivery");
+    expect(weeekText("ru", "dialog.project.title", { project: "Поставка" })).toContain("Поставка");
+  });
+
+  it("names the column, state and count of a degraded row in both languages", () => {
+    const params = { column: "QA", state: "review", n: 2, when: "5 minutes ago" };
+    for (const lang of ["en", "ru"] as const) {
+      const text = weeekText(lang, "smap.noColumn", params);
+      expect(text).toContain("QA");
+      expect(text).not.toMatch(/\{\w+\}/);
+    }
   });
 });

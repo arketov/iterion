@@ -5,8 +5,9 @@ Making a GitHub **Projects v2** board (the roadmap humans read) and iterion's
 
 Decision record: [ADR-097](adr/097-github-projects-v2-board-sync.md).
 Methodology this serves: [AGENTS.md](../AGENTS.md).
-A neighbouring integration does the same for a WEEEK board — separate code, its
-own binding, the same native board: [weeek-board-sync.md](weeek-board-sync.md).
+A neighbouring integration does the same for a WEEEK project with all its
+boards — separate code, its own binding, the same native board:
+[weeek-board-sync.md](weeek-board-sync.md).
 
 ---
 

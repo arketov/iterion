@@ -49,10 +49,12 @@ func placeBlockerLinks(ctx context.Context, p *Pass, plan *importPlan) (err erro
 
 // linkGroups are the groups of links that wait to be placed, by ascending parent
 // and, inside the group, ascending subtask, and the links of the cards the pass
-// holds (the active ones read by P4, with what P5 wrote on top of them). A link
-// waits when the subtask has an active link with a parent and no flag, and the
-// card of the parent has an active link: both tasks are in the snapshot and not
-// deleted, because only such tasks have an active link in the plan.
+// holds (the ones of the class "with a card" read by P4, with what P5 wrote on
+// top of them). A link waits when the subtask has an active link with a parent
+// and no flag, and the card of the parent has an active link: both tasks are in
+// the snapshot on some read board, neither unfit nor deleted, and neither has
+// its own board unread, because only such tasks have a link in the plan.
+// Whatever boards the two lie on, or move to, does not matter.
 func linkGroups(plan *importPlan) ([]linkGroup, map[int64]native.BoardLink) {
 	links := make(map[int64]native.BoardLink, len(plan.active)+len(plan.written))
 	for task, c := range plan.active {
@@ -94,7 +96,7 @@ func linkGroups(plan *importPlan) ([]linkGroup, map[int64]native.BoardLink) {
 // fresh, the subtasks that would close a cycle are set aside, the rest is
 // appended in one write of the list, and then each placed subtask gets its flag.
 func placeGroup(ctx context.Context, p *Pass, plan *importPlan, g linkGroup, links map[int64]native.BoardLink) ([]binding.BlockerSkip, error) {
-	parentID := CardID(plan.key, plan.boardID, g.parent)
+	parentID := CardID(plan.key, g.parent)
 	parent, err := p.Native.Get(parentID)
 	if err != nil {
 		if errors.Is(err, tracker.ErrNotFound) {
@@ -112,7 +114,7 @@ func placeGroup(ctx context.Context, p *Pass, plan *importPlan, g linkGroup, lin
 	var added int
 	var skips []binding.BlockerSkip
 	for _, sub := range g.subs {
-		subID := CardID(plan.key, plan.boardID, sub)
+		subID := CardID(plan.key, sub)
 		if have[subID] {
 			accepted = append(accepted, sub) // already there: the flag only
 			continue
@@ -151,7 +153,7 @@ func placeGroup(ctx context.Context, p *Pass, plan *importPlan, g linkGroup, lin
 		}
 		link := links[sub]
 		link.BlockerPlaced = true
-		if _, err := p.Native.Update(CardID(plan.key, plan.boardID, sub), native.Patch{BoardLink: &link}); err != nil {
+		if _, err := p.Native.Update(CardID(plan.key, sub), native.Patch{BoardLink: &link}); err != nil {
 			if errors.Is(err, tracker.ErrNotFound) {
 				continue
 			}
@@ -179,8 +181,8 @@ func blockerSkips(p *Pass, skips []binding.BlockerSkip) *binding.BlockerSkips {
 	}
 	for _, s := range skips {
 		if !known[[2]int64{s.TaskID, s.ParentTaskID}] {
-			p.Log.Warn("weeek sync: team=%s board=%d the link of task %d to its parent task %d is skipped: %s",
-				p.Binding.TeamID, p.Ref.BoardID, s.TaskID, s.ParentTaskID, s.Reason)
+			p.Log.Warn("weeek sync: team=%s project=%d the link of task %d to its parent task %d is skipped: %s",
+				p.Binding.TeamID, p.Ref.ProjectID, s.TaskID, s.ParentTaskID, s.Reason)
 		}
 	}
 

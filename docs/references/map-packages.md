@@ -240,7 +240,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/deeplink` | builds the URLs that point a human at a page of the studio. | — |
 | `pkg/dispatcher` | implements iterion's long-running dispatcher. | `ManagedRunner`, `RouteMux`, `RunLauncher`, `Runner` |
 | `pkg/dispatcher/boardmongo` | the Mongo-backed implementation of native.BoardStore — the cloud counterpart of the filesystem pkg/dispatcher/native.Store. | `TriggerCoordinator`, `TriggerStore` |
-| `pkg/dispatcher/episode` | the shared "record the outcome of a run episode" step: the ONE piece of code that turns a run's current record into the two things a board task keeps… | `Logger`, `RunLoader` |
+| `pkg/dispatcher/episode` | the shared "record the outcome of a run episode" step: the ONE piece of code that turns a run's current record into the two things a board task keeps… | `Logger`, `RunLister`, `RunLoader` |
 | `pkg/dispatcher/native` | implements iterion's first-class issue/kanban tracker. | `BoardAdmin`, `BoardStore`, `IndexRefresher`, `IssueGetter`, `LaunchClaimer`, `LaunchFailureRecorder`, `RouteMux`, `RunRefPruner`, `StateReasoner`, `UnblockPromoter`, `UniqueTitleCreator` |
 | `pkg/dispatcher/native/boardops` | contains the capability-gated operations that the __mcp-board MCP server and the /api/v1/mcp/board HTTP handler share. | — |
 | `pkg/dispatcher/tracker` | defines the issue-tracker abstraction used by the dispatcher (`iterion dispatch`). | `ClaimLeaser`, `ClaimReaper`, `LaunchStateLister`, `Tracker` |
@@ -388,10 +388,10 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/webhooks/gitlab` | decodes GitLab webhook payloads into the narrow, normalized shape iterion's inbound handler consumes. | — |
 | `pkg/webhooks/prforge` | decodes pull_request webhook payloads from PR-over-forge providers — GitHub and Forgejo/Gitea — which share the same wire shape for the… | — |
 | `pkg/weeek` | the assembly of the WEEEK board sync: from the few things the points of connection of the shared code hand over, it builds the worker… | — |
-| `pkg/weeek/api` | the REST of the WEEEK binding: the ten routes R1…R10 of the family /api/teams/{id}/weeek-binding (contracts.md, "Маршруты"). | `Registrar` |
+| `pkg/weeek/api` | the REST of the WEEEK binding: the eleven routes of the family /api/teams/{id}/weeek-binding, numbered R1…R12 without R4 (contracts.md,… | `Registrar` |
 | `pkg/weeek/binding` | the persistent state of the WEEEK board sync: the binding record (one per team, locally one under the key "local"), the rules that validate and… | `Store` |
-| `pkg/weeek/client` | the WEEEK API client: the only place iterion talks to the WEEEK API. | `API` |
-| `pkg/weeek/ops` | the operations of the WEEEK binding the operator asks for: read the state document, enter or replace the token, list the projects, the boards and the… | — |
+| `pkg/weeek/client` | the WEEEK API client: the only place iterion talks to the WEEEK API. | `ProjectAPI`, `Reader` |
+| `pkg/weeek/ops` | the operations of the WEEEK binding the operator asks for: read the state document, enter or replace the token, list the projects, the column names… | — |
 | `pkg/weeek/reconcile` | the pass of the WEEEK board sync: what runs over one binding after the worker (pkg/weeek/worker) has claimed it. | `Tokens` |
 | `pkg/weeek/token` | owns the WEEEK token of a binding key: one ordinary sealed team secret, written, opened on request, replaced and deleted, with the outgoing-address… | `Opener`, `Store` |
 | `pkg/weeek/weeektest` | the fake WEEEK of the tests: an HTTP server on the loopback that implements the call table of the client spec, and an in-memory twin of the client's… | — |

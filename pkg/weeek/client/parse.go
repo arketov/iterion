@@ -55,9 +55,18 @@ type Task struct {
 	// UpdatedAt is the modification time; zero when WEEEK gave none or one
 	// that is not RFC 3339 ("time unknown").
 	UpdatedAt time.Time
-	// ColumnID is the column of the task on the binding board; 0 means the
+	// ColumnID is the column of the task on the board of the read; 0 means the
 	// task is on the board without a column.
 	ColumnID int64
+	// AssigneesKnown is false when the answer had no assignees key ("no data
+	// about assignees": no decision by assignee is taken); a null is known and
+	// empty. Assignees are participant identifiers, lower-cased.
+	AssigneesKnown bool
+	Assignees      []string
+	// TagsKnown is false when the answer had no tags key; Tags are the
+	// identifiers of the tags of the task.
+	TagsKnown bool
+	Tags      []int64
 }
 
 // SkippedTask is a task of a list that could not be parsed: it is skipped as
@@ -78,6 +87,8 @@ const (
 	SkipFieldType       = "a field of the task has a wrong type"
 	SkipNotOnBoard      = "the task has no place on the binding board"
 	SkipLocationsFormat = "locations is not a list of places"
+	SkipAssignees       = "assignees is present but is not a list of identifier strings"
+	SkipTags            = "tags is present but is not a list of tag identifiers"
 )
 
 // badResponse is a response that breaks the parsing rules; the class is
@@ -332,6 +343,38 @@ func parseTask(raw json.RawMessage, boardID int64) (t Task, placed bool, skip st
 			t.UpdatedAt = at
 		}
 	}
+	if raw, present := m["assignees"]; present {
+		t.AssigneesKnown = true
+		if !isNull(raw) {
+			var items []json.RawMessage
+			if json.Unmarshal(raw, &items) != nil {
+				return t, false, SkipAssignees
+			}
+			for _, it := range items {
+				id, ok := parseStringID(it)
+				if !ok {
+					return t, false, SkipAssignees
+				}
+				t.Assignees = append(t.Assignees, id)
+			}
+		}
+	}
+	if raw, present := m["tags"]; present {
+		t.TagsKnown = true
+		if !isNull(raw) {
+			var items []json.RawMessage
+			if json.Unmarshal(raw, &items) != nil {
+				return t, false, SkipTags
+			}
+			for _, it := range items {
+				id, ok := parseID(it)
+				if !ok {
+					return t, false, SkipTags
+				}
+				t.Tags = append(t.Tags, id)
+			}
+		}
+	}
 	col, placed, why := taskColumn(m, boardID)
 	if why != "" {
 		return t, false, why
@@ -344,8 +387,8 @@ func parseTask(raw json.RawMessage, boardID int64) (t Task, placed bool, skip st
 }
 
 // taskColumn applies the placement rule: the entry of locations for the
-// binding board wins; else the top-level boardId/boardColumnId when boardId
-// is the binding board; else the task is not on the board.
+// board of the read wins; else the top-level boardId/boardColumnId when boardId
+// is that board; else the task is not on the board.
 func taskColumn(m map[string]json.RawMessage, boardID int64) (col int64, placed bool, why string) {
 	if raw, present := m["locations"]; present && !isNull(raw) {
 		var locs []json.RawMessage

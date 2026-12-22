@@ -1,4 +1,5 @@
-// The "Token" block of the WEEEK sync screen (spec/screens.md, "Блок «Токен»").
+// The "Token" part of the WEEEK sync screen (spec/screens.md, "Токен"): it sits
+// inside the "Connection" block, or alone for a viewer of a team with no binding.
 //
 // The token lives ONLY in the state of the password field while the operator
 // types it. After ANY answer — success, a form refusal, a WEEEK refusal, a
@@ -30,6 +31,8 @@ export interface TokenBlockProps {
   /** Raise the counter to give the block focus (a request refused with token_not_set). */
   focusSignal?: number;
   store?: WeeekStatusStore;
+  /** Inside the "Connection" block: a section of it rather than a card of its own. */
+  embedded?: boolean;
 }
 
 type Outcome = { kind: "saved" } | { kind: "resumed" } | { kind: "error"; failure: FailureText } | null;
@@ -40,6 +43,7 @@ export function TokenBlock({
   openSignal = 0,
   focusSignal = 0,
   store = weeekStatus,
+  embedded = false,
 }: TokenBlockProps) {
   const ids = useId();
   const warningId = `${ids}-warning`;
@@ -129,17 +133,23 @@ export function TokenBlock({
 
   const errorText = outcome?.kind === "error" ? outcome.failure : null;
 
+  const Heading = embedded ? "h3" : "h2";
+
   return (
     <Card
       ref={regionRef}
       tabIndex={-1}
       role="region"
       aria-labelledby={`${ids}-heading`}
-      className="space-y-3 text-label outline-none"
+      flush={embedded}
+      className={`space-y-3 text-label outline-none ${embedded ? "border-0 bg-transparent shadow-none" : ""}`}
     >
-      <h2 id={`${ids}-heading`} className="text-sm font-semibold text-fg-default">
+      <Heading
+        id={`${ids}-heading`}
+        className={embedded ? "text-micro font-medium text-fg-default" : "text-sm font-semibold text-fg-default"}
+      >
         {t("token.heading")}
-      </h2>
+      </Heading>
 
       <p data-testid="weeek-token-indicator">{indicator}</p>
 

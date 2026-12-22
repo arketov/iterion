@@ -26,9 +26,9 @@ import { t } from "./texts";
 import { useWeeekStatus } from "./useWeeekStatus";
 import { absoluteWhen } from "./weeekTime";
 
-// C13 (part): the chip by the table of conditions and its silence on a failure,
-// the badge/section conditions of an active link, the section by the table of
-// states of the card window. The chip's reads go through the shared store.
+// C16: the chip by the table of conditions and its silence on a failure, the
+// badge conditions of a link, the section by the table of states of the card
+// window. The chip's reads go through the shared store.
 
 setupMatchMedia();
 afterEach(cleanup);
@@ -36,11 +36,16 @@ afterEach(cleanup);
 function binding(over: Partial<WeeekBinding> = {}): WeeekBinding {
   return {
     project_id: 101,
-    board_id: 202,
     project_name: "Platform Delivery",
-    board_name: "Sprint board",
-    mapping: [],
-    entry_state: "inbox",
+    import_rules: [],
+    assignee_filter: true,
+    assignee_members: [],
+    status_map: [],
+    tag_map: [],
+    mark_completed_on_done: false,
+    close_on_completed: true,
+    comments_from_weeek: false,
+    comments_to_weeek: false,
     interval_seconds: 120,
     enabled: true,
     health: "ok",
@@ -72,6 +77,15 @@ describe("chipFor (the table of conditions)", () => {
 
   it.each(["ok", "waiting"])("is neutral and on for health %s with nothing wrong", (health) => {
     expect(chipFor(docOf({ health }))).toEqual({ tone: "neutral", textKey: "board.chip.on" });
+  });
+
+  it("needs attention for a pass that did not process everything", () => {
+    expect(chipFor(docOf({ health: "partial" }))).toEqual({ tone: "warning", textKey: "board.chip.attention" });
+  });
+
+  it("needs attention for skipped moves alone", () => {
+    const degraded = { skips: [{ task_id: 7, board_title: "Alpha", column_name: "Ready", reason: "column_absent" }] };
+    expect(chipFor(docOf({ degraded }))).toEqual({ tone: "warning", textKey: "board.chip.attention" });
   });
 
   it("treats an unknown conflict count (null) and an unknown token (null) as nothing wrong", () => {
@@ -226,12 +240,8 @@ describe("readingOf", () => {
     ...over,
   });
 
-  it("knows the bound board after a good read", () => {
-    expect(readingOf(snap({}), "team-1")).toEqual({
-      known: true,
-      boundBoardId: 202,
-      boundBoardName: "Sprint board",
-    });
+  it("knows the binding after a good read", () => {
+    expect(readingOf(snap({}), "team-1")).toEqual({ known: true });
   });
 
   it.each([
@@ -242,14 +252,14 @@ describe("readingOf", () => {
     ["the reading of another key", snap({ key: "team-2" })],
     ["still loading", snap({ phase: "loading", doc: null })],
   ])("does not know the binding for %s", (_name, s) => {
-    expect(readingOf(s, "team-1")).toEqual({ known: false, boundBoardId: null, boundBoardName: null });
+    expect(readingOf(s, "team-1")).toEqual({ known: false });
   });
 });
 
 // --- the link of a card ------------------------------------------------------
 
-const ACTIVE: WeeekReading = { known: true, boundBoardId: 202, boundBoardName: "Sprint board" };
-const UNKNOWN: WeeekReading = { known: false, boundBoardId: null, boundBoardName: null };
+const ACTIVE: WeeekReading = { known: true };
+const UNKNOWN: WeeekReading = { known: false };
 
 function link(over: Partial<BoardLink> = {}): BoardLink {
   return { kind: "weeek", board_id: 202, task_id: 1043, state: "done", ...over };
@@ -262,14 +272,14 @@ const REFUSAL = {
 };
 
 describe("hasRefusedMove (the badge's conditions)", () => {
-  it("is true only for an active link that carries a conflict", () => {
+  it("is true for a link that carries a conflict", () => {
     expect(hasRefusedMove(link({ conflict: REFUSAL }), ACTIVE)).toBe(true);
   });
-  it("is false for an active link without a conflict", () => {
+  it("is false for a link without a conflict", () => {
     expect(hasRefusedMove(link(), ACTIVE)).toBe(false);
   });
-  it("is false for a link of another board even with a conflict block left over", () => {
-    expect(hasRefusedMove(link({ board_id: 7, conflict: REFUSAL }), ACTIVE)).toBe(false);
+  it("does not ask which board of the project the task stands on", () => {
+    expect(hasRefusedMove(link({ board_id: 7, conflict: REFUSAL }), ACTIVE)).toBe(true);
   });
   it("is false while the binding is unknown", () => {
     expect(hasRefusedMove(link({ conflict: REFUSAL }), UNKNOWN)).toBe(false);
@@ -316,26 +326,44 @@ describe("WeeekCardSection (the table of states)", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("shows the link only, with no conclusion about activity and no refusal, while the binding is unknown", () => {
+  it("shows the link only, without a refusal, while the binding is unknown", () => {
     section(link({ conflict: REFUSAL }), UNKNOWN);
     expect(screen.getByRole("heading", { name: "WEEEK" })).toBeTruthy();
     expect(screen.getByText(t("card.link", { task: 1043, board: 202 }))).toBeTruthy();
-    expect(screen.queryByText(t("card.inert"))).toBeNull();
     expect(screen.queryByText(t("card.refused"))).toBeNull();
   });
 
-  it("shows an active link with the bound board's name", () => {
-    section(link(), ACTIVE);
-    expect(screen.getByText(t("card.link", { task: 1043, board: "Sprint board" }))).toBeTruthy();
-    expect(screen.queryByText(t("card.inert"))).toBeNull();
+  it("names the task and its own board", () => {
+    section(link({ board_id: 7 }), ACTIVE);
+    expect(screen.getByText("Linked to WEEEK task 1043; statuses move on its board #7.")).toBeTruthy();
     expect(screen.queryByText(t("card.refused"))).toBeNull();
+    expect(screen.queryByText(/^Labels kept in step/)).toBeNull();
+    expect(screen.queryByText(/^Comments carried/)).toBeNull();
   });
 
-  it("shows an inert link as inert, without the refusal a previous board left", () => {
-    section(link({ board_id: 7, conflict: REFUSAL }), ACTIVE);
-    expect(screen.getByText(t("card.inert"))).toBeTruthy();
-    expect(screen.queryByText(t("card.link", { task: 1043, board: 7 }))).toBeNull();
-    expect(screen.queryByText(t("card.refused"))).toBeNull();
+  it("lists the labels kept in step with WEEEK tags", () => {
+    const label_base = [
+      { label: "bug", external_key: "31" },
+      { label: "urgent", external_key: "32" },
+    ];
+    section(link({ label_base }), UNKNOWN);
+    expect(screen.getByText(t("card.labels", { labels: "bug, urgent" }))).toBeTruthy();
+  });
+
+  it("counts only the comment records that have both ids", () => {
+    const comment_pairs = [
+      { card_comment_id: "c1", external_id: "w1", fingerprint: "a" },
+      { card_comment_id: "c2", external_id: "w2", fingerprint: "b" },
+      { card_comment_id: "c3", fingerprint: "c" },
+      { external_id: "w4", fingerprint: "d" },
+    ];
+    section(link({ comment_pairs }), ACTIVE);
+    expect(screen.getByText(t("card.comments", { n: 2 }))).toBeTruthy();
+  });
+
+  it("says nothing about comments when none is carried yet", () => {
+    section(link({ comment_pairs: [{ card_comment_id: "c3", fingerprint: "c" }] }), ACTIVE);
+    expect(screen.queryByText(/^Comments carried/)).toBeNull();
   });
 
   it("shows the refused move: the banner, the reason by its key and when it was noticed", () => {

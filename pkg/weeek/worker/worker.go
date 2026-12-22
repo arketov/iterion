@@ -3,7 +3,8 @@
 // binding right before its pass, the pass itself (through the narrow
 // interface Runner, which pkg/weeek/reconcile implements) and the release of
 // the lease, always, on a context of its own. Architecture spec, "Планировщик"
-// and "Избрание владельца прохода".
+// and "Избрание владельца прохода". The length of the lease is given by the
+// assembly (Config.Lease).
 //
 // The worker remembers nothing between ticks but the way it logs a failing
 // scan (a warning once and again every ten minutes, one line when the store
@@ -57,7 +58,7 @@ const (
 // and the release.
 type Store interface {
 	Due(ctx context.Context, now time.Time) ([]binding.Binding, error)
-	Claim(ctx context.Context, key string, seen, at time.Time, owner string) (binding.Binding, bool, error)
+	Claim(ctx context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (binding.Binding, bool, error)
 	Release(ctx context.Context, key, owner string) error
 }
 
@@ -90,6 +91,10 @@ type Config struct {
 	// Spread returns a number in [0, 1) that places a wait inside its ±20 %
 	// spread. math/rand by default.
 	Spread func() float64
+	// Lease is the length of the lease of a claim, asked at every claim; the
+	// pass works out its deadline from the lease it was claimed with. nil or a
+	// length of zero is binding.LeaseTTL.
+	Lease func() time.Duration
 }
 
 // Worker is the scheduler of one process.
@@ -101,6 +106,7 @@ type Worker struct {
 	now     func() time.Time
 	sleep   func(ctx context.Context, d time.Duration) error
 	spread  func() float64
+	lease   func() time.Duration
 
 	// scan is the memory of the log about a failing scan, the only state the
 	// worker keeps between ticks.
@@ -127,7 +133,7 @@ func New(c Config) (*Worker, error) {
 	}
 	w := &Worker{
 		store: c.Store, runner: c.Runner, replica: c.ReplicaID, log: c.Log,
-		now: c.Now, sleep: c.Sleep, spread: c.Spread,
+		now: c.Now, sleep: c.Sleep, spread: c.Spread, lease: c.Lease,
 	}
 	if w.log == nil {
 		w.log = log.Nop()
@@ -209,7 +215,11 @@ func (w *Worker) Tick(ctx context.Context) int {
 // claimAndRun is steps П0 and П10 around one pass.
 func (w *Worker) claimAndRun(ctx context.Context, b binding.Binding) bool {
 	owner := w.replica + "/" + randomPart()
-	claimed, won, err := w.store.Claim(ctx, b.TeamID, b.LastSyncedAt, w.now(), owner)
+	lease := binding.LeaseTTL
+	if w.lease != nil {
+		lease = w.lease()
+	}
+	claimed, won, err := w.store.Claim(ctx, b.TeamID, b.LastSyncedAt, w.now(), owner, lease)
 	switch {
 	case errors.Is(err, binding.ErrNotFound):
 		return false // deleted between the scan and the claim
@@ -233,8 +243,8 @@ func (w *Worker) pass(ctx context.Context, claimed binding.Binding, owner string
 		// The pass catches its own panics; this is the last resort that keeps
 		// the worker, and the next binding, alive whatever the runner does.
 		if v := recover(); v != nil {
-			w.log.Error("weeek sync: team=%s board=%d outcome=error class=internal_error panic in the pass: %v\n%s",
-				claimed.TeamID, claimed.BoardID, v, debug.Stack())
+			w.log.Error("weeek sync: team=%s project=%d outcome=error class=internal_error panic in the pass: %v\n%s",
+				claimed.TeamID, claimed.ProjectID, v, debug.Stack())
 		}
 	}()
 	w.runner.Run(ctx, claimed)
@@ -250,12 +260,12 @@ func (w *Worker) release(ctx context.Context, claimed binding.Binding, owner str
 	case errors.Is(err, binding.ErrNotFound):
 		// deleted by the operator: nothing to release
 	case errors.Is(err, binding.ErrLeaseLost):
-		w.log.Warn("weeek sync: team=%s board=%d the pass did not fit in the lease and another replica took the binding; the writes of both passes are idempotent",
-			claimed.TeamID, claimed.BoardID)
+		w.log.Warn("weeek sync: team=%s project=%d the pass did not fit in the lease and another replica took the binding; the writes of both passes are idempotent",
+			claimed.TeamID, claimed.ProjectID)
 	default:
 		// Not fatal: the lease expires on its own.
-		w.log.Warn("weeek sync: team=%s board=%d the lease is not released, it expires on its own: %v",
-			claimed.TeamID, claimed.BoardID, err)
+		w.log.Warn("weeek sync: team=%s project=%d the lease is not released, it expires on its own: %v",
+			claimed.TeamID, claimed.ProjectID, err)
 	}
 }
 

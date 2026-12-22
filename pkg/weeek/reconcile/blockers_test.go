@@ -29,7 +29,7 @@ func (h *harness) blockersOf(task int64) []string {
 // setBlockers writes the blockers of a card the way the operator does.
 func (h *harness) setBlockers(task int64, blockers []string) {
 	h.t.Helper()
-	if _, err := h.board.Update(CardID(teamKey, bid, task), native.Patch{Blockers: &blockers}); err != nil {
+	if _, err := h.board.Update(CardID(teamKey, task), native.Patch{Blockers: &blockers}); err != nil {
 		h.t.Fatalf("set blockers of %d: %v", task, err)
 	}
 }
@@ -37,7 +37,7 @@ func (h *harness) setBlockers(task int64, blockers []string) {
 // makeReady puts the card in `ready` with a bot, the way the operator does.
 func (h *harness) makeReady(task int64) {
 	h.t.Helper()
-	id := CardID(teamKey, bid, task)
+	id := CardID(teamKey, task)
 	bot := "some-bot"
 	if _, err := h.board.Update(id, native.Patch{Bot: &bot}); err != nil {
 		h.t.Fatalf("set the bot: %v", err)
@@ -50,7 +50,7 @@ func (h *harness) makeReady(task int64) {
 // finish closes a card as the board's own flow does.
 func (h *harness) finish(task int64) {
 	h.t.Helper()
-	if _, err := h.board.SetState(CardID(teamKey, bid, task), "done"); err != nil {
+	if _, err := h.board.SetState(CardID(teamKey, task), "done"); err != nil {
 		h.t.Fatalf("close the card of %d: %v", task, err)
 	}
 }
@@ -254,7 +254,7 @@ func TestBlockers_ACycleSkipsTheLinkAndShowsItAsBlockerSkips(t *testing.T) {
 	h := newImportHarness(t, open(10), sub(11, 10), sub(12, 10))
 	for _, task := range []struct{ id, parent int64 }{{10, 0}, {11, 10}, {12, 10}} {
 		if _, err := h.board.Create(native.Issue{
-			ID: CardID(teamKey, bid, task.id), Title: "card", State: "inbox",
+			ID: CardID(teamKey, task.id), Title: "card", State: "inbox",
 			BoardLink: &native.BoardLink{Kind: "weeek", BoardID: bid, TaskID: task.id, State: "inbox", ColumnID: colTodo, ParentTaskID: task.parent},
 		}); err != nil {
 			t.Fatal(err)
@@ -424,7 +424,7 @@ func TestBlockers_ARecreatedParentGetsItsSubtasksAgain(t *testing.T) {
 	h := newImportHarness(t, open(10), sub(11, 10), sub(12, 10))
 	r := h.reconciler()
 	h.pass(r)
-	if err := h.board.Delete(CardID(teamKey, bid, 10)); err != nil {
+	if err := h.board.Delete(CardID(teamKey, 10)); err != nil {
 		t.Fatal(err)
 	}
 	rep := h.run(r)
@@ -498,7 +498,7 @@ func TestBlockers_ABreakBetweenTheBlockerAndTheFlagCostsOnlyTheFlag(t *testing.T
 	h := newImportHarness(t, open(10), sub(11, 10))
 	for _, task := range []struct{ id, parent int64 }{{10, 0}, {11, 10}} {
 		if _, err := h.board.Create(native.Issue{
-			ID: CardID(teamKey, bid, task.id), Title: "card", State: "inbox",
+			ID: CardID(teamKey, task.id), Title: "card", State: "inbox",
 			BoardLink: &native.BoardLink{Kind: "weeek", BoardID: bid, TaskID: task.id, State: "inbox", ColumnID: colTodo, ParentTaskID: task.parent},
 		}); err != nil {
 			t.Fatal(err)
@@ -508,7 +508,7 @@ func TestBlockers_ABreakBetweenTheBlockerAndTheFlagCostsOnlyTheFlag(t *testing.T
 	rb := h.recorded()
 	h.pass(h.reconciler())
 
-	if want := []string{"update:" + CardID(teamKey, bid, 11)}; !equalStrings(rb.ops, want) {
+	if want := []string{"update:" + CardID(teamKey, 11)}; !equalStrings(rb.ops, want) {
 		t.Fatalf("writes %v, want only the flag of S1", rb.ops)
 	}
 	if !h.placed(11) || !equalStrings(h.blockersOf(10), ids(11)) {
@@ -524,7 +524,7 @@ func TestBlockers_AParentCardGoneBeforeTheWriteIsNotAnError(t *testing.T) {
 	// The operator deletes the parent right after the creation of S1.
 	rb.afterCreate = func(n int) {
 		if n == 2 {
-			if err := h.board.Delete(CardID(teamKey, bid, 10)); err != nil {
+			if err := h.board.Delete(CardID(teamKey, 10)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -604,7 +604,7 @@ func (r *racingCycle) Update(id string, p native.Patch) (*native.Issue, error) {
 	if p.Blockers != nil && !r.done {
 		r.done = true
 		b := ids(10)
-		if _, err := r.BoardStore.Update(CardID(teamKey, bid, 11), native.Patch{Blockers: &b}); err != nil {
+		if _, err := r.BoardStore.Update(CardID(teamKey, 11), native.Patch{Blockers: &b}); err != nil {
 			return nil, err
 		}
 	}

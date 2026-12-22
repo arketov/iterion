@@ -1,14 +1,15 @@
 // The WEEEK sync screen — a sub-page of the board at /board/weeek
 // (spec/screens.md, "Место экрана в студии"). The page shell lives here: access
 // by mode and role, the whole-page states P1–P6, the stale/removed/forbidden
-// notices, and the invisible polite live region. The blocks sit under it:
-// "Status" and "Token" today; the settings blocks of the later slices mount
-// below them. There is NO sidebar entry: the board's sub-pages are not listed
-// there; the board's "Manage" menu, the chip and the card section lead here.
+// notices, and the invisible polite live region. The blocks sit under it, top
+// to bottom: "Status", "Connection" (with the token), "Import", "Statuses",
+// "Tags ↔ labels", "Comments", "Actions". There is NO sidebar entry: the
+// board's sub-pages are not listed there; the board's "Manage" menu, the chip
+// and the card section lead here.
 //
-// The screen reads and writes only the routes R1–R10 and the native board's
-// state list (read-only); it stores nothing in the browser, the address or the
-// history.
+// The screen reads and writes only the routes R1–R3 and R5–R12 and reads the
+// native board's states and labels (never writes it); it stores nothing in the
+// browser, the address or the history.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
@@ -128,6 +129,18 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
     // P6
     const doc = snap.doc;
     const viewerNoBinding = !doc.binding && !canManage;
+    // The token sits inside the "Connection" block; a viewer of a team with no binding has no blocks.
+    const embedded = !viewerNoBinding && !!access.key;
+    const token = (
+      <TokenBlock
+        doc={doc}
+        canManage={canManage}
+        openSignal={replaceSignal}
+        focusSignal={tokenFocusSignal}
+        store={store}
+        embedded={embedded}
+      />
+    );
     body = (
       <div className="space-y-4">
         {snap.forbiddenOnWrite && (
@@ -166,13 +179,7 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
             }
           />
         )}
-        <TokenBlock
-          doc={doc}
-          canManage={canManage}
-          openSignal={replaceSignal}
-          focusSignal={tokenFocusSignal}
-          store={store}
-        />
+        {!embedded && token}
         {access.key && (
           <SettingsSection
             // A team change drops the form, its edits and its lists.
@@ -181,6 +188,7 @@ export function WeeekSyncScreen({ store = weeekStatus }: { store?: WeeekStatusSt
             teamKey={access.key}
             canManage={canManage}
             store={store}
+            token={embedded ? token : null}
             addressSignal={addressSignal}
             externalBusy={resuming}
             onDirtyChange={setSettingsDirty}

@@ -14,11 +14,10 @@
 // keys beyond the spec's tables (`status.heading`, `status.changed`,
 // `status.refusedCards`, `status.suspendedSince`, `time.justNow`, `time.now`):
 // the mockups and the clock rules name them, the tables do not list them.
-// `map.row` ("Row N", the group label of a map row), `map.terminal` (the mark
-// of a terminal state in the state lists), `entry.heading` (the title of the
-// entry-state block) and `action.heading` (the hidden title of the actions
-// block) are the same kind: the spec's text and the mockups use them, the
-// tables do not list them.
+// `map.terminal` (the mark of a terminal state in the state lists),
+// `action.heading` (the hidden title of the actions block), `list.search` and
+// `list.noMatches` (the search field of a list with search) are the same kind:
+// the spec's text and the mockups use them, the tables do not list them.
 
 export type Lang = "en" | "ru";
 
@@ -26,7 +25,7 @@ const EN_TEXTS = {
   // Page and entry points
   "page.title": "WEEEK sync",
   "page.lead":
-    "Keeps one WEEEK board and the native board in step: new tasks become cards, moves go both ways along the map, and a task completed in WEEEK closes a card that is not in work.",
+    "Keeps one WEEEK project and the native board in step: tasks of the chosen columns become cards, statuses, tags and comments go along the settings below, and a task completed in WEEEK closes a card that is not in work.",
   "page.back": "Back to the board",
   "page.team": "Team: {team}",
   "page.localScope": "This project's board",
@@ -39,7 +38,7 @@ const EN_TEXTS = {
   "board.chip.attention": "WEEEK sync needs attention",
   "board.badge.refused": "WEEEK: move refused",
   "integrations.pointer":
-    "To sync a WEEEK board with the native board instead, open Board → Manage → WEEEK sync.",
+    "To sync a WEEEK project with the native board instead, open Board → Manage → WEEEK sync.",
 
   // Page states
   "state.loading": "Loading the WEEEK sync status",
@@ -75,7 +74,6 @@ const EN_TEXTS = {
   "health.pass_error": "Last pass failed",
   "health.suspended": "Suspended: {reason}",
   "suspend.token": "token",
-  "suspend.board_unavailable": "project or board unavailable",
   "suspend.write_unconfirmed": "WEEEK did not accept the write",
   "counter.created": "Created",
   "counter.moved": "Moved",
@@ -91,17 +89,9 @@ const EN_TEXTS = {
   // Banners
   "banner.suspended.token":
     "Suspended: WEEEK did not accept the token. Save a new token to resume the sync.",
-  "banner.suspended.board":
-    "Suspended: the selected project or board is no longer in the list WEEEK returns for this token. Change the project or board, or resume if access was restored.",
   "banner.suspended.write":
-    "Suspended: WEEEK confirmed writes but the changes were not visible when read back, three passes in a row. Check that the token's creator may edit tasks on this board, then resume.",
+    "Suspended: WEEEK confirmed writes but the changes were not visible when read back, three passes in a row. Check that the token's owner may edit tasks in this project, then resume.",
   "resume.sameCause": "If the cause is still there, the sync suspends again at the next pass.",
-  "banner.degradedColumn":
-    "Row {state} ↔ {column} is inert: the column is no longer on the WEEEK board. Cards without a column: {n}. Fix the map.",
-  "banner.degradedState":
-    "Row {state} ↔ {column} is inert: the state is not on the native board. Tasks without a state: {n}. Fix the map.",
-  "banner.degradedEntry":
-    "The entry state {state} is not on the native board: new cards are not created until you choose another.",
   "banner.refused":
     "Cards with a refused move: {n}. A task was moved out of Done or Blocked in WEEEK in a way the sync does not apply: the card keeps its state, and moving a task out of Done never reopens the card — reopen it in iterion.",
   "banner.blockerSkips": "Skipped «subtask blocks parent» links: {n}.",
@@ -143,53 +133,15 @@ const EN_TEXTS = {
   "saved": "Settings saved. They apply from the next pass.",
   "saved.stillSuspended": "Settings saved. The sync is still suspended: resume it.",
 
-  // Project, board, map, entry state, interval
-  "address.heading": "Project and board",
+  // Project and interval
   "address.project": "Project",
-  "address.board": "Board",
   "address.choose": "Choose…",
-  "address.change": "Change project or board",
   "address.needsToken": "Save a token to load projects.",
-  "address.projectsEmpty": "The token's creator sees no projects in WEEEK.",
-  "address.boardsEmpty": "This project has no boards visible to the token's creator.",
+  "address.projectsEmpty": "The token's owner sees no projects in WEEEK.",
   "address.listError": "The list could not be loaded.",
-  "address.private": "private",
   "address.notFound": "not found in WEEEK",
   "address.unnamedProject": "Project #{id}",
-  "address.unnamedBoard": "Board #{id}",
-  "map.heading": "Column map",
-  "map.state": "iterion state",
-  "map.column": "WEEEK column",
-  "map.add": "Add row",
-  "map.row": "Row {n}",
   "map.terminal": "terminal",
-  "map.remove": "Remove row {state} ↔ {column}",
-  "map.rowIncomplete": "Choose both a state and a column, or remove the row.",
-  "map.stateDuplicated": "State {state} is already mapped to column {column}.",
-  "map.columnDuplicated": "Column {column} is already mapped to state {state}.",
-  "map.columnMissing": "column missing in WEEEK",
-  "map.stateMissing": "state not on the native board",
-  "map.unmappedStates": "States without a column",
-  "map.unmappedColumns": "Columns without a state",
-  "map.inertHint":
-    "Unmapped states and columns are inert: a card in an unmapped state moves nothing in WEEEK, and a task in an unmapped column moves no card. Tasks are still imported, and a task completed in WEEEK still closes its card.",
-  "map.empty":
-    "The map is empty: tasks are imported and cards are closed when a task is completed in WEEEK, but nothing is moved between columns.",
-  "map.doneMarker": "Completion column",
-  "map.doneMarkerHint":
-    "Tasks lying in this column count as done in WEEEK; a card that moves to done puts its task here and sets the completion flag.",
-  "map.noDone":
-    "No column is mapped to done: a task counts as done in WEEEK only by its completion flag.",
-  "map.boardChanged":
-    "The map belongs to the previous board. Choose a column on the new board for each row, or remove the row. Columns are not matched by name.",
-  "map.statesUnavailable":
-    "The states of the native board could not be read, so the map and the entry state cannot be edited now.",
-  "entry.heading": "Entry state and interval",
-  "entry.label": "Entry state for new cards",
-  "entry.hint":
-    "Cards created from new WEEEK tasks start here. Changing it affects only cards created later.",
-  "entry.terminal": "{state} is a terminal state: new cards start there and leave it only by a reopen.",
-  "entry.missing": "not on the native board",
   "interval.label": "Check WEEEK every",
   "interval.1": "1 minute (minimum)",
   "interval.2": "2 minutes (default)",
@@ -204,16 +156,15 @@ const EN_TEXTS = {
   // Errors
   "problem.token_rejected": "Token not accepted. WEEEK did not accept the token: save a new one.",
   "problem.forbidden":
-    "No access. The token has no access to this in WEEEK: check the permissions of the token's creator.",
+    "No access. The token has no access to this in WEEEK: check the permissions of the token's owner.",
   "problem.unavailable": "WEEEK unavailable: network, timeout or a server error.",
   "problem.rate_limited": "Rate limit. WEEEK rate limit reached: wait a little before trying again.",
-  "problem.not_found": "Not found. WEEEK has no such project or board.",
+  "problem.not_found": "Not found. WEEEK has no such project.",
   "problem.request_rejected": "Request rejected. WEEEK rejected a read request.",
   "problem.weeek_refused": "WEEEK answered with a failure to a read request.",
   "problem.bad_response": "Unexpected response. WEEEK answered in a way the sync cannot use.",
   "problem.write_unconfirmed":
     "Write not confirmed. The change was not visible in WEEEK when read back.",
-  "problem.board_unavailable": "The selected project or board is no longer available in WEEEK.",
   "problem.address_mismatch":
     "The WEEEK API address differs from the one the token was saved for: save the token again.",
   "problem.client_misconfigured":
@@ -242,13 +193,10 @@ const EN_TEXTS = {
   "error.unknownCode": "{message}",
   "violation.interval_too_long": "The interval is above the server limit of 315360000 seconds.",
   "violation.project_not_found": "The selected project is not in the list of projects for this token.",
-  "violation.board_not_in_project": "The selected board is not in the selected project.",
-  "violation.column_not_on_board": "Column {column} is not on the selected board.",
   "violation.state_not_on_board": "State {state} is not on the native board.",
 
   // Card and dialogs
-  "card.link": "Linked to WEEEK task {task} on board {board}.",
-  "card.inert": "The link is to a task of another board: it is not syncing.",
+  "card.link": "Linked to WEEEK task {task}; statuses move on its board #{board}.",
   "card.refused": "A move from WEEEK was refused.",
   "card.refused.at": "Noticed {when}",
   "reason.fromDone":
@@ -257,8 +205,6 @@ const EN_TEXTS = {
     "The card is Blocked and the task is completed in WEEEK, so the card is not reopened.",
   "reason.alsoMoved": "Both the card and the task moved since the last pass: the card stays Blocked.",
   "reason.boardRefused": "The board refused to reopen the card.",
-  "dialog.import.confirm": "Save and continue",
-  "dialog.import.enable": "Enable",
   "dialog.unbind.title": "Remove the WEEEK binding?",
   "dialog.unbind.confirm": "Remove binding",
   "dialog.deleteToken.title": "Delete the saved WEEEK token?",
@@ -267,16 +213,239 @@ const EN_TEXTS = {
   // Texts longer than two sentences
   "hint.forcedDone.title": "Done in WEEEK first.",
   "hint.forcedDone":
-    "If a task is completed in WEEEK before it is in iterion — its completion flag is set, or it lies in the column mapped to done — and its card is not in work (inbox, backlog, ready or waiting_deps), the card is force-closed: it moves to done with the reason weeek_completed, whatever the map says. WEEEK is not written to. Cards in in_progress, awaiting_input, review, blocked and done are not touched. Leaving done is never rolled back by the sync: moving the task out of the done column, or clearing its completion flag in WEEEK, does not reopen the card, and the task is set back to the card's state. To put the card back to work, reopen it in iterion.",
-  "dialog.import.title": "Create cards from every open task on this board?",
-  "dialog.import.firstEnable":
-    "The first pass creates a card in {entry} for every unfinished task of board «{board}», subtasks included; completed tasks are skipped. There is no preview: the number of cards equals the number of open tasks on the board. The sync writes to WEEEK on behalf of the token's creator.",
-  "dialog.import.boardChange":
-    "You are switching to board «{board}». Cards of the previous board stay on the native board as ordinary cards and stop syncing; nothing is deleted. The first pass on the new board creates a card in {entry} for every unfinished task on it, subtasks included, and a task that is on both boards gets a second card. If you return to the previous board, its old cards sync again. There is no preview. The sync writes to WEEEK on behalf of the token's creator.",
+    "With the setting «Close the card when the task is completed in WEEEK» on, if a task is completed in WEEEK before it is in iterion — its completion mark is set, or it lies in the column named in the map row for done — and its card is not in work (inbox, backlog, ready or waiting_deps), the card is force-closed: it moves to done with the reason weeek_completed, whatever the rest of the map says. WEEEK is not written to. Cards in in_progress, awaiting_input, review, blocked and done are not touched. Leaving done is never rolled back by the sync: moving the task out of the done column, or clearing its completion mark in WEEEK, does not reopen the card, and the task is set back to the card's state. To put the card back to work, reopen it in iterion. With the setting off the rule does not run; moving a task into the done column still moves its card by the map.",
   "dialog.unbind":
-    "The binding and the saved token are deleted and the sync stops. Cards and their links to WEEEK tasks stay on the board and stop syncing; the links become active again if you later bind the same board. To use the sync again, enter a token again.",
+    "The binding and the saved token are deleted and the sync stops. Cards and their links to WEEEK tasks stay on the board and stop syncing; the links become active again if you later bind the same project. To use the sync again, enter a token again.",
   "dialog.deleteToken":
     "The saved token is deleted. There is no binding yet, so nothing else changes. Enter a token again to continue the setup.",
+
+  // Blocks, lists, values
+  "block.needsToken": "Save a token first.",
+  "block.needsProject": "Choose a project first.",
+  "block.problems": "Problems in this block: {n}",
+  "states.unavailable":
+    "The states of the native board could not be read, so the import rules and the status map cannot be edited now.",
+  "list.loading": "Loading the list…",
+  "list.showAll": "Show all: {n}",
+  "list.showLess": "Show fewer",
+  "list.search": "Search…",
+  "list.noMatches": "No matches",
+  "common.on": "on",
+  "common.off": "off",
+
+  // Connection
+  "conn.heading": "Connection",
+  "conn.hint":
+    "The sync works with every board of the project, including boards added later: no board is chosen.",
+  "conn.change": "Change project",
+  "conn.project": "Project",
+  "banner.suspended.project":
+    "Suspended: the selected project is no longer in the list WEEEK returns for this token. Change the project, or resume if access was restored.",
+  "suspend.project_unavailable": "project unavailable",
+  "problem.project_unavailable": "The selected project is no longer available in WEEEK.",
+
+  // Import
+  "import.heading": "Import",
+  "import.lead": "Which tasks of the project become cards, and in which state.",
+  "rule.heading": "Rules: column → state",
+  "rule.hint":
+    "A task in a column named in a rule becomes a card in the rule's state. A task in a column without a rule is not imported. A rule acts on a column of that name on any board of the project.",
+  "rule.order":
+    "If a task stands in several columns of different boards, the first matching rule of the list wins. Change the order with the arrows.",
+  "rule.compare": "Names are compared ignoring case and surrounding spaces.",
+  "rule.row": "Rule {n}",
+  "rule.column": "WEEEK column name",
+  "rule.state": "iterion state",
+  "rule.add": "Add rule",
+  "rule.remove": "Remove rule {n}: {column} → {state}",
+  "rule.up": "Move rule {n} up",
+  "rule.down": "Move rule {n} down",
+  "rule.empty": "No rules: no task is imported. Cards already linked keep syncing.",
+  "rule.incomplete": "Choose both a column name and a state, or remove the rule.",
+  "rule.duplicated": "Column {column} repeats rule {n} (state {state}): one column cannot give two states.",
+  "rule.noColumn":
+    "No column named {column} on any board of the project: the rule does nothing, and tasks in a renamed column count as tasks in a column without a rule. Noticed {when}.",
+  "rule.stateGone":
+    "State {state} is not on the native board: tasks of this rule wait and are not imported. Waiting now: {n}.",
+  "rule.unknownInProject": "The chosen project has no column with this name: the rule would do nothing.",
+  "rule.unverified": "The name could not be checked: the list of columns is not loaded or not complete.",
+  "rule.allBoards": "Acts on every board of the project: {n}.",
+  "rule.partialBoards": "Acts on boards: {boards}. There is no column with this name on: {others}.",
+  "union.loading": "Loading column names…",
+  "union.empty": "The project has no named columns. You can still type a name.",
+  "union.everyBoard": "on every board",
+  "union.someBoards": "on {n} of {m} boards",
+  "union.boards": "Boards: {boards}",
+  "union.showBoards": "Show boards",
+  "union.duplicate":
+    "Two or more columns with this name on board {board}: import works, moving a task into it is skipped.",
+  "union.typed": "Use the typed name {name} (not in the list)",
+  "union.incomplete": "The list of column names is incomplete: these boards were not read: {boards}.",
+  "union.addedLater":
+    "A board added to the project later is covered as soon as it has a column with this name.",
+  "filter.label": "Filter by assignee",
+  "filter.hint":
+    "Only a task assigned to at least one of the chosen members becomes a card; a task with no assignee is not imported. The filter is checked when a card is created: a linked card keeps syncing after the task is reassigned.",
+  "filter.members": "Members",
+  "filter.add": "Add a member",
+  "filter.remove": "Remove member {name}",
+  "filter.owner": "token owner",
+  "filter.gone": "not in the WEEEK workspace",
+  "filter.unnamed": "Member {id}",
+  "filter.noMembers": "The filter is on and no member is chosen: no task is imported.",
+  "filter.off": "The filter is off: assignees do not matter. The chosen members are kept.",
+  "filter.ownerPending": "The token owner is chosen when the binding is created.",
+  "filter.ownerMissing": "The token owner is not among the workspace members: choose members yourself.",
+  "filter.listEmpty": "The workspace has no members to choose.",
+  "filter.summary": "Filter on: {members}",
+  "filter.summaryOff": "Filter off",
+
+  // Statuses
+  "smap.heading": "Statuses",
+  "smap.lead": "Which WEEEK column a card state corresponds to, in both directions.",
+  "smap.hint":
+    "Moving a card changes the column of its task; moving a task changes the state of its card. The task moves to the column of that name on its own board; if its board has none, or two, the move is skipped and listed below. Names are compared ignoring case and surrounding spaces.",
+  "smap.row": "Row {n}",
+  "smap.state": "iterion state",
+  "smap.column": "WEEEK column name",
+  "smap.add": "Add row",
+  "smap.remove": "Remove row {state} ↔ {column}",
+  "smap.incomplete": "Choose both a state and a column name, or remove the row.",
+  "smap.stateDuplicated": "State {state} is already mapped to column {column}.",
+  "smap.columnDuplicated": "Column {column} is already mapped to state {state}.",
+  "smap.noColumn":
+    "No column named {column} on any board: the row is inert. Cards in state {state} without a column: {n}. Noticed {when}.",
+  "smap.stateGone": "State {state} is not on the native board: the row is inert. Tasks without a state: {n}.",
+  "smap.unknownInProject": "The chosen project has no column with this name: the row would be inert.",
+  "smap.duplicateColumn":
+    "Two or more columns with this name on board {board}: moving a task there is skipped.",
+  "smap.empty":
+    "The map is empty: nothing moves between columns in either direction; the other settings work.",
+  "smap.unmappedStates": "States without a column",
+  "smap.unmappedColumns": "Column names without a state",
+  "smap.inertHint":
+    "Unmapped states and names are inert: a card in an unmapped state moves nothing in WEEEK, and a task in an unmapped column moves no card.",
+  "smap.doneMarker": "Completion column",
+  "smap.doneMarkerHint": "A card that moves to done puts its task in the column of this row.",
+  "smap.noDone": "No column is mapped to done: a task counts as done in WEEEK only by its completion mark.",
+  "smap.markCompleted": "Set the completion mark in WEEEK when a card goes to done",
+  "smap.markCompleted.hint":
+    "Off by default. When on, a card going to done sets the task's completion mark and Reopen clears it. When off, the sync never touches the mark. Moving the task by the map does not depend on this.",
+  "smap.closeCompleted": "Close the card when the task is completed in WEEEK",
+  "smap.closeCompleted.hint":
+    "On by default. A card that is not in work is moved to done when its task is completed in WEEEK; turning this on closes all such cards at the next pass.",
+  "skips.heading": "Moves skipped",
+  "skips.lead":
+    "The card was moved, but its task was not: its board has no column of that name, or has two. Add the column or rename the extra one; the next pass moves the task.",
+  "skips.item": "Task #{task}, board «{board}», column «{column}»: {reason}",
+  "skips.absent": "the board has no such column",
+  "skips.ambiguous": "the board has two or more such columns",
+
+  // Tags ↔ labels
+  "tags.heading": "Tags ↔ labels",
+  "tags.lead": "Which WEEEK tags and iterion labels are kept in step, in both directions.",
+  "tags.hint":
+    "Only mapped tags and labels sync; any other tag or label is never read or changed. Adding and removing go both ways. If both sides changed between two passes, WEEEK wins. A new card gets the labels of the task's mapped tags.",
+  "tags.row": "Row {n}",
+  "tags.tag": "WEEEK tag",
+  "tags.label": "iterion label",
+  "tags.add": "Add row",
+  "tags.remove": "Remove row {tag} ↔ {label}",
+  "tags.idSuffix": "#{id}",
+  "tags.empty": "The map is empty: tags and labels are not synced.",
+  "tags.listEmpty": "The workspace has no tags.",
+  "tags.incomplete": "Choose both a tag and a label, or remove the row.",
+  "tags.tagDuplicated": "Tag {tag} is already mapped to label {label}.",
+  "tags.labelDuplicated": "Label {label} is already mapped to tag {tag}.",
+  "tags.gone":
+    "The tag is not in the WEEEK workspace: the row is inert, and the label stays on cards until you remove the row.",
+  "tags.trigger":
+    "The label {label} starts a bot: any tag set in WEEEK by anyone with access to the project will start it on the card.",
+  "tags.triggerNote":
+    "A label watched by a bot subscription starts that bot whenever WEEEK sets the tag; the screen cannot know which labels are watched. A subscription that consumes the label is safer.",
+
+  // Comments
+  "comments.heading": "Comments",
+  "comments.lead":
+    "Which comments move between a card and its task. Both directions are off until you turn them on.",
+  "comments.fromWeeek": "From WEEEK to iterion",
+  "comments.fromWeeek.hint":
+    "A new WEEEK comment appears on the linked card signed «WEEEK · name». The name comes from the list of workspace members read when the settings were last saved; an author who joined later is shown by a short id until the next save. When a card is created, the existing comments of its task are copied; later only comments written after you turn this on. Edits and deletions are not synced.",
+  "comments.toWeeek": "From iterion to WEEEK",
+  "comments.toWeeek.hint":
+    "Comments of cards, from people and bots, are written to the task in WEEEK on behalf of the token's owner; the prefix tells who wrote them. Only comments written after you turn this on are sent. Service comments of the dispatcher are not sent.",
+  "comments.since": "Comments written since {when} are carried.",
+  "comments.prefix": "Prefix template",
+  "comments.prefix.hint":
+    "Put at the start of every comment sent to WEEEK. Empty means the default; the prefix cannot be turned off. A change affects only comments sent later.",
+  "comments.prefix.default": "[iterion · {{bot}}] ",
+  "comments.prefix.insert": "Insert {variable}",
+  "comments.var.bot": "the bot's name; «human» for a person's comment",
+  "comments.var.author": "the author of the comment",
+  "comments.var.state": "the card's state when the comment is sent",
+  "comments.prefix.escape": "Write four opening braces for a literal pair of braces.",
+  "comments.prefix.example":
+    "The template [iterion · {{bot}}] gives «[iterion · bugfix] text» for a comment of the bot bugfix.",
+  "comments.prefix.onlyTo":
+    "The prefix applies only to comments sent to WEEEK; it is kept while that direction is off.",
+  "comments.summary": "From WEEEK: {a}. To WEEEK: {b}. Prefix: {prefix}.",
+  "comments.summary.off": "Comments are not synced.",
+
+  // State
+  "health.partial": "Synced with gaps",
+  "banner.partial":
+    "The last pass did not process everything: {n}. What failed is repeated at the next pass.",
+  "failures.heading": "Not processed in the last pass",
+  "failures.board": "Board «{board}» was not read.",
+  "failures.task": "A write to task #{task} failed.",
+  "failures.comments": "Comments of task #{task} were not read or written.",
+  "failures.capability":
+    "The call {operation} is switched off for this pass: WEEEK did not answer the way the sync expects.",
+  "failures.resource": "The list of WEEEK tags was not read: tags and labels are skipped in this pass.",
+  "failures.unknown": "{kind}: {operation}",
+  "failures.reason": "Reason: {reason}",
+  "failures.detail": "Server message: {message}",
+  "class.unknown": "Class {class}",
+  "banner.degradedRows":
+    "Rows without a column or a state: {n}. They are inert and marked in the blocks Import and Statuses.",
+  "banner.skips":
+    "Moves skipped because a board has no such column, or two: {n}. The list is in the block Statuses.",
+  "status.cursor": "The comment step did not finish task #{task}; the next pass continues from it.",
+
+  // Dialogs, card, violations
+  "dialog.enable.title": "Start importing tasks from project «{project}»?",
+  "dialog.enable.scopeAll":
+    "The first pass reads every board of the project, including boards added later, and creates a card for every unfinished task that lies in a column of the rules and passes the assignee filter, subtasks included; completed tasks are skipped. Rules: {rules}. {filter}. There is no preview: the number of cards equals the number of such tasks.",
+  "dialog.enable.scopeNoRules":
+    "No import rules are set, so no card is created; cards already linked keep syncing.",
+  "dialog.enable.scopeNoMembers":
+    "The assignee filter is on and no member is chosen, so no card is created; cards already linked keep syncing.",
+  "dialog.enable.copy": "The comments of each task are copied to its new card.",
+  "dialog.enable.writes":
+    "The sync writes to WEEEK on behalf of the token's owner: columns by the status map and, as set above, the completion mark, tags and comments.",
+  "dialog.enable.confirm": "Enable",
+  "dialog.project.title": "Switch to project «{project}»?",
+  "dialog.project.body":
+    "Cards of the previous project stay on the native board as ordinary cards and stop syncing; nothing is deleted. Rules, statuses and tags are kept by name: a name that the new project does not have makes its row inert. The first pass on the new project creates a card for every unfinished task in a column of the rules that passes the filter; a task moved to this project keeps its single card. If you return to the previous project, its cards sync again. There is no preview. The sync writes to WEEEK on behalf of the token's owner.",
+  "dialog.project.confirm": "Save and switch",
+  "dialog.widen.title": "Import more tasks?",
+  "dialog.widen.body":
+    "After this save more open tasks of the project qualify for import: {changes}. The next pass of an enabled sync creates a card for every one of them at once. There is no preview.",
+  "widen.filterOff": "the assignee filter is turned off",
+  "widen.members": "members are added to the filter",
+  "widen.rules": "import rules are added",
+  "dialog.widen.confirm": "Save",
+  "dialog.commentsTo.title": "Write comments to WEEEK?",
+  "dialog.commentsTo.body":
+    "From the next pass, new comments of linked cards, from people and bots, are written to their tasks in WEEEK on behalf of the token's owner, with the prefix from the template. Comments that existed before you turn this on are not sent. Edits and deletions are not synced.",
+  "dialog.commentsTo.confirm": "Save and turn on",
+  "card.labels": "Labels kept in step with WEEEK tags: {labels}.",
+  "card.comments": "Comments carried between the card and WEEEK: {n}.",
+  "violation.member_not_found": "Member {member} is not in the WEEEK workspace.",
+  "violation.owner_not_found":
+    "The token owner is not among the workspace members: choose members or save an empty list.",
+  "violation.tag_not_found": "Tag {tag} is not in the WEEEK workspace.",
+  "violation.comment_prefix_invalid": "The prefix template is invalid: {detail}",
 } as const;
 
 export type TextKey = keyof typeof EN_TEXTS;
@@ -284,7 +453,7 @@ export type TextKey = keyof typeof EN_TEXTS;
 const RU_TEXTS: Record<TextKey, string> = {
   "page.title": "Синхронизация с WEEEK",
   "page.lead":
-    "Держит одну доску WEEEK и нативную доску в согласии: новые задачи становятся карточками, перемещения идут в обе стороны по карте, а задача, выполненная в WEEEK, закрывает карточку, которая не в работе.",
+    "Держит один проект WEEEK и нативную доску в согласии: задачи из выбранных колонок становятся карточками, статусы, теги и комментарии идут по настройкам ниже, а задача, выполненная в WEEEK, закрывает карточку, которая не в работе.",
   "page.back": "К доске",
   "page.team": "Команда: {team}",
   "page.localScope": "Доска этого проекта",
@@ -297,7 +466,7 @@ const RU_TEXTS: Record<TextKey, string> = {
   "board.chip.attention": "WEEEK: нужно внимание",
   "board.badge.refused": "WEEEK: перемещение отклонено",
   "integrations.pointer":
-    "Чтобы синхронизировать с нативной доской доску WEEEK, откройте «Доска» → «Управление» → «Синхронизация с WEEEK».",
+    "Чтобы синхронизировать с нативной доской проект WEEEK, откройте «Доска» → «Управление» → «Синхронизация с WEEEK».",
 
   "state.loading": "Загружается состояние синхронизации с WEEEK",
   "state.unsupported":
@@ -332,7 +501,6 @@ const RU_TEXTS: Record<TextKey, string> = {
   "health.pass_error": "Последний проход не удался",
   "health.suspended": "Приостановлена: {reason}",
   "suspend.token": "токен",
-  "suspend.board_unavailable": "проект или доска недоступны",
   "suspend.write_unconfirmed": "WEEEK не принял запись",
   "counter.created": "Создано",
   "counter.moved": "Перенесено",
@@ -347,18 +515,10 @@ const RU_TEXTS: Record<TextKey, string> = {
 
   "banner.suspended.token":
     "Приостановлена: WEEEK не принял токен. Сохраните новый токен, чтобы возобновить синхронизацию.",
-  "banner.suspended.board":
-    "Приостановлена: выбранного проекта или доски больше нет в списке, который WEEEK отдаёт для этого токена. Смените проект или доску либо возобновите, если доступ вернули.",
   "banner.suspended.write":
-    "Приостановлена: WEEEK подтверждал записи, но изменения не были видны при чтении, три прохода подряд. Проверьте, что создатель токена может править задачи на этой доске, и возобновите.",
+    "Приостановлена: WEEEK подтверждал записи, но изменения не были видны при чтении, три прохода подряд. Проверьте, что владелец токена может править задачи в этом проекте, и возобновите.",
   "resume.sameCause":
     "Если причина осталась, синхронизация снова приостановится на ближайшем проходе.",
-  "banner.degradedColumn":
-    "Строка {state} ↔ {column} не действует: столбца больше нет на доске WEEEK. Карточек без столбца: {n}. Исправьте карту.",
-  "banner.degradedState":
-    "Строка {state} ↔ {column} не действует: состояния нет на нативной доске. Задач без состояния: {n}. Исправьте карту.",
-  "banner.degradedEntry":
-    "Входного состояния {state} нет на нативной доске: новые карточки не создаются, пока вы не выберете другое.",
   "banner.refused":
     "Карточек с отказанным перемещением: {n}. Задачу в WEEEK вывели из Done или Blocked так, что синхронизация перемещение не применяет: карточка остаётся в своём состоянии, а перенос из Done карточку не переоткрывает — переоткройте её в iterion.",
   "banner.blockerSkips": "Пропущено связей «подзадача блокирует родителя»: {n}.",
@@ -399,53 +559,14 @@ const RU_TEXTS: Record<TextKey, string> = {
   "saved": "Настройки сохранены. Они действуют со следующего прохода.",
   "saved.stillSuspended": "Настройки сохранены. Синхронизация по-прежнему приостановлена: возобновите её.",
 
-  "address.heading": "Проект и доска",
   "address.project": "Проект",
-  "address.board": "Доска",
   "address.choose": "Выберите…",
-  "address.change": "Сменить проект или доску",
   "address.needsToken": "Сохраните токен, чтобы загрузить проекты.",
-  "address.projectsEmpty": "Создатель токена не видит ни одного проекта в WEEEK.",
-  "address.boardsEmpty": "В проекте нет досок, видимых создателю токена.",
+  "address.projectsEmpty": "Владелец токена не видит ни одного проекта в WEEEK.",
   "address.listError": "Список не загрузился.",
-  "address.private": "личная",
   "address.notFound": "не найдено в WEEEK",
   "address.unnamedProject": "Проект №{id}",
-  "address.unnamedBoard": "Доска №{id}",
-  "map.heading": "Карта «состояние ↔ столбец»",
-  "map.state": "Состояние iterion",
-  "map.column": "Столбец WEEEK",
-  "map.add": "Добавить строку",
-  "map.row": "Строка {n}",
   "map.terminal": "терминальное",
-  "map.remove": "Удалить строку {state} ↔ {column}",
-  "map.rowIncomplete": "Выберите и состояние, и столбец или удалите строку.",
-  "map.stateDuplicated": "Состояние {state} уже сопоставлено со столбцом {column}.",
-  "map.columnDuplicated": "Столбец {column} уже сопоставлен с состоянием {state}.",
-  "map.columnMissing": "столбца нет в WEEEK",
-  "map.stateMissing": "состояния нет на нативной доске",
-  "map.unmappedStates": "Состояния без столбца",
-  "map.unmappedColumns": "Столбцы без состояния",
-  "map.inertHint":
-    "Несопоставленное инертно: карточка в несопоставленном состоянии ничего не двигает в WEEEK, а задача в несопоставленном столбце не двигает карточку. Задачи всё равно импортируются, а выполненная в WEEEK задача всё равно закрывает карточку.",
-  "map.empty":
-    "Карта пуста: задачи импортируются и карточки закрываются, когда задача выполнена в WEEEK, но между столбцами ничего не переносится.",
-  "map.doneMarker": "Столбец завершения",
-  "map.doneMarkerHint":
-    "Задачи в этом столбце считаются выполненными в WEEEK; карточка, перешедшая в done, переносит задачу сюда и ставит признак завершения.",
-  "map.noDone":
-    "Ни один столбец не сопоставлен с done: задача считается выполненной в WEEEK только по признаку завершения.",
-  "map.boardChanged":
-    "Карта относится к прежней доске. Выберите для каждой строки столбец новой доски или удалите строку. Столбцы по названию не подбираются.",
-  "map.statesUnavailable":
-    "Состояния нативной доски не прочитались, поэтому карту и входное состояние сейчас править нельзя.",
-  "entry.heading": "Входное состояние и интервал",
-  "entry.label": "Входное состояние новых карточек",
-  "entry.hint":
-    "Карточки из новых задач WEEEK создаются здесь. Смена касается только карточек, созданных позже.",
-  "entry.terminal":
-    "{state} — терминальное состояние: новые карточки создаются в нём и выходят из него только переоткрытием.",
-  "entry.missing": "нет на нативной доске",
   "interval.label": "Опрашивать WEEEK каждые",
   "interval.1": "1 минуту (минимум)",
   "interval.2": "2 минуты (по умолчанию)",
@@ -458,18 +579,16 @@ const RU_TEXTS: Record<TextKey, string> = {
     "Изменение на одной стороне доходит до другой на ближайшем проходе: не позже одного интервала плюс время прохода.",
 
   "problem.token_rejected": "Токен не принят. WEEEK не принял токен: сохраните новый.",
-  "problem.forbidden":
-    "Нет доступа. У токена нет доступа к этому в WEEEK: проверьте права создателя токена.",
+  "problem.forbidden": "Нет доступа. У токена нет доступа к этому в WEEEK: проверьте права владельца токена.",
   "problem.unavailable": "WEEEK недоступен: сеть, тайм-аут или ошибка сервера.",
   "problem.rate_limited": "Лимит запросов. Достигнут лимит запросов WEEEK: подождите немного и повторите.",
-  "problem.not_found": "Не найдено. В WEEEK нет такого проекта или доски.",
+  "problem.not_found": "Не найдено. В WEEEK нет такого проекта.",
   "problem.request_rejected": "Запрос отклонён. WEEEK отклонил запрос чтения.",
   "problem.weeek_refused": "WEEEK ответил отказом на запрос чтения.",
   "problem.bad_response":
     "Ответ не по контракту. WEEEK ответил так, что синхронизация не может использовать ответ.",
   "problem.write_unconfirmed":
     "Запись в WEEEK не подтверждена. Изменение не видно в WEEEK при чтении после записи.",
-  "problem.board_unavailable": "Выбранного проекта или доски больше нет в WEEEK.",
   "problem.address_mismatch":
     "Адрес API WEEEK не совпадает с тем, для которого сохранён токен: сохраните токен заново.",
   "problem.client_misconfigured":
@@ -498,12 +617,9 @@ const RU_TEXTS: Record<TextKey, string> = {
   "error.unknownCode": "{message}",
   "violation.interval_too_long": "Интервал больше серверного предела в 315360000 секунд.",
   "violation.project_not_found": "Выбранного проекта нет в списке проектов этого токена.",
-  "violation.board_not_in_project": "Выбранной доски нет в выбранном проекте.",
-  "violation.column_not_on_board": "Столбца {column} нет на выбранной доске.",
   "violation.state_not_on_board": "Состояния {state} нет на нативной доске.",
 
-  "card.link": "Связана с задачей WEEEK {task} на доске {board}.",
-  "card.inert": "Связь с задачей другой доски: она не синхронизируется.",
+  "card.link": "Связана с задачей WEEEK {task}; статус переносится на её доске №{board}.",
   "card.refused": "Перемещение из WEEEK отклонено.",
   "card.refused.at": "Замечено {when}",
   "reason.fromDone":
@@ -513,8 +629,6 @@ const RU_TEXTS: Record<TextKey, string> = {
   "reason.alsoMoved":
     "С прошлого прохода сдвинулись и карточка, и задача: карточка остаётся в Blocked.",
   "reason.boardRefused": "Доска отказала в переоткрытии карточки.",
-  "dialog.import.confirm": "Сохранить и продолжить",
-  "dialog.import.enable": "Включить",
   "dialog.unbind.title": "Удалить привязку WEEEK?",
   "dialog.unbind.confirm": "Удалить привязку",
   "dialog.deleteToken.title": "Удалить сохранённый токен WEEEK?",
@@ -522,16 +636,242 @@ const RU_TEXTS: Record<TextKey, string> = {
 
   "hint.forcedDone.title": "Выполнено в WEEEK раньше.",
   "hint.forcedDone":
-    "Если задача выполнена в WEEEK раньше, чем в iterion — у неё стоит признак завершения или она лежит в столбце, сопоставленном с done, — а карточка не в работе (inbox, backlog, ready или waiting_deps), карточка закрывается принудительно: переходит в done с причиной weeek_completed независимо от карты. В WEEEK при этом ничего не пишется. Карточки в in_progress, awaiting_input, review, blocked и done это правило не трогает. Выход из done синхронизация не откатывает: перенос задачи из столбца done или снятие признака завершения в WEEEK карточку не переоткрывает, а задача возвращается в состояние карточки. Чтобы вернуть карточку в работу, переоткройте её в iterion.",
-  "dialog.import.title": "Создать карточки из всех открытых задач этой доски?",
-  "dialog.import.firstEnable":
-    "Первый проход создаёт карточку в состоянии {entry} для каждой незавершённой задачи доски «{board}», включая подзадачи; завершённые задачи пропускаются. Предпросмотра нет: число карточек равно числу открытых задач доски. Синхронизация пишет в WEEEK от имени создателя токена.",
-  "dialog.import.boardChange":
-    "Вы переходите на доску «{board}». Карточки прежней доски остаются на нативной доске обычными карточками и перестают синхронизироваться; ничего не удаляется. Первый проход на новой доске создаёт карточку в состоянии {entry} для каждой её незавершённой задачи, включая подзадачи, а задача, которая есть на обеих досках, получит вторую карточку. Если вернуться на прежнюю доску, её старые карточки снова синхронизируются. Предпросмотра нет. Синхронизация пишет в WEEEK от имени создателя токена.",
+    "При включённой настройке «Закрывать карточку, если задачу отметили выполненной в WEEEK»: если задача выполнена в WEEEK раньше, чем в iterion — у неё стоит отметка «выполнена» или она лежит в колонке, названной в строке карты для done, — а карточка не в работе (inbox, backlog, ready или waiting_deps), карточка закрывается принудительно: переходит в done с причиной weeek_completed независимо от остальной карты. В WEEEK при этом ничего не пишется. Карточки в in_progress, awaiting_input, review, blocked и done это правило не трогает. Выход из done синхронизация не откатывает: перенос задачи из колонки done или снятие отметки «выполнена» в WEEEK карточку не переоткрывает, а задача возвращается в состояние карточки. Чтобы вернуть карточку в работу, переоткройте её в iterion. При выключенной настройке правило не работает; перенос задачи в колонку done по-прежнему двигает её карточку по карте.",
   "dialog.unbind":
-    "Привязка и сохранённый токен удаляются, синхронизация прекращается. Карточки и их связи с задачами WEEEK остаются на доске и перестают синхронизироваться; связи снова станут активными, если позже привязать ту же доску. Чтобы вернуть синхронизацию, токен нужно ввести заново.",
+    "Привязка и сохранённый токен удаляются, синхронизация прекращается. Карточки и их связи с задачами WEEEK остаются на доске и перестают синхронизироваться; связи снова станут активными, если позже привязать тот же проект. Чтобы вернуть синхронизацию, токен нужно ввести заново.",
   "dialog.deleteToken":
     "Сохранённый токен удаляется. Привязки ещё нет, поэтому больше ничего не меняется. Чтобы продолжить настройку, введите токен заново.",
+
+  // Blocks, lists, values
+  "block.needsToken": "Сначала сохраните токен.",
+  "block.needsProject": "Сначала выберите проект.",
+  "block.problems": "Проблем в этом блоке: {n}",
+  "states.unavailable":
+    "Состояния нативной доски не прочитались, поэтому правила импорта и карту статусов сейчас править нельзя.",
+  "list.loading": "Список загружается…",
+  "list.showAll": "Показать все: {n}",
+  "list.showLess": "Показать меньше",
+  "list.search": "Поиск…",
+  "list.noMatches": "Ничего не найдено",
+  "common.on": "включено",
+  "common.off": "выключено",
+
+  // Connection
+  "conn.heading": "Подключение",
+  "conn.hint":
+    "Синхронизация работает со всеми досками проекта, в том числе добавленными позже: доска не выбирается.",
+  "conn.change": "Сменить проект",
+  "conn.project": "Проект",
+  "banner.suspended.project":
+    "Приостановлена: выбранного проекта больше нет в списке, который WEEEK отдаёт для этого токена. Смените проект либо возобновите, если доступ вернули.",
+  "suspend.project_unavailable": "проект недоступен",
+  "problem.project_unavailable": "Выбранного проекта больше нет в WEEEK.",
+
+  // Import
+  "import.heading": "Импорт",
+  "import.lead": "Какие задачи проекта становятся карточками и в каком состоянии.",
+  "rule.heading": "Правила: колонка → состояние",
+  "rule.hint":
+    "Задача в колонке, названной в правиле, становится карточкой в состоянии правила. Задача в колонке без правила не импортируется. Правило действует на колонку с таким названием на любой доске проекта.",
+  "rule.order":
+    "Если задача стоит в нескольких колонках разных досок, побеждает первое подходящее правило списка. Порядок меняют стрелками.",
+  "rule.compare": "Названия сравниваются без учёта регистра и крайних пробелов.",
+  "rule.row": "Правило {n}",
+  "rule.column": "Название колонки WEEEK",
+  "rule.state": "Состояние iterion",
+  "rule.add": "Добавить правило",
+  "rule.remove": "Удалить правило {n}: {column} → {state}",
+  "rule.up": "Поднять правило {n}",
+  "rule.down": "Опустить правило {n}",
+  "rule.empty":
+    "Правил нет: ни одна задача не импортируется. Уже связанные карточки продолжают синхронизироваться.",
+  "rule.incomplete": "Выберите и название колонки, и состояние или удалите правило.",
+  "rule.duplicated":
+    "Колонка {column} повторяет правило {n} (состояние {state}): одна колонка не может дать два состояния.",
+  "rule.noColumn":
+    "Колонки с названием {column} нет ни на одной доске проекта: правило ничего не делает, а задачи в переименованной колонке считаются задачами в колонке без правила. Замечено {when}.",
+  "rule.stateGone":
+    "Состояния {state} нет на нативной доске: задачи этого правила ждут и не импортируются. Ждут сейчас: {n}.",
+  "rule.unknownInProject": "В выбранном проекте нет колонки с таким названием: правило ничего бы не делало.",
+  "rule.unverified": "Название не удалось проверить: список колонок не загружен или неполон.",
+  "rule.allBoards": "Действует на всех досках проекта: {n}.",
+  "rule.partialBoards": "Действует на досках: {boards}. На досках {others} колонки с таким названием нет.",
+  "union.loading": "Загружаются названия колонок…",
+  "union.empty": "В проекте нет колонок с названиями. Название можно ввести вручную.",
+  "union.everyBoard": "на всех досках",
+  "union.someBoards": "на {n} из {m} досок",
+  "union.boards": "Доски: {boards}",
+  "union.showBoards": "Показать доски",
+  "union.duplicate":
+    "Две и больше колонок с таким названием на доске {board}: импорт работает, перенос задачи в такую колонку пропускается.",
+  "union.typed": "Использовать введённое название {name} (нет в списке)",
+  "union.incomplete": "Список названий колонок неполон: не прочитаны доски: {boards}.",
+  "union.addedLater":
+    "Доска, добавленная в проект позже, подхватывается, как только на ней появится колонка с таким названием.",
+  "filter.label": "Фильтр по исполнителю",
+  "filter.hint":
+    "Карточку получает только задача, у которой среди исполнителей есть хотя бы один выбранный участник; задача без исполнителя не импортируется. Фильтр проверяется при создании карточки: связанная карточка продолжает синхронизироваться после переназначения задачи.",
+  "filter.members": "Участники",
+  "filter.add": "Добавить участника",
+  "filter.remove": "Убрать участника {name}",
+  "filter.owner": "владелец токена",
+  "filter.gone": "нет в рабочем пространстве WEEEK",
+  "filter.unnamed": "Участник {id}",
+  "filter.noMembers": "Фильтр включён, а участники не выбраны: ни одна задача не импортируется.",
+  "filter.off": "Фильтр выключен: исполнители не важны. Выбранные участники сохраняются.",
+  "filter.ownerPending": "Владелец токена будет выбран при создании привязки.",
+  "filter.ownerMissing":
+    "Владельца токена нет среди участников рабочего пространства: выберите участников сами.",
+  "filter.listEmpty": "В рабочем пространстве нет участников для выбора.",
+  "filter.summary": "Фильтр включён: {members}",
+  "filter.summaryOff": "Фильтр выключен",
+
+  // Statuses
+  "smap.heading": "Статусы",
+  "smap.lead": "Какой колонке WEEEK соответствует состояние карточки, в обе стороны.",
+  "smap.hint":
+    "Перенос карточки меняет колонку задачи, перенос задачи меняет состояние карточки. Задача переносится в колонку с этим названием на своей доске; если на её доске такой колонки нет или их две, перенос пропускается и показан ниже. Названия сравниваются без учёта регистра и крайних пробелов.",
+  "smap.row": "Строка {n}",
+  "smap.state": "Состояние iterion",
+  "smap.column": "Название колонки WEEEK",
+  "smap.add": "Добавить строку",
+  "smap.remove": "Удалить строку {state} ↔ {column}",
+  "smap.incomplete": "Выберите и состояние, и название колонки или удалите строку.",
+  "smap.stateDuplicated": "Состояние {state} уже сопоставлено с колонкой {column}.",
+  "smap.columnDuplicated": "Колонка {column} уже сопоставлена с состоянием {state}.",
+  "smap.noColumn":
+    "Колонки с названием {column} нет ни на одной доске: строка не действует. Карточек в состоянии {state} без колонки: {n}. Замечено {when}.",
+  "smap.stateGone": "Состояния {state} нет на нативной доске: строка не действует. Задач без состояния: {n}.",
+  "smap.unknownInProject": "В выбранном проекте нет колонки с таким названием: строка не действовала бы.",
+  "smap.duplicateColumn":
+    "Две и больше колонок с таким названием на доске {board}: перенос задачи в такую колонку пропускается.",
+  "smap.empty":
+    "Карта пуста: между колонками ничего не переносится ни в одну сторону; остальные настройки работают.",
+  "smap.unmappedStates": "Состояния без колонки",
+  "smap.unmappedColumns": "Названия колонок без состояния",
+  "smap.inertHint":
+    "Несопоставленное инертно: карточка в несопоставленном состоянии ничего не двигает в WEEEK, а задача в несопоставленной колонке не двигает карточку.",
+  "smap.doneMarker": "Колонка завершения",
+  "smap.doneMarkerHint": "Карточка, перешедшая в done, переносит задачу в колонку этой строки.",
+  "smap.noDone":
+    "Ни одна колонка не сопоставлена с done: задача считается выполненной в WEEEK только по отметке «выполнена».",
+  "smap.markCompleted": "Ставить в WEEEK отметку «выполнена», когда карточка уходит в done",
+  "smap.markCompleted.hint":
+    "По умолчанию выключено. Когда включено, уход карточки в done ставит отметку «выполнена», а переоткрытие её снимает. Когда выключено, синхронизация отметку не трогает. Перенос задачи по карте от этого не зависит.",
+  "smap.closeCompleted": "Закрывать карточку, если задачу отметили выполненной в WEEEK",
+  "smap.closeCompleted.hint":
+    "По умолчанию включено. Карточка, которая не в работе, переходит в done, когда задачу выполнили в WEEEK; включение закрывает все такие карточки на ближайшем проходе.",
+  "skips.heading": "Пропущенные переносы",
+  "skips.lead":
+    "Карточка перенесена, а её задача нет: на её доске нет колонки с таким названием или их две. Добавьте колонку или переименуйте лишнюю; ближайший проход перенесёт задачу.",
+  "skips.item": "Задача №{task}, доска «{board}», колонка «{column}»: {reason}",
+  "skips.absent": "на доске нет такой колонки",
+  "skips.ambiguous": "на доске две и больше таких колонок",
+
+  // Tags ↔ labels
+  "tags.heading": "Теги ↔ метки",
+  "tags.lead": "Какие теги WEEEK и метки iterion согласуются, в обе стороны.",
+  "tags.hint":
+    "Синхронизируются только сопоставленные теги и метки; остальные не читаются и не меняются. Добавление и снятие идут в обе стороны. Если за проход изменились обе стороны, побеждает WEEEK. Новая карточка получает метки по сопоставленным тегам задачи.",
+  "tags.row": "Строка {n}",
+  "tags.tag": "Тег WEEEK",
+  "tags.label": "Метка iterion",
+  "tags.add": "Добавить строку",
+  "tags.remove": "Удалить строку {tag} ↔ {label}",
+  "tags.idSuffix": "№{id}",
+  "tags.empty": "Карта пуста: теги и метки не синхронизируются.",
+  "tags.listEmpty": "В рабочем пространстве нет тегов.",
+  "tags.incomplete": "Выберите и тег, и метку или удалите строку.",
+  "tags.tagDuplicated": "Тег {tag} уже сопоставлен с меткой {label}.",
+  "tags.labelDuplicated": "Метка {label} уже сопоставлена с тегом {tag}.",
+  "tags.gone":
+    "Тега нет в рабочем пространстве WEEEK: строка не действует, а метка остаётся на карточках, пока вы не удалите строку.",
+  "tags.trigger":
+    "Метка {label} запускает бота: тег, поставленный в WEEEK любым, у кого есть доступ к проекту, запустит его на карточке.",
+  "tags.triggerNote":
+    "Метка, за которой следит подписка бота, запускает бота каждый раз, когда WEEEK ставит тег; экран не знает, за какими метками следят. Безопаснее подписка с одноразовостью.",
+
+  // Comments
+  "comments.heading": "Комментарии",
+  "comments.lead":
+    "Какие комментарии переносятся между карточкой и задачей. Оба направления выключены, пока вы их не включите.",
+  "comments.fromWeeek": "Из WEEEK в iterion",
+  "comments.fromWeeek.hint":
+    "Новый комментарий WEEEK появляется на связанной карточке с подписью «WEEEK · имя». Имя берётся из списка участников рабочего пространства, прочитанного при последнем сохранении настроек; автор, появившийся позже, подписан коротким идентификатором до следующего сохранения. При создании карточки копируются существующие комментарии задачи; дальше — только написанные после включения. Правки и удаления не синхронизируются.",
+  "comments.toWeeek": "Из iterion в WEEEK",
+  "comments.toWeeek.hint":
+    "Комментарии карточек, людей и ботов, пишутся в задачу в WEEEK от имени владельца токена; префикс показывает, кто их написал. Уходят только комментарии, написанные после включения. Служебные комментарии диспетчера не уходят.",
+  "comments.since": "Переносятся комментарии, написанные с {when}.",
+  "comments.prefix": "Шаблон префикса",
+  "comments.prefix.hint":
+    "Ставится в начало каждого комментария, уходящего в WEEEK. Пусто — умолчание; отключить префикс нельзя. Смена влияет только на комментарии, которые уйдут позже.",
+  "comments.prefix.default": "[iterion · {{bot}}] ",
+  "comments.prefix.insert": "Вставить {variable}",
+  "comments.var.bot": "имя бота; у комментария человека — «human»",
+  "comments.var.author": "автор комментария",
+  "comments.var.state": "состояние карточки на момент отправки",
+  "comments.prefix.escape": "Чтобы получить буквальные две фигурные скобки, напишите четыре открывающих.",
+  "comments.prefix.example":
+    "Шаблон [iterion · {{bot}}] даёт «[iterion · bugfix] текст» для комментария бота bugfix.",
+  "comments.prefix.onlyTo":
+    "Префикс относится только к комментариям, уходящим в WEEEK; пока направление выключено, он сохраняется.",
+  "comments.summary": "Из WEEEK: {a}. В WEEEK: {b}. Префикс: {prefix}.",
+  "comments.summary.off": "Комментарии не синхронизируются.",
+
+  // State
+  "health.partial": "Синхронизировано с пропусками",
+  "banner.partial": "Последний проход обработал не всё: {n}. Неудавшееся повторится на следующем проходе.",
+  "failures.heading": "Не обработано в последнем проходе",
+  "failures.board": "Доска «{board}» не прочитана.",
+  "failures.task": "Запись по задаче №{task} не удалась.",
+  "failures.comments": "Комментарии задачи №{task} не прочитаны или не записаны.",
+  "failures.capability":
+    "Вызов {operation} отключён на этот проход: WEEEK ответил не так, как ждёт синхронизация.",
+  "failures.resource": "Список тегов WEEEK не прочитан: теги и метки в этом проходе пропущены.",
+  "failures.unknown": "{kind}: {operation}",
+  "failures.reason": "Причина: {reason}",
+  "failures.detail": "Сообщение сервера: {message}",
+  "class.unknown": "Класс {class}",
+  "banner.degradedRows":
+    "Строк без колонки или без состояния: {n}. Они не действуют и отмечены в блоках «Импорт» и «Статусы».",
+  "banner.skips":
+    "Пропущено переносов из-за того, что на доске нет такой колонки или их две: {n}. Список — в блоке «Статусы».",
+  "status.cursor": "Шаг комментариев не обработал задачу №{task} целиком; следующий проход продолжит с неё.",
+
+  // Dialogs, card, violations
+  "dialog.enable.title": "Начать импорт задач проекта «{project}»?",
+  "dialog.enable.scopeAll":
+    "Первый проход читает все доски проекта, в том числе добавленные позже, и создаёт карточку для каждой незавершённой задачи, которая лежит в колонке из правил и проходит фильтр по исполнителю, включая подзадачи; завершённые задачи пропускаются. Правила: {rules}. {filter}. Предпросмотра нет: число карточек равно числу таких задач.",
+  "dialog.enable.scopeNoRules":
+    "Правил импорта нет, поэтому карточки не создаются; уже связанные карточки продолжают синхронизироваться.",
+  "dialog.enable.scopeNoMembers":
+    "Фильтр по исполнителю включён, а участники не выбраны, поэтому карточки не создаются; уже связанные карточки продолжают синхронизироваться.",
+  "dialog.enable.copy": "Комментарии каждой задачи копируются на её новую карточку.",
+  "dialog.enable.writes":
+    "Синхронизация пишет в WEEEK от имени владельца токена: колонки по карте статусов и, как настроено выше, отметку «выполнена», теги и комментарии.",
+  "dialog.enable.confirm": "Включить",
+  "dialog.project.title": "Перейти на проект «{project}»?",
+  "dialog.project.body":
+    "Карточки прежнего проекта остаются на нативной доске обычными карточками и перестают синхронизироваться; ничего не удаляется. Правила, статусы и теги хранятся по названию: название, которого нет в новом проекте, делает строку недействующей. Первый проход на новом проекте создаёт карточку для каждой незавершённой задачи в колонке из правил, прошедшей фильтр; задача, перенесённая в этот проект, остаётся при своей единственной карточке. Если вернуться на прежний проект, его карточки снова синхронизируются. Предпросмотра нет. Синхронизация пишет в WEEEK от имени владельца токена.",
+  "dialog.project.confirm": "Сохранить и перейти",
+  "dialog.widen.title": "Импортировать больше задач?",
+  "dialog.widen.body":
+    "После этого сохранения под импорт подходит больше открытых задач проекта: {changes}. Ближайший проход включённой синхронизации создаст карточки сразу для всех. Предпросмотра нет.",
+  "widen.filterOff": "фильтр по исполнителю выключен",
+  "widen.members": "в фильтр добавлены участники",
+  "widen.rules": "добавлены правила импорта",
+  "dialog.widen.confirm": "Сохранить",
+  "dialog.commentsTo.title": "Писать комментарии в WEEEK?",
+  "dialog.commentsTo.body":
+    "С ближайшего прохода новые комментарии связанных карточек, людей и ботов, пишутся в их задачи в WEEEK от имени владельца токена с префиксом по шаблону. Комментарии, существовавшие до включения, не уходят. Правки и удаления не синхронизируются.",
+  "dialog.commentsTo.confirm": "Сохранить и включить",
+  "card.labels": "Метки, согласованные с тегами WEEEK: {labels}.",
+  "card.comments": "Комментариев перенесено между карточкой и WEEEK: {n}.",
+  "violation.member_not_found": "Участника {member} нет в рабочем пространстве WEEEK.",
+  "violation.owner_not_found":
+    "Владельца токена нет среди участников рабочего пространства: выберите участников или сохраните пустой список.",
+  "violation.tag_not_found": "Тега {tag} нет в рабочем пространстве WEEEK.",
+  "violation.comment_prefix_invalid": "Шаблон префикса недопустим: {detail}",
 };
 
 type Prefixed<T> = { [K in keyof T as `weeek.${K & string}`]: T[K] };

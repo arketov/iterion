@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -63,7 +64,23 @@ func newMongoHarness(t *testing.T, client *mongo.Client, ctx context.Context) (*
 	if err := s.EnsureSchema(ctx); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
-	return &harness{store: s, ctx: ctx, clock: clk}, db
+	raw := func(t *testing.T, key string) map[string]any {
+		t.Helper()
+		doc, err := db.Collection(CollectionName).FindOne(ctx, bson.M{"_id": key}).Raw()
+		if err != nil {
+			t.Fatalf("read the document %q: %v", key, err)
+		}
+		text, err := bson.MarshalExtJSON(doc, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(text, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	return &harness{store: s, ctx: ctx, clock: clk, raw: raw}, db
 }
 
 // The contract suite on Mongo (layer К, row НФТ-3.1): the same checks as the
@@ -80,8 +97,8 @@ func TestBindingMongo_IdentifiersAreInt64InTheDocument(t *testing.T) {
 	client, ctx := mongoEnv(t)
 	h, db := newMongoHarness(t, client, ctx)
 	s := Settings{
-		ProjectID: 5, BoardID: MaxID, // 5 would fit an int32: it must still be int64
-		Mapping: []MapRow{{State: "backlog", ColumnID: 7}, {State: "done", ColumnID: MaxID}},
+		ProjectID: 5, // would fit an int32: it must still be int64
+		TagMap:    []TagRow{{TagID: 7, Label: "seven"}, {TagID: MaxID, Label: "max"}},
 	}
 	if _, err := h.store.Create(ctx, "a", s); err != nil {
 		t.Fatal(err)
@@ -91,8 +108,8 @@ func TestBindingMongo_IdentifiersAreInt64InTheDocument(t *testing.T) {
 	}
 	pass := h.mustClaim(t, "a", "o", h.clock.Now())
 	r := errResult(h.clock.Now())
-	r.Degraded = Replace(Degraded{Rows: []DegradedRow{{State: "done", ColumnID: 8, Reason: DegradedColumnMissing, Since: h.clock.Now()}}})
-	r.Names = &Names{Columns: map[int64]string{7: "Seven"}}
+	r.Degraded = Replace(Degraded{Skips: []DegradedSkip{{TaskID: 8, ColumnName: "Done", Reason: SkipColumnAbsent}}})
+	r.Names = &Names{Tags: map[int64]string{7: "Seven"}}
 	h.record(t, "a", pass, r)
 
 	var raw bson.Raw
@@ -106,19 +123,18 @@ func TestBindingMongo_IdentifiersAreInt64InTheDocument(t *testing.T) {
 		}
 	}
 	wantInt64(raw.Lookup("project_id"), "project_id")
-	wantInt64(raw.Lookup("board_id"), "board_id")
-	rows, err := raw.Lookup("mapping").Array().Values()
+	rows, err := raw.Lookup("tag_map").Array().Values()
 	if err != nil || len(rows) != 2 {
-		t.Fatalf("mapping: %v %v", rows, err)
+		t.Fatalf("tag map: %v %v", rows, err)
 	}
 	for _, row := range rows {
-		wantInt64(row.Document().Lookup("column_id"), "mapping column_id")
+		wantInt64(row.Document().Lookup("tag_id"), "tag map tag_id")
 	}
-	deg, err := raw.Lookup("degraded", "rows").Array().Values()
+	deg, err := raw.Lookup("degraded", "skips").Array().Values()
 	if err != nil || len(deg) != 1 {
-		t.Fatalf("degraded rows: %v %v", deg, err)
+		t.Fatalf("degraded skips: %v %v", deg, err)
 	}
-	wantInt64(deg[0].Document().Lookup("column_id"), "degraded column_id")
+	wantInt64(deg[0].Document().Lookup("task_id"), "degraded task_id")
 	for _, f := range []string{"created_at", "updated_at", "last_synced_at", "sync_lease_until"} {
 		if v := raw.Lookup(f); v.Type != bson.TypeDateTime {
 			t.Errorf("%s is stored as BSON %s, want a date", f, v.Type)
@@ -166,17 +182,17 @@ func TestBindingMongo_FieldWrittenOutsideTheStoreSurvivesEveryOperation(t *testi
 	}{
 		{"Enable", func() { h.store.Enable(ctx, "a") }},
 		{"UpdateSettings", func() { h.store.UpdateSettings(ctx, "a", validSettings()) }},
-		{"UpdateSettings with a new board", func() {
+		{"UpdateSettings with a new project", func() {
 			s := validSettings()
-			s.BoardID = 9
+			s.ProjectID = 9
 			h.store.UpdateSettings(ctx, "a", s)
 		}},
-		{"Claim", func() { h.store.Claim(ctx, "a", time.Time{}, now, "o") }},
+		{"Claim", func() { h.store.Claim(ctx, "a", time.Time{}, now, "o", LeaseTTL) }},
 		{"RecordResult", func() {
-			h.store.RecordResult(ctx, "a", PassRef{Owner: "o", ProjectID: 101, BoardID: 9}, errResult(now))
+			h.store.RecordResult(ctx, "a", PassRef{Owner: "o", ProjectID: 9}, errResult(now))
 		}},
 		{"Suspend", func() {
-			h.store.Suspend(ctx, "a", PassRef{Owner: "o", ProjectID: 101, BoardID: 9}, SuspendedToken, now)
+			h.store.Suspend(ctx, "a", PassRef{Owner: "o", ProjectID: 9}, SuspendedToken, now)
 		}},
 		{"Release", func() { h.store.Release(ctx, "a", "o") }},
 		{"ClearSuspension", func() { h.store.ClearSuspension(ctx, "a", SuspendedToken) }},

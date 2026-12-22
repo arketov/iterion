@@ -1,9 +1,10 @@
 // Package ops is the operations of the WEEEK binding the operator asks for:
 // read the state document, enter or replace the token, list the projects, the
-// boards and the columns of the workspace, create and replace the settings,
-// enable (and resume), disable and delete. The REST handlers of pkg/weeek/api
-// and the commands of the CLI call these and nothing below them; a pass of the
-// sync (pkg/weeek/reconcile) shares nothing with them but the stores.
+// column names of a project, the members and the tags of the workspace, create
+// and replace the settings, enable (and resume), disable and delete. The REST
+// handlers of pkg/weeek/api and the commands of the CLI call these and nothing
+// below them; a pass of the sync (pkg/weeek/reconcile) shares nothing with them
+// but the stores and the union of the column names.
 //
 // Contracts: contracts.md, "Операции и их воплощения", "Документ состояния",
 // "Сохранение настроек", "Каталог ошибок". An operation answers a typed error
@@ -65,7 +66,7 @@ type Deps struct {
 	// NewClient builds the client of one operation over the opener of the
 	// saved token (nil for the check of a candidate). The default is the real
 	// client over Client; tests may supply the in-memory twin.
-	NewClient func(opener token.Opener) client.API
+	NewClient func(opener token.Opener) client.ProjectAPI
 }
 
 // Ops is the set of operations of one process.
@@ -143,7 +144,7 @@ func (o *Ops) tokens(key string) (*token.Manager, error) {
 }
 
 // newClient builds the client of one operation.
-func (o *Ops) newClient(opener token.Opener) client.API {
+func (o *Ops) newClient(opener token.Opener) client.ProjectAPI {
 	if o.d.NewClient != nil {
 		return o.d.NewClient(opener)
 	}
@@ -156,7 +157,7 @@ func (o *Ops) newClient(opener token.Opener) client.API {
 
 // closeClient releases the connections of a client that has something to
 // release.
-func closeClient(c client.API) {
+func closeClient(c client.ProjectAPI) {
 	if cl, ok := c.(interface{ Close() }); ok {
 		cl.Close()
 	}

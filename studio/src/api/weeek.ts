@@ -1,4 +1,4 @@
-// WEEEK board sync — the typed client of the binding routes R1–R10
+// WEEEK sync — the typed client of the binding routes R1–R3 and R5–R12
 // (spec/contracts.md, "Маршруты"). Mirrors the REST family
 // /api/teams/{id}/weeek-binding served by the integration package; the
 // schemas come from the generated ./schema types, never repeated by hand.
@@ -25,24 +25,33 @@ import { ApiError, request } from "./client";
 type Schemas = components["schemas"];
 
 export type WeeekViolation = Schemas["WeeekViolation"];
-export type WeeekMapRow = Schemas["WeeekMapRow"];
-export type WeeekMapRowInput = Schemas["WeeekMapRowInput"];
 export type WeeekPass = Schemas["WeeekPass"];
+/** One thing the last pass did not process (the failures list of a pass). */
+export type WeeekPassFailure = Schemas["WeeekFailure"];
 export type WeeekCounters = Schemas["WeeekCounters"];
 export type WeeekError = Schemas["WeeekError"];
+export type WeeekBlockerSkipSet = Schemas["WeeekBlockerSkipSet"];
+export type WeeekProject = Schemas["WeeekProject"];
+export type WeeekColumn = Schemas["WeeekColumn"];
+export type WeeekColumnBoard = Schemas["WeeekColumnBoard"];
+export type WeeekColumns = Schemas["WeeekColumns"];
+export type WeeekUnreadBoard = Schemas["WeeekUnreadBoard"];
+export type WeeekMember = Schemas["WeeekMember"];
+export type WeeekTag = Schemas["WeeekTag"];
+export type WeeekSettings = Schemas["WeeekSettings"];
+export type WeeekImportRule = Schemas["WeeekImportRule"];
+export type WeeekStatusRow = Schemas["WeeekStatusRow"];
+export type WeeekTagRow = Schemas["WeeekTagRow"];
+export type WeeekAssignee = Schemas["WeeekAssignee"];
 export type WeeekDegraded = Schemas["WeeekDegraded"];
 export type WeeekDegradedRow = Schemas["WeeekDegradedRow"];
-export type WeeekBlockerSkipSet = Schemas["WeeekBlockerSkipSet"];
-export type WeeekSettings = Schemas["WeeekSettings"];
-export type WeeekProject = Schemas["WeeekProject"];
-export type WeeekBoard = Schemas["WeeekBoard"];
-export type WeeekColumn = Schemas["WeeekColumn"];
+export type WeeekDegradedSkip = Schemas["WeeekDegradedSkip"];
 export type WeeekErrorBody = Schemas["WeeekErrorBody"];
 
 /**
- * The binding as the state document carries it. The generated schema cannot
- * express a nullable number, but `cards_with_conflict` is `null` when the
- * native board did not answer ("unknown", never "zero").
+ * The binding as the screen reads it. The generated schema types
+ * `cards_with_conflict` as a number; the contract has `null` when the native
+ * board did not answer ("unknown", never "zero").
  */
 export type WeeekBinding = Omit<Schemas["WeeekBinding"], "cards_with_conflict"> & {
   cards_with_conflict: number | null;
@@ -59,8 +68,8 @@ export interface WeeekStateDocument {
 }
 
 /** The health readings the screen knows; any other string is shown as is. */
-export const KNOWN_HEALTH = ["disabled", "waiting", "ok", "pass_error", "suspended"] as const;
-export const KNOWN_SUSPEND_REASONS = ["token", "board_unavailable", "write_unconfirmed"] as const;
+export const KNOWN_HEALTH = ["disabled", "waiting", "ok", "partial", "pass_error", "suspended"] as const;
+export const KNOWN_SUSPEND_REASONS = ["token", "project_unavailable", "write_unconfirmed"] as const;
 
 const base = (teamKey: string) => `/teams/${encodeURIComponent(teamKey)}/weeek-binding`;
 
@@ -102,20 +111,28 @@ export async function listWeeekProjects(teamKey: string): Promise<WeeekProject[]
   return res.projects ?? [];
 }
 
-/** R4 — the boards of a project. */
-export async function listWeeekBoards(teamKey: string, projectID: number): Promise<WeeekBoard[]> {
-  const res = await request<{ boards?: WeeekBoard[] }>(
-    `${base(teamKey)}/boards?project_id=${encodeURIComponent(String(projectID))}`,
+/**
+ * R5 — the column names of every board of a project: one entry per name, with
+ * the boards that have it. `complete: false` names the boards that were not
+ * read.
+ */
+export async function listWeeekColumns(teamKey: string, projectID: number): Promise<WeeekColumns> {
+  const res = await request<Partial<WeeekColumns>>(
+    `${base(teamKey)}/columns?project_id=${encodeURIComponent(String(projectID))}`,
   );
-  return res.boards ?? [];
+  return { columns: res.columns ?? [], complete: res.complete !== false, unread_boards: res.unread_boards ?? [] };
 }
 
-/** R5 — the columns of a board. */
-export async function listWeeekColumns(teamKey: string, boardID: number): Promise<WeeekColumn[]> {
-  const res = await request<{ columns?: WeeekColumn[] }>(
-    `${base(teamKey)}/columns?board_id=${encodeURIComponent(String(boardID))}`,
-  );
-  return res.columns ?? [];
+/** R11 — the members of the workspace; `owner` marks the token's owner. */
+export async function listWeeekMembers(teamKey: string): Promise<WeeekMember[]> {
+  const res = await request<{ members?: WeeekMember[] }>(`${base(teamKey)}/members`);
+  return res.members ?? [];
+}
+
+/** R12 — the tags of the workspace. */
+export async function listWeeekTags(teamKey: string): Promise<WeeekTag[]> {
+  const res = await request<{ tags?: WeeekTag[] }>(`${base(teamKey)}/tags`);
+  return res.tags ?? [];
 }
 
 /** R6 — create the binding, switched off. */

@@ -107,6 +107,52 @@ func TestErrorTexts_MatchGoldenG5(t *testing.T) {
 		add("misconfigured_not_public_host", projects(cl))
 	}
 
+	{
+		// The gate of the comment read, closed by two events: the call it
+		// refuses is the error of the capability.
+		f := commentsFixture(t)
+		f.w.SetContract(client.CapCommentsRead, weeektest.CommentsReadNoEndpoint)
+		cl := f.client()
+		_, event := cl.Comments(ctx, 1)
+		_, _ = cl.Comments(ctx, 1)
+		_, closed := cl.Comments(ctx, 1)
+		add("contract_unconfirmed_gate", closed)
+		add("comments_not_found", event)
+	}
+	{
+		f := newFixture(t, 1)
+		f.w.AddTag(weeektest.TagSpec{ID: 1, Title: "a"})
+		f.w.SetContract(client.CapTagsWrite, weeektest.TagsWriteSideEffect)
+		cl := f.client()
+		task, _ := f.w.Task(1)
+		if err := cl.SetTags(ctx, 1, []int64{1}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := cl.Confirm(ctx, 1, bid, client.Expect{TagsSet: true, Tags: []int64{1},
+			Guard: &client.Guard{Title: task.Title, Description: task.Description, Column: colTodo}})
+		add("contract_unconfirmed_side_write", err)
+	}
+	{
+		f := commentsFixture(t)
+		f.w.SetContract(client.CapCommentsWrite, weeektest.CommentsWriteNoEndpoint)
+		_, err := f.client().CreateComment(ctx, 1, "x")
+		add("comment_write_refused", err)
+	}
+	{
+		f := newFixture(t, 1)
+		f.w.SetContract(client.CapTagsWrite, weeektest.TagsWriteNoChange)
+		cl := f.client()
+		if err := cl.SetTags(ctx, 1, []int64{1}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := cl.Confirm(ctx, 1, bid, client.Expect{TagsSet: true, Tags: []int64{1}})
+		add("tags_write_unconfirmed", err)
+	}
+	{
+		f := newFixture(t, 1)
+		add("misconfigured_read_concurrency", projects(f.clientWith(f.tm, map[string]string{client.EnvReadConcurrency: "0"})))
+	}
+
 	got := strings.Join(lines, "\n") + "\n"
 	if *updateGolden {
 		if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
