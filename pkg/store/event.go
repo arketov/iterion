@@ -81,6 +81,24 @@ const (
 	// NON-BLOCKING async question (ADR-081) — see IsAsyncHumanInput.
 	asyncEventDataKey           = "async"
 	EventRunResumed   EventType = "run_resumed"
+	// EventRunWarmHeld marks a run paused at a human gate that its runner
+	// keeps warm (ADR-183): sandbox and slot up, so an answer continues it in
+	// place. Data:
+	//   - until: RFC3339 end of the window, when the run is parked
+	//   - node_id, interaction_id: the pause it waits on
+	//   - pool: the runner pool whose capacity it takes ("" = default)
+	EventRunWarmHeld EventType = "run_warm_held"
+	// EventRunWarmReleased ends a warm hold. Data:
+	//   - outcome: continued (the answer resumed it in place) | expired |
+	//     evicted (a launch waited for capacity) | drained (its runner
+	//     stopped) | superseded (the run moved: a cold resume, a rewind) |
+	//     cancelled | refused (the continuation was refused before any
+	//     write)
+	//   - held_ms: how long it was held
+	// Every outcome but continued parks the run as a pause did before
+	// ADR-183: scratch banked, sandbox and slot freed; the answer then
+	// resumes it cold.
+	EventRunWarmReleased EventType = "run_warm_released"
 	// EventRunResumeOverride is the audit marker for an explicit --force
 	// resume that accepted changed workflow or shared-bundle identity.
 	// Data: workflow_changed, bundle_changed, previous/current hashes.
@@ -175,6 +193,32 @@ const (
 	//     resume publish) or "redelivery" (a checkpoint with no resume spec)
 	//   - repo_url / repo_sha: what the clone was re-anchored on
 	EventRunWorkspaceReset EventType = "run_workspace_reset"
+	// EventGitGatewayRefused records a push the run's git gateway refused
+	// (pkg/gitgateway): the forge received nothing of it. Data:
+	//   - ref / old / new: the refused command; empty when the refusal
+	//     concerns the whole push service (a none allowance)
+	//   - reason: why, as the agent's git printed it after "iterion gateway:"
+	EventGitGatewayRefused EventType = "git_gateway_refused"
+	// EventGitGatewayPushed records a ref the run's git gateway forwarded to
+	// the forge after its policy and fast-forward proof, and the forge
+	// confirmed (`ok <ref>` in its status report). Data: ref / old / new, and
+	// status — the forge's HTTP status for the push.
+	EventGitGatewayPushed EventType = "git_gateway_pushed"
+	// EventGitGatewayNotPushed records a ref the run's git gateway forwarded
+	// to the forge that the forge did not confirm. Data: ref / old / new,
+	// status, and reason — the forge's own refusal (`ng`), a failed unpack,
+	// another HTTP status, or a status report the gateway could not read.
+	EventGitGatewayNotPushed EventType = "git_gateway_not_pushed"
+	// EventSecretRefreshRefused records a re-read of a run's secret from its
+	// store record — at claim, or mid-run — whose value the runner did not
+	// deliver: it carries a GitHub- or GitLab-issued token of a kind the
+	// launch value, which the run vetter judged, did not carry. The run keeps
+	// the value it holds. Data:
+	//   - secret: the secret's name
+	//   - stage: claim, file, sandbox_file or git_credential
+	//   - reason: the refusal, naming the issuer and the token's prefix,
+	//     never the value
+	EventSecretRefreshRefused EventType = "secret_refresh_refused"
 	// EventRunWorkspaceBankRestored marks a re-executing repo-backed run being
 	// put back on the commits its earlier attempt banked (the storage branch
 	// on the run doc) or parked (a run_bank_attempt ref), instead of starting

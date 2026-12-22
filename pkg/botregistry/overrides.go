@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arketov/iterion/internal/yamlx"
 	"github.com/gofrs/flock"
+	"github.com/arketov/iterion/internal/yamlx"
 	"gopkg.in/yaml.v3"
 
 	"github.com/arketov/iterion/pkg/dsl/parser"

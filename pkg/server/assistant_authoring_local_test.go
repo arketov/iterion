@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/internal/gittest"
+	"github.com/arketov/iterion/internal/hometest"
 	"github.com/arketov/iterion/pkg/botregistry"
 	"github.com/arketov/iterion/pkg/bundle"
 	"github.com/arketov/iterion/pkg/runview"
@@ -352,6 +353,7 @@ func TestAuthoringLocalInterruptedRecordsAreNotReplayed(t *testing.T) {
 	}
 }
 func TestAuthoringLocalCrossProcessLock(t *testing.T) {
+	t.Parallel()
 	if path := os.Getenv("ITERION_AUTHORING_LOCK_CHILD"); path != "" {
 		fmt.Println("ready")
 		// The two child budgets carry DIFFERENT properties:
@@ -396,7 +398,7 @@ func TestAuthoringLocalCrossProcessLock(t *testing.T) {
 	runChild := func(expect string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAuthoringLocalCrossProcessLock$")
-		cmd.Env = append(os.Environ(), "ITERION_AUTHORING_LOCK_CHILD="+path, "ITERION_AUTHORING_LOCK_EXPECT="+expect)
+		cmd.Env = append(os.Environ(), hometest.ChildHomeEnv(t), "ITERION_AUTHORING_LOCK_CHILD="+path, "ITERION_AUTHORING_LOCK_EXPECT="+expect)
 		pipe, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)

@@ -349,16 +349,14 @@ func (s *Server) finishedForksByIssue(ctx context.Context, rs store.RunStore) ma
 	// Projected: this index is memoized for a TTL, so without it the text of
 	// every finished fork's unit stays reachable long after the request that
 	// built it — retention a listing does not even have. Its consumers read
-	// ID / WorkDir / CreatedAt.
-	load := rs.LoadRun
-	if lister := store.AsRunListingStore(rs); lister != nil {
-		load = lister.LoadRunForListing
-	}
+	// ID / WorkDir / CreatedAt. Each run is read as a listed record
+	// (store.ObserveListedRun), so a protocol-1 fork is indexed like any other.
 	for _, id := range ids {
-		r, err := load(ctx, id)
-		if err != nil || r == nil {
+		listed, err := store.ObserveListedRun(ctx, rs, id, store.ListingProjection())
+		if err != nil {
 			continue
 		}
+		r := listed.Run
 		if r.ForkedFrom == "" || r.Source == nil || r.Source.IssueID == "" {
 			continue
 		}
@@ -793,10 +791,12 @@ func (s *Server) launchTicketNow(ctx context.Context, teamID string, from launch
 		return "", fmt.Errorf("ticket %s: %w: %w", iss.ID, errTicketRoutingUnresolved, policyErr)
 	}
 	// The integration's var layers around the card's bot_args, the operator's
-	// names trusted — the board dispatcher's composition (#2665 item 1).
+	// names trusted — the board dispatcher's composition (#2665 item 1). A
+	// card carrying its own invocation vars (lc.OwnVars, the spine's marker)
+	// skips cfg.LaunchVars; the operator layer stays live and wins.
 	var trustedVars []string
 	if integration != nil {
-		lc.Vars, trustedVars = applyCardIntegrationVarLayers(lc.Vars, *integration, func(format string, args ...any) {
+		lc.Vars, trustedVars = applyCardIntegrationVarLayers(lc.Vars, *integration, lc.OwnVars, func(format string, args ...any) {
 			s.logger.Warn("pipeline admission: ticket "+iss.ID+": "+format, args...)
 		})
 	}
@@ -822,6 +822,11 @@ func (s *Server) launchTicketNow(ctx context.Context, teamID string, from launch
 	launchVars, err := s.withoutCardGrant(teamID, lc.Vars)
 	if err == nil && teamID != "" {
 		launchVars, minted, err = s.applyPRLaunchContext(ctx, teamID, "", iss.Bot, launchVars, nil)
+	}
+	// A ticket naming no pull request gets the repo read grant of its
+	// repository on the integration it names, for a bot declaring a run read.
+	if err == nil && minted == "" && teamID != "" && integration != nil {
+		launchVars, minted, err = s.injectRepoGrant(ctx, teamID, "", iss.Bot, hostOfURL(integration.ForgeBaseURL), boardCardRepoIdentity(integration, lc), launchVars, nil, store.RunTrustDefault)
 	}
 	if err != nil {
 		s.logger.Warn("pipeline admission: ticket %s: %v", iss.ID, err)
@@ -928,7 +933,7 @@ func (s *Server) launchTicketNow(ctx context.Context, teamID string, from launch
 	// fund — the very tier this lane never consulted before (Background
 	// carries no owner).
 	launchCtx := store.WithIdentity(context.WithoutCancel(ctx), teamID, pipelineBoardLaunchActor)
-	res, err := s.launchRunWith(launchCtx, runs, from, spec)
+	res, err := s.launchRunWith(launchCtx, runs, from.pushing(gitPushLanePipeline, bot.Launch.Manifest), spec)
 	if err != nil {
 		if !runview.RunMayHaveStarted(err) {
 			s.revokeUnlaunchedGrant(minted)

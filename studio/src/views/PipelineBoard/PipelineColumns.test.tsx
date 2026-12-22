@@ -751,6 +751,7 @@ describe("card actions (delete / pause / resume / reset / stop)", () => {
       run_id: "r1",
       issue_id: "iss-3",
       status: "running",
+      pausable: true,
     });
     const paused = makeCard({
       column_id: "in_progress",
@@ -870,8 +871,20 @@ describe("action helpers", () => {
 
   it("canPauseRun / canResumeRun: gated on the exact live status", () => {
     expect(
-      canPauseRun(makeCard({ column_id: "in_progress", run_id: "r1", status: "running" })),
+      canPauseRun(
+        makeCard({ column_id: "in_progress", run_id: "r1", status: "running", pausable: true }),
+      ),
     ).toBe(true);
+    // Running but not deliverable from this server (detached / cloud /
+    // foreign process): the server would 409, so no Pause is offered.
+    expect(
+      canPauseRun(
+        makeCard({ column_id: "in_progress", run_id: "r1", status: "running", pausable: false }),
+      ),
+    ).toBe(false);
+    expect(
+      canPauseRun(makeCard({ column_id: "in_progress", run_id: "r1", status: "running" })),
+    ).toBe(false);
     expect(
       canPauseRun(makeCard({ column_id: "in_progress", run_id: "r1", status: "paused_waiting_human" })),
     ).toBe(false);

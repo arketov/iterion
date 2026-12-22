@@ -12,6 +12,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
+import { useServerInfoStore } from "@/store/serverInfo";
+import { WEEEK_PAGE_PATH } from "@/views/Board/weeek/boardEntry";
+import { t as weeekT } from "@/views/Board/weeek/texts";
 import { SourceCard } from "./SourceCard";
 import { SourceDetail } from "./SourceDetail";
 import {
@@ -42,6 +45,9 @@ export default function SourcesView() {
     queryKey: ["sources"],
     queryFn: listSources,
   });
+  // The WEEEK board sync sits next to the other project trackers (Jira, Linear).
+  // It is a sub-page of the board, so it follows the board's availability.
+  const weeekAvailable = useServerInfoStore((s) => !!s.info?.native_tracker_enabled);
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -162,6 +168,27 @@ export default function SourcesView() {
           {shown.map((s) => (
             <SourceCard key={s.id} source={s} onOpen={() => setParam("source", s.id)} />
           ))}
+          {weeekAvailable && (
+            <Card className="flex flex-col gap-1" data-testid="weeek-source-card">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-md)] bg-accent-soft text-xs font-semibold text-fg-default"
+                >
+                  W
+                </span>
+                <span className="text-sm font-medium text-fg-default">WEEEK</span>
+              </div>
+              <p className="text-xs text-fg-subtle">{weeekT("page.lead")}</p>
+              <div className="mt-auto pt-2">
+                <Link href={WEEEK_PAGE_PATH}>
+                  <Button variant="secondary" size="sm" aria-label={`Configurer ${weeekT("page.title")}`}>
+                    Configurer
+                  </Button>
+                </Link>
+              </div>
+            </Card>
+          )}
           {builtins.map((s) => (
             <Card key={s.id} className="flex flex-col gap-1">
               <div className="flex items-center gap-2">

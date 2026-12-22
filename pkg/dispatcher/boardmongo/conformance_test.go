@@ -1473,6 +1473,17 @@ func TestNativeStore_Conformance(t *testing.T) {
 	}
 	runCardGrantSuite(t, cardGrant)
 
+	episodeComment, err := native.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("native.NewStore (episode-comment): %v", err)
+	}
+	runEpisodeCommentSuite(t, episodeComment)
+	outcomeOrder, err := native.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("native.NewStore (outcome-order): %v", err)
+	}
+	runRunOutcomeOrderSuite(t, outcomeOrder)
+
 	// The effect outbox's twin is trigger.MemoryEffectOutbox (the native
 	// filesystem board carries no outbox), and the effect KIND has to survive
 	// a round trip on it exactly as it does on Mongo.
@@ -1528,6 +1539,8 @@ func TestMongoStore_Conformance(t *testing.T) {
 	runAdjustLabelsSuite(t, boardmongo.New(db, "adjust-labels-tenant"))
 	runCardGrantSuite(t, boardmongo.New(db, "card-grant-tenant"))
 	runRunOutcomeSuite(t, boardmongo.New(db, "run-outcome-tenant"))
+	runRunOutcomeOrderSuite(t, boardmongo.New(db, "run-outcome-order-tenant"))
+	runEpisodeCommentSuite(t, boardmongo.New(db, "episode-comment-tenant"))
 	runPruneRunRefsSuite(t, boardmongo.New(db, "prune-tenant"))
 	runEffectOutboxKindSuite(t, boardmongo.New(db, "effect-kind-tenant"), "effect-kind-tenant")
 	runLegacyEffectRowSuite(ctx, t, db)

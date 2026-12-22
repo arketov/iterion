@@ -12,6 +12,8 @@ package queue
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,9 +26,10 @@ import (
 
 // SchemaVersion is incremented at every breaking change to the wire
 // payload. Producers always set RunMessage.V = SchemaVersion; consumers
-// reject any V outside [MinSchemaVersion, SchemaVersion] in both directions,
-// so a rolling upgrade has to choose which side rolls first — see the
-// ordering bullet below.
+// reject any V outside [MinSchemaVersion, MaxSchemaVersion] in both
+// directions (MaxSchemaVersion is SchemaVersion in every release build), so a
+// rolling upgrade has to choose which side rolls first — see the ordering
+// bullet below.
 //
 // Wire compatibility policy (enforced — see docs/cloud-queue-schema-rollout.md):
 //   - Deploy the server (producer) first by default. Both orders can park a
@@ -297,9 +300,30 @@ import (
 // store_bytes and the explicit resume quota patch (CM-11/12). Old runners
 // cannot enforce the run bank's quotas.
 // Roll runners first; v27–v34 messages without these fields remain readable.
+// v=36 is ExactSchemaVersion: defined and consumed under the iterion_exact
+// tag only (MaxSchemaVersion), never emitted before the switch.
 const SchemaVersion = 35
 
+// ExactSchemaVersion is the wire version of a message that names its run's
+// data header (RunMessage.RunData: value format, data protocol, birth) and
+// carries Vars and the resume's Answers and HostInputs as exact-value frames
+// (ExactRunMessageCodec), so their numbers keep their lexemes (ADR-181 D8).
+// A consumer built with the iterion_exact tag reads it (MaxSchemaVersion); a
+// release build refuses it with ErrSchemaVersion and parks it like any
+// version it does not speak. No producer emits it: SchemaVersion stays below
+// it until the switch (ADR-181 P11b, inside P17), and PublishRun refuses a
+// version above SchemaVersion.
+const ExactSchemaVersion = 36
+
 const codemodeStoreSchemaVersion = 35
+
+// CapacityAdmission is the places a message's admission reserved
+// (RunMessage.Capacity): each capped subject it holds a ledger entry of, by
+// that entry's admission identity (store.CapacityHold.Token, the
+// CredSlotAdmission.At the reservation returned).
+type CapacityAdmission struct {
+	Holds []store.CapacityHold `json:"holds,omitempty"`
+}
 
 // ContentBoundaryProducerSchemaVersion is the first wire version whose
 // publisher seals a team_gateway run's gateway key and arms its
@@ -313,7 +337,8 @@ const ContentBoundaryProducerSchemaVersion = 30
 // name the author whose bound it spends, and Validate parks it.
 const ForkAuthorSubjectSchemaVersion = 29
 
-// MinSchemaVersion is the oldest wire version a consumer still accepts.
+// MinSchemaVersion is the oldest wire version a consumer still accepts; the
+// newest is MaxSchemaVersion, which the build's tags decide.
 // Pre-v27 messages cannot prove an absolute donor ceiling. Resume republishes
 // them with a fresh grant and its explicit amount; replaying old bytes cannot.
 // v27, v28 and v29 stay acceptable beside v30 (see the v28, v29 and v30
@@ -332,6 +357,14 @@ type RunMessage struct {
 	RunID        string `json:"run_id"`
 	WorkflowName string `json:"workflow_name"`
 	WorkflowHash string `json:"workflow_hash"`
+	// RunData is the data header of the run RunID names, as the publication
+	// observed it: value format, data protocol and birth (ADR-181 D8). Every
+	// ExactSchemaVersion message carries it and no older one does
+	// (Validate). It is the binding a delivery of the message, a redelivery
+	// included, takes to its pickup (RunDataBinding): the pickup compares its
+	// observation with it and never replaces it, so a successor born under
+	// the same ID is refused.
+	RunData *RunDataHeader `json:"run_data,omitempty"`
 	// ExecutionContext is the launcher's resolved, versioned context
 	// contract. The queued run document also carries it; the wire copy lets a
 	// runner fail closed even when it has not yet loaded the document.
@@ -558,6 +591,19 @@ type RunMessage struct {
 	// RunMessage version bump (the same doctrine as FallbackModelClasses
 	// above).
 	CredPlan map[string]string `json:"cred_plan,omitempty"`
+	// Capacity is what the admission that published this message reserved on
+	// the run-admission ledger (ADR-167): one hold per capped subject, each
+	// naming the ledger entry that admission wrote. The runner that picks up
+	// a redelivery of the message re-asserts each hold before it resumes and
+	// parks the run when one is gone (CapacityAdmission). Non-nil with no
+	// holds: the admission reserved nothing — no subject it sealed is capped.
+	// Nil: a publisher older than the field, whose runs a runner resumes
+	// unguarded, as before. An older runner ignores the field and resumes
+	// unguarded too — the mixed-version stance of the ledger's observe phase
+	// — so the field needs no RunMessage version bump. A subbot child's copy
+	// of its parent's message clears it: the parent's places are the
+	// parent's.
+	Capacity *CapacityAdmission `json:"capacity,omitempty"`
 	// ParentRunID is set on child runs spawned by a parent workflow
 	// (e.g. by `iterion __scan-shards`). Empty for root runs. When
 	// non-empty, the runner copies it into the persisted Run document
@@ -581,6 +627,32 @@ type RunMessage struct {
 	CallbackURL        string `json:"callback_url,omitempty"`
 	CallbackToken      string `json:"callback_token,omitempty"`
 	CallbackAnswerNode string `json:"callback_answer_node,omitempty"`
+}
+
+// RunDataHeader is the wire form of store.RunDataHeader, the run ID aside:
+// the message's RunID names the run. Its Format is the normalized value
+// format, 1 or 2, never the zero a legacy run's absent header reads as
+// (Validate).
+type RunDataHeader struct {
+	Format   store.ValueFormat     `json:"format"`
+	Protocol store.RunDataProtocol `json:"protocol"`
+	BirthID  string                `json:"birth_id,omitempty"`
+}
+
+// RunDataBinding returns the binding m's run data header names, captured as
+// a header-only observation (store.CaptureRunDataBinding), and false when m
+// names no header: a message below ExactSchemaVersion. A header the store
+// cannot bind (an unknown format or protocol, an incarnation without a
+// birth) is an error.
+func (m *RunMessage) RunDataBinding() (store.RunDataBinding, bool, error) {
+	if m == nil || m.RunData == nil {
+		return store.RunDataBinding{}, false, nil
+	}
+	b, err := store.CaptureRunDataBinding(store.RunDataHeader{RunID: m.RunID, Format: m.RunData.Format, Protocol: m.RunData.Protocol, BirthID: m.RunData.BirthID})
+	if err != nil {
+		return store.RunDataBinding{}, false, fmt.Errorf("queue: run %s: run data header: %w", m.RunID, err)
+	}
+	return b, true, nil
 }
 
 // BotBundleRef is the wire mirror of runview.BotBundleRef (kept local so
@@ -734,11 +806,48 @@ const (
 	IRBackendMongo IRBackend = "mongo"
 )
 
-// IRRef points at an out-of-band IR blob. Used when ast.MarshalFile
-// output exceeds the NATS message size budget (~1 MB).
+// IRRef points at an out-of-band blob: the compiled IR (RunMessage.IRRef)
+// when ast.MarshalFile output exceeds the NATS message size budget (~1 MB),
+// or a bot bundle snapshot (BotBundleRef.SnapshotRef).
 type IRRef struct {
 	StorageKey string    `json:"storage_key"`
 	Backend    IRBackend `json:"backend"`
+	// Digest is the lowercase hex SHA-256 of the exact bytes stored at
+	// StorageKey (IRDigest). The publisher stamps it on RunMessage.IRRef and
+	// names the blob by it and by a nonce drawn for the publication
+	// (store.IRContentLogicalID), so every publication of a run writes its
+	// own object, and the runner refuses fetched bytes that do not hash to
+	// it. It is empty on a legacy reference (ir/<run_id>.json, from a
+	// publisher that does not stamp it): the runner loads that one without
+	// the check and logs that it did.
+	//
+	// A BotBundleRef.SnapshotRef leaves it empty: BotBundleRef.SnapshotDigest
+	// is the same hash of the same bytes, and bundle.DecodeSnapshot checks it.
+	// Validate refuses a snapshot reference whose Digest names another hash.
+	//
+	// The field rides without a schema bump, under the additive-field rule's
+	// exemption (docs/cloud-queue-schema-rollout.md, which also states its
+	// one residual): a runner that ignores it still fetches the publication's
+	// own key, and no other publication writes there. A server of an earlier
+	// release refuses no run id and stashes a run's IR under
+	// ir/<run_id>.json, but the key carries a 128-bit nonce, so no caller can
+	// guess it to name a run after it and have such a server write there, in
+	// any roll order; and the publisher derives the value — no operator chose
+	// it.
+	Digest string `json:"digest,omitempty"`
+}
+
+// IRDigest is the digest IRRef.Digest carries: the lowercase hex SHA-256
+// of body.
+func IRDigest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// isSHA256Hex reports whether s is a lowercase hex SHA-256, the spelling
+// of IRRef.Digest and BotBundleRef.SnapshotDigest.
+func isSHA256Hex(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // Backend is the LLM execution backend a runner picks for the run.
@@ -796,6 +905,34 @@ type ResumeSpec struct {
 	// back to failed_resumable. A runner that predates it leaves the run
 	// queued, as it always did, so the field changes no operator intent.
 	PriorStatus store.RunStatus `json:"prior_status,omitempty"`
+	// Cause names why this delivery resumes the run when its trigger knows
+	// it beyond PriorStatus (ADR-184): a capacity retry the platform
+	// scheduled, or — set by the runner — a recovery after the runner that
+	// executed the run was lost. Empty: PriorStatus and the claim decide.
+	Cause store.AttemptCauseKind `json:"cause,omitempty"`
+	// CauseFromRun is set by the runner when the run's own state named
+	// Cause, not the trigger: a delivery that reads its run parked again
+	// since its publication (a redelivery). PriorStatus then no longer
+	// names anything — it is the earlier attempt's — and an empty Cause
+	// leaves the claim to decide.
+	CauseFromRun bool `json:"-"`
+	// FromLaunch is set by the runner when the delivery's message is a
+	// launch (it carries no ResumeSpec) that the runner admits as a resume:
+	// a redelivery that reads its run executed since, or an adoption of its
+	// orphaned run. Its budget ask is then the launch's, the one its birth
+	// applied, not a resume's own.
+	FromLaunch bool `json:"-"`
+	// DurationReplayed is set by the publisher when the message's
+	// RunMessage.Budget max_duration is the run record's ask replayed
+	// (Run.BudgetOverrides, runtime.ResumeReplaysDuration): this resume
+	// asks no max_duration of its own. An Exact run then executes an
+	// env-read max_duration on its birth's value, as its launch does; a
+	// resume that asks one expands it on the pod. It carries no operator
+	// choice, so it rides without a schema bump: a runner that ignores it,
+	// and a message from a publisher that does not set it, expand the
+	// replayed ask on the pod, as they did before the field, which only an
+	// Exact run (an iterion_exact build's birth) reads otherwise.
+	DurationReplayed bool `json:"duration_replayed,omitempty"`
 	// AcceptScratchLoss is the operator's consent to resume although the
 	// run's scratch does not travel — Force never gives it. It is spent by
 	// the claim of this publication: a runner applies it only while the run
@@ -825,6 +962,15 @@ type TraceContext struct {
 // while the run document sits `queued` forever, with the refusal visible only
 // in one pod's logs. Observed in production during exactly such a rollout.
 var ErrSchemaVersion = errors.New("queue: schema version")
+
+// checkSchemaWindow refuses a wire version outside the window this build's
+// consumer reads, [MinSchemaVersion, MaxSchemaVersion], with ErrSchemaVersion.
+func checkSchemaWindow(v int) error {
+	if v < MinSchemaVersion || v > MaxSchemaVersion {
+		return fmt.Errorf("%w: %d unsupported (want %d–%d)", ErrSchemaVersion, v, MinSchemaVersion, MaxSchemaVersion)
+	}
+	return nil
+}
 
 // StaleProducerError is the version mismatch of a message whose version this
 // consumer accepts but whose publisher predates a decision the message needs
@@ -866,18 +1012,40 @@ func staleProducer(v int, rules []staleRule) error {
 
 // Validate enforces the invariants a runner must rely on before
 // touching the workflow:
-//   - schema version matches (rolling-upgrade safety)
+//   - schema version inside [MinSchemaVersion, MaxSchemaVersion]
+//     (rolling-upgrade safety)
 //   - mandatory identifiers present
-//   - exactly one of IRCompiled / IRRef is set (J-IR-too-large fallback)
+//   - a run data header on an ExactSchemaVersion message that states its
+//     value format (1 or 2) and that the store can bind, and none below it
+//   - exactly one of IRCompiled / IRRef is set (J-IR-too-large fallback),
+//     and an IRRef digest, when set, is a lowercase hex SHA-256
 func (m *RunMessage) Validate() error {
 	if m == nil {
 		return fmt.Errorf("queue: nil RunMessage")
 	}
-	if m.V < MinSchemaVersion || m.V > SchemaVersion {
-		return fmt.Errorf("%w: %d unsupported (want %d–%d)", ErrSchemaVersion, m.V, MinSchemaVersion, SchemaVersion)
+	if err := checkSchemaWindow(m.V); err != nil {
+		return err
 	}
 	if m.RunID == "" {
 		return fmt.Errorf("queue: RunID required")
+	}
+	// The header is the message's own statement of its run's birth: a v36
+	// message without one, with one that does not state its value format, or
+	// with one the store refuses to bind, is a corrupt publication, and an
+	// older version has no header to carry. The format is stated: the zero
+	// the store reads as a legacy run's absent header would decode an Exact
+	// run's values in the legacy value class. Any other format the store
+	// refuses is refused by the binding below, with the store's type.
+	switch {
+	case m.V >= ExactSchemaVersion && m.RunData == nil:
+		return fmt.Errorf("queue: a v%d message names its run's data header (run_data), and this one names none", m.V)
+	case m.V < ExactSchemaVersion && m.RunData != nil:
+		return fmt.Errorf("queue: a v%d message carries a run data header, which only v%d defines", m.V, ExactSchemaVersion)
+	case m.V >= ExactSchemaVersion && m.RunData.Format == 0:
+		return fmt.Errorf("queue: a v%d message states its run's value format (run_data.format %d or %d), and this one states none: %w", m.V, store.LegacyValueFormat, store.ExactValueFormat, store.ErrInvalidValueFormat)
+	}
+	if _, _, err := m.RunDataBinding(); err != nil {
+		return err
 	}
 	// The stale-producer rules, every one judged: a message breaking two
 	// is parked under both, and its remedy names the later producer.
@@ -949,12 +1117,15 @@ func (m *RunMessage) Validate() error {
 		default:
 			return fmt.Errorf("queue: IRRef.Backend %q invalid (want s3|mongo)", m.IRRef.Backend)
 		}
+		if d := m.IRRef.Digest; d != "" && !isSHA256Hex(d) {
+			return fmt.Errorf("queue: IRRef.Digest %q invalid (want a lowercase hex SHA-256)", d)
+		}
 	}
 	if b := m.BotBundle; b != nil && (b.SnapshotDigest != "" || len(b.Snapshot) > 0 || b.SnapshotRef != nil) {
 		if m.V < 13 {
 			return fmt.Errorf("%w: bundle snapshots require v13", ErrSchemaVersion)
 		}
-		if len(b.SnapshotDigest) != 64 || strings.Trim(b.SnapshotDigest, "0123456789abcdef") != "" {
+		if !isSHA256Hex(b.SnapshotDigest) {
 			return fmt.Errorf("queue: bundle snapshot digest must be lowercase SHA-256")
 		}
 		if (len(b.Snapshot) > 0) == (b.SnapshotRef != nil) {
@@ -963,6 +1134,9 @@ func (m *RunMessage) Validate() error {
 		if b.SnapshotRef != nil {
 			if b.SnapshotRef.StorageKey == "" || (b.SnapshotRef.Backend != IRBackendS3 && b.SnapshotRef.Backend != IRBackendMongo) {
 				return fmt.Errorf("queue: invalid bundle snapshot reference")
+			}
+			if d := b.SnapshotRef.Digest; d != "" && d != b.SnapshotDigest {
+				return fmt.Errorf("queue: bundle snapshot reference digest %q differs from snapshot_digest %q", d, b.SnapshotDigest)
 			}
 		}
 	}

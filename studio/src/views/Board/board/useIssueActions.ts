@@ -1,27 +1,31 @@
-// Issue-modal glue for the board: the create/edit modal state plus the
-// create / save / delete handlers behind <IssueModalHost>. Delete also
-// prunes the removed id from the selection so the toolbar count stays
-// truthful.
+// Issue glue for the board: the "New issue" dialog state plus the create and
+// delete handlers. Editing an existing issue is the task panel's job (its own
+// save-by-field writes); what is left here is creation and deletion. Delete
+// also prunes the removed id from the selection so the toolbar count stays
+// truthful, and tells the board (so it can close the panel that showed it).
 
 import { useCallback, useState } from "react";
 
-import {
-  createIssue,
-  deleteIssue,
-  patchIssue,
-  type NativeIssue,
-} from "@/api/native";
+import { createIssue, deleteIssue } from "@/api/native";
 import type { ConfirmOptions } from "@/hooks/useConfirm";
 
 import type { IssueDraft } from "../IssueModal";
 
 export interface UseIssueActionsResult {
   creating: boolean;
+  /** Opens the dialog with no column (the first one is preselected), or
+   *  closes it and forgets the column. */
   setCreating: (v: boolean) => void;
-  editing: NativeIssue | null;
-  setEditing: (iss: NativeIssue | null) => void;
+  /** The column the open dialog was asked for; null when none was named. */
+  createState: string | null;
+  openCreateIn: (stateName: string) => void;
   onCreate: (input: IssueDraft) => Promise<void>;
-  onSave: (input: IssueDraft) => Promise<void>;
+  /** Asks, deletes, prunes the selection, tells the board, refreshes. Resolves
+   *  false when the operator declines; THROWS the request's error on a
+   *  refusal, for a caller that shows it somewhere of its own (the panel). */
+  deleteWithConfirm: (id: string) => Promise<boolean>;
+  /** deleteWithConfirm with a refusal shown in the board's error banner (the
+   *  keyboard and the selection bar). */
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -31,15 +35,24 @@ export function useIssueActions({
   confirm,
   setSelectedIds,
   setAnchorId,
+  onDeleted,
 }: {
   refresh: () => Promise<void>;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
   setSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setAnchorId: React.Dispatch<React.SetStateAction<string | null>>;
+  /** The issue is gone: the board closes the panel that showed it. */
+  onDeleted?: (id: string) => void;
 }): UseIssueActionsResult {
-  const [editing, setEditing] = useState<NativeIssue | null>(null);
-  const [creating, setCreating] = useState(false);
+  // One value for "the dialog is open" and "in which column", so a column can
+  // never outlive the dialog it was picked for. null: closed.
+  const [createTarget, setCreateTarget] = useState<{ state?: string } | null>(null);
+  const setCreating = useCallback((v: boolean) => setCreateTarget(v ? {} : null), []);
+  const openCreateIn = useCallback(
+    (stateName: string) => setCreateTarget({ state: stateName }),
+    [],
+  );
 
   const onCreate = useCallback(
     async (input: IssueDraft) => {
@@ -62,44 +75,11 @@ export function useIssueActions({
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [refresh, setError],
+    [refresh, setError, setCreating],
   );
 
-  const onSave = useCallback(
-    async (input: IssueDraft) => {
-      if (!editing) return;
-      try {
-        await patchIssue(editing.id, {
-          title: input.title,
-          body: input.body,
-          labels: input.labels,
-          priority: input.priority,
-          // assignee/bot/bot_args all default to a cleared value ("" / "" /
-          // {}) when the operator empties the field, so the corresponding
-          // Patch pointer is SET and the server actually clears a
-          // previously-stored value. The modal emits `undefined` for an
-          // empty field; without the `?? ""` the key is JSON-dropped, the
-          // server reads a nil pointer as "unchanged", and the stale value
-          // silently persists. For `assignee` that also kept routing the
-          // issue to the wrong per-assignee workflow (assignee selects the
-          // bot), so clearing it has to reach the store.
-          assignee: input.assignee ?? "",
-          fields: input.fields,
-          bot: input.bot ?? "",
-          bot_args: input.bot_args ?? {},
-          external: input.external,
-        });
-        setEditing(null);
-        await refresh();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [editing, refresh, setError],
-  );
-
-  const onDelete = useCallback(
-    async (id: string) => {
+  const deleteWithConfirm = useCallback(
+    async (id: string): Promise<boolean> => {
       if (
         !(await confirm({
           title: "Delete this issue?",
@@ -108,24 +88,40 @@ export function useIssueActions({
           confirmVariant: "danger",
         }))
       )
-        return;
+        return false;
+      await deleteIssue(id);
+      setSelectedIds((cur) => {
+        if (!cur.has(id)) return cur;
+        const next = new Set(cur);
+        next.delete(id);
+        return next;
+      });
+      setAnchorId((cur) => (cur === id ? null : cur));
+      onDeleted?.(id);
+      await refresh();
+      return true;
+    },
+    [confirm, refresh, setSelectedIds, setAnchorId, onDeleted],
+  );
+
+  const onDelete = useCallback(
+    async (id: string) => {
       try {
-        await deleteIssue(id);
-        setEditing(null);
-        setSelectedIds((cur) => {
-          if (!cur.has(id)) return cur;
-          const next = new Set(cur);
-          next.delete(id);
-          return next;
-        });
-        setAnchorId((cur) => (cur === id ? null : cur));
-        await refresh();
+        await deleteWithConfirm(id);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [confirm, refresh, setError, setSelectedIds, setAnchorId],
+    [deleteWithConfirm, setError],
   );
 
-  return { creating, setCreating, editing, setEditing, onCreate, onSave, onDelete };
+  return {
+    creating: createTarget !== null,
+    setCreating,
+    createState: createTarget?.state ?? null,
+    openCreateIn,
+    onCreate,
+    deleteWithConfirm,
+    onDelete,
+  };
 }
