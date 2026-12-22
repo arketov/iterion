@@ -115,7 +115,8 @@ later, and a card follows its task when the task moves to another board.
 ### In the studio
 
 Open **Board → Manage → WEEEK sync…** (the page is `/board/weeek`; it has no
-sidebar entry). The blocks are locked until a token is saved. The page has these
+sidebar entry, and the WEEEK card of the **Sources** page links to it too). The
+blocks are locked until a token is saved. The page has these
 blocks, top to bottom: **Status** (once a binding exists), **Connection**,
 **Import**, **Statuses**, **Tags ↔ labels**, **Comments**, **Actions**.
 
