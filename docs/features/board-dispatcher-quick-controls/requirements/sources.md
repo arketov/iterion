@@ -27,6 +27,16 @@ title: Источники
 - docs/dispatcher.md:1365 — `agent.max_concurrent[_by_state]`: «applied next dispatch decision»
 - docs/dispatcher.md:1606-1608 — «Saving while the dispatcher runs reloads it»
 - docs/diagrams/flow-board-dispatcher.md:112 — локальный диспетчер берёт карточки из eligible-колонок
+- pkg/dispatcher/manager.go:333-400 — `SaveConfig`: маскированный токен заменяется прежним (`carrySecrets`), конфиг проверяется до записи, при отказе на диске остаётся прежний
+- pkg/dispatcher/commands.go:218-245 — перезагрузка подменяет конфиг и не трогает признак паузы
+- pkg/dispatcher/dispatcher.go:732-739 — снимок: `GlobalUsed: len(c.state.running)`, `PerStateUsed` из `slotsByState`
+- pkg/dispatcher/loop.go:1155 — `c.state.slotsByState[entry.slotColumn()]++` выполняется при каждом запуске, с лимитом колонки и без него
+- pkg/dispatcher/config.go:680-712 — `tracker.kind`: `native | github | forgejo | gitlab`
+- studio/src/api/dispatcher.ts:337-342 — `SlotsView`: `global_max`, `global_used`, `per_state_max`, `per_state_used`
+- studio/src/views/Board/board/useDispatcherPoll.ts:124-125 — опрос снимка раз в 2000 мс
+- studio/src/components/shared/DispatcherControlBar.tsx:24 — `pollIntervalMs = 2000`
+- studio/src/__tests__/a11y/axeHelpers.ts:346 — `expectNoViolationsStrict`
+- studio/playwright.a11y.config.ts:5-14 — проверка размера цели в настоящем браузере, по расписанию
 
 ## Внешние
 
