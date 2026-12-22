@@ -9,8 +9,8 @@ views over it:
 - **`Server`** — an HTTP server on the loopback, served under `/public/v1` like
   the real API. The real `pkg/weeek/client` runs against it, so request counts,
   headers, timeouts, cut connections and redirects are proved on the wire.
-- **`Memory`** — an in-memory twin of the `client.API` and `client.ProjectAPI`
-  operations over the same World, journal and rules, without a network. The
+- **`Memory`** — an in-memory twin of the `client.ProjectAPI` operations over
+  the same World, journal and rules, without a network. The
   reads of a project snapshot run through `client.ReadProject` and the contract
   gates are `client.Gates`, the very code of the client, so the order of the
   reads, the isolation of a board and the gate rules cannot drift. The tests of the pass use it when
@@ -18,7 +18,7 @@ views over it:
   panic naming the reason) what only a wire can reproduce: a raw 2xx body
   dictated by a rule, an `Override` of a field, foreign tasks in a list.
 
-`weeektest/parity_test.go` (the v1 operations) and `weeektest/parity_v2_test.go`
+`weeektest/parity_test.go` and `weeektest/parity_v2_test.go`
 (the project snapshot, the calls 9–14, every contract variant) run one list of
 scenarios over both and require the same results, the same errors with their
 level and gate marks, the same counters by the five kinds and the same journal.
@@ -114,9 +114,10 @@ parallel (`t.Setenv`).
   body key besides `tags`, more than `limit` requests of one token in flight
   (not counted in a journal with a cut or hung request) or a value of a token;
   `w.Violations` is the same list on demand, with its negative control in
-  `server_v2_test.go`. The harnesses of the passes call it: the reconcile
-  harness, the world of the worker's replicas and the local studio of
-  `pkg/weeek`.
+  `server_v2_test.go`. In `pkg/weeek` the tests that run whole passes against
+  the fake call it: the reconcile harness, the world of the worker's replicas,
+  the local studio of the root package and the mixed-fleet check
+  (`rollout_test.go`).
 - **Defaults follow the live observations** the client contract stands on: a task
   list without `perPage` serves 20, `boards` / `board-columns` / `tasks` without
   their id parameter are 422, a move into a column of another board is 422,
@@ -129,10 +130,11 @@ observation. Change a default only together with the client contract.
 
 ## Guard О10 in the client tests
 
-The fixture of `pkg/weeek/client` checks at the end of every test: no request
-to an unknown route (a creation of a tag among them), no tag write with a body
-key other than `tags`, the token value nowhere in the journal, no more requests
-in flight than the clients of the test may have (the sum of their
-`ITERION_WEEEK_READ_CONCURRENCY`), and the counters of the clients equal to the
+The fixture of `pkg/weeek/client` checks at the end of every test
+`w.Violations`: no request to an unknown route (a creation of a tag among them),
+no tag write with a body key other than `tags`, the token value nowhere in the
+journal, and no more requests in flight than the limit of the test — one, or the
+largest `ITERION_WEEEK_READ_CONCURRENCY` of its clients; the test of two clients
+side by side states two. It also checks the counters of the clients equal to the
 journal by the five kinds. A test that wants to be exempt is a violation visible
 in the diff.

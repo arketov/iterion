@@ -93,10 +93,11 @@ and [weeek-rest.md](weeek-rest.md)); each has a negative control.
   answer that repeats an id, in another letter case too, leaves the first
   occurrence, lowercase, and the store does not refuse; a change of project or of
   the token leaves the cache, a repeated save replaces it.
-- **О10 — the journal guard.** At the end of every test that runs whole passes
-  the journal of the fake holds no unknown route (a tag creation among them, and
-  any request outside the calls of the client), no tag write with another body
-  key, no value of the token, and no more requests in flight than the parallelism
-  the test set (`weeektest.Watch`,
-  [weeek-fake-server.md](weeek-fake-server.md)). The negative control plants each
+- **О10 — the journal guard.** At the end of every test of the pass layer in
+  `pkg/weeek` — those that run whole passes against the fake (`weeektest.Watch`)
+  and those of the client (`w.Violations`) — the journal holds no unknown route
+  (a tag creation among them, and any request outside the calls of the client),
+  no tag write with another body key, no value of the token, and no more requests
+  in flight than the parallelism the test set
+  ([weeek-fake-server.md](weeek-fake-server.md)). The negative control plants each
   breach and expects the guard to find it.
