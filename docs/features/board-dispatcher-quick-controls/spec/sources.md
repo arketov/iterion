@@ -23,3 +23,24 @@ title: Источники ТЗ быстрых лимитов
 - Сервер студии обслуживает одну папку проекта и на другую не переключается -> [studio-overview.md, One studio, one project](../../../studio-overview.md#one-studio-one-project).
 - Удаление или смена имени колонки не меняет ключи сохранённого конфига диспетчера -> [концепция dispatcher-settings-limits, «Края»](../../dispatcher-settings-limits/spec/concept.md#края).
 - Запуск или остановка диспетчера в момент сохранения может отклонить запись конфига -> [концепция dispatcher-settings-limits, «Края»](../../dispatcher-settings-limits/spec/concept.md#края).
+
+## Часть 2 — устройство и запись
+
+### Существующие элементы контракта
+
+- Значение по умолчанию 4 и проверка лимитов сервером -> пакет `pkg/dispatcher`.
+- Маска `***` токенов трекера в `GET` и `PUT` конфига -> [dispatcher.md, The saved config](../../../dispatcher.md#the-saved-config).
+- Правило записи числа `parseLimit` и граница `MAX_LIMIT` -> [form-state.md, «Лимит колонки»](../../dispatcher-settings-limits/spec/form-state.md#лимит-колонки).
+- `setAgentKey`: копия конфига с одним изменённым ключом `agent` -> `studio/src/components/Dispatcher`.
+- Чтение конфига студией: 404 превращается в `null` -> `studio/src/api`.
+- Ключ react-query `dispatcher-status` и проп панели `pollIntervalMs` -> `studio/src/components/shared`.
+- `onSaved` формы Settings, вызываемый после Save и обеих кнопок настроек по умолчанию -> `studio/src/components/Dispatcher`.
+
+### Нынешнее поведение
+
+- Сохранённый конфиг, не прошедший разбор или проверку при запуске сервера, не загружается, и `GET` отвечает 404 -> пакет `pkg/dispatcher`.
+- Сервер отдаёт конфиг из своей типизированной структуры и при чтении не подставляет умолчаний -> [form-state.md, «Что доходит до формы с настоящего сервера»](../../dispatcher-settings-limits/spec/form-state.md#что-доходит-до-формы-с-настоящего-сервера).
+- Структурное слияние ответов react-query теряет собственный ключ `__proto__` -> `@tanstack/query-core` 5.102.3.
+- `gcTime` ключа равен наибольшему из заданных подписчиками -> `@tanstack/query-core` 5.102.3.
+- Повторное чтение без полученных данных сбрасывает прошлую ошибку и возвращает состояние загрузки -> `@tanstack/query-core` 5.102.3.
+- У запросов студии к API нет своего срока ожидания -> `studio/src/api`.
