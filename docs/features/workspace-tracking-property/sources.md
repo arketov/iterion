@@ -62,3 +62,23 @@ title: Источники — свойство workspace_tracking
 - Повторная строка свойства workflow молча заменяет прежнюю; `true` и `false` читаются как слова → пакет `pkg/dsl/parser`.
 - Ключевое слово остаётся допустимым именем, строка со стрелкой читается как ребро → пакет `pkg/dsl/parser`.
 - Грамматика EBNF пишется вручную и сверяется тестом с реестром; образцы author-документа обязаны писать каждое свойство → пакет `pkg/dsl/spec`.
+
+## Часть 4 — читатели
+
+### Существующие элементы контрактов
+
+- `iterion rewind` с `--restore-scope`, `--list-snapshots`, `--restore-snapshot` → [cli-reference.md](../../cli-reference.md), «`iterion rewind`».
+- Поля ответа rewind `files.reverted`, `files.skip_reason`, `files.left_in_place`, `files.overwritten` → [resume.md](../../resume.md), «Files the dropped nodes produced».
+- `GET /api/runs/{id}/review/scope` и `…/review/diff`, `available` и `reason` → [review-scope.md](../../review-scope.md), «API».
+- `GET /api/runs/{id}/nodes/{node}/changes` и `…/diff`, `?iteration` → пакет `pkg/server`.
+- `GET /api/runs/{id}/workspace-files/{path}` → пакет `pkg/server`.
+- Данные событий: `iteration` и `iteration_path` у `node_started`, `review_gate_seq` у `human_input_requested` → пакет `pkg/runtime`.
+
+### Утверждения о нынешнем поведении
+
+- Метка `pre:` пишется при первом запуске пары «узел, итерация» со слепками, даже если раньше эта пара уже выполнялась без них → пакет `pkg/runtime`.
+- Номер итерации во вложенных циклах повторяется, проходы различает `iteration_path` → пакет `pkg/runtime`.
+- Изменения промежутка, закрытого слепком `resume:`, не входят в область `produced` → [resume.md](../../resume.md), «How much comes back: `--restore-scope`».
+- Review-гейт (`interaction: review`) записывает гейт при старте узла, а его пауза не несёт `review_gate_seq` → пакет `pkg/runtime`.
+- Чтение журнала пропускает одиночную испорченную строку и отдаёт ошибку при массовой порче → пакет `pkg/store`.
+- Студия показывает `reason` панели гейта и изменений узла и опрашивает панель каждые 5 секунд, пока диапазона нет → `studio/src`.
