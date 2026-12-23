@@ -24,7 +24,7 @@ env tables (`OPENAI_COMPATIBLE_MODELS`, `OPENAI_COMPATIBLE_REASONING_EFFORTS`,
 of truth; a platform `scaleway` feed is `CATALOG_PROVIDER`'s database seat.
 
 The `interaction: llm` / `llm_or_human` answerer is one more route of that
-cascade, one rule per context level ([ADR-177](../../adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
+cascade, one rule per context level ([ADR-204](../../adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
 At `interaction_context: none` and `digest` it is a direct generation on the
 answerer's model — `interaction_model`, else the asking node's model (a
 `human` node: `model`, else `interaction_model`) — resolved from the model

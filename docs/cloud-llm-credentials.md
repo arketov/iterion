@@ -1077,7 +1077,7 @@ to that same policy:
   backend and no override cell applies, exactly as dispatch spends it — so
   it narrows, is served or refused like any primary route. The answerer of
   an `agent` or `judge` node's question follows its context level
-  (`interaction_context`, [ADR-177](adr/177-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+  (`interaction_context`, [ADR-204](adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
   at `none` and `digest` it is that same direct generation on
   `interaction_model` (the node's own model when none is set); at `agent` it
   is read as the node's own dispatch on the backend that served the

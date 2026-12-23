@@ -1,4 +1,4 @@
-# ADR-177 — The answerer is a strategy behind one seam, and a backend joins it by a capability row
+# ADR-204 — The answerer is a strategy behind one seam, and a backend joins it by a capability row
 
 - **Status**: Proposed — accepted when the llm-or-human-answerer feature merges; the specification is [architecture](../features/llm-or-human-answerer/spec/architecture.md).
 - **Relates to**: [ADR-081](081-async-human-interaction.md) (the interaction modes), [ADR-089](089-session-persist.md) (the session a fork starts from), [ADR-161](161-one-resolver-decides-the-credential-a-call-spends.md) (the one credential resolver the answerer reuses), [backend capability registry](../backend-capability-registry.md) (the row this decision adds)
