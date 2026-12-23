@@ -24,6 +24,7 @@ type script struct {
 	due     []binding.Binding
 	dueErr  error
 	lost    map[string]bool // keys whose claim is lost to another replica
+	leases  []time.Duration // the lease length every claim asked for
 	claimEr map[string]error
 	relErr  map[string]error
 	onRun   func(ctx context.Context, b binding.Binding)
@@ -52,7 +53,7 @@ type claimCall struct {
 func newScript(keys ...string) *script {
 	s := &script{lost: map[string]bool{}, claimEr: map[string]error{}, relErr: map[string]error{}, owners: map[string]string{}}
 	for _, k := range keys {
-		s.due = append(s.due, binding.Binding{TeamID: k, BoardID: 20, LastSyncedAt: t0.Add(-time.Hour)})
+		s.due = append(s.due, binding.Binding{TeamID: k, ProjectID: 10, LastSyncedAt: t0.Add(-time.Hour)})
 	}
 	return s
 }
@@ -71,10 +72,11 @@ func (s *script) Due(context.Context, time.Time) ([]binding.Binding, error) {
 	return append([]binding.Binding(nil), s.due...), nil
 }
 
-func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner string) (binding.Binding, bool, error) {
+func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (binding.Binding, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.note("claim:%s", key)
+	s.leases = append(s.leases, lease)
 	s.claimAt = append(s.claimAt, claimCall{key: key, seen: seen, at: at, owner: owner})
 	if err := s.claimEr[key]; err != nil {
 		return binding.Binding{}, false, err
@@ -83,7 +85,7 @@ func (s *script) Claim(_ context.Context, key string, seen, at time.Time, owner 
 		return binding.Binding{}, false, nil
 	}
 	s.owners[key] = owner
-	return binding.Binding{TeamID: key, BoardID: 20, LastSyncedAt: at, SyncLeaseOwner: owner}, true, nil
+	return binding.Binding{TeamID: key, ProjectID: 10, LastSyncedAt: at, SyncLeaseOwner: owner}, true, nil
 }
 
 func (s *script) Release(c context.Context, key, owner string) error {
@@ -267,6 +269,28 @@ func TestTick_ClaimCarriesTheWatermarkTheScanReadAndTheClockOfTheReplica(t *test
 	}
 	if !c.at.Equal(clock.Now()) {
 		t.Fatalf("the claim moves the watermark to %v, the clock of the replica reads %v", c.at, clock.Now())
+	}
+}
+
+// The length of the lease is asked at every claim; without the setting the
+// claim asks for the default.
+func TestTick_EveryClaimAsksForTheLeaseLengthOfItsMoment(t *testing.T) {
+	s := newScript("a")
+	clock := newClock()
+	newWorker(t, s, clock, &capture{}).Tick(ctx)
+
+	length := 2 * time.Minute
+	w, err := New(Config{Store: s, Runner: s, ReplicaID: "replica-1", Now: clock.Now, Lease: func() time.Duration { return length }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	w.Tick(ctx)
+	length = time.Hour
+	w.Tick(ctx)
+
+	want := []time.Duration{binding.LeaseTTL, 2 * time.Minute, time.Hour}
+	if fmt.Sprint(s.leases) != fmt.Sprint(want) {
+		t.Fatalf("the claims asked for %v, want %v", s.leases, want)
 	}
 }
 

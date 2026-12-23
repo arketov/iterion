@@ -19,6 +19,7 @@ package weeek
 import (
 	"context"
 	"errors"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -93,11 +94,20 @@ func New(d Deps) (*Service, error) {
 	r := &passRunner{d: d, redactor: token.NewRedactor()}
 	w, err := worker.New(worker.Config{
 		Store: d.Bindings, Runner: r, ReplicaID: d.ReplicaID, Log: d.Log, Now: d.Now, Sleep: d.Sleep,
+		Lease: passLease,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Service{worker: w, runner: r}, nil
+}
+
+// passLease is the length of the lease of the next claim, read from the
+// environment at every claim. A wrong value claims for the default length; the
+// pass then ends with the error that names the variable.
+func passLease() time.Duration {
+	d, _ := reconcile.ParsePassLease(os.Getenv(reconcile.EnvPassLease))
+	return d
 }
 
 // Run is the loop of the worker; it blocks until ctx ends. The point of
@@ -126,12 +136,12 @@ func (p *passRunner) Run(ctx context.Context, claimed binding.Binding) {
 	key := claimed.TeamID
 	board := p.d.Boards(key)
 	if board == nil {
-		p.d.Log.Warn("weeek sync: team=%s board=%d no native board for the team; the pass is dropped", key, claimed.BoardID)
+		p.d.Log.Warn("weeek sync: team=%s project=%d no native board for the team; the pass is dropped", key, claimed.ProjectID)
 		return
 	}
 	tokens, err := token.New(p.d.Secrets, p.d.Sealer, key, token.WithRedactor(p.redactor))
 	if err != nil {
-		p.d.Log.Warn("weeek sync: team=%s board=%d the token record cannot be opened: %v", key, claimed.BoardID, err)
+		p.d.Log.Warn("weeek sync: team=%s project=%d the token record cannot be opened: %v", key, claimed.ProjectID, err)
 		return
 	}
 	rec, err := reconcile.New(reconcile.Deps{
@@ -139,7 +149,7 @@ func (p *passRunner) Run(ctx context.Context, claimed binding.Binding) {
 		Log: p.d.Log, Redactor: p.redactor, Now: p.d.Now, Steps: reconcile.PassSteps(),
 	})
 	if err != nil {
-		p.d.Log.Error("weeek sync: team=%s board=%d the pass cannot be built: %v", key, claimed.BoardID, err)
+		p.d.Log.Error("weeek sync: team=%s project=%d the pass cannot be built: %v", key, claimed.ProjectID, err)
 		return
 	}
 	// The cloud stores of the team read the tenant from the context; the
@@ -150,7 +160,7 @@ func (p *passRunner) Run(ctx context.Context, claimed binding.Binding) {
 
 // newClient builds the client of one pass. It is called inside the pass, after
 // the declaration of the native board was read.
-func (p *passRunner) newClient(opener token.Opener) client.API {
+func (p *passRunner) newClient(opener token.Opener) client.ProjectAPI {
 	p.built.Add(1)
 	o := p.d.Client
 	o.Redactor = p.redactor

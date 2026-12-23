@@ -11,7 +11,8 @@ import (
 )
 
 // О7 (testing spec, "Охранные тесты"): there is no receiver of WEEEK webhooks.
-// The set of the routes the integration registers is exactly R1…R10; the word
+// The set of the routes the integration registers is exactly eleven, R1…R12
+// without R4 (there is no list of boards); the word
 // "webhook" is not in its working code; the package opens no listener of its
 // own. The sync polls (ФТ-12). Like the other guards it is a pure check over a
 // list of sources, run on the real tree, with a negative control.
@@ -35,13 +36,14 @@ var (
 	listeners = regexp.MustCompile(`net\.Listen\(|ListenAndServe|http\.Server\{|httptest\.NewServer|\.Serve\(`)
 )
 
-// wantRoutes are the ten routes of the contract (contracts.md, "Маршруты").
+// wantRoutes are the eleven routes of the contract (contracts.md, "Маршруты").
 var wantRoutes = []string{
 	"GET /api/teams/{id}/weeek-binding",
 	"PUT /api/teams/{id}/weeek-binding/token",
 	"GET /api/teams/{id}/weeek-binding/projects",
-	"GET /api/teams/{id}/weeek-binding/boards",
 	"GET /api/teams/{id}/weeek-binding/columns",
+	"GET /api/teams/{id}/weeek-binding/members",
+	"GET /api/teams/{id}/weeek-binding/tags",
 	"POST /api/teams/{id}/weeek-binding",
 	"PUT /api/teams/{id}/weeek-binding",
 	"POST /api/teams/{id}/weeek-binding/enable",
@@ -80,7 +82,7 @@ func routeViolations(files []srcFile) []string {
 	want := append([]string(nil), wantRoutes...)
 	sort.Strings(want)
 	if strings.Join(registered, "\n") != strings.Join(want, "\n") {
-		out = append(out, "the routes registered by the integration are not R1…R10:\n    got  "+strings.Join(registered, "\n         ")+"\n    want "+strings.Join(want, "\n         "))
+		out = append(out, "the routes registered by the integration are not the eleven of the contract:\n    got  "+strings.Join(registered, "\n         ")+"\n    want "+strings.Join(want, "\n         "))
 	}
 	sort.Strings(out)
 	return out
@@ -112,7 +114,7 @@ func pkgFiles(t *testing.T) []srcFile {
 	return out
 }
 
-func TestGuardO7_TheRoutesAreExactlyR1ToR10AndThereIsNoWebhook(t *testing.T) {
+func TestGuardO7_TheRoutesAreExactlyTheElevenAndThereIsNoWebhook(t *testing.T) {
 	files := pkgFiles(t)
 	// The scan sees what it guards: the handlers and the fake server.
 	var sawAPI, sawFake bool
@@ -124,36 +126,38 @@ func TestGuardO7_TheRoutesAreExactlyR1ToR10AndThereIsNoWebhook(t *testing.T) {
 		t.Fatalf("the scan does not see the tree it guards: handlers %v, fake server %v (%d files)", sawAPI, sawFake, len(files))
 	}
 	if v := routeViolations(files); len(v) > 0 {
-		t.Fatalf("the routes of the integration are not R1…R10 or there is a receiver of webhooks:\n  %s", strings.Join(v, "\n  "))
+		t.Fatalf("the routes of the integration are not the eleven or there is a receiver of webhooks:\n  %s", strings.Join(v, "\n  "))
 	}
 }
 
-// Negative control: the same check, fed artificial sources — an eleventh route
-// for a webhook, a route spelled so the scan cannot read it, the word in code,
-// a listener — names each; the ten routes alone pass.
+// Negative control: the same check, fed artificial sources — a twelfth route for
+// a webhook, the list of boards coming back, a route spelled so the scan cannot
+// read it, the word in code, a listener — names each; the eleven routes alone
+// pass.
 func TestGuardO7_TheCheckSeesAWebhookRouteAndAListener(t *testing.T) {
-	var ten strings.Builder
+	var all strings.Builder
 	for _, r := range wantRoutes {
-		ten.WriteString("mux.Handle(\"" + r + "\", h, doc)\n")
+		all.WriteString("mux.Handle(\"" + r + "\", h, doc)\n")
 	}
-	base := srcFile{rel: "pkg/weeek/api/api.go", code: ten.String() + "type Registrar interface {\n\tHandle(pattern string, h http.Handler)\n}\n"}
+	base := srcFile{rel: "pkg/weeek/api/api.go", code: all.String() + "type Registrar interface {\n\tHandle(pattern string, h http.Handler)\n}\n"}
 	if v := routeViolations([]srcFile{base}); len(v) != 0 {
-		t.Fatalf("the ten routes alone were flagged: %v", v)
+		t.Fatalf("the eleven routes alone were flagged: %v", v)
 	}
 	cases := map[string]srcFile{
-		"an eleventh route":     {rel: "pkg/weeek/api/hook.go", code: `mux.Handle("POST /api/webhooks/weeek", h, doc)`},
+		"a twelfth route":       {rel: "pkg/weeek/api/hook.go", code: `mux.Handle("POST /api/webhooks/weeek", h, doc)`},
+		"the list of boards":    {rel: "pkg/weeek/api/boards.go", code: `mux.Handle("GET /api/teams/{id}/weeek-binding/boards", h, doc)`},
 		"a route not literal":   {rel: "pkg/weeek/api/dyn.go", code: `mux.Handle("GET "+path, h, doc)`},
 		"the word in code":      {rel: "pkg/weeek/reconcile/x.go", code: `var webhookSecret = ""`},
 		"a listener of its own": {rel: "pkg/weeek/worker/srv.go", code: `http.ListenAndServe(":9000", nil)`},
 	}
 	for name, extra := range cases {
 		v := strings.Join(routeViolations([]srcFile{base, extra}), "\n")
-		if !strings.Contains(v, extra.rel) && !strings.Contains(v, "not R1…R10") {
+		if !strings.Contains(v, extra.rel) && !strings.Contains(v, "not the eleven") {
 			t.Errorf("%s: the check missed it; it said:\n%s", name, v)
 		}
 	}
-	// A route missing from the ten is found too.
-	short := srcFile{rel: "pkg/weeek/api/api.go", code: strings.Join(strings.Split(ten.String(), "\n")[1:], "\n")}
+	// A route missing from the eleven is found too.
+	short := srcFile{rel: "pkg/weeek/api/api.go", code: strings.Join(strings.Split(all.String(), "\n")[1:], "\n")}
 	if v := routeViolations([]srcFile{short}); len(v) == 0 {
 		t.Error("a missing route was not found")
 	}

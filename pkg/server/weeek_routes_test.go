@@ -28,8 +28,9 @@ var weeekRouteList = []string{
 	"GET /api/teams/{id}/weeek-binding",
 	"PUT /api/teams/{id}/weeek-binding/token",
 	"GET /api/teams/{id}/weeek-binding/projects",
-	"GET /api/teams/{id}/weeek-binding/boards",
 	"GET /api/teams/{id}/weeek-binding/columns",
+	"GET /api/teams/{id}/weeek-binding/members",
+	"GET /api/teams/{id}/weeek-binding/tags",
 	"POST /api/teams/{id}/weeek-binding",
 	"PUT /api/teams/{id}/weeek-binding",
 	"POST /api/teams/{id}/weeek-binding/enable",
@@ -94,7 +95,7 @@ func TestWeeekRoutes_AreNotMountedWithoutTheBindingStore(t *testing.T) {
 	}
 }
 
-// With the store the ten routes are mounted, in the local mode and without any
+// With the store the eleven routes are mounted, in the local mode and without any
 // cloud stores, and nothing is asked of WEEEK by mounting them.
 func TestWeeekRoutes_AreMountedWithTheBindingStoreInTheLocalMode(t *testing.T) {
 	before := client.ProcessCounters()
@@ -119,8 +120,8 @@ func TestWeeekRoutes_AreMountedWithTheBindingStoreInTheLocalMode(t *testing.T) {
 	}
 }
 
-// ФТ-2.2 on the real server: the sequence R2 → R3 → R4 → R5 → R6 → R8 as the
-// screen drives it, over the secret file and the native board of a local studio
+// ФТ-2.2 on the real server: the sequence R2 → R3 → R5 → R11 → R12 → R6 → R8
+// as the screen drives it, over the secret file and the native board of a local studio
 // and a fake WEEEK. The token is never in an answer.
 func TestWeeekRoutes_TheSequenceOnTheRealServer(t *testing.T) {
 	world := weeektest.NewWorld()
@@ -130,6 +131,12 @@ func TestWeeekRoutes_TheSequenceOnTheRealServer(t *testing.T) {
 	world.AddBoard(weeektest.BoardSpec{ID: 20, ProjectID: 10, Name: "Board"})
 	world.AddColumn(weeektest.ColumnSpec{ID: 100, BoardID: 20, Name: "Todo"})
 	world.AddColumn(weeektest.ColumnSpec{ID: 101, BoardID: 20, Name: "Finished"})
+	// The owner of the token is a member of the workspace: a creation that
+	// names no participant takes it.
+	const owner = "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13"
+	world.AddMember(weeektest.MemberSpec{ID: owner, FirstName: "Test", LastName: "Owner"})
+	world.SetTokenOwner(tok, owner)
+	world.AddTag(weeektest.TagSpec{ID: 31, Title: "bug"})
 	fake := weeektest.NewServer(t, world)
 	fake.Setenv(t)
 
@@ -146,9 +153,10 @@ func TestWeeekRoutes_TheSequenceOnTheRealServer(t *testing.T) {
 	}
 	step("PUT", "/token", `{"token":"`+tok+`"}`, 200)
 	step("GET", "/projects", "", 200)
-	step("GET", "/boards?project_id=10", "", 200)
-	step("GET", "/columns?board_id=20", "", 200)
-	created := step("POST", "", `{"project_id":10,"board_id":20,"mapping":[{"state":"backlog","column_id":100},{"state":"done","column_id":101}]}`, 201)
+	step("GET", "/columns?project_id=10", "", 200)
+	step("GET", "/members", "", 200)
+	step("GET", "/tags", "", 200)
+	created := step("POST", "", `{"project_id":10,"import_rules":[{"column_name":"Todo","state":"inbox"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}]}`, 201)
 	if !strings.Contains(created.Body.String(), `"health":"disabled"`) {
 		t.Fatalf("a new binding is disabled: %s", created.Body.String())
 	}
@@ -164,7 +172,7 @@ func TestWeeekRoutes_TheSequenceOnTheRealServer(t *testing.T) {
 		t.Fatalf("%v %s", err, enabled.Body.String())
 	}
 	stored, err := srv.cfg.WeeekBindings.Get(context.Background(), "local")
-	if err != nil || !stored.Enabled || len(stored.Mapping) != 2 {
+	if err != nil || !stored.Enabled || len(stored.StatusMap) != 2 || len(stored.ImportRules) != 1 || len(stored.AssigneeMembers) != 1 {
 		t.Fatalf("the record: %+v %v", stored, err)
 	}
 	for _, body := range all {
@@ -185,8 +193,8 @@ func TestWeeekRoutes_ChangingRequestsPassTheOriginCheck(t *testing.T) {
 	base := "/api/teams/local/weeek-binding"
 	for _, c := range []struct{ method, path, body string }{
 		{"PUT", "/token", `{"token":"wkt_abc"}`},
-		{"POST", "", `{"project_id":1,"board_id":2}`},
-		{"PUT", "", `{"project_id":1,"board_id":2}`},
+		{"POST", "", `{"project_id":1}`},
+		{"PUT", "", `{"project_id":1}`},
 		{"POST", "/enable", ""},
 		{"POST", "/disable", ""},
 		{"DELETE", "", ""},
@@ -282,8 +290,8 @@ func TestWeeekRoutes_EveryDescriptionHandedOverIsARecordedRoute(t *testing.T) {
 			t.Errorf("%s: the description is incomplete: %+v", key, op)
 		}
 	}
-	if q := docs["GET /api/teams/{id}/weeek-binding/boards"].query; len(q) != 1 || q[0].name != "project_id" || q[0].schemaType != "integer" {
-		t.Errorf("R4 query: %+v", q)
+	if q := docs["GET /api/teams/{id}/weeek-binding/columns"].query; len(q) != 1 || q[0].name != "project_id" || q[0].schemaType != "integer" {
+		t.Errorf("R5 query: %+v", q)
 	}
 }
 
@@ -327,8 +335,8 @@ func TestOpenAPISpec_CarriesTheRoutesOfTheBindingWithTheirTypes(t *testing.T) {
 	if !containsAll(required, "token_set", "binding") {
 		t.Errorf("WeeekState required = %v: token_set and binding are always in the answer (null when unknown)", required)
 	}
-	for _, name := range []string{"WeeekSettings", "WeeekMapRow", "WeeekPass", "WeeekCounters", "WeeekError", "WeeekDegraded", "WeeekTokenRequest",
-		"WeeekProjects", "WeeekBoards", "WeeekColumns", "WeeekViolation", "WeeekErrorBody"} {
+	for _, name := range []string{"WeeekSettings", "WeeekImportRule", "WeeekStatusRow", "WeeekPass", "WeeekCounters", "WeeekError", "WeeekDegraded", "WeeekTokenRequest",
+		"WeeekProjects", "WeeekColumns", "WeeekMembers", "WeeekTags", "WeeekViolation", "WeeekErrorBody"} {
 		if _, ok := comps[name]; !ok {
 			t.Errorf("component %s is missing", name)
 		}

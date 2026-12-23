@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +61,18 @@ type Entry struct {
 	// Concurrent is the number of requests being processed at the same time
 	// as this one by the same token, itself included.
 	Concurrent int
+	// TaskID and BoardID are taken from the path and the parameters (0 when
+	// the request names none).
+	TaskID, BoardID int64
+	// ExtraKeys are the keys of the body of a tag write besides `tags`,
+	// sorted: a client that is right leaves none.
+	ExtraKeys []string
+	// Applied tells that a write was applied to the state: it tells "the write
+	// was accepted, the answer was lost" from "the write did not arrive". Only
+	// meaningful for a write.
+	Applied bool
+	// At is the moment of the request by the clock of the server.
+	At time.Time
 }
 
 // Req is a request as the fake sees it.
@@ -89,6 +102,13 @@ type Reply struct {
 	Hang bool
 	// Delay is the real time to wait before answering.
 	Delay time.Duration
+
+	// Applied: a write was applied to the state.
+	Applied bool
+	// BadBody: a 2xx answer whose body breaks a parsing rule; the value is the
+	// reason the client gives. The in-memory twin turns it into the same
+	// contract violation without a wire.
+	BadBody string
 
 	// Raw marks an answer a rule dictated, Unsupported an answer the
 	// in-memory twin cannot reproduce (an Override, foreign tasks in a list, a
@@ -124,10 +144,13 @@ type route struct {
 }
 
 func classify(method, path string) route {
+	if rt, ok := classifyV2(method, path); ok {
+		return rt
+	}
 	seg := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case method == "GET" && path == "/ws":
-		return route{client.KindStructure, true, "ws", 0}
+		return route{client.KindScreen, true, "ws", 0}
 	case method == "GET" && path == "/tm/projects":
 		return route{client.KindStructure, true, "projects", 0}
 	case method == "GET" && path == "/tm/boards":
@@ -149,6 +172,33 @@ func classify(method, path string) route {
 		}
 	}
 	return route{KindUnknown, false, "", 0}
+}
+
+// classifyV2 classifies the calls 9–14.
+func classifyV2(method, path string) (route, bool) {
+	seg := strings.Split(strings.Trim(path, "/"), "/")
+	switch {
+	case method == "GET" && path == "/ws/members":
+		return route{client.KindScreen, true, "members", 0}, true
+	case method == "GET" && path == "/user/me":
+		return route{client.KindScreen, true, "me", 0}, true
+	case method == "GET" && path == "/ws/tags":
+		return route{client.KindStructure, true, "tags", 0}, true
+	case method == "PUT" && len(seg) == 3 && seg[0] == "tm" && seg[1] == "tasks":
+		if id, ok := digitsID(seg[2]); ok {
+			return route{client.KindWrite, true, "settags", id}, true
+		}
+	case len(seg) == 4 && seg[0] == "tm" && seg[1] == "tasks" && seg[3] == "comments":
+		if id, ok := digitsID(seg[2]); ok {
+			switch method {
+			case "GET":
+				return route{client.KindComments, true, "comments", id}, true
+			case "POST":
+				return route{client.KindWrite, true, "createcomment", id}, true
+			}
+		}
+	}
+	return route{}, false
 }
 
 func digitsID(s string) (int64, bool) {
@@ -190,16 +240,18 @@ func (w *World) Serve(req Req) *Reply {
 
 	rt := classify(req.Method, req.Path)
 	w.mu.Lock()
+	boardID, _ := digitsID(req.Query.Get("boardId"))
 	w.log = append(w.log, Entry{
 		Seq: len(w.log) + 1, Method: req.Method, Path: req.Path, Query: cloneQuery(req.Query),
 		Body: string(req.Body), HasAuth: req.HasAuth, Token: w.labelLocked(req),
 		Kind: rt.kind, Decision: DecisionServed, Concurrent: concurrent,
+		TaskID: rt.taskID, BoardID: boardID, At: w.clock(), ExtraKeys: extraTagKeys(rt, req.Body),
 	})
 	idx := len(w.log) - 1
 	var chosen *Rule
 	var firing []*Rule
 	for _, r := range w.rules {
-		if !r.patternMatches(req.Method, req.Path, req.Query) {
+		if !r.patternMatches(req.Method, req.Path, req.Query, label) {
 			continue
 		}
 		if !r.fires() {
@@ -221,11 +273,19 @@ func (w *World) Serve(req Req) *Reply {
 	w.mu.Lock()
 	rp := w.decideLocked(req, rt, chosen)
 	rp.label = label
+	var delay time.Duration
 	for _, r := range firing {
-		rp.Delay += r.Delay
+		delay += r.Delay
 	}
-	rp.Delay += w.delay
+	delay += w.delay
+	if w.virtual != nil {
+		// A virtual delay moves the shared clock instead of waiting.
+		w.virtual.Advance(delay)
+	} else {
+		rp.Delay = delay
+	}
 	e := &w.log[idx]
+	e.Applied = rp.Applied
 	e.Status = rp.Status
 	if rp.Hang || (rp.Abort && rp.AbortAfter < 0) {
 		e.Status = 0
@@ -324,6 +384,8 @@ func (w *World) answerLocked(req Req, rt route, chosen *Rule) *Reply {
 		rp = w.serveTasks(req.Query)
 	case "task":
 		rp = w.serveTask(rt.taskID, chosen)
+	case "members", "me", "tags", "settags", "comments", "createcomment":
+		rp = w.serveV2(req, rt, chosen)
 	default:
 		rp = w.serveWrite(rt, req.Body, chosen)
 	}
@@ -508,6 +570,7 @@ func (w *World) serveWrite(rt route, body []byte, chosen *Rule) *Reply {
 		return failReply(http.StatusNotFound, "Task not found", nil)
 	}
 	noChange := chosen != nil && chosen.Action.kind == actNoChange
+	applied := false
 	switch rt.name {
 	case WriteBoardColumn:
 		var in struct {
@@ -531,16 +594,21 @@ func (w *World) serveWrite(rt route, body []byte, chosen *Rule) *Reply {
 		if !noChange {
 			w.moveLocked(rt.taskID, col)
 		}
+		applied = !noChange
 	case WriteComplete:
 		if !noChange {
 			t.Completed, t.UpdatedAt = true, w.clock()
 		}
+		applied = !noChange
 	case WriteUncomplete:
 		if !noChange {
 			t.Completed, t.UpdatedAt = false, w.clock()
 		}
+		applied = !noChange
 	}
-	return okReply(w.successBody(rt.name), nil)
+	rp := okReply(w.successBody(rt.name), nil)
+	rp.Applied = applied
+	return rp
 }
 
 // columnOfTaskBoardLocked tells whether a column belongs to a board the task
@@ -569,8 +637,28 @@ func (w *World) renderTask(t *TaskSpec) json.RawMessage {
 		"isDeleted":   jbool(t.Deleted),
 		"updatedAt":   jstr(w.stamp(t.UpdatedAt)),
 		// Fields the client takes from nowhere: they must be ignored.
-		"projectId": jint(1), "tags": json.RawMessage("[]"), "subTasks": json.RawMessage("[]"),
+		"projectId": jint(1), "subTasks": json.RawMessage("[]"),
 		"priority": jint(0), "type": jstr("action"),
+	}
+	switch {
+	case t.AssigneesAbsent:
+	case t.AssigneesNull:
+		f["assignees"] = jnull
+	default:
+		items := make([]json.RawMessage, 0, len(t.Assignees))
+		for _, a := range t.Assignees {
+			items = append(items, jstr(a))
+		}
+		b, _ := json.Marshal(items)
+		f["assignees"] = b
+	}
+	if !t.TagsAbsent {
+		ids := t.Tags
+		if ids == nil {
+			ids = []int64{}
+		}
+		b, _ := json.Marshal(ids)
+		f["tags"] = b
 	}
 	if t.ParentID != 0 {
 		f["parentId"] = jint(t.ParentID)
@@ -625,6 +713,18 @@ func typedTask(t *TaskSpec, board int64) (client.Task, bool) {
 		ID: t.ID, ParentID: t.ParentID, Title: t.Title, Description: t.Description,
 		Completed: t.Completed, Deleted: t.Deleted, UpdatedAt: t.UpdatedAt.UTC().Round(0),
 	}
+	if !t.AssigneesAbsent {
+		out.AssigneesKnown = true
+		if !t.AssigneesNull {
+			for _, a := range t.Assignees {
+				out.Assignees = append(out.Assignees, strings.ToLower(strings.TrimSpace(a)))
+			}
+		}
+	}
+	if !t.TagsAbsent {
+		out.TagsKnown = true
+		out.Tags = append(out.Tags, t.Tags...)
+	}
 	for _, p := range t.Places {
 		if p.Board == board {
 			out.ColumnID = p.Column
@@ -632,4 +732,23 @@ func typedTask(t *TaskSpec, board int64) (client.Task, bool) {
 		}
 	}
 	return out, false
+}
+
+// extraTagKeys lists the keys of the body of a tag write besides `tags`.
+func extraTagKeys(rt route, body []byte) []string {
+	if !rt.known || rt.name != "settags" {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) != nil {
+		return nil
+	}
+	var out []string
+	for k := range m {
+		if k != "tags" {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

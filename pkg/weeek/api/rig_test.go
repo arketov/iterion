@@ -49,6 +49,15 @@ const (
 	boardB    = int64(21)
 	colOther  = int64(110)
 	teamKey   = "team-1"
+	// The second board has two columns named "Second" and a "todo", so the
+	// union of the names has a duplicate and a name on two boards.
+	colSecondAgain = int64(121)
+	colTodoAgain   = int64(122)
+	// The participants of the workspace; memberA is the owner of the token.
+	memberA = "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13"
+	memberB = "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70"
+	tagBug  = int64(31)
+	tagFeat = int64(32)
 )
 
 type clock struct {
@@ -113,9 +122,16 @@ func newRig(t *testing.T, local bool) *rig {
 	w.AddColumn(weeektest.ColumnSpec{ID: colReview, BoardID: boardA, Name: "Review"})
 	w.AddBoard(weeektest.BoardSpec{ID: boardA2, ProjectID: projA, Name: "Second board"})
 	w.AddColumn(weeektest.ColumnSpec{ID: colSecond, BoardID: boardA2, Name: "Second"})
+	w.AddColumn(weeektest.ColumnSpec{ID: colSecondAgain, BoardID: boardA2, Name: "SECOND"})
+	w.AddColumn(weeektest.ColumnSpec{ID: colTodoAgain, BoardID: boardA2, Name: " todo "})
 	w.AddProject(weeektest.ProjectSpec{ID: projB, Name: "Other"})
 	w.AddBoard(weeektest.BoardSpec{ID: boardB, ProjectID: projB, Name: "Other board"})
 	w.AddColumn(weeektest.ColumnSpec{ID: colOther, BoardID: boardB, Name: "Other column"})
+	w.AddMember(weeektest.MemberSpec{ID: memberA, FirstName: "Иван", LastName: "Петров", MiddleName: "Сергеевич"})
+	w.AddMember(weeektest.MemberSpec{ID: memberB, FirstName: "Мария", LastName: "Сидорова"})
+	w.SetTokenOwner(tok, memberA)
+	w.AddTag(weeektest.TagSpec{ID: tagBug, Title: "bug"})
+	w.AddTag(weeektest.TagSpec{ID: tagFeat, Title: "feature"})
 	srv := weeektest.NewServer(t, w)
 
 	board, err := native.NewStore(t.TempDir())
@@ -285,7 +301,7 @@ func (r *rig) saveToken() {
 	}
 }
 
-const settingsBody = `{"project_id":10,"board_id":20,"mapping":[{"state":"backlog","column_id":100},{"state":"done","column_id":101}],"entry_state":"inbox","interval_seconds":120}`
+const settingsBody = `{"project_id":10,"import_rules":[{"column_name":"Todo","state":"inbox"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}],"interval_seconds":120}`
 
 // bind creates the binding of the rig through R6.
 func (r *rig) bind(body string) reply {
@@ -307,6 +323,15 @@ func (r *rig) actions() []string {
 	return out
 }
 
+// paths are the paths of the requests the fake WEEEK has seen since from.
+func (r *rig) paths(from int) []string {
+	var out []string
+	for _, e := range r.world.Log()[from:] {
+		out = append(out, e.Path)
+	}
+	return out
+}
+
 // requests is the number of requests the fake WEEEK has seen.
 func (r *rig) requests() int { return len(r.world.Log()) }
 
@@ -324,11 +349,11 @@ func (r *rig) binding() binding.Binding {
 func (r *rig) suspend(reason binding.SuspendedReason) {
 	r.t.Helper()
 	b := r.binding()
-	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a")
+	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a", binding.LeaseTTL)
 	if err != nil || !ok {
 		r.t.Fatalf("claim: %v %v", ok, err)
 	}
-	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID, BoardID: claimed.BoardID}
+	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID}
 	if applied, err := r.bindings.Suspend(bg, r.key(), pass, reason, r.clock.Now()); err != nil || !applied {
 		r.t.Fatalf("suspend: %v %v", applied, err)
 	}
@@ -341,7 +366,7 @@ func (r *rig) suspend(reason binding.SuspendedReason) {
 func (r *rig) pass(outcome binding.Outcome, mutate func(*binding.Result)) {
 	r.t.Helper()
 	b := r.binding()
-	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a")
+	claimed, ok, err := r.bindings.Claim(bg, r.key(), b.LastSyncedAt, r.clock.Now(), "replica-a", binding.LeaseTTL)
 	if err != nil || !ok {
 		r.t.Fatalf("claim: %v %v", ok, err)
 	}
@@ -351,7 +376,7 @@ func (r *rig) pass(outcome binding.Outcome, mutate func(*binding.Result)) {
 	if mutate != nil {
 		mutate(&res)
 	}
-	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID, BoardID: claimed.BoardID}
+	pass := binding.PassRef{Owner: "replica-a", ProjectID: claimed.ProjectID}
 	if err := r.bindings.RecordResult(bg, r.key(), pass, res); err != nil {
 		r.t.Fatalf("record result: %v", err)
 	}

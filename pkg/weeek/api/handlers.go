@@ -9,6 +9,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/weeek/binding"
 	"github.com/arketov/iterion/pkg/weeek/ops"
+	"github.com/arketov/iterion/pkg/weeek/reconcile"
 )
 
 // maxBody is the general limit of the size of a request body of the server.
@@ -118,47 +119,70 @@ func (a *API) projects(w http.ResponseWriter, r *http.Request, key string) {
 	a.d.WriteJSON(w, r, http.StatusOK, out)
 }
 
-// boards is R4.
-func (a *API) boards(w http.ResponseWriter, r *http.Request, key string) {
+// columns is R5.
+func (a *API) columns(w http.ResponseWriter, r *http.Request, key string) {
 	id, p, ok := idParam(r, "project_id")
 	if !ok {
 		a.fail(w, r, p)
 		return
 	}
-	list, err := a.d.Ops.Boards(r.Context(), key, id)
+	union, unread, err := a.d.Ops.Columns(r.Context(), key, id)
 	if err != nil {
 		a.failErr(w, r, err, false)
 		return
 	}
-	out := WeeekBoards{Boards: make([]WeeekBoard, 0, len(list))}
-	for _, b := range list {
-		out.Boards = append(out.Boards, WeeekBoard{ID: b.ID, Name: b.Name, ProjectID: b.ProjectID, IsPrivate: b.IsPrivate})
-	}
-	a.d.WriteJSON(w, r, http.StatusOK, out)
+	a.d.WriteJSON(w, r, http.StatusOK, ColumnsAnswer(union, unread))
 }
 
-// columns is R5.
-func (a *API) columns(w http.ResponseWriter, r *http.Request, key string) {
-	id, p, ok := idParam(r, "board_id")
-	if !ok {
-		a.fail(w, r, p)
-		return
+// ColumnsAnswer is the body of R5: what a server writes, and the local branch
+// of the CLI prints.
+func ColumnsAnswer(union reconcile.ColumnUnion, unread []ops.UnreadBoard) WeeekColumns {
+	out := WeeekColumns{Columns: make([]WeeekColumn, 0, len(union.Names)), Complete: union.Complete}
+	for _, n := range union.Names {
+		c := WeeekColumn{Name: n.Name, Boards: make([]WeeekColumnBoard, 0, len(n.Boards)), Duplicate: n.Duplicate}
+		for _, b := range n.Boards {
+			c.Boards = append(c.Boards, WeeekColumnBoard{ID: b.BoardID, Name: b.BoardName, Count: b.Columns})
+		}
+		out.Columns = append(out.Columns, c)
 	}
-	list, err := a.d.Ops.Columns(r.Context(), key, id)
+	for _, b := range unread {
+		out.UnreadBoards = append(out.UnreadBoards, WeeekUnreadBoard{ID: b.ID, Name: b.Name, ErrorCode: classify(b.Err, false).code})
+	}
+	return out
+}
+
+// members is R11.
+func (a *API) members(w http.ResponseWriter, r *http.Request, key string) {
+	list, err := a.d.Ops.Members(r.Context(), key)
 	if err != nil {
 		a.failErr(w, r, err, false)
 		return
 	}
-	out := WeeekColumns{Columns: make([]WeeekColumn, 0, len(list))}
-	for _, c := range list {
-		out.Columns = append(out.Columns, WeeekColumn{ID: c.ID, Name: c.Name, BoardID: c.BoardID})
+	out := WeeekMembers{Members: make([]WeeekMember, 0, len(list))}
+	for _, m := range list {
+		out.Members = append(out.Members, WeeekMember{ID: m.ID, Name: m.Name, Owner: m.Owner})
 	}
 	a.d.WriteJSON(w, r, http.StatusOK, out)
 }
 
-// settings reads the body of R6 and R7. project_id and board_id are required;
-// a missing or null interval is the default and an explicit 0 stays 0 (the
-// first layer refuses it); the rest is as the binding record reads it.
+// tags is R12.
+func (a *API) tags(w http.ResponseWriter, r *http.Request, key string) {
+	list, err := a.d.Ops.Tags(r.Context(), key)
+	if err != nil {
+		a.failErr(w, r, err, false)
+		return
+	}
+	out := WeeekTags{Tags: make([]WeeekTag, 0, len(list))}
+	for _, t := range list {
+		out.Tags = append(out.Tags, WeeekTag{ID: t.ID, Title: t.Title})
+	}
+	a.d.WriteJSON(w, r, http.StatusOK, out)
+}
+
+// settings reads the body of R6 and R7. project_id is required; a missing or
+// null interval is the default and an explicit 0 stays 0 (the first layer
+// refuses it); a missing list of members stays missing, the operation decides
+// what it means; the rest is as the binding record reads it.
 func (a *API) settings(w http.ResponseWriter, r *http.Request) (ops.Settings, bool) {
 	var req WeeekSettings
 	if !a.decode(w, r, &req) {
@@ -168,20 +192,55 @@ func (a *API) settings(w http.ResponseWriter, r *http.Request) (ops.Settings, bo
 		a.fail(w, r, invalid("project_id is required"))
 		return ops.Settings{}, false
 	}
-	if req.BoardID == nil {
-		a.fail(w, r, invalid("board_id is required"))
-		return ops.Settings{}, false
+	return OperationSettings(req), true
+}
+
+// OperationSettings turns a body of R6 or R7 that names its project into the
+// settings of the operation: the handlers and the local branch of the CLI read
+// a body the same way.
+func OperationSettings(req WeeekSettings) ops.Settings {
+	s := ops.Settings{
+		ProjectID:           *req.ProjectID,
+		AssigneeFilter:      req.AssigneeFilter,
+		MarkCompletedOnDone: req.MarkCompletedOnDone,
+		CloseOnCompleted:    req.CloseOnCompleted,
+		CommentsFromWeeek:   req.CommentsFromWeeek,
+		CommentsToWeeek:     req.CommentsToWeeek,
+		CommentPrefix:       req.CommentPrefix,
+		IntervalSeconds:     binding.DefaultIntervalSeconds,
 	}
-	s := ops.Settings{ProjectID: *req.ProjectID, BoardID: *req.BoardID, EntryState: req.EntryState}
 	if req.IntervalSeconds != nil {
 		s.IntervalSeconds = *req.IntervalSeconds
-	} else {
-		s.IntervalSeconds = binding.DefaultIntervalSeconds
 	}
-	for _, row := range req.Mapping {
-		s.Mapping = append(s.Mapping, ops.MapRow{State: row.State, ColumnID: row.ColumnID})
+	for _, row := range req.ImportRules {
+		s.ImportRules = append(s.ImportRules, binding.ImportRule{ColumnName: row.ColumnName, State: row.State})
 	}
-	return s, true
+	if req.AssigneeMembers != nil {
+		ids := make([]string, 0, len(*req.AssigneeMembers))
+		for _, m := range *req.AssigneeMembers {
+			ids = append(ids, m.ID)
+		}
+		s.AssigneeMembers = &ids
+	}
+	for _, row := range req.StatusMap {
+		s.StatusMap = append(s.StatusMap, binding.StatusRow{State: row.State, ColumnName: row.ColumnName})
+	}
+	for _, row := range req.TagMap {
+		s.TagMap = append(s.TagMap, ops.TagSetting{TagID: row.TagID, Label: row.Label})
+	}
+	return s
+}
+
+// savedMeta is what the audit line of a save of the settings says: numbers and
+// flags, no names and no template.
+func savedMeta(s ops.SettingsSaved) map[string]any {
+	return map[string]any{
+		"import_rules": s.ImportRules, "status_map_rows": s.StatusMapRows, "tag_map_rows": s.TagMapRows,
+		"assignee_members": s.AssigneeMembers, "assignee_filter": s.AssigneeFilter,
+		"mark_completed_on_done": s.MarkCompletedOnDone, "close_on_completed": s.CloseOnCompleted,
+		"comments_from_weeek": s.CommentsFromWeeek, "comments_to_weeek": s.CommentsToWeeek,
+		"interval_seconds": s.IntervalSeconds,
+	}
 }
 
 // create is R6.
@@ -195,9 +254,7 @@ func (a *API) create(w http.ResponseWriter, r *http.Request, key string) {
 		a.failErr(w, r, err, false)
 		return
 	}
-	a.audit(r, key, actionBindingCreated, targetBinding, map[string]any{
-		"mapping_rows": saved.MappingRows, "entry_state": saved.EntryState, "interval_seconds": saved.IntervalSecs,
-	})
+	a.audit(r, key, actionBindingCreated, targetBinding, savedMeta(saved))
 	a.d.WriteJSON(w, r, http.StatusCreated, doc)
 }
 
@@ -212,10 +269,9 @@ func (a *API) update(w http.ResponseWriter, r *http.Request, key string) {
 		a.failErr(w, r, err, false)
 		return
 	}
-	a.audit(r, key, actionBindingUpdated, targetBinding, map[string]any{
-		"address_changed": saved.AddressChanged, "mapping_rows": saved.MappingRows,
-		"entry_state": saved.EntryState, "interval_seconds": saved.IntervalSecs,
-	})
+	meta := savedMeta(saved)
+	meta["address_changed"] = saved.AddressChanged
+	a.audit(r, key, actionBindingUpdated, targetBinding, meta)
 	a.d.WriteJSON(w, r, http.StatusOK, doc)
 }
 

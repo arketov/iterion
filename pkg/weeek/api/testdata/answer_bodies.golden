@@ -6,29 +6,41 @@ R2 -> 200
 R3 -> 200
 {"projects":[{"id":10,"name":"Разработка"},{"id":11,"name":"Other"}]}
 
-## the boards of a project
-R4 -> 200
-{"boards":[{"id":20,"name":"Спринт","project_id":10,"is_private":false},{"id":22,"name":"Second board","project_id":10,"is_private":false}]}
-
-## the columns of a board
+## the column names of a project
 R5 -> 200
-{"columns":[{"id":100,"name":"Todo","board_id":20},{"id":101,"name":"Finished","board_id":20},{"id":102,"name":"Review","board_id":20}]}
+{"columns":[{"name":"Finished","boards":[{"id":20,"name":"Спринт","count":1}],"duplicate":false},{"name":"Review","boards":[{"id":20,"name":"Спринт","count":1}],"duplicate":false},{"name":"Second","boards":[{"id":22,"name":"Second board","count":2}],"duplicate":true},{"name":"Todo","boards":[{"id":20,"name":"Спринт","count":1},{"id":22,"name":"Second board","count":1}],"duplicate":false}],"complete":true}
 
-## a binding created
+## the column names with a board that is not read
+R5 -> 200
+{"columns":[{"name":"Finished","boards":[{"id":20,"name":"Спринт","count":1}],"duplicate":false},{"name":"Review","boards":[{"id":20,"name":"Спринт","count":1}],"duplicate":false},{"name":"Todo","boards":[{"id":20,"name":"Спринт","count":1}],"duplicate":false}],"complete":false,"unread_boards":[{"id":22,"name":"Second board","error_code":"weeek_unavailable"}]}
+
+## the participants
+R11 -> 200
+{"members":[{"id":"3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13","name":"Иван Петров","owner":true},{"id":"7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70","name":"Мария Сидорова","owner":false}]}
+
+## the tags
+R12 -> 200
+{"tags":[{"id":31,"title":"bug"},{"id":32,"title":"feature"}]}
+
+## a binding created from the whole record
 R6 -> 201
-{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","import_rules":[{"column_name":"Todo","state":"inbox"}],"assignee_filter":false,"assignee_members":[{"id":"7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70","name":"Мария Сидорова"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}],"tag_map":[{"tag_id":31,"tag_title":"bug","label":"defect"}],"mark_completed_on_done":true,"close_on_completed":false,"comments_from_weeek":true,"comments_to_weeek":true,"comments_from_weeek_since":"2026-03-01T10:00:00.000Z","comments_to_weeek_since":"2026-03-01T10:00:00.000Z","comment_prefix":"[{{bot}}] ","interval_seconds":300,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}
+
+## a binding created from the project alone
+R6 -> 201
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","import_rules":[],"assignee_filter":true,"assignee_members":[{"id":"3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13","name":"Иван Петров"}],"status_map":[],"tag_map":[],"mark_completed_on_done":false,"close_on_completed":true,"comments_from_weeek":false,"comments_to_weeek":false,"interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:00:00.000Z"}}
 
 ## the settings replaced
 R7 -> 200
-{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":300,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","import_rules":[],"assignee_filter":true,"assignee_members":[],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}],"tag_map":[],"mark_completed_on_done":false,"close_on_completed":true,"comments_from_weeek":false,"comments_to_weeek":false,"interval_seconds":300,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
 
 ## enabled
 R8 -> 200
-{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":true,"health":"waiting","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","import_rules":[{"column_name":"Todo","state":"inbox"}],"assignee_filter":true,"assignee_members":[{"id":"3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13","name":"Иван Петров"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}],"tag_map":[],"mark_completed_on_done":false,"close_on_completed":true,"comments_from_weeek":false,"comments_to_weeek":false,"interval_seconds":120,"enabled":true,"health":"waiting","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:01:00.000Z"}}
 
 ## disabled
 R9 -> 200
-{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","board_id":20,"board_name":"Спринт","mapping":[{"state":"backlog","column_id":100,"column_name":"Todo"},{"state":"done","column_id":101,"column_name":"Finished"}],"entry_state":"inbox","interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:02:00.000Z"}}
+{"token_set":true,"binding":{"project_id":10,"project_name":"Разработка","import_rules":[{"column_name":"Todo","state":"inbox"}],"assignee_filter":true,"assignee_members":[{"id":"3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13","name":"Иван Петров"}],"status_map":[{"state":"backlog","column_name":"Todo"},{"state":"done","column_name":"Finished"}],"tag_map":[],"mark_completed_on_done":false,"close_on_completed":true,"comments_from_weeek":false,"comments_to_weeek":false,"interval_seconds":120,"enabled":false,"health":"disabled","failure_streak":0,"cards_with_conflict":0,"created_at":"2026-03-01T10:00:00.000Z","updated_at":"2026-03-01T10:02:00.000Z"}}
 
 ## deleted
 R10 -> 204
@@ -36,14 +48,14 @@ R10 -> 204
 
 ## an unknown field
 R6 -> 400
-{"error":"invalid request: json: unknown field \"colour\"","error_code":"invalid_request"}
+{"error":"invalid request: json: unknown field \"board_id\"","error_code":"invalid_request"}
 
 ## a missing project
 R6 -> 400
 {"error":"invalid request: project_id is required","error_code":"invalid_request"}
 
 ## a missing query parameter
-R4 -> 400
+R5 -> 400
 {"error":"invalid request: the query parameter project_id is required","error_code":"invalid_request"}
 
 ## a token of a wrong form
@@ -52,23 +64,19 @@ R2 -> 400
 
 ## violations of the first layer
 R6 -> 400
-{"error":"the settings are invalid: 7 violations","error_code":"validation_failed","violations":[{"code":"project_id_invalid","field":"project_id","message":"project id 0 is not an integer from 1 to 9007199254740991"},{"code":"board_id_invalid","field":"board_id","message":"board id -3 is not an integer from 1 to 9007199254740991"},{"code":"interval_too_short","field":"interval_seconds","message":"interval 30 s is below the minimum of 60 s"},{"code":"mapping_state_empty","field":"mapping[0].state","message":"the state of row 0 is empty"},{"code":"state_duplicated","field":"mapping[2].state","message":"state \"a\" is mapped twice: to column 7 (row 1) and to column 7 (row 2)"},{"code":"column_duplicated","field":"mapping[2].column_id","message":"column 7 is mapped twice: to state \"a\" (row 1) and to state \"a\" (row 2)"},{"code":"mapping_column_invalid","field":"mapping[3].column_id","message":"column id 0 of row 3 is not an integer from 1 to 9007199254740991"}]}
+{"error":"the settings are invalid: 16 violations","error_code":"validation_failed","violations":[{"code":"project_id_invalid","field":"project_id","message":"project_id must be an integer from 1 to 9007199254740991"},{"code":"import_rule_state_empty","field":"import_rules[0].state","message":"the state of the import rule is empty"},{"code":"import_rule_column_empty","field":"import_rules[1].column_name","message":"the column name of the import rule is empty"},{"code":"import_rule_column_duplicated","field":"import_rules[3].column_name","message":"column \" баги \" repeats the column \"Баги\" of an earlier import rule (state \"inbox\"); this rule has state \"backlog\""},{"code":"assignee_member_invalid","field":"assignee_members[0].id","message":"the member id is empty"},{"code":"assignee_member_duplicated","field":"assignee_members[2].id","message":"member \"m-1\" is already in the list"},{"code":"status_map_state_empty","field":"status_map[0].state","message":"the state of the status map row is empty"},{"code":"status_map_column_empty","field":"status_map[1].column_name","message":"the column name of the status map row is empty"},{"code":"status_map_state_duplicated","field":"status_map[3].state","message":"state \"done\" is already mapped to column \"Done\"; this row names column \"Closed\""},{"code":"status_map_column_duplicated","field":"status_map[4].column_name","message":"column \"Done\" is already mapped to state \"done\"; this row names state \"review\""},{"code":"tag_map_tag_invalid","field":"tag_map[0].tag_id","message":"tag_id must be an integer from 1 to 9007199254740991"},{"code":"tag_map_label_empty","field":"tag_map[1].label","message":"the label of the tag map row is empty"},{"code":"tag_map_tag_duplicated","field":"tag_map[3].tag_id","message":"tag 32 is already mapped to label \"bug\"; this row names label \"defect\""},{"code":"tag_map_label_duplicated","field":"tag_map[4].label","message":"label \"bug\" is already mapped to tag 32; this row names tag 33"},{"code":"comment_prefix_invalid","field":"comment_prefix","message":"the prefix template is invalid: unknown variable \"who\" (allowed: bot, author, state) (position 1)"},{"code":"interval_too_short","field":"interval_seconds","message":"interval 30 s is below the floor of 60 s"}]}
 
-## an interval above the maximum
+## an interval above the ceiling
 R6 -> 400
-{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"interval_too_long","field":"interval_seconds","message":"interval 999999999 s is above the maximum of 315360000 s"}]}
+{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"interval_too_long","field":"interval_seconds","message":"interval 400000000 s is above the ceiling of 315360000 s"}]}
 
-## a project that is not there
+## violations of the second layer
 R6 -> 400
-{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"project_not_found","field":"project_id","message":"project 999 is not among the projects of the token"}]}
+{"error":"the settings are invalid: 5 violations","error_code":"validation_failed","violations":[{"code":"project_not_found","field":"project_id","message":"project 999 is not among the projects of the token"},{"code":"state_not_on_board","field":"import_rules[0].state","message":"state \"ready2\" is not on the native board"},{"code":"member_not_found","field":"assignee_members[0].id","message":"member \"11111111-0000-4000-8000-000000000000\" is not in the WEEEK workspace"},{"code":"state_not_on_board","field":"status_map[0].state","message":"state \"made_up\" is not on the native board"},{"code":"tag_not_found","field":"tag_map[0].tag_id","message":"tag 99 is not in the WEEEK workspace"}]}
 
-## a board of another project
+## the owner of the token is not a participant
 R6 -> 400
-{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"board_not_in_project","field":"board_id","message":"board 21 is not among the boards of project 10"}]}
-
-## a column and states that are not there
-R6 -> 400
-{"error":"the settings are invalid: 3 violations","error_code":"validation_failed","violations":[{"code":"column_not_on_board","field":"mapping[1].column_id","message":"column 555 is not a column of board 20"},{"code":"state_not_on_board","field":"mapping[2].state","message":"state \"made_up\" is not a state of the native board"},{"code":"state_not_on_board","field":"entry_state","message":"state \"nowhere\" is not a state of the native board"}]}
+{"error":"the settings are invalid: 1 violation","error_code":"validation_failed","violations":[{"code":"member_not_found","field":"assignee_members","message":"member \"ffffffff-0000-4000-8000-000000000000\" (the owner of the token) is not in the WEEEK workspace: choose the members or send an empty list"}]}
 
 ## not a member
 R1 -> 403
@@ -94,9 +102,9 @@ R8 -> 404
 R9 -> 404
 {"error":"no WEEEK binding for this team","error_code":"binding_not_found"}
 
-## WEEEK has no such board
-R4 -> 404
-{"error":"WEEEK has no such project or board","error_code":"weeek_not_found"}
+## WEEEK has no such project
+R5 -> 404
+{"error":"WEEEK has not found what was asked for","error_code":"weeek_not_found"}
 
 ## a second binding
 R6 -> 409

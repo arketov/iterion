@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,5 +260,190 @@ func TestHTTPBoardLinkIsReadOnlyForClients(t *testing.T) {
 	}
 	if len(list) != 1 || !list[0].BoardLink.Equal(link) {
 		t.Fatalf("the list lost the link: %+v", list)
+	}
+}
+
+func linkWithLists() *native.BoardLink {
+	l := validLink()
+	l.LabelBase = []native.BoardLinkLabel{{Label: "bug", ExternalKey: "11"}, {Label: "ui", ExternalKey: "12"}}
+	l.CommentPairs = []native.BoardLinkComment{
+		{CardCommentID: "c-1", ExternalID: "901", Fingerprint: "f1"},
+		{CardCommentID: "c-2", Fingerprint: "f2"},
+		{ExternalID: "903", Fingerprint: "f3"},
+	}
+	return l
+}
+
+func TestBoardLinkValidateLabelBaseAndCommentPairs(t *testing.T) {
+	type L = native.BoardLinkLabel
+	type C = native.BoardLinkComment
+	cases := []struct {
+		name    string
+		mutate  func(l *native.BoardLink)
+		wantErr string // substring; "" = valid
+	}{
+		{"pairs and carries in flight", func(l *native.BoardLink) {}, ""},
+		{"empty lists", func(l *native.BoardLink) { l.LabelBase, l.CommentPairs = []L{}, []C{} }, ""},
+		{"one label under two keys", func(l *native.BoardLink) { l.LabelBase = []L{{"bug", "11"}, {"bug", "13"}} }, ""},
+		{"two labels under one key", func(l *native.BoardLink) { l.LabelBase = []L{{"bug", "11"}, {"defect", "11"}} }, ""},
+		{"inner space in a label", func(l *native.BoardLink) { l.LabelBase = []L{{"good first issue", "11"}} }, ""},
+		{"card id equal to an external id", func(l *native.BoardLink) {
+			l.CommentPairs = []C{{CardCommentID: "7", ExternalID: "7", Fingerprint: "f"}}
+		}, ""},
+		{"equal fingerprints", func(l *native.BoardLink) {
+			l.CommentPairs = []C{{CardCommentID: "a", Fingerprint: "f"}, {CardCommentID: "b", Fingerprint: "f"}}
+		}, ""},
+		{"empty label", func(l *native.BoardLink) { l.LabelBase[1].Label = "" }, "label_base[1].label"},
+		{"label with a leading space", func(l *native.BoardLink) { l.LabelBase[0].Label = " bug" }, "label_base[0].label"},
+		{"label with a trailing newline", func(l *native.BoardLink) { l.LabelBase[0].Label = "bug\n" }, "label_base[0].label"},
+		{"empty external key", func(l *native.BoardLink) { l.LabelBase[0].ExternalKey = "" }, "external_key"},
+		{"repeated label pair", func(l *native.BoardLink) { l.LabelBase = append(l.LabelBase, l.LabelBase[0]) }, "repeats the pair"},
+		{"entry with no id", func(l *native.BoardLink) { l.CommentPairs[0] = C{Fingerprint: "f"} }, "comment_pairs[0] needs"},
+		{"empty fingerprint", func(l *native.BoardLink) { l.CommentPairs[2].Fingerprint = "" }, "fingerprint"},
+		{"repeated card comment id", func(l *native.BoardLink) { l.CommentPairs[1].CardCommentID = "c-1" }, "repeats card_comment_id"},
+		{"repeated external id", func(l *native.BoardLink) { l.CommentPairs[2].ExternalID = "901" }, "repeats external_id"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := linkWithLists()
+			tc.mutate(l)
+			err := l.Validate()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Validate() = %v, want an error naming %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestBoardLinkEqualComparesListsAsSets(t *testing.T) {
+	a := linkWithLists()
+
+	reordered := linkWithLists()
+	slices.Reverse(reordered.LabelBase)
+	slices.Reverse(reordered.CommentPairs)
+	if !a.Equal(reordered) || !reordered.Equal(a) {
+		t.Fatal("the order of the base and of the comment entries must carry nothing")
+	}
+
+	absent, empty := validLink(), validLink()
+	empty.LabelBase, empty.CommentPairs = []native.BoardLinkLabel{}, []native.BoardLinkComment{}
+	if !absent.Equal(empty) || !empty.Equal(absent) {
+		t.Fatal("an absent list and an empty one must compare equal")
+	}
+
+	changes := map[string]func(l *native.BoardLink){
+		"added label pair": func(l *native.BoardLink) {
+			l.LabelBase = append(l.LabelBase, native.BoardLinkLabel{Label: "x", ExternalKey: "1"})
+		},
+		"dropped label pair": func(l *native.BoardLink) { l.LabelBase = l.LabelBase[:1] },
+		"other external key": func(l *native.BoardLink) { l.LabelBase[0].ExternalKey = "99" },
+		"other label":        func(l *native.BoardLink) { l.LabelBase[0].Label = "defect" },
+		"added entry": func(l *native.BoardLink) {
+			l.CommentPairs = append(l.CommentPairs, native.BoardLinkComment{ExternalID: "904", Fingerprint: "f4"})
+		},
+		"dropped entry":       func(l *native.BoardLink) { l.CommentPairs = l.CommentPairs[:2] },
+		"second half arrives": func(l *native.BoardLink) { l.CommentPairs[1].ExternalID = "902" },
+		"other fingerprint":   func(l *native.BoardLink) { l.CommentPairs[0].Fingerprint = "f9" },
+		"base dropped":        func(l *native.BoardLink) { l.LabelBase = nil },
+		"entries dropped":     func(l *native.BoardLink) { l.CommentPairs = nil },
+	}
+	for name, mutate := range changes {
+		c := linkWithLists()
+		mutate(c)
+		if a.Equal(c) || c.Equal(a) {
+			t.Errorf("%s: links must not compare equal", name)
+		}
+	}
+}
+
+func TestBoardLinkCloneCopiesBothLists(t *testing.T) {
+	orig := linkWithLists()
+	c := orig.Clone()
+	c.LabelBase[0].Label = "changed"
+	c.CommentPairs[0].ExternalID = "changed"
+	if orig.LabelBase[0].Label != "bug" || orig.CommentPairs[0].ExternalID != "901" {
+		t.Fatalf("mutating the copy changed the original: %+v", orig)
+	}
+}
+
+func TestBoardLinkListsJSONShape(t *testing.T) {
+	raw, err := json.Marshal(linkWithLists())
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	want := map[string]any{
+		"label_base": []any{
+			map[string]any{"label": "bug", "external_key": "11"},
+			map[string]any{"label": "ui", "external_key": "12"},
+		},
+		"comment_pairs": []any{
+			map[string]any{"card_comment_id": "c-1", "external_id": "901", "fingerprint": "f1"},
+			map[string]any{"card_comment_id": "c-2", "fingerprint": "f2"},
+			map[string]any{"external_id": "903", "fingerprint": "f3"},
+		},
+	}
+	for k, v := range want {
+		if !reflect.DeepEqual(m[k], v) {
+			t.Errorf("%s = %#v, want %#v", k, m[k], v)
+		}
+	}
+
+	empty := validLink()
+	empty.LabelBase, empty.CommentPairs = []native.BoardLinkLabel{}, []native.BoardLinkComment{}
+	raw, _ = json.Marshal(empty)
+	for _, k := range []string{"label_base", "comment_pairs"} {
+		if strings.Contains(string(raw), k) {
+			t.Errorf("an empty list must have no key %q: %s", k, raw)
+		}
+	}
+}
+
+// The lists are part of the read side of the card only: a GET returns them,
+// and a patch carrying them changes nothing.
+func TestHTTPBoardLinkReturnsListsAndIgnoresThemOnPatch(t *testing.T) {
+	srv, s := newServerWithStore(t)
+	defer srv.Close()
+
+	link := linkWithLists()
+	card, err := s.Create(native.Issue{Title: "linked", State: native.StateReady, BoardLink: link})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	body := `{"title":"t2","board_link":{"kind":"forged","board_id":1,"task_id":2,"state":"ready","label_base":[{"label":"x","external_key":"1"}]}}`
+	req, err := http.NewRequest(http.MethodPatch, srv.URL+"/issues/"+card.ID, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	patched, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PATCH: %v", err)
+	}
+	patched.Body.Close()
+	if patched.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH = %d, want 200", patched.StatusCode)
+	}
+
+	resp, err := http.Get(srv.URL + "/issues/" + card.ID)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	var got native.Issue
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Title != "t2" || !got.BoardLink.Equal(link) {
+		t.Fatalf("GET: title=%q link=%+v, want the new title and the stored link %+v", got.Title, got.BoardLink, link)
 	}
 }

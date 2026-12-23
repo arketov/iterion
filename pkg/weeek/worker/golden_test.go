@@ -22,9 +22,26 @@ const goldenPath = "testdata/pass_lines.golden"
 // columnDoing is the column the map of the status passes gives to in_progress.
 const columnDoing = int64(102)
 
+// byNames is the settings of the status passes: the open tasks of "Todo" are
+// imported into backlog, and the map names a third column too.
+func byNames(wd *world) binding.Settings {
+	filter := false
+	return binding.Settings{
+		ProjectID: projID, IntervalSeconds: binding.SettingsOf(wd.record(teamOne)).IntervalSeconds,
+		AssigneeFilter: &filter, MarkCompletedOnDone: true,
+		ImportRules: []binding.ImportRule{{State: "backlog", ColumnName: "Todo"}},
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "in_progress", ColumnName: "Doing"},
+			{State: "done", ColumnName: "Finished"},
+		},
+	}
+}
+
 // Г1: the line of the log of a pass, byte for byte, for every outcome the
-// architecture spec gives ("Строка прохода"): ok, cut, error with its class,
-// suspended, and the repeat of a class without a request to WEEEK. The passes
+// architecture spec gives ("Строка прохода"): ok, cut at each step, partial
+// (cut too), error with its class, suspended, and the repeat of a class
+// without a request to WEEEK. The passes
 // are real (the worker, the Reconciler, the client, the fake server), the
 // clock is the controlled one, so `took` is stable. The golden file was
 // written from the spec before the run; a changed line is a changed contract,
@@ -47,7 +64,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	onePass := func(name string, setup func(wd *world)) {
 		t.Helper()
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		if setup != nil {
 			setup(wd)
 		}
@@ -58,14 +75,32 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	}
 
 	onePass("ok", nil)
-	onePass("cut", func(wd *world) {
-		// The deadline comes after the cards were read (P4 is done) while a
-		// step waits: the pass is truncated, its result is ok.
+	// The deadline comes after the cards were read (P4 is passed) while a step
+	// waits: the pass is truncated, its result is ok and the line names where.
+	hang := func(c context.Context, _ *reconcile.Pass) error {
+		<-c.Done()
+		return c.Err()
+	}
+	for _, at := range []struct {
+		name  string
+		steps reconcile.Steps
+	}{
+		{"cut_import", reconcile.Steps{P5: hang}},
+		{"cut_status", reconcile.Steps{P7: hang}},
+		{"cut_labels", reconcile.Steps{Labels: hang}},
+		{"cut_comments", reconcile.Steps{Comments: hang}},
+	} {
+		onePass(at.name, func(wd *world) {
+			wd.budget = 500 * time.Millisecond
+			wd.steps = at.steps
+		})
+	}
+	// One board of the project cannot be read: partial, the other board is read.
+	onePass("partial", func(wd *world) { wd.weeek.FailBoard(boardB, weeektest.Respond(500, "")) })
+	onePass("partial_cut", func(wd *world) {
+		wd.weeek.FailBoard(boardB, weeektest.Respond(500, ""))
 		wd.budget = 500 * time.Millisecond
-		wd.steps = reconcile.Steps{P5: func(c context.Context, _ *reconcile.Pass) error {
-			<-c.Done()
-			return c.Err()
-		}}
+		wd.steps = reconcile.Steps{P5: hang}
 	})
 	onePass("error", func(wd *world) {
 		wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Action: weeektest.Respond(503, "")})
@@ -76,7 +111,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	// class is Info with `repeat=2`.
 	{
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		m, err := token.New(wd.secretStore, wd.sealer, teamOne)
 		if err != nil {
 			t.Fatal(err)
@@ -101,15 +136,13 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	multi := func(passes int, picks map[int]string, between func(wd *world, done int)) {
 		t.Helper()
 		wd := newWorld(t, memoryPair)
-		wd.createBinding(teamOne, boardA)
+		wd.createBinding(teamOne)
 		wd.steps = reconcile.PassSteps()
 		// A third column, mapped to in_progress: a card moved there is a
 		// projection of exactly one write, the column (a move to done would
 		// also set the flag, and an applied flag changes the next plan).
 		wd.weeek.AddColumn(weeektest.ColumnSpec{ID: columnDoing, BoardID: boardA, Name: "Doing"})
-		set := binding.SettingsOf(wd.record(teamOne))
-		set.Mapping = append(set.Mapping, binding.MapRow{State: "in_progress", ColumnID: columnDoing})
-		if _, err := wd.a.UpdateSettings(wd.ctx, teamOne, set); err != nil {
+		if _, err := wd.a.UpdateSettings(wd.ctx, teamOne, byNames(wd)); err != nil {
 			t.Fatalf("update the map: %v", err)
 		}
 		r := wd.replica("replica-a", wd.a)
@@ -142,7 +175,7 @@ func TestPassLines_MatchGoldenG1(t *testing.T) {
 	// The card of the task of the first pass, moved to in_progress in iterion.
 	moveToDoing := func(wd *world) {
 		t.Helper()
-		if _, err := wd.board.SetState(reconcile.CardID(teamOne, boardA, 5001), "in_progress"); err != nil {
+		if _, err := wd.board.SetState(reconcile.CardID(teamOne, 5001), "in_progress"); err != nil {
 			t.Fatalf("move the card to in_progress: %v", err)
 		}
 	}

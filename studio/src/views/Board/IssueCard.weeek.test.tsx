@@ -8,13 +8,13 @@ import { IssueCard } from "./IssueCard";
 import { WeeekReadingContext, type WeeekReading } from "./weeek/boardEntry";
 import { t } from "./weeek/texts";
 
-// C13 (part): the badge of a card in a column shows only for the active link
-// that carries a refused move, and opens the card window.
+// C16 (part): the badge of a card in a column shows for a WEEEK link that
+// carries a refused move once the binding is known, and opens the card window.
 
 vi.mock("./PushToForge", () => ({ PushToForgeButton: () => null }));
 
-const ACTIVE: WeeekReading = { known: true, boundBoardId: 202, boundBoardName: null };
-const UNKNOWN: WeeekReading = { known: false, boundBoardId: null, boundBoardName: null };
+const ACTIVE: WeeekReading = { known: true };
+const UNKNOWN: WeeekReading = { known: false };
 
 const CONFLICT = {
   from: "done",
@@ -69,7 +69,7 @@ const refusedLink = (over: Partial<BoardLink> = {}): BoardLink => ({
 afterEach(cleanup);
 
 describe("IssueCard WEEEK badge", () => {
-  it("shows the badge for an active link with a refused move", () => {
+  it("shows the badge for a link with a refused move", () => {
     renderCard(issue(refusedLink()), ACTIVE);
     expect(screen.getByRole("button", { name: new RegExp(t("board.badge.refused")) })).toBeTruthy();
   });
@@ -83,13 +83,18 @@ describe("IssueCard WEEEK badge", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it("has no badge for an active link without a conflict", () => {
+  it("has no badge for a link without a conflict", () => {
     renderCard(issue(refusedLink({ conflict: undefined })), ACTIVE);
     expect(screen.queryByTestId("weeek-refused-badge")).toBeNull();
   });
 
-  it("has no badge for a link of a previous board, even with a conflict block left", () => {
+  it("shows the badge whatever board of the project the task stands on", () => {
     renderCard(issue(refusedLink({ board_id: 7 })), ACTIVE);
+    expect(screen.getByTestId("weeek-refused-badge")).toBeTruthy();
+  });
+
+  it("has no badge for a link of another integration", () => {
+    renderCard(issue(refusedLink({ kind: "other" })), ACTIVE);
     expect(screen.queryByTestId("weeek-refused-badge")).toBeNull();
   });
 

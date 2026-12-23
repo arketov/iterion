@@ -24,9 +24,10 @@ type Store interface {
 	// violation of the first layer is a *ValidationError.
 	Create(ctx context.Context, key string, s Settings) (Binding, error)
 
-	// UpdateSettings replaces the settings whole (project, board, names, map,
-	// entry state, interval). It does not change `enabled`, the suspension or
-	// the lease; the rest follows applySettings. ErrNotFound when there is no
+	// UpdateSettings replaces the settings whole, stamping or erasing the
+	// moments of the comment directions in the same atomic write. It does not
+	// change `enabled`, the suspension or the lease; the rest follows
+	// applySettings. ErrNotFound when there is no
 	// binding; a *ValidationError on a violation. Two concurrent edits: the
 	// last one wins, and neither loses a result write.
 	UpdateSettings(ctx context.Context, key string, s Settings) (Binding, error)
@@ -45,7 +46,7 @@ type Store interface {
 	// ClearSuspension lifts a suspension only when its current reason equals
 	// reason (the token replacement uses it); it does not turn a disabled
 	// binding on. applied says whether anything changed. ErrNotFound when
-	// there is none; a *ValidationError for a reason outside the three.
+	// there is none; a *ValidationError for an unknown reason.
 	ClearSuspension(ctx context.Context, key string, reason SuspendedReason) (b Binding, applied bool, err error)
 
 	// Get returns a copy of the record, or ErrNotFound.
@@ -62,19 +63,19 @@ type Store interface {
 
 	// Claim is the election of a pass: a compare-and-set of the watermark the
 	// caller read (`seen`, the zero time for "never"). On success the
-	// watermark becomes `at` and the lease runs for LeaseTTL; the returned
-	// record carries the address (project and board) the pass holds until its
-	// end. A lost claim is claimed == false, not an error. ErrNotFound when
-	// there is no binding. A live lease refuses the claim without moving the
-	// watermark. The owner must be non-empty.
-	Claim(ctx context.Context, key string, seen, at time.Time, owner string) (b Binding, claimed bool, err error)
+	// watermark becomes `at` and the lease runs for `lease` (0 or less: the
+	// default LeaseTTL); the returned record carries the address (the project)
+	// the pass holds until its end. A lost claim is claimed == false, not an
+	// error. ErrNotFound when there is no binding. A live lease refuses the
+	// claim without moving the watermark. The owner must be non-empty.
+	Claim(ctx context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (b Binding, claimed bool, err error)
 
 	// Suspend puts the suspension `reason` on the binding if it is enabled and
 	// not suspended yet (the first reason stays); applied says whether it did.
 	// ErrLeaseLost for a caller that does not own the lease, ErrAddressChanged
 	// when the address of the pass is no longer the record's, ErrNotFound
-	// when the binding is gone; a *ValidationError for a reason outside the
-	// three. Nothing is written on a refusal.
+	// when the binding is gone; a *ValidationError for a reason the record
+	// does not take. Nothing is written on a refusal.
 	Suspend(ctx context.Context, key string, pass PassRef, reason SuspendedReason, at time.Time) (applied bool, err error)
 
 	// RecordResult writes the result of a pass. The same refusals as Suspend.

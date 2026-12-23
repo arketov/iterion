@@ -493,9 +493,12 @@ row each, readable by the team's admins at `GET /api/teams/{id}/audit?action=wee
 and the like. `target` is `weeek_token` or `weeek_binding` and `target_id` the
 team id. `meta` is small and never carries the token, its tail or a name:
 `weeek.token.saved` — `replaced` (a token was already there) and `resumed` (the
-suspension "token" was lifted); `weeek.binding.created` — `mapping_rows`,
-`entry_state`, `interval_seconds`; `weeek.binding.updated` — those and
-`address_changed`; `weeek.binding.enabled` — `was` (`disabled` or `suspended`)
+suspension "token" was lifted); `weeek.binding.created` — the counts
+`import_rules`, `status_map_rows`, `tag_map_rows`, `assignee_members`, the flags
+`assignee_filter`, `mark_completed_on_done`, `close_on_completed`,
+`comments_from_weeek`, `comments_to_weeek`, and `interval_seconds` (never a name
+or the text of the prefix template); `weeek.binding.updated` — those and
+`address_changed` (the project changed); `weeek.binding.enabled` — `was` (`disabled` or `suspended`)
 and `reason` for a suspension; `weeek.binding.disabled` — `was` (`enabled` or
 `suspended`); the two deletions carry none. A repeated enable or disable that
 changes nothing writes no row, a refused request (a bad form, a token WEEEK did

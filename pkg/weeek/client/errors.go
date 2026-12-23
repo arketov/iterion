@@ -41,6 +41,9 @@ const (
 	// ClassMisconfigured: the request could not leave ("ошибка настройки
 	// клиента").
 	ClassMisconfigured Class = "client_misconfigured"
+	// ClassContractUnconfirmed: a side write of a tag write, or a call refused
+	// by a closed contract gate ("контракт не подтверждён").
+	ClassContractUnconfirmed Class = "contract_unconfirmed"
 )
 
 var classText = map[Class]string{
@@ -54,18 +57,21 @@ var classText = map[Class]string{
 	ClassContractViolation: "WEEEK answered in a way the client cannot use",
 	ClassWriteUnconfirmed:  "the write to WEEEK was not confirmed",
 	ClassMisconfigured:     "the WEEEK client is misconfigured",
+
+	ClassContractUnconfirmed: "the WEEEK contract of this capability is not confirmed",
 }
 
 // Fixed reasons of a misconfiguration. They are constants: no value of the
 // environment, of the token or of a response enters a reason.
 const (
-	ReasonBaseURL       = "the value of ITERION_WEEEK_API_URL is not a valid API address (an absolute https URL without user, query or fragment; http only for a loopback address)"
-	ReasonTimeout       = "the value of ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS is not a whole number of seconds from 1 to 600"
-	ReasonLock          = "the API address does not match the address the token was saved for"
-	ReasonScheme        = "the API address must be https (http is allowed only for a loopback address)"
-	ReasonTokenForm     = "the token cannot be sent in a request header"
-	ReasonNoToken       = "the client has no token source"
-	ReasonNotPublicHost = "the API host is not a public address; ITERION_WEEEK_API_URL points the client at an internal server on purpose"
+	ReasonBaseURL         = "the value of ITERION_WEEEK_API_URL is not a valid API address (an absolute https URL without user, query or fragment; http only for a loopback address)"
+	ReasonTimeout         = "the value of ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS is not a whole number of seconds from 1 to 600"
+	ReasonLock            = "the API address does not match the address the token was saved for"
+	ReasonScheme          = "the API address must be https (http is allowed only for a loopback address)"
+	ReasonTokenForm       = "the token cannot be sent in a request header"
+	ReasonNoToken         = "the client has no token source"
+	ReasonReadConcurrency = "the value of ITERION_WEEEK_READ_CONCURRENCY is not a whole number of at least 1"
+	ReasonNotPublicHost   = "the API host is not a public address; ITERION_WEEEK_API_URL points the client at an internal server on purpose"
 )
 
 // Error is a typed client failure. Its text is a fixed template of the class,
@@ -89,6 +95,16 @@ type Error struct {
 	Reason string
 	// Write describes an unconfirmed write.
 	Write *WriteDetail
+	// Level is the level of the failure, set by the client from the class and
+	// the kind of call (client spec, "Уровни"). Empty on an error that did not
+	// come from a call (a misuse in a test).
+	Level Level
+	// Capability names the contract capability an error belongs to: set on an
+	// event of a contract gate and on the error of a closed gate.
+	Capability Capability
+	// GateClosed is true when the gate of Capability is closed after this
+	// error (the error of a closed gate itself included).
+	GateClosed bool
 
 	detail string
 	cause  error

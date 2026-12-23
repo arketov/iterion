@@ -37,6 +37,11 @@ const BY_CODE: Record<string, TextKey> = {
   binding_file_unreadable: "problem.file_unreadable",
 };
 
+/** The text of an error_code on its own (why a board was not read); an unknown one as is. */
+export function errorCodeText(code: string): string {
+  return BY_CODE[code] ? t(BY_CODE[code]) : code;
+}
+
 /**
  * The message for a failure, or null for a 401: the end of the studio session
  * is handled by the studio itself and is never reported as a refused token
@@ -83,7 +88,9 @@ const CLASS_KEYS: Record<string, TextKey> = {
   weeek_refused: "problem.weeek_refused",
   contract_violation: "problem.bad_response",
   write_unconfirmed: "problem.write_unconfirmed",
-  board_unavailable: "problem.board_unavailable",
+  // The older name of the same reading.
+  board_unavailable: "problem.project_unavailable",
+  project_unavailable: "problem.project_unavailable",
   client_misconfigured: "problem.client_misconfigured",
   token_not_set: "problem.token_not_set",
   token_unreadable: "problem.token_unreadable",
@@ -99,6 +106,15 @@ const CLASS_KEYS: Record<string, TextKey> = {
 export function lastErrorClassText(errorClass: string): { text: string; known: boolean } {
   const key = CLASS_KEYS[errorClass];
   return key ? { text: t(key), known: true } : { text: errorClass, known: false };
+}
+
+/**
+ * The reason of one unprocessed item of a pass: the same class table, and a
+ * class outside it named as it is — never a parse error.
+ */
+export function failureClassText(errorClass: string): string {
+  const { text, known } = lastErrorClassText(errorClass);
+  return known ? text : t("class.unknown", { class: errorClass });
 }
 
 /** The text of a violation: the catalog's own where it has one, else the server's message. */

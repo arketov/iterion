@@ -69,68 +69,53 @@ func taskLine(t client.Task) string {
 	return fmt.Sprintf("%d/%d/col%d/c=%v/d=%v/%s", t.ID, t.ParentID, t.ColumnID, t.Completed, t.Deleted, t.Title)
 }
 
-func snapLines(s client.Snapshot, err error) []string {
-	out := []string{"snapshot " + errLine(err)}
-	if err != nil {
-		return out
-	}
-	out = append(out, fmt.Sprintf("outcome=%d columns=%d tasks=%d skipped=%d", s.Outcome, len(s.Columns), len(s.Tasks), len(s.Skipped)))
-	for _, c := range s.Columns {
-		out = append(out, fmt.Sprintf("column %d %s board=%d", c.ID, c.Name, c.BoardID))
-	}
-	for _, t := range s.Tasks {
-		out = append(out, taskLine(t))
-	}
-	return out
-}
-
 type scenario struct {
 	name     string
 	tasks    int
 	pageSize int
 	setup    func(w *World)
-	run      func(api client.API, tok string) []string
+	run      func(api client.ProjectAPI, tok string) []string
 }
 
 func boolPtr(v bool) *bool { return &v }
 
 var parityScenarios = []scenario{
-	{name: "snapshot of 250 tasks", tasks: 250, run: func(api client.API, tok string) []string {
-		s, err := api.Snapshot(context.Background(), pid, bid)
-		return snapLines(s, err)
+	{name: "snapshot of 250 tasks", tasks: 250, run: func(api client.ProjectAPI, tok string) []string {
+		s, err := api.ProjectSnapshot(context.Background(), pid, false)
+		return projectSnapLines(s, err)
 	}},
-	{name: "snapshot of 126 tasks", tasks: 126, run: func(api client.API, tok string) []string {
-		s, err := api.Snapshot(context.Background(), pid, bid)
-		return snapLines(s, err)
+	{name: "snapshot of 126 tasks", tasks: 126, run: func(api client.ProjectAPI, tok string) []string {
+		s, err := api.ProjectSnapshot(context.Background(), pid, false)
+		return projectSnapLines(s, err)
 	}},
-	{name: "snapshot of an empty board", tasks: 0, run: func(api client.API, tok string) []string {
-		s, err := api.Snapshot(context.Background(), pid, bid)
-		return snapLines(s, err)
+	{name: "snapshot of an empty board", tasks: 0, run: func(api client.ProjectAPI, tok string) []string {
+		s, err := api.ProjectSnapshot(context.Background(), pid, false)
+		return projectSnapLines(s, err)
 	}},
-	{name: "snapshot with a page size of 30", tasks: 100, pageSize: 30, run: func(api client.API, tok string) []string {
-		s, err := api.Snapshot(context.Background(), pid, bid)
-		return snapLines(s, err)
+	{name: "snapshot with a page size of 30", tasks: 100, pageSize: 30, run: func(api client.ProjectAPI, tok string) []string {
+		s, err := api.ProjectSnapshot(context.Background(), pid, false)
+		return projectSnapLines(s, err)
 	}},
 	{name: "project and board missing", tasks: 3,
 		setup: func(w *World) { w.OperatorRemoveProject(pid) },
-		run: func(api client.API, tok string) []string {
-			s, err := api.Snapshot(context.Background(), pid, bid)
-			return snapLines(s, err)
+		run: func(api client.ProjectAPI, tok string) []string {
+			s, err := api.ProjectSnapshot(context.Background(), pid, false)
+			return projectSnapLines(s, err)
 		}},
 	{name: "board missing", tasks: 3,
 		setup: func(w *World) { w.OperatorRemoveBoard(bid) },
-		run: func(api client.API, tok string) []string {
-			s, err := api.Snapshot(context.Background(), pid, bid)
-			return snapLines(s, err)
+		run: func(api client.ProjectAPI, tok string) []string {
+			s, err := api.ProjectSnapshot(context.Background(), pid, false)
+			return projectSnapLines(s, err)
 		}},
-	{name: "structure lists", tasks: 2, run: func(api client.API, tok string) []string {
+	{name: "structure lists", tasks: 2, run: func(api client.ProjectAPI, tok string) []string {
 		ctx := context.Background()
 		ps, err1 := api.Projects(ctx)
 		bs, err2 := api.Boards(ctx, pid)
 		cs, err3 := api.Columns(ctx, bid)
 		return []string{errLine(err1), fmt.Sprint(ps), errLine(err2), fmt.Sprint(bs), errLine(err3), fmt.Sprint(cs)}
 	}},
-	{name: "write, write and one confirming read", tasks: 3, run: func(api client.API, tok string) []string {
+	{name: "write, write and one confirming read", tasks: 3, run: func(api client.ProjectAPI, tok string) []string {
 		ctx := context.Background()
 		e1 := api.MoveToColumn(ctx, 1, colB)
 		e2 := api.Complete(ctx, 1)
@@ -145,7 +130,7 @@ var parityScenarios = []scenario{
 			w.SetSuccessKey(WriteBoardColumn, "sucess")
 			w.SetSuccessKey(WriteUncomplete, "sucess")
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			ctx := context.Background()
 			return []string{errLine(api.MoveToColumn(ctx, 1, colB)), errLine(api.Complete(ctx, 1)), errLine(api.Uncomplete(ctx, 1))}
 		}},
@@ -153,21 +138,21 @@ var parityScenarios = []scenario{
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/tasks/{id}/complete", Nth: 1, Action: NoChange()})
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			ctx := context.Background()
 			e1 := api.Complete(ctx, 1)
 			_, e2 := api.Confirm(ctx, 1, bid, client.Expect{Completed: boolPtr(true)})
 			_, e3 := api.Projects(ctx)
 			return []string{errLine(e1), errLine(e2), errLine(e3)}
 		}},
-	{name: "move into another board's column", tasks: 1, run: func(api client.API, tok string) []string {
+	{name: "move into another board's column", tasks: 1, run: func(api client.ProjectAPI, tok string) []string {
 		return []string{errLine(api.MoveToColumn(context.Background(), 1, colX))}
 	}},
 	{name: "task gone between the write and the read", tasks: 2,
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/tasks/{id}/complete", Nth: 1, After: func(w *World) { w.OperatorDelete(1) }})
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			ctx := context.Background()
 			e1 := api.Complete(ctx, 1)
 			c, e2 := api.Confirm(ctx, 1, bid, client.Expect{Completed: boolPtr(true)})
@@ -176,7 +161,7 @@ var parityScenarios = []scenario{
 		}},
 	{name: "404 on the confirming read", tasks: 1,
 		setup: func(w *World) { w.AddRule(Rule{Path: "/tm/tasks/{id}", Action: Respond(404, "")}) },
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			_, err := api.Confirm(context.Background(), 1, bid, client.Expect{Completed: boolPtr(true)})
 			return []string{errLine(err)}
 		}},
@@ -184,7 +169,7 @@ var parityScenarios = []scenario{
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/tasks/{id}", Action: ReplaceRead(TaskSpec{ID: 2, Places: []Place{{Board: bid, Column: colA}}})})
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			_, err := api.Confirm(context.Background(), 1, bid, client.Expect{Completed: boolPtr(true)})
 			return []string{errLine(err)}
 		}},
@@ -192,7 +177,7 @@ var parityScenarios = []scenario{
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/projects", Nth: 1, Action: Respond(429, "", "Retry-After", "120")})
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			ctx := context.Background()
 			_, e1 := api.Projects(ctx)
 			_, e2 := api.Projects(ctx)
@@ -204,36 +189,36 @@ var parityScenarios = []scenario{
 				delete(w.tokens, tok)
 			}
 		},
-		run: func(api client.API, tok string) []string {
-			s, err := api.Snapshot(context.Background(), pid, bid)
+		run: func(api client.ProjectAPI, tok string) []string {
+			s, err := api.ProjectSnapshot(context.Background(), pid, false)
 			_, e2 := api.Projects(context.Background())
-			return append(snapLines(s, err), errLine(e2))
+			return append(projectSnapLines(s, err), errLine(e2))
 		}},
 	{name: "500 on the second page", tasks: 250,
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/tasks", Query: map[string]string{"offset": "100"}, Action: Respond(500, "")})
 		},
-		run: func(api client.API, tok string) []string {
-			s, err := api.Snapshot(context.Background(), pid, bid)
-			return snapLines(s, err)
+		run: func(api client.ProjectAPI, tok string) []string {
+			s, err := api.ProjectSnapshot(context.Background(), pid, false)
+			return projectSnapLines(s, err)
 		}},
 	{name: "connection closed on the first page", tasks: 5,
 		setup: func(w *World) { w.AddRule(Rule{Path: "/tm/tasks", Nth: 1, Action: Abort(-1)}) },
-		run: func(api client.API, tok string) []string {
-			s, err := api.Snapshot(context.Background(), pid, bid)
-			return snapLines(s, err)
+		run: func(api client.ProjectAPI, tok string) []string {
+			s, err := api.ProjectSnapshot(context.Background(), pid, false)
+			return projectSnapLines(s, err)
 		}},
 	{name: "redirect", tasks: 1,
 		setup: func(w *World) {
 			w.AddRule(Rule{Path: "/tm/projects", Nth: 1, Action: Respond(301, "", "Location", "http://elsewhere.invalid/")})
 		},
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			_, err := api.Projects(context.Background())
 			return []string{errLine(err)}
 		}},
 	{name: "check of a token", tasks: 0,
 		setup: func(w *World) { w.SetWorkspace("77", "Synthetic") },
-		run: func(api client.API, tok string) []string {
+		run: func(api client.ProjectAPI, tok string) []string {
 			ws, err := api.CheckToken(context.Background(), tok)
 			_, err2 := api.CheckToken(context.Background(), "wkt_not_accepted")
 			return []string{errLine(err), fmt.Sprintf("%+v", ws), errLine(err2)}
@@ -297,9 +282,9 @@ func TestParity_BothFakesGiveTheSameResultsCountersAndJournal(t *testing.T) {
 // The negative control: the comparison does see a difference. The same
 // scenario on worlds that differ in one rule is not equal.
 func TestParity_TheComparisonSeesADifference(t *testing.T) {
-	sc := scenario{name: "control", tasks: 3, run: func(api client.API, tok string) []string {
-		s, err := api.Snapshot(context.Background(), pid, bid)
-		return snapLines(s, err)
+	sc := scenario{name: "control", tasks: 3, run: func(api client.ProjectAPI, tok string) []string {
+		s, err := api.ProjectSnapshot(context.Background(), pid, false)
+		return projectSnapLines(s, err)
 	}}
 	h, m := runParity(t, sc)
 	if d := diff(h, m); d != "" {
@@ -344,7 +329,7 @@ func TestMemory_RefusesWhatOnlyTheWireCanReproduce(t *testing.T) {
 					t.Fatal("the twin answered")
 				}
 			}()
-			_, _ = NewMemory(w, tok).Snapshot(context.Background(), pid, bid)
+			_, _ = NewMemory(w, tok).ProjectSnapshot(context.Background(), pid, false)
 		})
 	}
 }

@@ -892,11 +892,12 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/teams/{id}/weeek-binding` | session | yes |
 | `POST` | `/api/teams/{id}/weeek-binding` | session | yes |
 | `PUT` | `/api/teams/{id}/weeek-binding` | session | yes |
-| `GET` | `/api/teams/{id}/weeek-binding/boards` | session | yes |
 | `GET` | `/api/teams/{id}/weeek-binding/columns` | session | yes |
 | `POST` | `/api/teams/{id}/weeek-binding/disable` | session | yes |
 | `POST` | `/api/teams/{id}/weeek-binding/enable` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding/members` | session | yes |
 | `GET` | `/api/teams/{id}/weeek-binding/projects` | session | yes |
+| `GET` | `/api/teams/{id}/weeek-binding/tags` | session | yes |
 | `PUT` | `/api/teams/{id}/weeek-binding/token` | session | yes |
 
 ## `/api/triggers` family
@@ -962,8 +963,7 @@ The published [`openapi.json`](../openapi.json) declares these query parameters 
 | `GET` | `/api/teams/{id}/bots/{bot_id}/workspace/configuration` | `target`, `source` |
 | `GET` | `/api/teams/{id}/connections` | `connector` |
 | `GET` | `/api/teams/{id}/price-feeds/effective` | `model` |
-| `GET` | `/api/teams/{id}/weeek-binding/boards` | `project_id` |
-| `GET` | `/api/teams/{id}/weeek-binding/columns` | `board_id` |
+| `GET` | `/api/teams/{id}/weeek-binding/columns` | `project_id` |
 | `GET` | `/api/v1/bots` | `include` |
 
 ## Workspace host (`iterion studio` workspace mode)

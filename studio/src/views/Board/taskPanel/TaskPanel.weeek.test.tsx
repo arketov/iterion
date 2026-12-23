@@ -108,16 +108,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const bound: WeeekReading = { known: true, boundBoardId: 202, boundBoardName: "Roadmap" };
+const bound: WeeekReading = { known: true };
 
 describe("task panel — the WEEEK section of the Details tab", () => {
   it("shows the link of a card tied to a WEEEK task", async () => {
     mount(issue(link()), bound);
     expect(await screen.findByTestId("weeek-card-section")).toBeTruthy();
-    expect(screen.getByText("Linked to WEEEK task 77 on board Roadmap.")).toBeTruthy();
+    expect(screen.getByText("Linked to WEEEK task 77; statuses move on its board #202.")).toBeTruthy();
   });
 
-  it("names the refused move when the active link carries one", async () => {
+  it("names the refused move when the link carries one", async () => {
     mount(
       issue(
         link({

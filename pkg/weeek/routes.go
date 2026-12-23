@@ -6,7 +6,7 @@ import (
 )
 
 // Mount builds the operations of the binding over the same stores the worker
-// reads and mounts the REST handlers R1…R10 on the registrar the point of
+// reads and mounts the eleven REST handlers on the registrar the point of
 // connection gives (architecture spec, "Что подключается в общем коде",
 // point 3). env carries the functions of the shared code — the sign-in, the
 // rights, the writers of the answer and of the error, the audit line — and

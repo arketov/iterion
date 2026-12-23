@@ -107,16 +107,21 @@ func (a *Adapter) UpdateState(ctx context.Context, id, newState string) error {
 	return err
 }
 
+// DispatcherCommentAuthor is the author of the service comments the
+// dispatcher leaves on a card (Adapter.Comment). A reader that must tell them
+// apart from the comments of people and bots compares with this constant.
+const DispatcherCommentAuthor = "dispatcher"
+
 // Comment appends a note to the issue's discussion thread under the
-// "dispatcher" author — the dispatcher and finalize hooks are the callers
-// that leave a trail (e.g. the MR/PR back-link a run posts at the end).
+// DispatcherCommentAuthor author — the dispatcher and finalize hooks are the
+// callers that leave a trail (e.g. the MR/PR back-link a run posts at the end).
 // Operator-authored comments arrive via the REST endpoint, which calls
 // Store.AddComment directly with the operator as author.
 func (a *Adapter) Comment(ctx context.Context, id, body string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, _, err := a.store.AddComment(id, "dispatcher", body)
+	_, _, err := a.store.AddComment(id, DispatcherCommentAuthor, body)
 	return err
 }
 

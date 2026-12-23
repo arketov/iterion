@@ -25,7 +25,7 @@ import (
 //	О4  the graph of imports (НФТ-4)
 //	О5  the word "weeek" outside pkg/weeek (НФТ-4, ФТ-12): the list of the
 //	    places of connection, closed, with the readers of the registrations
-//	О7  the routes of the integration are exactly R1…R10, no webhook (ФТ-12)
+//	О7  the routes of the integration are exactly the eleven, no webhook (ФТ-12)
 //	О6  no second error tracker (НФТ-6)
 
 const modulePath = "github.com/arketov/iterion"

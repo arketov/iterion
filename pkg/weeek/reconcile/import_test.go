@@ -21,6 +21,9 @@ import (
 const (
 	boardB = int64(21)
 	colB   = int64(110)
+	colB2  = int64(111)
+	// colNoRule is a column of the first board no rule names.
+	colNoRule = int64(106)
 )
 
 // newImportHarness is a world whose board has exactly the given tasks, with
@@ -74,10 +77,10 @@ func (h *harness) later(r *Reconciler) Report {
 	return h.pass(r)
 }
 
-// cardOf is the card of a task of the binding board, nil when there is none.
+// cardOf is the card of a task, nil when there is none.
 func (h *harness) cardOf(task int64) *native.Issue {
 	h.t.Helper()
-	c, err := h.board.Get(CardID(teamKey, bid, task))
+	c, err := h.board.Get(CardID(teamKey, task))
 	if err != nil {
 		return nil
 	}
@@ -101,24 +104,16 @@ func (h *harness) linked() []*native.Issue {
 	return out
 }
 
-// setEntry changes the entry state of the binding the way the operator does.
-func (h *harness) setEntry(state string) {
+// setImportState changes the state of every import rule the way the operator
+// does.
+func (h *harness) setImportState(state string) {
 	h.t.Helper()
 	s := binding.SettingsOf(h.get())
-	s.EntryState = state
+	for i := range s.ImportRules {
+		s.ImportRules[i].State = state
+	}
 	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
 		h.t.Fatalf("update settings: %v", err)
-	}
-}
-
-// changeBoard moves the binding to another board of the project with an empty
-// map, as an operator who picked another board does.
-func (h *harness) changeBoard(board int64) {
-	h.t.Helper()
-	s := binding.SettingsOf(h.get())
-	s.BoardID, s.Mapping = board, nil
-	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
-		h.t.Fatalf("change board: %v", err)
 	}
 }
 
@@ -177,7 +172,7 @@ func (h *harness) recorded() *recBoard {
 func ids(task ...int64) []string {
 	out := make([]string, len(task))
 	for i, id := range task {
-		out[i] = CardID(teamKey, bid, id)
+		out[i] = CardID(teamKey, id)
 	}
 	return out
 }
@@ -195,21 +190,22 @@ func equalStrings(a, b []string) bool {
 }
 
 // The formula and the namespace are a stored data format: the values below
-// were computed independently of the code (RFC 4122 version 5).
-func TestCardID_IsTheUUIDv5OfTheKeyTheBoardAndTheTask(t *testing.T) {
+// were computed independently of the code (RFC 4122 version 5). ФТ-21: the
+// board takes no part.
+func TestCardID_IsTheUUIDv5OfTheKeyAndTheTask(t *testing.T) {
 	for _, c := range []struct {
-		key         string
-		board, task int64
-		want        string
+		key  string
+		task int64
+		want string
 	}{
-		{"local", 202, 5001, "native:550f3eb7-8f35-5040-8f45-3a12a9391b2f"},
-		{"team-1", 20, 5001, "native:3d23d1cc-ecdf-5cad-ab88-c062e7332fc7"},
-		{"team-1", 21, 5001, "native:6282c62f-1c4b-5611-b15d-0f7089ca6be8"},
-		{"team-2", 20, 5001, "native:46b80013-9ab5-55cc-a8db-8225d096d1b3"},
-		{"team-1", 20, 9007199254740991, "native:082605db-1084-5922-86be-ead3a8f672d4"},
+		{"local", 5001, "native:e209e008-e45e-5a3b-9c6b-5ffd53274622"},
+		{"team-1", 5001, "native:466838e9-f282-5202-b10a-c440dc35118f"},
+		{"team-1", 5002, "native:05553012-b158-52e5-96a4-5314ccee64a6"},
+		{"team-2", 5001, "native:de172c0c-7f33-5998-85a2-9e870bdbf27a"},
+		{"team-1", 9007199254740991, "native:430bc4e6-2feb-581f-b735-f18626120ed2"},
 	} {
-		if got := CardID(c.key, c.board, c.task); got != c.want {
-			t.Errorf("CardID(%q, %d, %d) = %s, want %s", c.key, c.board, c.task, got, c.want)
+		if got := CardID(c.key, c.task); got != c.want {
+			t.Errorf("CardID(%q, %d) = %s, want %s", c.key, c.task, got, c.want)
 		}
 	}
 }
@@ -335,9 +331,9 @@ func TestImport_APassOverAnUnchangedStateWritesNothingAnywhere(t *testing.T) {
 	}
 }
 
-// ФТ-5, third line: a change of the entry state between passes applies only to
-// the cards created after it.
-func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *testing.T) {
+// ФТ-5, third line: a change of the state of the rules between passes applies
+// only to the cards created after it.
+func TestImport_AChangeOfTheStateOfARuleBetweenPassesAppliesOnlyToNewCards(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	r := h.reconciler()
 	h.pass(r)
@@ -348,7 +344,7 @@ func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *test
 	}
 	old1, old2 := h.cardOf(1), h.cardOf(2)
 
-	h.setEntry("backlog")
+	h.setImportState("backlog")
 	h.w.OperatorCreate(open(3))
 	rep := h.run(r)
 	if rep.Stats.Created != 1 {
@@ -365,19 +361,19 @@ func TestImport_AChangeOfTheEntryStateBetweenPassesAppliesOnlyToNewCards(t *test
 	}
 }
 
-// An entry state that is not on the native board: no card is created, the
+// A state of a rule that is not on the native board: no card is created, the
 // other work goes on, and the pass is not an error; the next pass after the
 // operator picks an existing state creates what has piled up.
-func TestImport_NoEntryStateOnTheBoardCreatesNoCardAndIsNotAnError(t *testing.T) {
+func TestImport_ARuleWhoseStateIsNotOnTheBoardCreatesNoCardAndIsNotAnError(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
-	h.setEntry("no_such_state")
+	h.setImportState("no_such_state")
 	r := h.reconciler()
 	rep := h.pass(r)
 
 	if rep.Status != StatusOK || rep.Stats.Created != 0 || len(h.linked()) != 0 {
 		t.Fatalf("status %s created %d linked %d err %v", rep.Status, rep.Stats.Created, len(h.linked()), rep.Err)
 	}
-	h.setEntry("backlog")
+	h.setImportState("backlog")
 	if rep := h.run(r); rep.Stats.Created != 2 {
 		t.Fatalf("after the state was chosen: created %d, want 2", rep.Stats.Created)
 	}
@@ -408,7 +404,8 @@ func TestImport_TwoHundredFiftyTasksAtAPageOfHundredAreThreeListRequestsAndExact
 
 // ФТ-16, second line: a cut, a body that is not JSON and a 500 on the second
 // page leave the import with 0 cards created, and the pages read before the
-// failure are not used; the next pass reads everything again.
+// failure are not used; the next pass reads everything again. In v2 the failed
+// board is an item of a `partial` pass, not an error of the pass.
 func TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll(t *testing.T) {
 	for name, action := range map[string]weeektest.Action{
 		"cut":      weeektest.Abort(-1),
@@ -425,14 +422,18 @@ func TestImport_AFailureOfAnyPageCreatesNoCardAndThePassAfterItCreatesAll(t *tes
 			before := h.fingerprint()
 			rep := h.pass(r)
 
-			if rep.Status != StatusError || rep.Stats.Created != 0 {
+			if rep.Status != StatusPartial || rep.Stats.Created != 0 {
 				t.Fatalf("status %s created %d", rep.Status, rep.Stats.Created)
 			}
 			if len(h.linked()) != 0 || h.fingerprint() != before {
 				t.Fatal("the native board changed after a failed page")
 			}
-			if b := h.get(); b.LastPass == nil || b.LastPass.Counters.Created != 0 || b.LastPass.Outcome != binding.OutcomeError {
+			b := h.get()
+			if b.LastPass == nil || b.LastPass.Counters.Created != 0 || b.LastPass.Outcome != binding.OutcomePartial {
 				t.Fatalf("last pass: %+v", b.LastPass)
+			}
+			if f := b.LastPass.Failures; len(f) != 1 || f[0].Kind != binding.FailureBoard || f[0].Operation != OpReadBoardTasks {
+				t.Fatalf("failures: %+v", f)
 			}
 
 			h.w.CancelRule(rule)
@@ -523,23 +524,31 @@ func TestCreationOrder_ParentsFirstThenAscendingAndACycleGoesByAscendingIdentifi
 	}
 }
 
-// A task without a column and a task in a column the map does not know are
-// imported like the others (ФТ-4 concerns moves, not the import); the link
-// carries the column the task is in, and none when it has none.
-func TestImport_ATaskInAnUnmappedColumnOrWithoutAColumnIsImportedWithItsColumnInTheLink(t *testing.T) {
+// A task in a column no rule names and a task without a column match no rule
+// and get no card (ФТ-2); the card of the others carries the column its task is
+// in.
+func TestImport_ATaskInAColumnOfNoRuleOrWithoutAColumnGetsNoCard(t *testing.T) {
 	noCol := open(2)
 	noCol.Places = []weeektest.Place{{Board: bid, Column: 0}}
-	other := open(3)
-	other.Places = []weeektest.Place{{Board: bid, Column: colDone}}
-	h := newImportHarness(t, open(1), noCol, other)
-	h.pass(h.reconciler())
+	done := open(3)
+	done.Places = []weeektest.Place{{Board: bid, Column: colDone}}
+	unruled := open(4)
+	unruled.Places = []weeektest.Place{{Board: bid, Column: colNoRule}}
+	h := newImportHarness(t, open(1), noCol, done, unruled)
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colNoRule, BoardID: bid, Name: "Misc"})
+	rep := h.pass(h.reconciler())
 
-	for id, col := range map[int64]int64{1: colTodo, 2: 0, 3: colDone} {
+	requireStatus(t, rep, StatusOK)
+	if rep.Stats.Created != 2 || rep.Stats.Import.RuleMiss != 2 {
+		t.Fatalf("created %d, import %+v", rep.Stats.Created, rep.Stats.Import)
+	}
+	for id, col := range map[int64]int64{1: colTodo, 3: colDone} {
 		c := h.cardOf(id)
 		if c == nil || c.BoardLink.ColumnID != col || c.State != "inbox" {
 			t.Errorf("task %d: %+v", id, c)
 		}
 	}
+	h.requireNoCard(2, 4)
 }
 
 // ФТ-11 and the classes: a deleted task gets no card, and neither a deleted
@@ -596,15 +605,15 @@ func TestImport_ACardTheOperatorDeletedComesBackWhileTheTaskIsOpen(t *testing.T)
 	h := newImportHarness(t, open(1), open(2), open(3))
 	r := h.reconciler()
 	h.pass(r)
-	id := CardID(teamKey, bid, 1)
+	id := CardID(teamKey, 1)
 	if err := h.board.Delete(id); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.board.Delete(CardID(teamKey, bid, 2)); err != nil {
+	if err := h.board.Delete(CardID(teamKey, 2)); err != nil {
 		t.Fatal(err)
 	}
 	h.w.OperatorComplete(2)
-	if err := h.board.Delete(CardID(teamKey, bid, 3)); err != nil {
+	if err := h.board.Delete(CardID(teamKey, 3)); err != nil {
 		t.Fatal(err)
 	}
 	h.w.OperatorDelete(3)
@@ -639,7 +648,7 @@ func TestImport_ALostLinkIsRestoredWithoutADuplicateAndWithoutAWriteToWEEEK(t *t
 		task  int64
 		state string
 	}{{1, "ready"}, {2, "review"}, {3, "inbox"}, {4, "inbox"}} {
-		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, bid, c.task), Title: "kept title", State: c.state}); err != nil {
+		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, c.task), Title: "kept title", State: c.state}); err != nil {
 			t.Fatalf("create a card without a link: %v", err)
 		}
 	}
@@ -697,16 +706,16 @@ func mustCards(t *testing.T, b native.BoardStore) []*native.Issue {
 	return l
 }
 
-// A card with the computed identifier whose link is of another kind or points
-// to another board or task is not touched, no duplicate is created, and the log
-// carries a warning.
+// A card with the computed identifier whose link is of another kind or names
+// another task is not active: it is not touched, no duplicate is created, and
+// the log carries a warning. The board of a link takes no part in this.
 func TestImport_ACardWithAForeignLinkOnAComputedIdentifierIsSkippedWithAWarning(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	for task, link := range map[int64]*native.BoardLink{
 		1: {Kind: "other", BoardID: bid, TaskID: 1, State: "inbox"},
-		2: {Kind: "weeek", BoardID: bid + 5, TaskID: 2, State: "inbox"},
+		2: {Kind: "weeek", BoardID: bid, TaskID: 99, State: "inbox"},
 	} {
-		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, bid, task), Title: "strange", State: "inbox", BoardLink: link}); err != nil {
+		if _, err := h.board.Create(native.Issue{ID: CardID(teamKey, task), Title: "strange", State: "inbox", BoardLink: link}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -762,7 +771,7 @@ func TestImport_TheFlagsOfTheSubtasksOfARecreatedParentAreDroppedBeforeItsCardIs
 	h := newImportHarness(t, open(10), sub(11, 10), sub(12, 10), sub(13, 99), sub(14, 10))
 	mk := func(task, parent int64, placed bool) {
 		if _, err := h.board.Create(native.Issue{
-			ID: CardID(teamKey, bid, task), Title: "sub", State: "inbox",
+			ID: CardID(teamKey, task), Title: "sub", State: "inbox",
 			BoardLink: &native.BoardLink{Kind: "weeek", BoardID: bid, TaskID: task, State: "inbox", ColumnID: colTodo, ParentTaskID: parent, BlockerPlaced: placed},
 		}); err != nil {
 			t.Fatal(err)
@@ -781,8 +790,8 @@ func TestImport_TheFlagsOfTheSubtasksOfARecreatedParentAreDroppedBeforeItsCardIs
 	// The flags drop first, the parent is created, and only then the blockers of
 	// the new card are written and the subtasks are flagged again.
 	want := []string{
-		"update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "create:" + CardID(teamKey, bid, 10),
-		"update:" + CardID(teamKey, bid, 10), "update:" + CardID(teamKey, bid, 11), "update:" + CardID(teamKey, bid, 12), "update:" + CardID(teamKey, bid, 14),
+		"update:" + CardID(teamKey, 11), "update:" + CardID(teamKey, 12), "create:" + CardID(teamKey, 10),
+		"update:" + CardID(teamKey, 10), "update:" + CardID(teamKey, 11), "update:" + CardID(teamKey, 12), "update:" + CardID(teamKey, 14),
 	}
 	if !equalStrings(rb.ops, want) {
 		t.Fatalf("writes:\n got  %v\n want %v", rb.ops, want)
@@ -840,24 +849,32 @@ func TestImport_TheFirstRefusalOfTheBoardEndsTheCreationAndTheNextPassGoesOn(t *
 	}
 }
 
-// An identifier that is taken (the card appeared between the read of the
-// list and the creation: the other pass of a lost lease) refuses the creation,
-// and the pass is an error; the next pass sees the card.
-func TestImport_ACreationRefusedBecauseTheIdentifierIsTakenIsAnErrorAndCreatesNoDuplicate(t *testing.T) {
+// Two replicas (spec, "Две реплики и занятый идентификатор"): a creation
+// refused because the card of the computed identifier is there is not an error
+// of the pass. The task is skipped, `created` does not count it, nothing of the
+// card of the other pass is written over, and the rest of the tasks are
+// created; the next pass sees a card with a link.
+func TestImport_ACreationRefusedBecauseTheIdentifierIsTakenIsSkippedWithoutAnErrorAndCreatesNoDuplicate(t *testing.T) {
 	h := newImportHarness(t, open(1), open(2))
 	rb := h.recorded()
 	// The other pass wins the creation of task 1 right after our list was read.
 	taken := false
-	h.native = &takeBefore{recBoard: rb, id: CardID(teamKey, bid, 1), board: h.board, taken: &taken}
+	h.native = &takeBefore{recBoard: rb, id: CardID(teamKey, 1), board: h.board, taken: &taken}
 	r := h.reconciler()
 	rep := h.pass(r)
 
-	if rep.Status != StatusError || rep.Class != ClassNativeBoardFailed || rep.Stats.Created != 0 {
-		t.Fatalf("status %s class %s created %d", rep.Status, rep.Class, rep.Stats.Created)
+	if rep.Status != StatusOK || rep.Stats.Created != 1 || rep.Err != nil {
+		t.Fatalf("status %s created %d err %v", rep.Status, rep.Stats.Created, rep.Err)
 	}
-	rep = h.later(r)
-	if rep.Status != StatusOK || rep.Stats.Created != 1 || len(h.linked()) != 2 {
-		t.Fatalf("the pass after: status %s created %d, %d linked", rep.Status, rep.Stats.Created, len(h.linked()))
+	if c := h.cardOf(1); c == nil || c.Title != "the other pass" {
+		t.Fatalf("the card of the other pass was written over: %+v", c)
+	}
+	if n := len(h.linked()); n != 2 {
+		t.Fatalf("%d cards with a link, want 2", n)
+	}
+	before := h.fingerprint()
+	if rep = h.later(r); rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
+		t.Fatalf("the pass after: status %s created %d", rep.Status, rep.Stats.Created)
 	}
 }
 
@@ -944,15 +961,14 @@ func TestImport_ATaskCompletedAfterTheSnapshotStillGetsItsCard(t *testing.T) {
 	}
 }
 
-// A change of the board of the binding: the cards of the old board stay as
-// they are and their links are inert; the first pass on the new board creates a
-// card for each of its open tasks, a task that is on both boards gets a second
-// card; the way back finds the old cards by their computed identifiers, makes
-// no duplicate and touches nothing.
-func TestImport_ChangingTheBoardLeavesTheOldCardsInertAndTheWayBackMakesNoDuplicates(t *testing.T) {
+// ФТ-21: a task keeps its one card whatever board of the project it is read
+// on: a task on two boards, a move of tasks to the other board and the way back
+// create nothing and leave the cards as they are.
+func TestImport_ATaskOnTwoBoardsKeepsOneCardAndAMoveBetweenBoardsMakesNoDuplicates(t *testing.T) {
 	h := newImportHarness(t)
 	h.w.AddBoard(weeektest.BoardSpec{ID: boardB, ProjectID: pid, Name: "Board B"})
-	h.w.AddColumn(weeektest.ColumnSpec{ID: colB, BoardID: boardB, Name: "Todo B"})
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colB, BoardID: boardB, Name: "Todo"})
+	h.w.AddColumn(weeektest.ColumnSpec{ID: colB2, BoardID: boardB, Name: "Finished"})
 	both := open(1)
 	both.Places = []weeektest.Place{{Board: bid, Column: colTodo}, {Board: boardB, Column: colB}}
 	onlyB := open(2)
@@ -962,32 +978,23 @@ func TestImport_ChangingTheBoardLeavesTheOldCardsInertAndTheWayBackMakesNoDuplic
 	h.w.AddTask(open(3)) // only on A
 	r := h.reconciler()
 
-	if rep := h.pass(r); rep.Stats.Created != 2 {
-		t.Fatalf("board A: created %d, want 2", rep.Stats.Created)
+	rep := h.pass(r)
+	if rep.Stats.Created != 3 || len(h.linked()) != 3 {
+		t.Fatalf("created %d, %d linked: the task on both boards has one card", rep.Stats.Created, len(h.linked()))
 	}
-	oldCards := map[int64]*native.Issue{1: h.cardOf(1), 3: h.cardOf(3)}
-
-	h.changeBoard(boardB)
-	rep := h.run(r)
-	if rep.Status != StatusOK || rep.Stats.Created != 2 {
-		t.Fatalf("board B: status %s created %d, want 2 (every open task of the new board)", rep.Status, rep.Stats.Created)
-	}
-	if n := len(h.linked()); n != 4 {
-		t.Fatalf("%d cards with a link, want 4: the task on both boards has two cards", n)
-	}
-	for task, old := range oldCards {
-		now := h.cardOf(task)
-		if now.BoardLink.BoardID != bid || !now.UpdatedAt.Equal(old.UpdatedAt) || now.State != old.State {
-			t.Errorf("the old card of task %d changed: %+v", task, now)
-		}
-	}
-	b1, err := h.board.Get(CardID(teamKey, boardB, 1))
-	if err != nil || b1.BoardLink.BoardID != boardB || b1.BoardLink.ColumnID != colB || b1.ID == oldCards[1].ID {
-		t.Fatalf("the card of task 1 on board B: %+v (%v)", b1, err)
-	}
-
 	before := h.fingerprint()
-	h.changeBoard(bid)
+
+	moved := open(3)
+	moved.Places = []weeektest.Place{{Board: boardB, Column: colB}}
+	h.w.AddTask(moved)
+	h.w.AddTask(open(2)) // from B to A
+	rep = h.run(r)
+	if rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
+		t.Fatalf("after the moves: status %s created %d", rep.Status, rep.Stats.Created)
+	}
+
+	h.w.AddTask(open(3))
+	h.w.AddTask(onlyB)
 	rep = h.run(r)
 	if rep.Status != StatusOK || rep.Stats.Created != 0 || h.fingerprint() != before {
 		t.Fatalf("the way back: status %s created %d", rep.Status, rep.Stats.Created)
@@ -1028,15 +1035,23 @@ func TestImport_FirstPassOverAThousandTasksCosts13RequestsAndCreatesAThousandCar
 	}
 }
 
-// The import keeps the readout of the degradation of the record as it was: the
-// computation of it is not the import's (part 5), and a pass that reads the
-// cards must not wipe it.
-func TestImport_ThePassKeepsTheDegradationOfTheRecordUntilStatusComputesIt(t *testing.T) {
+// The skips of moves are computed by the status step, not by the import: a pass
+// that runs no status step keeps the ones of the record, while the rows are
+// computed anew from the whole read.
+func TestImport_ThePassKeepsTheSkipsOfTheRecordUntilStatusComputesThem(t *testing.T) {
 	h := newImportHarness(t, open(1))
-	seedDegraded(h)
+	skip := binding.DegradedSkip{TaskID: 1, ColumnName: "Finished", Reason: binding.SkipColumnAbsent}
+	h.seed(binding.Result{Degraded: binding.Replace(binding.Degraded{
+		Rows:  []binding.DegradedRow{{List: binding.ListImportRules, State: "inbox", ColumnName: "Gone", Reason: binding.DegradedColumnMissing, Since: t0}},
+		Skips: []binding.DegradedSkip{skip},
+	})})
 	h.clock.Advance(3 * time.Minute)
-	h.pass(h.reconciler())
-	requireDegradedKept(t, h)
+	requireStatus(t, h.pass(h.reconciler()), StatusOK)
+
+	d := h.get().Degraded
+	if d == nil || len(d.Rows) != 0 || len(d.Skips) != 1 || d.Skips[0] != skip {
+		t.Fatalf("degraded = %+v, want the skip alone", d)
+	}
 }
 
 // A P5 that runs without P4 is an error of the pass, not a panic and not a

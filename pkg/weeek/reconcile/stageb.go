@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/arketov/iterion/pkg/weeek/binding"
 	"github.com/arketov/iterion/pkg/weeek/client"
 )
 
@@ -18,12 +19,18 @@ import (
 // values and the refusal block. Nothing of it is advanced before the read
 // confirms the write.
 
-// RunStageB is the executor of stage B. The first error of the client ends the
-// pass: the card is counted into `errors`, its link is not advanced and the
-// cards after it are left to the next pass.
+// errCardFailed stops the carrying out of one card whose failure is recorded.
+var errCardFailed = errors.New("the card failed")
+
+// RunStageB is the executor of stage B. A failure of one task (a write or the
+// confirming read of it) counts its card into `errors` with an item of the
+// failure list, leaves its link as it was and goes on to the next card
+// (НФТ-7). The pass ends only with an error that latches the client (429, 401,
+// a misconfiguration), an error that is not the client's and a failure of the
+// native board.
 func RunStageB(ctx context.Context, p *Pass, items []*Item) error {
 	for _, it := range items {
-		if err := runStageB(ctx, p, it); err != nil {
+		if err := runStageB(ctx, p, it); err != nil && !errors.Is(err, errCardFailed) {
 			return err
 		}
 	}
@@ -53,27 +60,31 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 	w := it.Write
 	key := UnconfirmedKey(it.TaskID, w)
 
-	// fail counts the card into `errors` and hands the error up; the end of the
+	// fail counts the card into `errors` and records the failure of the
+	// operation; an error that ends the pass is handed up. The end of the
 	// context is the deadline or the stop of the server, not a failure of the
 	// card, and is left to the core.
-	fail := func(err error) error {
+	fail := func(op string, err error) error {
 		if isContextEnd(err) || errors.Is(err, ErrDeadline) || ctx.Err() != nil {
 			return err
 		}
 		var ce *client.Error
 		if errors.As(err, &ce) && ce.Class == client.ClassWriteUnconfirmed {
-			p.UnconfirmedKey = key
+			p.noteUnconfirmed(key, it.TaskID, err)
 		}
 		p.Stats.add(BucketErrors, "")
-		p.EndedOnCard = true
-		return err
+		if ends := p.Fail(binding.FailureTask, op, it.TaskID, err); ends != nil {
+			p.EndedOnCard = true
+			return ends
+		}
+		return errCardFailed
 	}
-	write := func(do func() error) error {
+	write := func(op string, do func() error) error {
 		if err := mayWrite(ctx, p); err != nil {
 			return err
 		}
 		if err := do(); err != nil {
-			return fail(err)
+			return fail(op, err)
 		}
 		return nil
 	}
@@ -81,17 +92,20 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 		if w.Column == 0 {
 			return nil
 		}
-		return write(func() error { return p.WEEEK.MoveToColumn(ctx, it.TaskID, w.Column) })
+		return write(OpMoveColumn, func() error { return p.WEEEK.MoveToColumn(ctx, it.TaskID, w.Column) })
 	}
 	setFlag := func() error {
 		switch w.Flag {
 		case FlagSet:
-			return write(func() error { return p.WEEEK.Complete(ctx, it.TaskID) })
+			return write(OpSetCompleted, func() error { return p.WEEEK.Complete(ctx, it.TaskID) })
 		case FlagClear:
-			return write(func() error { return p.WEEEK.Uncomplete(ctx, it.TaskID) })
+			return write(OpSetCompleted, func() error { return p.WEEEK.Uncomplete(ctx, it.TaskID) })
 		}
 		return nil
 	}
+
+	// Until the confirming read the place of the task is not known.
+	p.unplace(it.TaskID)
 
 	// The order: the flag is set last and cleared first.
 	first, second := moveColumn, setFlag
@@ -118,9 +132,9 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 	if err := mayWrite(ctx, p); err != nil {
 		return err
 	}
-	conf, err := p.WEEEK.Confirm(ctx, it.TaskID, p.Ref.BoardID, expect)
+	conf, err := p.WEEEK.Confirm(ctx, it.TaskID, it.Board, expect)
 	if err != nil {
-		return fail(err)
+		return fail(OpConfirmTask, err)
 	}
 	// Confirmed (or the task is gone): a counter of unconfirmed writes with
 	// this key is over.
@@ -128,8 +142,18 @@ func runStageB(ctx context.Context, p *Pass, it *Item) error {
 	if conf.Gone {
 		// The task was deleted while the pass worked: it is skipped as a
 		// deleted one; the card and the link stay as they were (ФТ-11).
+		p.settle(it.TaskID)
+		p.vanish(it.TaskID)
 		return nil
 	}
+	column, completed := it.Task.ColumnID, it.Task.Completed
+	if w.Column != 0 {
+		column = w.Column
+	}
+	if expect.Completed != nil {
+		completed = *expect.Completed
+	}
+	p.place(it.TaskID, column, completed)
 
 	// What the plan carries to the native board after the write: the move of a
 	// reopened card to done, the link with the values after the write, the

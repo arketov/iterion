@@ -293,7 +293,7 @@ the staging step alone and prints the upload id.
 | `marketplace` | `list · get · download · submit · install · uninstall · moderation` |
 | `issues` | `list · get · create · update · delete · transition · comment · push · pulls` |
 | `labels` / `board` | `list · rename · merge · delete` / `get · set · bind · show · unbind` (`board bind` chooses which stored connection the sync worker writes through, and to which board: studio only from a stored token — the instance answers `403`; `unbind` stays open) |
-| `weeek` | `show [--check] · token set [--from-env VAR] · projects · boards --project · columns --board · bind · update · enable · disable · unbind --yes` — the team's binding to a WEEEK board over the routes `/api/teams/{id}/weeek-binding`; see [Bind the team to a WEEEK board](#bind-the-team-to-a-weeek-board). The local twin is `iterion weeek` ([cli-reference.md](cli-reference.md#iterion-weeek)). |
+| `weeek` | `show [--check] · token set [--from-env VAR] · projects · columns --project · members · tags · bind · update · enable · disable · unbind --yes` — the team's binding to a WEEEK project over the routes `/api/teams/{id}/weeek-binding`; see [Bind the team to a WEEEK board](#bind-the-team-to-a-weeek-board). The local twin is `iterion weeek` ([cli-reference.md](cli-reference.md#iterion-weeek)). |
 | `dispatcher` | `status · state · start · stop · pause · resume · refresh · reload · config · issue · cancel` |
 | `triggers` | `list · get · create · update · delete · emit` (a `create` or `update` that pins a key or a secret, or changes a pinned subscription beyond pausing it: studio only from a stored token — the instance answers `403`) |
 | `schedules` | `list · create · update · delete` (team-scoped, cloud recurring bots; `update <id> --data` is the PATCH — a field left out is kept; `key_overrides` pins a BYOK key per provider, see [scheduling.md](scheduling.md#notes--limits); a `create` with `repo_url`, `key_overrides`, `routing` or `pool`, or an `update` that changes one of them: studio only from a stored token — the instance answers `403`) |
@@ -354,38 +354,53 @@ credential needs and what the sync deliberately refuses to do:
 
 ### Bind the team to a WEEEK board
 
-Syncs one board of a WEEEK project with the team's native board: new WEEEK tasks
-become cards, moves go both ways along a map "native state ↔ WEEEK column", and
-a task done in WEEEK first is forced to `done`. It is off until you enable it,
-needs the admin or owner role of the team (`show` needs membership), and is
-independent of the GitHub project board above.
+Syncs all the boards of a WEEEK project with the team's native board: the open
+tasks in the columns your import rules name become cards, the status moves both
+ways along a map "native state ↔ column name", the tags and the comments follow
+the maps and the checkboxes you set. It is off until you enable it, needs the
+admin or owner role of the team (`show` needs membership), and is independent of
+the GitHub project board above. A board that appears in the project later is
+picked up by the next pass; there is no board to choose.
 
 ```sh
 printf '%s' "$WEEEK_TOKEN" | iterion remote weeek token set   # checked against WEEEK, then saved sealed
 iterion remote weeek projects
-iterion remote weeek boards --project 101
-iterion remote weeek columns --board 202                      # ids and names
-iterion remote weeek bind --project 101 --board 202 \
-  --map backlog=301 --map ready=302 --map in_progress=303 --map done=304
+iterion remote weeek columns --project 101                    # the column names of all the boards
+iterion remote weeek members                                  # the owner of the token is flagged
+iterion remote weeek tags
+iterion remote weeek bind --project 101 \
+  --import-rule "backlog=All tasks" --import-rule "inbox=Bugs" \
+  --status-map ready=Ready --status-map done=Done \
+  --tag-map 31=bug --comments-from-weeek --comments-to-weeek
 iterion remote weeek enable
 iterion remote weeek show --check || echo "needs attention: $?"
 ```
 
-- `bind` creates the binding **off**. `--map STATE=COLUMN_ID` repeats, one row of
-  the map each (a column is an identifier; `columns` prints names beside them);
-  `--entry-state` is the native state of a card created from a task (default
-  `inbox`); `--interval` is a duration of whole seconds, at least a minute
-  (default `2m`). Values `0` and `off` do not switch the sync off: `0` is sent
-  and refused (`interval_too_short`); use `disable`.
+- `bind` creates the binding **off**; only `--project` is required. A flag is
+  given for each block of the settings and a missing flag takes the default:
+  `--import-rule STATE=COLUMN_NAME` (repeats, the order is the order of the rules —
+  the first rule wins), `--assignee-filter[=false]` with `--assignee ID`
+  (repeats; with neither `--assignee` nor `--no-assignees` the owner of the token
+  is the selected member), `--status-map STATE=COLUMN_NAME` (repeats),
+  `--mark-completed-on-done[=true]`, `--close-on-completed[=false]`,
+  `--tag-map TAG_ID=LABEL` (repeats), `--comments-from-weeek[=true]`,
+  `--comments-to-weeek[=true]`, `--comment-prefix TEMPLATE` and `--interval` (a
+  duration of whole seconds, at least a minute, default `2m`). Rows are split at
+  the first `=`. Values `0` and `off` of `--interval` do not switch the sync off:
+  `0` is sent and refused (`interval_too_short`); use `disable`. There is no
+  `--board`, `--entry-state` or `--map`.
 - `update` reads the state, replaces only the settings its flags name and sends
-  all of them. `--map` replaces the whole map, `--no-map` clears it, both
-  together is an input error, and changing `--project` or `--board` needs one of
-  the two: the map of the previous board is never carried over silently.
+  all of them. A flag of a list replaces the whole list; `--no-import-rules`,
+  `--no-assignees`, `--no-status-map` and `--no-tag-map` clear one, and a list
+  flag together with its `--no-…` is an input error. Changing `--project` needs
+  nothing more: the rows whose column names are not on the boards of the new
+  project are shown as degraded.
 - `enable` also resumes a suspended binding; `disable` keeps cards and links.
   `unbind` deletes the token and the binding and needs `--yes`.
-- `show --check` exits `3` when the binding is suspended, in pass error or
-  degraded (the output is printed first); a binding that is off or waiting for
-  its first pass needs no attention.
+- `show --check` exits `3` when the binding is suspended, in pass error, `partial`
+  (the last pass could not process a board, a task or a comment) or degraded
+  (the output is printed first); a binding that is off or waiting for its first
+  pass needs no attention.
 - `token set` takes the token from the hidden prompt, from the standard input
   when it is not a terminal, or from `--from-env VAR` — never from an argument
   or a flag (see [Secrets hygiene](#secrets-hygiene)). It prints the warning that
@@ -393,10 +408,12 @@ iterion remote weeek show --check || echo "needs attention: $?"
   error, so `--json` stays parseable.
 - Exit codes: `0` done; `1` any failure (a server error, a network failure, a
   flag or an argument that does not parse); `2` an input error found by the
-  command (`--interval`, `--map`, an identifier, `unbind` without `--yes`, an
-  empty token variable); `3` only `show --check`. `--json` prints the state
-  document (the server's body, unchanged), the list bodies of `projects`,
-  `boards` and `columns`, `{"deleted": true}` for `unbind`; a refusal with
+  command (`--interval`, the form of a `--import-rule`, `--status-map` or
+  `--tag-map` row, an identifier, a list flag with its `--no-…`, `unbind` without
+  `--yes`, an empty token or token variable, a token that fails the form rule);
+  `3` only `show --check`. `--json` prints the
+  state document (the server's body, unchanged), the list bodies of `projects`,
+  `columns`, `members` and `tags`, `{"deleted": true}` for `unbind`; a refusal with
   violations (`validation_failed`) prints the server's error body and exits `1`.
 
 Without a server, `iterion weeek …` runs the same commands over the project's own

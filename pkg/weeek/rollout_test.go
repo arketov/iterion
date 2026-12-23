@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -76,6 +77,8 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	w.AddColumn(weeektest.ColumnSpec{ID: colDone, BoardID: bid, Name: "Finished"})
 	w.AddTask(weeektest.TaskSpec{ID: 5001, Title: "Task", Places: []weeektest.Place{{Board: bid, Column: colTodo}}})
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over the passes.
+	weeektest.Watch(t, w, 1, tok)
 
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -91,9 +94,15 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	if err := tm.Save(c, token.SaveInput{Value: tok, APIHost: srv.Host()}); err != nil {
 		t.Fatalf("save token: %v", err)
 	}
+	filter := false
 	if _, err := bindings.Create(c, team, binding.Settings{
-		ProjectID: pid, BoardID: bid,
-		Mapping:         []binding.MapRow{{State: "backlog", ColumnID: colTodo}, {State: "done", ColumnID: colDone}},
+		ProjectID:      pid,
+		ImportRules:    []binding.ImportRule{{State: "inbox", ColumnName: "Todo"}},
+		AssigneeFilter: &filter,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
+		},
 		IntervalSeconds: 120,
 	}); err != nil {
 		t.Fatalf("create: %v", err)
@@ -131,7 +140,7 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 		t.Fatalf("the old build's update: %v", err)
 	}
 	after, err := newBoard.Get(linked.ID)
-	if err != nil || after.BoardLink == nil || *after.BoardLink != link {
+	if err != nil || after.BoardLink == nil || !reflect.DeepEqual(*after.BoardLink, link) {
 		t.Fatalf("the link did not survive the rewrite: %+v (%v)", after.BoardLink, err)
 	}
 
@@ -145,7 +154,7 @@ func TestRollout_Pv5_AMixedFleetOverOneMongoAndOneBoard(t *testing.T) {
 	if err != nil || len(cards) != 1 {
 		t.Fatalf("a pass after the rewrite left %d cards (%v), want 1", len(cards), err)
 	}
-	if cards[0].Title != title || cards[0].BoardLink == nil || *cards[0].BoardLink != link {
+	if cards[0].Title != title || cards[0].BoardLink == nil || !reflect.DeepEqual(*cards[0].BoardLink, link) {
 		t.Fatalf("the pass changed the card the old build rewrote: %+v", cards[0])
 	}
 	if got := w.Counts(); got.Write != 0 {

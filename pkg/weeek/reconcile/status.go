@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 // nothing, writes nothing and asks no clock but the moment it is given. The
 // execution (status_exec.go) and the projection into WEEEK (stage B) work from
 // the Items it returns.
+//
+// The column of a status is known by its name and looked for on the own board
+// of the task (ownboard.go): the board the link holds while the task is on it.
 //
 // Row numbers are the rows С-0…С-13 of the spec's table (the Latin S here
 // stands for the Cyrillic С of the spec).
@@ -88,8 +92,11 @@ const (
 	BucketConflicts      Bucket = "conflicts"
 	BucketRefused        Bucket = "refused"
 	BucketSkippedMachine Bucket = "skipped_machine"
-	BucketRaced          Bucket = "raced"
-	BucketErrors         Bucket = "errors"
+	// BucketSkippedColumn: the projection of the card waits for a column of the
+	// own board of its task, and nothing was written.
+	BucketSkippedColumn Bucket = "skipped_column"
+	BucketRaced         Bucket = "raced"
+	BucketErrors        Bucket = "errors"
 )
 
 // MoveKind is the part of the bucket `moved` an item belongs to.
@@ -194,9 +201,11 @@ type Decision struct {
 type Item struct {
 	// TaskID is the task of the link.
 	TaskID int64
-	// Card is the card as the pass read it; Task is the task of the snapshot.
-	Card *native.Issue
-	Task client.Task
+	// Card is the card as the pass read it; Task is the task of the snapshot,
+	// its column the one it has on its own board; Board is that board.
+	Card  *native.Issue
+	Task  client.Task
+	Board int64
 
 	CardClass CardClass
 	TaskClass TaskClass
@@ -231,6 +240,10 @@ type Item struct {
 	// refuses nothing. It is already in Link.
 	Refusal *native.BoardLinkConflict
 
+	// Skip is the move of the task the decision asks for and its own board
+	// cannot take; nil otherwise.
+	Skip *binding.DegradedSkip
+
 	// Decision is set on a conflict (С-13).
 	Decision *Decision
 	// ForcedAfterWrite says the forced done of the reopened card (С-2 then С-1)
@@ -262,10 +275,12 @@ type Plan struct {
 	// Items are the cards that reached the table, by ascending task.
 	Items []*Item
 	// Skipped are the tasks of linked cards that fell into row С-0: the task
-	// is missing from the snapshot (gone, deleted or unfit).
+	// is missing from the snapshot (gone, deleted or unfit) or its own board
+	// was not read.
 	Skipped []int64
-	// Degraded is the degradation level computed from the same inputs.
-	Degraded binding.Degraded
+	// Gone are those of Skipped that are deleted, or in no board of a whole
+	// snapshot: nothing is left to write for them.
+	Gone []int64
 }
 
 // Counts are the buckets of a plan.
@@ -279,6 +294,7 @@ type Counts struct {
 	Conflicts      int
 	Refused        int
 	SkippedMachine int
+	SkippedColumn  int
 	Raced          int
 	Errors         int
 }
@@ -288,7 +304,8 @@ func (c Counts) Moved() int { return c.MovedToCard + c.MovedToWeeek + c.Reopened
 
 // Sum is the sum of the buckets of the identity (spec, "Корзины").
 func (c Counts) Sum() int {
-	return c.Unchanged + c.Moved() + c.ForcedDone + c.Conflicts + c.Refused + c.SkippedMachine + c.Raced + c.Errors
+	return c.Unchanged + c.Moved() + c.ForcedDone + c.Conflicts + c.Refused + c.SkippedMachine + c.SkippedColumn +
+		c.Raced + c.Errors
 }
 
 // Add counts one card into its bucket.
@@ -314,6 +331,8 @@ func (c *Counts) Add(b Bucket, m MoveKind) {
 		c.Refused++
 	case BucketSkippedMachine:
 		c.SkippedMachine++
+	case BucketSkippedColumn:
+		c.SkippedColumn++
 	case BucketRaced:
 		c.Raced++
 	case BucketErrors:
@@ -334,60 +353,88 @@ func (p *Plan) Counts() Counts {
 
 // PlanInput is everything the plan is a function of.
 type PlanInput struct {
-	// Key is the binding key and BoardID the board of the binding: the
-	// identifier of the card of a task is computed from them.
-	Key     string
-	BoardID int64
-	// Mapping is the map of the binding and Entry its entry state.
-	Mapping []binding.MapRow
-	Entry   string
+	// Key is the binding key: the identifier of the card of a task is computed
+	// from it.
+	Key string
+	// Rules are the import rules of the binding: they say which board a task
+	// that left its own one gets (ownboard.go).
+	Rules []binding.ImportRule
+	// StatusMap is the map of the statuses: state of the native board to the
+	// name of a column.
+	StatusMap []binding.StatusRow
+	// MarkCompletedOnDone and CloseOnCompleted are the two switches of the
+	// binding: the flag of a task follows its card, and a completed task closes
+	// its card.
+	MarkCompletedOnDone bool
+	CloseOnCompleted    bool
 	// Board is the declaration of the native board.
 	Board *native.Board
-	// Columns, Tasks are the whole snapshot of the WEEEK board.
-	Columns []client.Column
-	Tasks   []client.Task
+	// Boards are the boards of the project as the snapshot read them.
+	Boards []client.BoardSnapshot
 	// Cards are the cards of the native board.
 	Cards []*native.Issue
-	// Now is the moment a new refusal is stamped with, and the moment the
-	// degradation noticed for the first time is.
+	// Now is the moment a new refusal is stamped with.
 	Now time.Time
-	// Prior is the degradation of the previous pass: the moment a row was
-	// first noticed survives while the row degrades.
-	Prior *binding.Degraded
 }
 
-// effective is the map in force of one pass (spec, "Действующая строка
-// карты"): a row acts when its state is on the native board and its column is
-// in the full list of the columns of the board.
+// effective is the settings in force of one pass (status-sync spec,
+// "Действующая строка карты и два поиска"): a row of the map acts when its
+// state is on the native board. A row whose column no board has stays in force:
+// the move it asks for is skipped.
 type effective struct {
-	board   *native.Board
-	columns map[int64]bool
-	byState map[string]int64
-	byCol   map[int64]string
+	board *native.Board
+	// names is the column name of a state, as the list has it; states is the
+	// state of the key of a column name.
+	names  map[string]string
+	states map[string]string
+	// closeOnCompleted and markOnDone are the two switches.
+	closeOnCompleted bool
+	markOnDone       bool
 }
 
 func newEffective(in PlanInput) *effective {
 	e := &effective{
-		board: in.Board, columns: map[int64]bool{}, byState: map[string]int64{}, byCol: map[int64]string{},
+		board: in.Board, names: map[string]string{}, states: map[string]string{},
+		closeOnCompleted: in.CloseOnCompleted, markOnDone: in.MarkCompletedOnDone,
 	}
-	for _, c := range in.Columns {
-		e.columns[c.ID] = true
-	}
-	for _, r := range in.Mapping {
-		if in.Board == nil || in.Board.StateByName(r.State) == nil || !e.columns[r.ColumnID] {
+	for _, r := range in.StatusMap {
+		key := binding.NameKey(r.ColumnName)
+		if key == "" || in.Board == nil || in.Board.StateByName(r.State) == nil {
 			continue // inert
 		}
-		e.byState[r.State] = r.ColumnID
-		e.byCol[r.ColumnID] = r.State
+		e.names[r.State] = r.ColumnName
+		e.states[key] = r.State
 	}
 	return e
 }
 
-// column is `столбец(x)`: 0 when there is no row in force for the state.
-func (e *effective) column(state string) int64 { return e.byState[state] }
+// state is `состояние(y)` for the key of the name of the column of a task: ""
+// when no row in force names it.
+func (e *effective) state(key string) string { return e.states[key] }
 
-// state is `состояние(y)`: "" when there is no row in force for the column.
-func (e *effective) state(col int64) string { return e.byCol[col] }
+// columnTarget is what the state of a card asks of the column of its task on
+// the own board of the task. The zero value is "nothing to write": no row in
+// force for the state, or the task already lies in a column of the row's name.
+type columnTarget struct {
+	// write is the column to move the task to.
+	write int64
+	// skip says why the move cannot be made on this board; "" otherwise.
+	skip binding.SkipReason
+	// name is the column name of the row, as the list has it.
+	name string
+}
+
+// target is the outcome of the column for a state: on the board, for a task
+// that lies at the place. A task in any column of the name is where it should
+// be, even when the board has two of them; a write needs exactly one.
+func (e *effective) target(state string, board client.BoardSnapshot, at place) columnTarget {
+	name, ok := e.names[state]
+	if !ok || at.key == binding.NameKey(name) {
+		return columnTarget{}
+	}
+	col, reason := columnNamed(board, name)
+	return columnTarget{write: col, skip: reason, name: name}
+}
 
 func (e *effective) terminal(state string) bool {
 	if e.board == nil {
@@ -411,37 +458,44 @@ func notInWork(state string) bool {
 	return false
 }
 
-// PlanStatus computes the plan: for every card with an active link, the row of
-// the table and everything the row writes.
+// PlanStatus computes the plan: for every card whose task takes part in the
+// pass (the class "with a card"), the row of the table and everything the row
+// writes. The task is read on its own board, the one of the link or the one it
+// moved to.
 func PlanStatus(in PlanInput) *Plan {
 	eff := newEffective(in)
+	sv := surveyProject(in.Boards)
 	plan := &Plan{}
 
-	tasks := make(map[int64]client.Task, len(in.Tasks))
-	for _, t := range in.Tasks {
-		if t.Deleted {
-			continue
-		}
-		if _, dup := tasks[t.ID]; !dup {
-			tasks[t.ID] = t
-		}
-	}
-
+	allRead := !slices.ContainsFunc(in.Boards, func(b client.BoardSnapshot) bool { return !b.Read })
 	cards := append([]*native.Issue(nil), in.Cards...)
 	sort.SliceStable(cards, func(i, j int) bool { return linkTask(cards[i]) < linkTask(cards[j]) })
 	for _, c := range cards {
-		l := c.BoardLink
-		if l == nil || l.Kind != LinkKind || l.BoardID != in.BoardID || c.ID != CardID(in.Key, in.BoardID, l.TaskID) {
-			continue // no link, a link of another board or kind: not a card of the pass
+		if !activeLink(in.Key, c) {
+			continue // no link, or a link that is not active: not a card of the pass
 		}
-		t, ok := tasks[l.TaskID]
-		if !ok {
-			plan.Skipped = append(plan.Skipped, l.TaskID) // С-0
+		id := c.BoardLink.TaskID
+		class := classOf(in.Key, sv, id, c)
+		if class != classLinked {
+			plan.Skipped = append(plan.Skipped, id) // С-0
+			// A task that is deleted, or in no board of a whole snapshot, has
+			// nothing left to be written.
+			if class == classDeleted || class == classMissing && allRead {
+				plan.Gone = append(plan.Gone, id)
+			}
 			continue
 		}
-		plan.Items = append(plan.Items, decide(eff, in, c, t))
+		t := sv.tasks[id]
+		board := ownBoard(c.BoardLink.BoardID, sv, id, in.Rules)
+		at, ok := t.on(board)
+		if !ok {
+			plan.Skipped = append(plan.Skipped, id)
+			continue
+		}
+		task := t.task
+		task.ColumnID = at.column
+		plan.Items = append(plan.Items, decide(eff, in.Now, c, task, sv.boards[board], at))
 	}
-	plan.Degraded = computeDegraded(eff, in, plan)
 	return plan
 }
 
@@ -455,8 +509,13 @@ func linkTask(c *native.Issue) int64 {
 // facts are the values of the table for one pair.
 type facts struct {
 	s, s0 string
+	// c and o are the column of the task and its own board; c0 and o0 the ones
+	// of the link.
 	c, c0 int64
+	o, o0 int64
 	k, k0 bool
+	// key is the key of the name of the column c.
+	key   string
 	m     string // состояние(c); "" when there is none
 	u     time.Time
 	cardT time.Time
@@ -468,11 +527,11 @@ type facts struct {
 	projectable bool
 }
 
-func classifyPair(eff *effective, c *native.Issue, t client.Task) facts {
+func classifyPair(eff *effective, c *native.Issue, t client.Task, board client.BoardSnapshot, at place) facts {
 	l := c.BoardLink
 	f := facts{
-		s: c.State, s0: l.State, c: t.ColumnID, c0: l.ColumnID, k: t.Completed, k0: l.Completed,
-		m: eff.state(t.ColumnID), u: t.UpdatedAt, cardT: c.StateAt,
+		s: c.State, s0: l.State, c: at.column, c0: l.ColumnID, o: at.board, o0: l.BoardID,
+		k: t.Completed, k0: l.Completed, key: at.key, m: eff.state(at.key), u: t.UpdatedAt, cardT: c.StateAt,
 		projectable: !tracker.IsMachineReason(c.StateReason),
 	}
 	switch {
@@ -485,18 +544,22 @@ func classifyPair(eff *effective, c *native.Issue, t client.Task) facts {
 	default:
 		f.kc = K1
 	}
+	shifted := f.o != f.o0 || f.c != f.c0
 	switch {
-	case f.c == f.c0 && f.k == f.k0:
+	case !shifted && f.k == f.k0:
 		f.zc = Z0
-	case f.c != f.c0:
-		c0Present := f.c0 == 0 || eff.columns[f.c0]
+	case !shifted:
+		f.zc = Z3
+	default:
+		// On the same board a task whose column is gone was moved by WEEEK
+		// itself, and takes no card along.
+		c0Present := f.o != f.o0 || f.c0 == 0 ||
+			slices.ContainsFunc(board.Columns, func(col client.Column) bool { return col.ID == f.c0 })
 		if f.m != "" && c0Present {
 			f.zc = Z1
 		} else {
 			f.zc = Z2
 		}
-	default:
-		f.zc = Z3
 	}
 	return f
 }
@@ -505,14 +568,15 @@ func classifyPair(eff *effective, c *native.Issue, t client.Task) facts {
 func (f facts) completedInWeeek() bool { return f.k || f.m == native.StateDone }
 
 // decide walks the table for one card (spec, "Порядок обработки одной
-// карточки").
-func decide(eff *effective, in PlanInput, c *native.Issue, t client.Task) *Item {
-	f := classifyPair(eff, c, t)
-	it := &Item{TaskID: t.ID, Card: c, Task: t, CardClass: f.kc, TaskClass: f.zc, TaskState: f.m}
-	d := &decider{eff: eff, in: in, f: f, it: it}
+// карточки"). t is the task as it lies on its own board.
+func decide(eff *effective, now time.Time, c *native.Issue, t client.Task, board client.BoardSnapshot, at place) *Item {
+	f := classifyPair(eff, c, t, board, at)
+	it := &Item{TaskID: t.ID, Card: c, Task: t, Board: at.board, CardClass: f.kc, TaskClass: f.zc, TaskState: f.m}
+	d := &decider{eff: eff, now: now, board: board, at: at, f: f, it: it}
 
-	// С-1 stands before the table, with the one exception С-2.
-	if notInWork(f.s) && f.completedInWeeek() && eff.hasDone() {
+	// С-1 stands before the table, with the one exception С-2; both only while
+	// a completed task closes its card.
+	if eff.closeOnCompleted && notInWork(f.s) && f.completedInWeeek() && eff.hasDone() {
 		if f.kc == K1 && eff.terminal(f.s0) && !eff.terminal(f.s) {
 			d.deferred = true
 			it.Rows = append(it.Rows, Row2)
@@ -532,9 +596,12 @@ func decide(eff *effective, in PlanInput, c *native.Issue, t client.Task) *Item 
 
 type decider struct {
 	eff *effective
-	in  PlanInput
-	f   facts
-	it  *Item
+	now time.Time
+	// board is the own board of the task and at the place of the task on it.
+	board client.BoardSnapshot
+	at    place
+	f     facts
+	it    *Item
 	// deferred: the card was reopened by a decision (С-2) and the forced done
 	// is checked on the values after the projection.
 	deferred bool
@@ -554,12 +621,12 @@ func (d *decider) forceDone(r Row) {
 	d.finish(native.StateDone, f.c, f.k, nil)
 }
 
-// finish builds the link to store: the state, the column and the flag after the
-// item, the refusal recorded (or the one kept while the card stays in its
-// state). The block is erased in the same write that moves the agreed state
-// off its `from`.
+// finish builds the link to store: the own board, the state, the column and the
+// flag after the item, the refusal recorded (or the one kept while the card
+// stays in its state). The block is erased in the same write that moves the
+// agreed state off its `from`.
 func (d *decider) finish(state string, col int64, flag bool, refusal *native.BoardLinkConflict) {
-	d.it.Link, d.it.Refusal = makeLink(d.it.Card.BoardLink, state, col, flag, refusal)
+	d.it.Link, d.it.Refusal = makeLink(d.it.Card.BoardLink, d.f.o, state, col, flag, refusal)
 }
 
 // makeLink is the link after a row: the old one with the agreed values
@@ -567,9 +634,9 @@ func (d *decider) finish(state string, col int64, flag bool, refusal *native.Boa
 // with the same from, to and column keeps the stored block and its first At)
 // or erased (the agreed state left its `from`). It returns the refusal that is
 // recorded in the link, nil when the row refuses nothing.
-func makeLink(old *native.BoardLink, state string, col int64, flag bool, refusal *native.BoardLinkConflict) (native.BoardLink, *native.BoardLinkConflict) {
+func makeLink(old *native.BoardLink, board int64, state string, col int64, flag bool, refusal *native.BoardLinkConflict) (native.BoardLink, *native.BoardLinkConflict) {
 	l := *old.Clone()
-	l.State, l.ColumnID, l.Completed = state, col, flag
+	l.BoardID, l.State, l.ColumnID, l.Completed = board, state, col, flag
 	switch {
 	case refusal != nil:
 		if o := l.Conflict; o != nil && o.From == refusal.From && o.To == refusal.To && o.ColumnID == refusal.ColumnID {
@@ -583,29 +650,26 @@ func makeLink(old *native.BoardLink, state string, col int64, flag bool, refusal
 }
 
 // targets are the targets of the projection of a card in state s (spec,
-// "Проекция карточки в WEEEK", п. 1–2): the column of the row in force, the
-// flag set for done and cleared on a reopen.
-func (d *decider) targets() (int64, Flag) {
+// "Цели и записи", п. 1–2): the column of the map, and, only while the flag
+// follows the card, the flag set for done and cleared on a reopen.
+func (d *decider) targets() (columnTarget, Flag) {
 	f := d.f
-	col := d.eff.column(f.s)
 	flag := FlagKeep
 	switch {
+	case !d.eff.markOnDone:
 	case f.s == native.StateDone:
 		flag = FlagSet
 	case d.eff.terminal(f.s0) && !d.eff.terminal(f.s):
 		flag = FlagClear
 	}
-	return col, flag
+	return d.eff.target(f.s, d.board, d.at), flag
 }
 
 // project makes the projection of the targets: a target is written only when
 // the snapshot differs from it.
-func (d *decider) project(col int64, flag Flag) Projection {
+func (d *decider) project(col columnTarget, flag Flag) Projection {
 	f := d.f
-	var p Projection
-	if col != 0 && col != f.c {
-		p.Column = col
-	}
+	p := Projection{Column: col.write}
 	if (flag == FlagSet && !f.k) || (flag == FlagClear && f.k) {
 		p.Flag = flag
 	}
@@ -613,11 +677,12 @@ func (d *decider) project(col int64, flag Flag) Projection {
 }
 
 // after are the values of the task after the projection is confirmed: the
-// written ones, and the snapshot's for what was not touched.
-func (d *decider) after(p Projection) (int64, bool) {
-	col, k := d.f.c, d.f.k
+// written ones, and the snapshot's for what was not touched. key is the key of
+// the name of the column the task is in then.
+func (d *decider) after(p Projection, col columnTarget) (column int64, key string, k bool) {
+	column, key, k = d.f.c, d.f.key, d.f.k
 	if p.Column != 0 {
-		col = p.Column
+		column, key = p.Column, binding.NameKey(col.name)
 	}
 	switch p.Flag {
 	case FlagSet:
@@ -625,15 +690,22 @@ func (d *decider) after(p Projection) (int64, bool) {
 	case FlagClear:
 		k = false
 	}
-	return col, k
+	return column, key, k
+}
+
+// skipped records the move the decision asks for and the own board of the task
+// cannot take.
+func (d *decider) skipped(col columnTarget) {
+	s := skippedMove(d.it.TaskID, d.board.Board, col.name, col.skip)
+	d.it.Skip = &s
 }
 
 // recheck is the second look of С-1 for the card reopened by a decision (С-2):
 // on the values after the writes the card, when it is not in work, closes as
 // soon as the task is completed (by its flag, or by lying in the column of
 // done).
-func (d *decider) recheck(state string, col int64, k bool) bool {
-	return d.deferred && notInWork(state) && (k || d.eff.state(col) == native.StateDone) && d.eff.hasDone()
+func (d *decider) recheck(state, key string, k bool) bool {
+	return d.deferred && notInWork(state) && (k || d.eff.state(key) == native.StateDone) && d.eff.hasDone()
 }
 
 // task handles the cards that were not moved by a decision (K0, K2, K3):
@@ -692,7 +764,7 @@ func (d *decider) task() {
 // restored flag when the card is done and the flag was cleared by a person.
 func (d *decider) accept(state string) {
 	f, it := d.f, d.it
-	if state == native.StateDone && f.k0 && !f.k && f.projectable {
+	if d.eff.markOnDone && state == native.StateDone && f.k0 && !f.k && f.projectable {
 		// С-9: the flag of a done card is set again (ФТ-10).
 		it.Rows = append(it.Rows, Row9)
 		it.Bucket, it.Move = BucketRefused, ""
@@ -705,25 +777,32 @@ func (d *decider) accept(state string) {
 
 // refuse is a refused move of a card that stays where it is (С-6, С-8, С-12):
 // the task is aligned to the card when the card's value may be projected, and
-// the refusal is written on the link. conditionalFlag is the flag of С-6: set
-// only when a person cleared it.
+// the refusal is written on the link. The decision is taken and the agreed
+// state advances even when the board of the task cannot take the column back:
+// that alignment is not retried (ОВ-8.2). conditionalFlag is the flag of С-6:
+// set only when a person cleared it.
 func (d *decider) refuse(reason string, flag Flag, conditionalFlag bool) {
 	f, it := d.f, d.it
 	it.Bucket, it.Move = BucketRefused, ""
 	var p Projection
+	var col columnTarget
 	if f.projectable {
-		col := d.eff.column(f.s)
-		if conditionalFlag {
-			if f.k0 && !f.k {
-				flag = FlagSet
-			}
+		col = d.eff.target(f.s, d.board, d.at)
+		if conditionalFlag && f.k0 && !f.k {
+			flag = FlagSet
+		}
+		if !d.eff.markOnDone {
+			flag = FlagKeep
 		}
 		p = d.project(col, flag)
+		if col.skip != "" {
+			d.skipped(col)
+		}
 	}
 	it.Write = p
-	col, k := d.after(p)
-	d.finish(f.s, col, k, &native.BoardLinkConflict{
-		From: f.s, To: f.m, ColumnID: f.c, Reason: reason, At: d.in.Now,
+	column, _, k := d.after(p, col)
+	d.finish(f.s, column, k, &native.BoardLinkConflict{
+		From: f.s, To: f.m, ColumnID: f.c, Reason: reason, At: d.now,
 	})
 }
 
@@ -755,29 +834,48 @@ func (d *decider) card() {
 	}
 }
 
-// projection is the projection of the card's state into the task (С-10, С-11
-// and the win of the card in С-13), the buckets and the link of it. A card
-// reopened by a decision gets its forced done on the values after the writes.
+// projection is the projection of the card's state into the task (С-10, С-11).
 func (d *decider) projection() {
+	p, pending := d.toWeeek()
+	if d.it.Bucket == BucketForcedDone {
+		return
+	}
+	switch {
+	case p.Writes():
+		d.it.Bucket, d.it.Move = BucketMoved, MoveToWeeek
+	case pending:
+		d.it.Bucket = BucketSkippedColumn
+	default:
+		d.it.Bucket = BucketUnchanged
+	}
+}
+
+// toWeeek carries the card's state into the task (С-10, С-11 and the win of
+// the card in С-13): the writes, the link and the forced done of a reopened
+// card on the values after the writes, the only bucket it sets. When the own
+// board of the task cannot take the column, the projection is pending: the
+// agreed state stays as it was, so the next pass takes the same decision again.
+func (d *decider) toWeeek() (p Projection, pending bool) {
 	f, it := d.f, d.it
 	col, flag := d.targets()
-	p := d.project(col, flag)
+	p = d.project(col, flag)
 	it.Write = p
-	if p.Writes() {
-		it.Bucket, it.Move = BucketMoved, MoveToWeeek
-	} else {
-		it.Bucket = BucketUnchanged
-	}
-	acol, ak := d.after(p)
-	if d.recheck(f.s, acol, ak) {
+	column, key, k := d.after(p, col)
+	if d.recheck(f.s, key, k) {
 		it.Rows = append(it.Rows, Row1)
 		it.Bucket, it.Move = BucketForcedDone, ""
 		it.Act, it.From, it.To, it.Reason = ActMove, f.s, native.StateDone, tracker.ReasonWeeekCompleted
 		it.ForcedAfterWrite = p.Writes()
-		d.finish(native.StateDone, acol, ak, nil)
-		return
+		d.finish(native.StateDone, column, k, nil)
+		return p, false
 	}
-	d.finish(f.s, acol, ak, nil)
+	state := f.s
+	if col.skip != "" {
+		state, pending = f.s0, true
+		d.skipped(col)
+	}
+	d.finish(state, column, k, nil)
+	return p, pending
 }
 
 // conflict is row С-13: both sides moved and they say different things; the
@@ -797,28 +895,23 @@ func (d *decider) conflict() {
 		dec.Winner, dec.Basis = WinnerWeeek, BasisNewer
 	}
 	it.Decision = dec
-	it.Bucket = BucketConflicts
 
 	if dec.Winner == WinnerCard {
-		col, flag := d.targets()
-		p := d.project(col, flag)
-		it.Write = p
-		acol, ak := d.after(p)
-		if d.recheck(f.s, acol, ak) {
-			it.Rows = append(it.Rows, Row1)
-			it.Bucket = BucketForcedDone
-			it.Act, it.From, it.To, it.Reason = ActMove, f.s, native.StateDone, tracker.ReasonWeeekCompleted
-			it.ForcedAfterWrite = p.Writes()
-			d.finish(native.StateDone, acol, ak, nil)
-			return
+		p, pending := d.toWeeek()
+		switch {
+		case it.Bucket == BucketForcedDone:
+		case pending && !p.Writes():
+			it.Bucket = BucketSkippedColumn
+		default:
+			it.Bucket = BucketConflicts
 		}
-		d.finish(f.s, acol, ak, nil)
 		return
 	}
+	it.Bucket = BucketConflicts
 
 	// WEEEK wins: the card goes to the task's state. A card reopened by a
 	// decision whose task is completed goes to done in the one move.
-	if d.recheck(f.m, f.c, f.k) {
+	if d.recheck(f.m, f.key, f.k) {
 		it.Rows = append(it.Rows, Row1)
 		it.Bucket = BucketForcedDone
 		it.Act, it.From, it.To, it.Reason = ActMove, f.s, native.StateDone, tracker.ReasonWeeekCompleted
@@ -827,60 +920,4 @@ func (d *decider) conflict() {
 	}
 	it.Act, it.From, it.To, it.Reason = ActMove, f.s, f.m, tracker.ReasonWeeekMoved
 	d.finish(f.m, f.c, f.k, nil)
-}
-
-// computeDegraded is the readout of the degradation of the map (spec, "Карта,
-// инертность и удалённый столбец", п. 7) and of the entry state, computed from
-// the whole snapshot. A row whose column is not in the full list is
-// `column_missing`; a row whose state is not on the native board is
-// `state_missing`; a row lacking both is reported as `column_missing`. The
-// moment a row was first noticed is kept while the row degrades.
-func computeDegraded(eff *effective, in PlanInput, plan *Plan) binding.Degraded {
-	var out binding.Degraded
-	prior := map[[3]string]time.Time{}
-	if in.Prior != nil {
-		for _, r := range in.Prior.Rows {
-			prior[[3]string{r.State, fmt.Sprint(r.ColumnID), string(r.Reason)}] = r.Since
-		}
-	}
-	for _, r := range in.Mapping {
-		stateOK := in.Board != nil && in.Board.StateByName(r.State) != nil
-		colOK := eff.columns[r.ColumnID]
-		if stateOK && colOK {
-			continue
-		}
-		row := binding.DegradedRow{State: r.State, ColumnID: r.ColumnID, ColumnName: r.ColumnName}
-		if !colOK {
-			row.Reason = binding.DegradedColumnMissing
-			for _, it := range plan.Items {
-				if it.Card.State == r.State {
-					row.Affected++
-				}
-			}
-		} else {
-			row.Reason = binding.DegradedStateMissing
-			for _, it := range plan.Items {
-				if it.Task.ColumnID == r.ColumnID {
-					row.Affected++
-				}
-			}
-		}
-		row.Since = in.Now
-		if since, ok := prior[[3]string{r.State, fmt.Sprint(r.ColumnID), string(row.Reason)}]; ok && !since.IsZero() {
-			row.Since = since
-		}
-		out.Rows = append(out.Rows, row)
-	}
-	entry := in.Entry
-	if entry == "" {
-		entry = binding.DefaultEntryState
-	}
-	if in.Board != nil && in.Board.StateByName(entry) == nil {
-		e := &binding.DegradedEntry{Reason: binding.DegradedStateMissing, Since: in.Now}
-		if in.Prior != nil && in.Prior.Entry != nil && !in.Prior.Entry.Since.IsZero() {
-			e.Since = in.Prior.Entry.Since
-		}
-		out.Entry = e
-	}
-	return out
 }
