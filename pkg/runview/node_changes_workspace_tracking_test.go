@@ -74,6 +74,16 @@ func wantChanged(t *testing.T, set *NodeChangeSet, source string, paths ...strin
 	}
 }
 
+// unreadableLog fails every read of the event log. It unwraps to its store, so
+// the capabilities a run load needs stay reachable.
+type unreadableLog struct{ store.RunStore }
+
+func (unreadableLog) LoadEvents(context.Context, string) ([]*store.Event, error) {
+	return nil, errors.New("event log unavailable")
+}
+
+func (s unreadableLog) Unwrap() store.RunStore { return s.RunStore }
+
 // wantNoNodeDiff checks the one-file diff refuses with the view's own reason,
 // in the form it has for any missing boundary.
 func wantNoNodeDiff(t *testing.T, svc *Service, runID, node, path, reason string) {
@@ -194,7 +204,7 @@ func TestNodeChanges_WorktreeRunAnsweringAPauseWithoutCaptures(t *testing.T) {
 
 	// With an unreadable log only the answer the snapshots would give is in
 	// doubt.
-	countReads(svc, errors.New("event log unavailable"))
+	svc.store = unreadableLog{svc.store}
 	wantUnavailable(t, nodeChanges(t, svc, r.runID, "w", 0), unreadableNodeReason("w"))
 	wantUnavailable(t, nodeChanges(t, svc, r.runID, "w", 1), noBoundaryReason)
 }
@@ -257,9 +267,9 @@ workflow kinds:
   entry: c0
   c0 -> h0
   h0 -> c
-  c -> pick with { approved: "{{outputs.c.approved}}" }
-  pick -> t when approved
-  pick -> done when not approved
+  c -> pick
+  pick -> t when "outputs.c.approved"
+  pick -> done
   t -> ask
   ask -> fan
   fan -> left
@@ -608,18 +618,16 @@ func TestNodeChanges_WorktreeRunReadsStretchesOfPauseAnswersOnly(t *testing.T) {
 }
 
 func TestNodeChanges_UnreadableEventLog(t *testing.T) {
-	unreadable := errors.New("event log unavailable")
-
 	t.Run("run in the folder", func(t *testing.T) {
 		svc, runID := journaledRun(t, false, store.RunStatusFinished, true, opening(store.EventRunStarted, ""))
-		countReads(svc, unreadable)
+		svc.store = unreadableLog{svc.store}
 		wantUnavailable(t, nodeChanges(t, svc, runID, "n", -1), unreadableNodeReason("n"))
 		wantUnavailable(t, nodeChanges(t, svc, runID, "other", -1), unreadableNodeReason("other"))
 		wantNoNodeDiff(t, svc, runID, "n", "n.txt", unreadableNodeReason("n"))
 	})
 	t.Run("worktree run without a snapshot pair", func(t *testing.T) {
 		svc, runID := journaledRun(t, true, store.RunStatusFinished, false, opening(store.EventRunStarted, ""))
-		countReads(svc, unreadable)
+		svc.store = unreadableLog{svc.store}
 		wantUnavailable(t, nodeChanges(t, svc, runID, "n", -1), noBoundaryReason)
 	})
 }
