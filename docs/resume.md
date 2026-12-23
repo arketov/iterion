@@ -758,9 +758,9 @@ path.
 Bundle runs also persist their bundle path; resume reopens a `.botz` or bundle
 directory so prompts, skills, attachments, recipes, and the selected preset are
 restored. If the original archive moved, pass its new path explicitly. For a
-bundle run a copy found in step 2 replaces the entry path, and when there is
-no copy resume goes on to reopen the bundle as before: the step 3 error is
-not raised.
+bundle run a copy found in step 2 replaces the entry path (a bundle that
+reopens still picks its entry as before), and when there is no copy resume goes
+on to reopen the bundle: the step 3 error is not raised.
 
 A run started by the command line of an earlier release saved the **absolute**
 path of the copy that release had written under your user cache folder (or the
