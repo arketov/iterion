@@ -155,8 +155,9 @@ type ResumeOptions struct {
 // RunResumeWithFile resumes a paused run using a workflow file and answers.
 // iterFile is optional: when empty, the run's persisted FilePath (recorded at
 // launch — for inline launches, this is the server's inline-source cache
-// path) is used. This lets the CLI resume an inline-launched run without
-// the caller re-supplying the source.
+// path) is used, so the CLI resumes an inline-launched run without the caller
+// re-supplying the source. A persisted relative name that is not on disk is
+// read from the store's recipe cache instead (persistedWorkflowPath).
 func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions, p *Printer) error {
 	if opts.RunID == "" {
 		return fmt.Errorf("--run-id is required")
@@ -249,11 +250,14 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 	// Fall back to the FilePath persisted at launch when --file was omitted.
 	// Inline-launched runs have this pointing at the server's inline-source
 	// cache, so resume replays the exact bytes the run was launched with.
+	// A source found nowhere is refused below, where a missing file always
+	// was: after the status and the answers, before the workflow is opened.
+	var missingSource error
 	if iterFile == "" {
-		iterFile = r.FilePath
-		if iterFile == "" {
+		if r.FilePath == "" {
 			return fmt.Errorf("--file is required: run %q has no persisted workflow path", opts.RunID)
 		}
+		iterFile, missingSource = persistedWorkflowPath(storeDir, opts.RunID, r)
 	}
 
 	resumingFromFailure := false
@@ -306,6 +310,9 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 	}
 	opts.Budget = mergePersistedResumeBudget(r.BudgetOverrides, opts.Budget)
 
+	if missingSource != nil {
+		return missingSource
+	}
 	wf, wfHash, iterFile, bundleHandle, bundleCleanup, err := resumeOpenWorkflow(r, iterFile)
 	// Install cleanup BEFORE the error check: resumeOpenWorkflow returns a
 	// live cleanup (the .botz temp-dir remover) even on a bundle compile
