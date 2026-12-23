@@ -82,16 +82,28 @@ mid-flight upgrade does not strand the operator with an empty range.
 An in-place run records no snapshot while its mode is off —
 `workspace_tracking: off` in the workflow, or `ITERION_WORKSPACE_TRACK=off`
 ([turning it off](workspace-versioning.md#turning-it-off)). The panel never
-presents a range that misses such a stretch as the change under review. It
+presents a range that misses such a stretch as the change under review. For an
+in-place run whose folder is on this host, on a server with a tracker, it
 answers `available: false`, with the `reason`, when:
 
 - the event log cannot be read, so the stretches are unknown;
 - the run had a stretch without captures and recorded no snapshot at all;
-- no `gate` is requested, and either the current execution has tracking off or
-  the latest recorded gate cannot be shown to come after the last stretch
-  without captures;
+- no `gate` is requested (or the run has no recorded gate), and either the
+  current execution has tracking off or the latest recorded gate cannot be shown
+  to come after the last stretch without captures;
 - the range would start at the start of the run (the first gate, or the
-  fallback for a run without gate labels) and the run started with tracking off.
+  fallback for a paused run without gate labels) and the run started with
+  tracking off.
+
+A gate is shown to come after a stretch by the first pause that announces its
+number (`review_gate_seq`). The pause of an `interaction: review` gate carries
+none, so once a run had a stretch such a gate is read with `?gate=N` only.
+
+An answer of this kind has no range: empty `groups`, `base_ref` and `head_ref`,
+no `backend`, and `gate_seq` equal to the requested gate, else 0.
+`…/review/diff` then answers 409 `no review range: <reason>`, and
+`/api/runs/{id}/workspace-files/{path}` still serves a file that is in the
+folder but answers 404 for a deleted one.
 
 Otherwise the range is served: two recorded snapshots are a before/after of the
 folder whatever happened between them, and a recorded gate requested with
