@@ -3446,9 +3446,11 @@ verbatim. A `${VAR}` entry can therefore only fail, and C135 says so.
 `claw` is the one backend whose answerer reads the working copy
 ([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context)):
 
-- It holds `read_file`, `grep` and `glob`, narrowed to the node's `tools:`
-  list; there is no listing tool, `glob` does that. A node with no `tools:`
-  list gets an answerer with no tools.
+- It holds `read_file`, `grep` and `glob`; there is no listing tool, `glob`
+  does that. On an `agent` or `judge` node they are narrowed to the node's
+  `tools:` list, so such a node with no `tools:` list gets an answerer with no
+  tools. A `human` node declares no list and has no conversation: its
+  answerer gets the digest and all three tools.
 - Its history is the asking node's conversation as it stood at the question,
   read without being changed — not the `session: persist` envelope. A
   question that carries no readable conversation (the JSON fallback

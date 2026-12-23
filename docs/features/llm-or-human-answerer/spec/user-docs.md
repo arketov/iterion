@@ -38,8 +38,9 @@ title: Пользовательская документация — разде�
 | модель и учётные данные опущенного вызова | по правилам уровня `digest` ([дайджест](answerer-digest.md)) |
 | коды пробы `no_session` и `session_missing_on_host` | остаются в закрытом перечне ФТ-6; встроенные backend’ы их не выдают |
 | узел без заданного backend’а | может разрешиться в `claude_code`; чтобы ответчик читал код, автор задаёт `backend: "claw"` |
+| проверки до запуска и запечатывание учётных данных | узел, который разрешается в `claw`, читается как исполнение на его маршруте; узел на другом backend’е — как прямой вызов на модели ответчика, как на уровне `digest` |
 
-Это правило имеет силу над любым утверждением требований (ФТ-4, ФТ-5, ФТ-6, НФТ-7), других частей ТЗ, глоссария и [ADR-204](../../../adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md) о том, что `claude_code` несёт уровень `agent`, форкает свою сессию для ответчика или на ступени 3 не имеет читателя истории. Всё, что эти документы говорят о форке, инструментах и пробе ответчика на `claude_code`, не входит в первую поставку.
+Это правило имеет силу над любым утверждением требований (ФТ-4, ФТ-5, ФТ-6, НФТ-7), других частей ТЗ, глоссария и [ADR-204](../../../adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md) о том, что `claude_code` несёт уровень `agent`, форкает свою сессию для ответчика, читается проверками до запуска как запуск узла для ответчика уровня `agent` или на ступени 3 не имеет читателя истории. Всё, что эти документы говорят о форке, инструментах и пробе ответчика на `claude_code`, не входит в первую поставку.
 
 ## Раздел в docs/human-in-the-loop.md
 
@@ -55,7 +56,7 @@ title: Пользовательская документация — разде�
 | что записывается | запись Interaction, события, строки консоли, `handoff_reason`; комментарий пишет бот |
 | «годится» | 4 пункта |
 | «не годится» | 6 пунктов |
-| рецепт «ответчик — отдельный узел графа» | фрагмент `.bot` и когда рецепт лучше уровня `agent` |
+| рецепт «ответчик — отдельный узел графа» | фрагмент `.bot`, где рёбра переносят вопрос и ответ, а у цикла есть выход; когда рецепт лучше уровня `agent` |
 | комментарий на карточку | два tool-узла, рёбра и условия запуска |
 
 Пункты «годится»: рутинные уточнения, уже решённые задачей или историей узла; вопросы, на которые отвечает чтение репозитория (на `claw`); автономные конвейеры, где неверный ответ дёшев и ловится тестом или ревью; меньше пауз при человеке за ответчиком и журнале.
@@ -217,6 +218,9 @@ workflow llm_or_human_comment:
 | `docs/permissions.md` | раздел о `tools:` | права ответчика |
 | `docs/resume.md` | «What the checkpoint preserves» | перенос автоответов |
 | `docs/comparisons/feature-inventory.md` и CSV-копия | строка H05 | уровни, потолки, журнал |
+| `docs/cloud-llm-credentials.md` | абзац об ответчике и абзац о прямых вызовах | как читаются учётные данные уровня `agent` |
+| `docs/agents/backends/gateway.md` | ответчик в каскаде маршрутов | запуск на маршруте только на `claw` |
+| `docs/agents/engine/dsl-and-runtime.md` | строка «Human» | уровень `agent` только на `claw` |
 
 Тексты нового раздела и диаграммы режимов читаются в самом документе о человеке в контуре. Остальные тексты правок дословно приведены в подразделах.
 
@@ -276,7 +280,7 @@ For a node with `interaction: llm` or `llm_or_human` ([human in the loop](human-
 
 `claw` is the one backend whose answerer reads the working copy ([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context)):
 
-- It holds `read_file`, `grep` and `glob`, narrowed to the node's `tools:` list; there is no listing tool, `glob` does that. A node with no `tools:` list gets an answerer with no tools.
+- It holds `read_file`, `grep` and `glob`; there is no listing tool, `glob` does that. On an `agent` or `judge` node they are narrowed to the node's `tools:` list, so such a node with no `tools:` list gets an answerer with no tools. A `human` node declares no list and has no conversation: its answerer gets the digest and all three tools.
 - Its history is the asking node's conversation as it stood at the question, read without being changed — not the `session: persist` envelope. A question that carries no readable conversation (the JSON fallback protocol, a snapshot that did not cross a sandbox) is lowered with `no_transcript`.
 - It runs where the node runs, on the node's route and credential, under the node's permission rules.
 ```
@@ -301,6 +305,18 @@ Both fields also bound the [automatic answerer](human-in-the-loop.md#the-answere
 - the automatic answers already received by a node still in flight (`auto_answers`);
 
 **An automatic answer is saved before the node uses it.** Under `interaction: llm` and `llm_or_human`, a resume — or another replica — that re-runs the node and meets the same question gets the saved answer, without calling or paying the [answerer](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not) again. A stop between the answer and that save calls it again. The saved answers are not masked, like node outputs, and leave the checkpoint when the node completes. A replica of an older version ignores the field and drops it when it rewrites the checkpoint, so the answerer is then called again.
+```
+
+### Учётные данные и маршруты
+
+```text
+… at `agent` on a node that resolves to `claw` it is read as the node's own dispatch, with the answerer's model — it rides the node's route and spends the credential that route resolves, never a credential of its own. No other backend has an `agent` answerer: on a node that resolves to one, the level is lowered at run time to `digest`, so its answerer is read as that direct generation. A `human` node's answerer at `agent` stays the direct claw route above.
+
+… except an answerer at `interaction_context: agent` on a `claw` node, which is a dispatch on that node's route and spends what the route resolves.
+
+At `agent` on an `agent` or `judge` node whose question `claw` served, it is a dispatch on that route: the cascade moves the node's `backend`, provider and model, the answerer follows, and the credential is the one the node's route resolves — the answerer has no setting, key or fallback chain of its own. No other backend has an `agent` answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): a question one of them served is answered by the direct generation of `digest`.
+
+… or `agent` (read-only tools in a fork of the asking node's conversation, on `claw` only, degrading loudly to `digest` with an `interaction_context_degraded` event when the conversation cannot be forked or another backend served the question; …)
 ```
 
 ### Инвентарь функций
@@ -328,5 +344,4 @@ Both fields also bound the [automatic answerer](human-in-the-loop.md#the-answere
 | `docs/persisted-formats.md` | поле `auto_answers` в разделе чекпоинта |
 | `docs/diagrams/flow-pause-resume-rewind.md`, `docs/diagrams/data-model-runs.md` | порядок «чекпоинт с переносом, запись, событие» и поле чекпоинта |
 | `docs/agents/engine/dsl-errors-resume.md` | отказ узла по потолку и способ снять потолок |
-| `docs/agents/engine/dsl-and-runtime.md`, `docs/agents/backends/gateway.md`, `docs/cloud-llm-credentials.md` | уровень `agent` только на `claw` |
 | `docs/backend-capability-registry.md` | строка `interaction-answerer-agent`: `claude_code` — `typed-refused` |

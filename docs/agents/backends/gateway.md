@@ -29,10 +29,12 @@ At `interaction_context: none` and `digest` it is a direct generation on the
 answerer's model — `interaction_model`, else the asking node's model (a
 `human` node: `model`, else `interaction_model`) — resolved from the model
 spec alone, so no override cell re-targets it. At `agent` on an `agent` or
-`judge` node it is a dispatch on the backend and route that served the
-question: the cascade moves the node's `backend`, provider and model, the
-answerer follows, and the credential is the one the node's route resolves —
-the answerer has no setting, key or fallback chain of its own.
+`judge` node whose question `claw` served, it is a dispatch on that route: the
+cascade moves the node's `backend`, provider and model, the answerer follows,
+and the credential is the one the node's route resolves — the answerer has no
+setting, key or fallback chain of its own. No other backend has an `agent`
+answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): a question
+one of them served is answered by the direct generation of `digest`.
 
 ## The price feed (ADR-163, ADR-166)
 

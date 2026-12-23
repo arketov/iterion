@@ -706,7 +706,7 @@ Five properties tune the answerer of `interaction: llm` and `llm_or_human` — o
 
 The values are read literally: unlike `model:` and `interaction_model:`, none takes `{{vars.x}}`, and `interaction_timeout` does not expand `${VAR:-default}` (a run reads no environment, [ADR-132](adr/132-a-run-reads-no-environment.md)). An unreadable value is refused: a word outside `interaction_context` or `on_ask_channel_missing` (the message lists the accepted ones), a negative or fractional number, a time that is not a non-negative Go duration ([C122](references/diagnostics.md)).
 
-Two warnings guard the contract. A control written where nothing reads it — a mode other than `llm` and `llm_or_human`, a ceiling of cost or time under a context other than `agent`, a depth or a channel policy on a `human` node — draws [C359](references/diagnostics.md). An `agent` or `judge` whose prompt names `ask_user` while its effective `interaction` is `none` draws [C362](references/diagnostics.md): no `ask_user` tool is registered for it. What the engine does with each value at run time is described in [human in the loop](human-in-the-loop.md).
+Two warnings guard the contract. A control written where nothing reads it — a mode other than `llm` and `llm_or_human`, a ceiling of cost or time under a context other than `agent`, a depth or a channel policy on a `human` node — draws [C363](references/diagnostics.md). An `agent` or `judge` whose prompt names `ask_user` while its effective `interaction` is `none` draws [C362](references/diagnostics.md): no `ask_user` tool is registered for it. What the engine does with each value at run time is described in [human in the loop](human-in-the-loop.md).
 
 ## Deterministic nodes
 

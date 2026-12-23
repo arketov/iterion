@@ -166,12 +166,13 @@ flowchart TD
 On an `agent` or `judge`, the synchronous modes (`human`, `llm`,
 `llm_or_human`, `human_or_host`) need a backend whose `ask_user` is wired —
 `claw`, `claude_code`, or `pi` on its RPC transport. Routed to `codex`,
-`kimi`, `grok` or `opencode` the node only receives the interaction protocol
-as prompt text and runs to completion without ever pausing; **C271** warns
-when the source names one of them, and a route the source does not decide
-(`auto`, a `{{vars.x}}`) is not screened at compile time. At run time an
-`agent` or `judge` under `llm` or `llm_or_human` is checked on the route
-that actually serves it
+`kimi`, `grok` or `opencode` the node receives the interaction protocol only
+as prompt text: when it runs, it completes without ever pausing; **C271**
+warns when the source names one of them, and a route the source does not
+decide (`auto`, a `{{vars.x}}`) is not screened at compile time. At run time
+an `agent` or `judge` under `llm` or `llm_or_human` is checked on the route
+that actually serves it: a missing channel is recorded, and a node whose
+prompt names `ask_user` is refused before it starts
 ([when `ask_user` is not there](#when-ask_user-is-not-there)).
 
 Modes are also why the same workflow can run fully autonomously in cloud
@@ -205,9 +206,11 @@ backend there is no history to read and the answer is marked
 
 **`agent` runs on `claw` only.** The answerer starts from the asking node's
 conversation and leaves that conversation unchanged. It holds `read_file`,
-`grep` and `glob`, narrowed to what the node's own `tools:` grants: a node
-with no `tools:` list gets an answerer with no tools. `claude_code` is a
-frozen bridge ([ADR-178](adr/178-claw-is-the-only-harness.md)) and, like
+`grep` and `glob`. On an `agent` or `judge` node they are narrowed to what
+the node's own `tools:` grants, so such a node with no `tools:` list gets an
+answerer with no tools. A `human` node declares no list and has no
+conversation: its answerer gets the digest and all three tools.
+`claude_code` is a frozen bridge ([ADR-178](adr/178-claw-is-the-only-harness.md)) and, like
 `pi`, `codex`, `kimi`, `grok` and `opencode`, has no `agent` answerer. A
 node that names no backend may resolve to `claude_code`, so pin
 `backend: "claw"` when the answerer must read code.
@@ -271,9 +274,16 @@ The run records `ask_channel_unavailable` and a warning line before the node
 starts, once per visit and backend. A node whose own rendered `system:` or
 `user:` text names `ask_user` then fails with `CAPABILITY_UNSUPPORTED`
 before the CLI starts; set `on_ask_channel_missing: warn` to let it run
-instead. A node whose text does not name the tool runs, and any question
-goes through the JSON fallback protocol. `human` nodes and the `async`,
-`review` and `human_or_host` modes are not checked. At compile time,
+instead.
+
+A node whose text does not name the tool runs. On `claude_code` a question
+then travels through the JSON fallback protocol and reaches the answerer or
+the pause as usual. On `codex`, `kimi`, `grok` and `opencode` the protocol is
+prompt text only: the node runs to completion without asking, and the event is
+what shows it.
+
+`human` nodes and the `async`, `review` and `human_or_host` modes are not
+checked. At compile time,
 [C362](references/diagnostics.md) warns about a prompt that names `ask_user`
 under `interaction: none`, and C271 about the four backends above.
 
@@ -329,39 +339,109 @@ backend and model, it may hold whatever tools you grant, and it can share a
 session slot with an earlier research node:
 
 ```iter fragment
+vars:
+  task: string
+
+schema brief:
+  notes: string
+
+schema exchange:
+  question: string
+  answer: string
+
 schema work:
   needs_answer: bool
+  question: string
+  summary: string
+
+schema open_question:
   question: string
 
 schema ruling:
   answer: string
   needs_human: bool
 
+schema clarification:
+  answer: string
+
+prompt research_task:
+  Read the code this task touches and write down what matters: {{vars.task}}
+
+prompt implement_task:
+  Task: {{vars.task}}
+  Research notes: {{outputs.research.notes}}
+  Your earlier question: {{input.question}}
+  The answer to it: {{input.answer}}
+
+  When a decision is not yours to take, set needs_answer and put one precise
+  question in question.
+
+prompt architect_task:
+  Answer this question from the code. Set needs_human when a person has to
+  decide: {{input.question}}
+
+prompt operator_task:
+  Answer the question: {{input.question}}
+
+agent research:
+  backend: "claw"
+  session: persist
+  session_slot: codebase
+  tools: [read_file, grep, glob]
+  user: research_task
+  output: brief
+
 agent implement:
   backend: "claw"
+  tools: [read_file, grep, glob, write_file]
+  input: exchange
+  user: implement_task
   output: work
 
 agent architect:
   backend: "claw"
   session: persist
-  session_slot: research
+  session_slot: codebase
   tools: [read_file, grep, glob]
-  input: work
+  input: open_question
+  user: architect_task
   output: ruling
 
 human operator:
-  input: ruling
-  output: ruling
+  input: open_question
+  instructions: operator_task
+  output: clarification
 
 workflow ask_the_architect:
-  entry: implement
+  entry: research
 
-  implement -> architect when needs_answer
+  research -> implement with {
+    question: "none",
+    answer: "none"
+  }
+  implement -> architect when needs_answer with {
+    question: "{{outputs.implement.question}}"
+  }
   implement -> done when not needs_answer
-  architect -> operator when needs_human
-  architect -> implement as clarify(3) when not needs_human
-  operator -> implement as clarify(3)
+  architect -> operator when needs_human with {
+    question: "{{outputs.implement.question}}"
+  }
+  architect -> implement as clarify(3) when not needs_human with {
+    question: "{{outputs.implement.question}}",
+    answer: "{{outputs.architect.answer}}"
+  }
+  architect -> fail
+  operator -> implement as clarify(3) with {
+    question: "{{outputs.implement.question}}",
+    answer: "{{outputs.operator.answer}}"
+  }
+  operator -> fail
 ```
+
+Each edge carries what the next node reads: the question to `architect` or
+`operator`, the question and its answer back to `implement`. `research` and
+`architect` share one conversation through the slot `codebase`. Once the three
+clarifications of `clarify(3)` are spent, the bare `fail` edges stop the run.
 
 Prefer this recipe over `interaction_context: agent` when the question
 drives the graph, when answering needs more than reading, when it needs
@@ -370,7 +450,8 @@ by a rule of the graph rather than by the model's choice.
 
 ### Posting the question and answer on a board card
 
-Two tool nodes placed after the asking node (here `implement`) turn its
+Two tool nodes placed after a node that asks under `llm_or_human` (here
+named `implement`) turn its
 auto-answers into one card comment, with the question, the answer, the model
 and the cost. No model runs: the first node reads the
 `interaction_auto_answered` events, the second calls `board.issue.comment`
