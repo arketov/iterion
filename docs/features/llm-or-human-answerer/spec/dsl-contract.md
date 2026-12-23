@@ -187,6 +187,7 @@ agent "worker" declares interaction_timeout: "60s", but its interaction_context 
 | Проверка | Как соотносится |
 |---|---|
 | C018: `human` с `interaction: llm` или `llm_or_human` требует `model` или `interaction_model` и `output` | не меняется; `interaction_context: agent` на `human`-узле без `model` и `interaction_model` получает ту же ошибку C018, а не новую; при режиме, не читающем поле, `interaction_context` получает C363 |
+| C245: `human` с `llm_or_human` или `review` в теле параллельной ветви — ошибка | не меняется, пять полей её не смягчают; в ветви ответчик работает только у `human` с `llm` ([архитектура](architecture.md), «Параллельные ветви») |
 | C271: синхронный `interaction` на `codex`, `kimi`, `grok`, `opencode` | не меняется, с C362 не пересекается |
 | C313: отбрасываемые поля `human`-узла | образец приёма; не меняется |
 | C122: неверная длительность | расширен на `interaction_timeout` |
@@ -236,7 +237,7 @@ agent "worker" declares interaction_timeout: "60s", but its interaction_context 
 | Свойство | Форма | Допустимые слова | Описание |
 |---|---|---|---|
 | `interaction_context` | перечисление | `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
-| `interaction_max_depth` | целое | — | Ceiling on the chain of consecutive auto-answers of one node execution (default 5, the former constant; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_max_depth` | целое | — | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
 | `interaction_max_cost_usd` | число | — | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |
 | `interaction_timeout` | строка, одно слово | длительность Go | Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as "180s" (the default; "0" lifts the ceiling); the node's value overrides the workflow's |
 | `on_ask_channel_missing` | перечисление | `fail`, `warn` | What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's |
@@ -246,7 +247,7 @@ agent "worker" declares interaction_timeout: "60s", but its interaction_context 
 | Свойство | Описание |
 |---|---|
 | `interaction_context` | Default interaction_context for the run's nodes that do not set one |
-| `interaction_max_depth` | Default ceiling on the chain of auto-answers for the run's nodes that do not set one (0 lifts the ceiling) |
+| `interaction_max_depth` | Default ceiling on the chain of auto-answers for the run's nodes that do not set one: N admits N+1 in a row (0 lifts the ceiling) |
 | `interaction_max_cost_usd` | Default ceiling in USD on one answer at interaction_context: agent for the run's nodes that do not set one (0 lifts the ceiling) |
 | `interaction_timeout` | Default ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration, for the run's nodes that do not set one ("0" lifts the ceiling) |
 | `on_ask_channel_missing` | Default for the run's agent and judge nodes that do not set one: fail ends the node with a typed error when ask_user is unavailable and its text names it, warn lets it run |

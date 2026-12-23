@@ -49,6 +49,7 @@ title: Пользовательская документация — разде�
 | ответчик только читает | чего он не может; правила разрешений узла; `ask` — отказ вызова |
 | потолки и переопределения | три потолка с умолчаниями, `0`, старшинство значений, `N+1`, реакция по режиму, сбой ответчика |
 | когда `ask_user` недоступен | три случая с кодами, событие, отказ узла, `on_ask_channel_missing: warn`, как вопрос доходит без инструмента ([канал ask_user](ask-channel.md)) |
+| внутри параллельной ветви | вопрос агента роняет ветвь, ошибка называет выход; `human` с `llm` отвечается, `llm_or_human` отвергает C245 ([архитектура](architecture.md), «Параллельные ветви») |
 | что записывается | запись Interaction, события, строки консоли, `handoff_reason`; комментарий пишет бот |
 | «годится» | 4 пункта |
 | «не годится» | 6 пунктов |
@@ -210,7 +211,8 @@ workflow llm_or_human_comment:
 | `docs/sandbox.md` | «Claw backend in sandbox»; «MCP tools in a sandbox» | ответчик в контейнере; канал `ask_user` |
 | `docs/backends.md` | примечания о `codex`, `opencode`, `kimi` и `grok`; разделы `claude_code` и `claw` | когда узел без `ask_user` встаёт на паузу; проверка канала; отсутствие `agent` на `claude_code`; ответчик на `claw` |
 | `docs/references/diagnostics.md` | строка C271 | когда узел на четырёх backend’ах встаёт на паузу |
-| `docs/diagrams/flow-pause-resume-rewind.md` | примечание о C271 | то же |
+| `docs/diagrams/flow-pause-resume-rewind.md` | примечание о C271; шаги пути ответа | то же; порядок сохранения ответа; вопрос в ветви |
+| `docs/routers.md` | раздел о `fan_out_all` | вопрос агента в ветви |
 | `docs/references/patterns.md` | «Human Gate», ключевые пункты | автоответ не одобрение |
 | `docs/forge-conversations.md` | примечание о `interaction: human` | эскалация от ответчика |
 | `docs/permissions.md` | раздел о `tools:` | права ответчика |
@@ -218,7 +220,8 @@ workflow llm_or_human_comment:
 | `docs/comparisons/feature-inventory.md` и CSV-копия | строка H05 | уровни, потолки, журнал |
 | `docs/cloud-llm-credentials.md` | абзац об ответчике и абзац о прямых вызовах | как читаются учётные данные уровня `agent` |
 | `docs/agents/backends/gateway.md` | ответчик в каскаде маршрутов | запуск на маршруте только на `claw` |
-| `docs/agents/engine/dsl-and-runtime.md` | строка «Human» | уровень `agent` только на `claw` |
+| `docs/agents/engine/dsl-and-runtime.md` | строка «Human» | автоответ и эскалация, вопрос агента — только на стволе; ссылки |
+| `docs/diagrams/flow-bot-to-running-graph.md` | «Collections touched», строка `interactions` | записи автоответов |
 
 Тексты нового раздела и диаграммы режимов читаются в самом документе о человеке в контуре. Остальные тексты правок дословно приведены в подразделах.
 
@@ -296,6 +299,12 @@ What these four keep is the PROMPT text of the interaction protocol: nothing mak
 C271 warns that a synchronous interaction mode on `codex`, `kimi`, `grok` or `opencode` has no `ask_user` tool: the protocol survives as prompt text only, so a pause depends on the model's answer carrying `_needs_interaction`.
 ```
 
+### Документ о маршрутизаторах
+
+```text
+An `agent` or `judge` cannot ask from inside a branch either: a mid-step question there, under any `interaction` mode, fails the branch with an error that says to move the node to the trunk, and reaches neither the answerer nor a person ([human in the loop](human-in-the-loop.md#inside-a-parallel-branch)).
+```
+
 ### Паттерны и диалоги в кузнице
 
 ```text
@@ -326,8 +335,6 @@ Both fields also bound the [automatic answerer](human-in-the-loop.md#the-answere
 … except an answerer at `interaction_context: agent` on a `claw` route, which is a dispatch on its asking node's route and spends what that route resolves.
 
 At `agent` on an `agent` or `judge` node whose question was served by `claw` it is a dispatch on that route: the cascade moves the node's `backend`, provider and model, the answerer follows, and the credential is the one the node's route resolves — the answerer has no setting, key or fallback chain of its own. A route on any other backend (`claude_code` included) runs no `agent` answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): the call is the direct generation above, so its model needs a provider prefix.
-
-… or `agent` (read-only tools in a fork of the asking node's conversation on `claw`, degrading loudly to `digest` with an `interaction_context_degraded` event when the conversation cannot be forked or the backend runs no such answerer — `claude_code` is frozen and refuses the level; …)
 ```
 
 ### Инвентарь функций
@@ -342,7 +349,7 @@ At `agent` on an `agent` or `judge` node whose question was served by `claw` it 
 |---|---|---|
 | пять полей ответчика | раздел по ФТ-18 | `docs/dsl.md`, «answerer controls»; `docs/references/dsl-properties.md` |
 | четыре новых события | раздел по ФТ-18 | `docs/persisted-formats.md` |
-| код C362 | раздел по ФТ-18 | `docs/references/diagnostics.md` |
+| коды C362 и C363 | раздел по ФТ-18 | `docs/references/diagnostics.md` |
 
 `docs/references/dsl-properties.md` порождается из реестра свойств парсера и руками не правится: пять полей появляются в нём вместе с грамматикой. Приёмка ФТ-18 требует также, чтобы проверка ссылок документации не давала новых битых ссылок.
 
@@ -351,7 +358,7 @@ At `agent` on an `agent` or `judge` node whose question was served by `claw` it 
 | Документ | Что в нём должно быть |
 |---|---|
 | `docs/references/dsl-properties.md` | пять полей, после перегенерации |
-| `docs/dsl.md` | потолок `N` допускает `N+1` автоответов подряд; расход ответа в разделе бюджета ([потолки и сбои](limits-failures.md)) |
+| `docs/dsl.md` | расход ответа в разделе бюджета ([потолки и сбои](limits-failures.md)) |
 | `docs/persisted-formats.md` | поле `auto_answers` в разделе чекпоинта |
 | `docs/diagrams/flow-pause-resume-rewind.md`, `docs/diagrams/data-model-runs.md` | порядок «чекпоинт с переносом, запись, событие» и поле чекпоинта |
 | `docs/agents/engine/dsl-errors-resume.md` | отказ узла по потолку и способ снять потолок |

@@ -185,8 +185,9 @@ graph changes.
 
 Under `llm` and `llm_or_human` a second model — the **answerer** — replies in
 the operator's place, to the questions of a `human` node and to an
-`agent` or `judge` node's mid-step `ask_user`. It is as good as what it is
-shown, and it does not check the facts behind its own confidence. Five
+`agent` or `judge` node's mid-step `ask_user` — the latter not
+[inside a parallel branch](#inside-a-parallel-branch). It is as good as what
+it is shown, and it does not check the facts behind its own confidence. Five
 properties set what it sees and what it may spend; their syntax and
 precedence live in [answerer controls](dsl.md#answerer-controls).
 
@@ -257,6 +258,11 @@ an approval.
 - What the answerer spends counts in the run's spend and budget, on top of
   the per-answer ceiling.
 
+A control written where nothing reads it — under a mode other than `llm` and
+`llm_or_human`, a cost or time ceiling below the `agent` context, a depth or
+`on_ask_channel_missing` on a `human` node — draws
+[C363](references/diagnostics.md) at compile time.
+
 A failed answerer — a provider error, a reply that does not match the
 schema, a model the backend cannot run — follows the same split: a pause
 under `llm_or_human`, a node error under `llm`.
@@ -289,6 +295,20 @@ asking, and the event is what shows that the tool was missing.
 checked. At compile time,
 [C362](references/diagnostics.md) warns about a prompt that names `ask_user`
 under `interaction: none`, and C271 about the four backends above.
+
+### Inside a parallel branch
+
+A branch of a `fan_out_all`, `fan_out_each` or `llm multi: true` router does
+not take an `agent` or `judge` node's question. A mid-step `ask_user`, or the
+fallback protocol, raised there fails the branch whatever the node's
+`interaction` mode: no answerer is called and nothing pauses. The error names
+the node and the branch, says that a question from the agent is not supported
+inside a parallel branch, and tells you to move the node to the trunk, before
+the fan-out or after the join. Put any node that may need to ask there.
+
+A `human` node in a branch pauses under `interaction: human` and is answered
+under `llm`; `llm_or_human` and `review` are refused there at compile time
+([C245](references/diagnostics.md)).
 
 ### What gets recorded
 
