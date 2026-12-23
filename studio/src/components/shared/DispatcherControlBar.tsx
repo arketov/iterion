@@ -3,12 +3,15 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import * as dispatcher from "@/api/dispatcher";
+import GlobalLimitControl from "@/components/Dispatcher/GlobalLimitControl";
+import { useQuickLimitPolling } from "@/components/Dispatcher/useQuickLimit";
 import {
   dispatcherPillMeta,
   type DispatcherPillState,
 } from "@/components/shared/dispatcherPillMeta";
 import { Button } from "@/components/ui";
 import { useConfirm } from "@/hooks/useConfirm";
+import { SAVE_CONFIG_FIRST } from "@/lib/copy";
 
 interface Props {
   /** Called when the operator clicks the "Settings" button. */
@@ -35,6 +38,9 @@ export default function DispatcherControlBar({ onOpenSettings, pollIntervalMs = 
     refetchIntervalInBackground: true,
   });
   const status = statusQuery.data ?? null;
+  // The config and the slots behind the limit chips, here and in the column
+  // headers of the same page.
+  useQuickLimitPolling(statusQuery.data, pollIntervalMs);
   // The poll error drives the "unreachable" pill; a lifecycle-action
   // failure fills in only when the poll has nothing to report.
   const error = statusQuery.error ? errorMessage(statusQuery.error) : actionError;
@@ -81,14 +87,15 @@ export default function DispatcherControlBar({ onOpenSettings, pollIntervalMs = 
           ⚠ {status.last_error}
         </span>
       )}
-      <div className="ml-auto flex items-center gap-2">
+      {/* Never squeezed: the last error gives way first. */}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {(state === "idle" || state === "error") && (
           <Button
             variant="primary"
             size="sm"
             disabled={busy || !hasConfig}
             aria-label="Start the dispatcher"
-            title={hasConfig ? "Start the dispatcher" : "Save a config in Settings first"}
+            title={hasConfig ? "Start the dispatcher" : SAVE_CONFIG_FIRST}
             onClick={() => void guard(dispatcher.start)}
           >
             ▶ Start
@@ -138,6 +145,8 @@ export default function DispatcherControlBar({ onOpenSettings, pollIntervalMs = 
             </Button>
           </>
         )}
+        {/* Next to Settings, where the lifecycle buttons do not shift it. */}
+        <GlobalLimitControl />
         <Button
           variant="ghost"
           size="sm"
@@ -165,7 +174,7 @@ function renderPill(status: dispatcher.ManagerStatus | null, fetchError: string 
     : meta.title;
   return (
     <span
-      className={`rounded px-2 py-0.5 font-medium ${meta.className}`}
+      className={`shrink-0 rounded px-2 py-0.5 font-medium ${meta.className}`}
       title={title}
     >
       {meta.label}
