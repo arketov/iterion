@@ -35,10 +35,15 @@ const SHARED_READ = {
   networkMode: "always",
 } as const;
 
+/** What a control asks of a query on its mount: nothing, not even the retry of
+ *  a failed first read — the retry would take the failure off the screen while
+ *  it runs, and the bar's next poll makes it anyway. */
+const AS_READ = { refetchOnMount: false, retryOnMount: false } as const;
+
 /** How one subscriber reads: the bar polls, a control takes what is there. */
 function cadence(pollIntervalMs: number | undefined) {
   return pollIntervalMs === undefined
-    ? { refetchOnMount: false }
+    ? AS_READ
     : { refetchInterval: pollIntervalMs, refetchIntervalInBackground: true };
 }
 
@@ -102,7 +107,7 @@ export function useQuickLimit(target: LimitTarget) {
   const status = useQuery({
     queryKey: ["dispatcher-status"],
     queryFn: () => dispatcher.getStatus(),
-    refetchOnMount: false,
+    ...AS_READ,
   });
   const live = isLive(status.data);
   const config = useConfigQuery();
