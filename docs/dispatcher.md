@@ -1425,8 +1425,10 @@ bot "my-bot" has no active dispatch route (disabled in catalog or unrouted); it 
 ```
 
 The skip is rewritten on every tick and clears itself once the bot resolves.
-The dispatcher logs one WARN per bot name per process, not one per card and
-tick:
+The dispatcher logs one WARN per bot name, not one per card and tick.
+Spellings that differ only in case, `_` or spaces are one name, and the memory
+lasts as long as the dispatcher instance: a config reload keeps it, a stop and
+start of the dispatcher logs the name again.
 
 ```text
 dispatcher: <the reason above> — skipping the cards ticket_router sends to this bot (refusing to silently run the default workflow); logged once per bot name, retried every tick
