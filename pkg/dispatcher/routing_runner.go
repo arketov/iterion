@@ -98,6 +98,15 @@ func (r *RoutingRunner) staticRoute(key string) (Runner, bool) {
 	return rn, true
 }
 
+// HasStaticRoute reports whether an assignee_workflows entry routes key — the
+// entry Dispatch would pick. It reads no disk and walks no catalogue. Only the
+// routing runner has this method: on a single-workflow runner no name is a
+// static route.
+func (r *RoutingRunner) HasStaticRoute(key string) bool {
+	_, ok := r.staticRoute(key)
+	return ok
+}
+
 // routeFor resolves the Runner for a routing key: the static map first,
 // then (when BotsPaths is set) a dynamic registry resolution that
 // compiles and caches the resolved bot's workflow. Returns (nil,false)
@@ -132,16 +141,31 @@ func (r *RoutingRunner) resolveDynamicPath(key string) (string, bool) {
 	return e.MainFile(), true
 }
 
-// BotDispatchVars returns the dispatch_vars the manifest of the ENABLED
-// discovered bot that key routes to declares, read from the catalogue NOW —
-// a bot created or edited after the dispatcher started is picked up on its next
-// card, with no dispatcher.json to regenerate. ok is false when key routes
-// through a static assignee_workflows entry (that workflow is not the bot the
-// registry would name), or to no enabled discovered bot, or the bot declares no
-// dispatch_vars.
+// BotDispatchVars returns the dispatch_vars of the bot key routes to.
+//
+// A key with a static assignee_workflows entry is answered by that entry's
+// runner (ManifestDispatchVars): the manifest of the bundle it opened when the
+// routing was built. The registry is not asked — a discovered bot of the same
+// name is not what this route launches.
+//
+// Any other key reads the manifest of the ENABLED discovered bot it names from
+// the catalogue NOW — a bot created or edited after the dispatcher started is
+// picked up on its next card, with no dispatcher.json to regenerate.
+//
+// ok is false when that source declares no dispatch_vars, or there is none:
+// no enabled discovered bot, or a static runner with no manifest to report.
+// Default is never asked.
 func (r *RoutingRunner) BotDispatchVars(key string) (map[string]string, bool) {
-	if _, static := r.staticRoute(key); static {
-		return nil, false
+	if rn, static := r.staticRoute(key); static {
+		md, ok := rn.(interface{ ManifestDispatchVars() map[string]string })
+		if !ok {
+			return nil, false
+		}
+		vars := md.ManifestDispatchVars()
+		if len(vars) == 0 {
+			return nil, false
+		}
+		return vars, true
 	}
 	e, ok := r.resolveDynamicEntry(key)
 	if !ok || len(e.DispatchVars) == 0 {

@@ -419,8 +419,8 @@ var knobsReadFromTheEnv = map[string]string{
 }
 
 // shippedBotRoots hold every bot iterion ships: the catalog, the examples,
-// the scaffold templates and the dispatcher's former default bot (no longer embedded: a candidate for removal).
-var shippedBotRoots = []string{"../../bots", "../../examples", "../../pkg/botscaffold/templates", "../../pkg/cli/templates/dispatch_bots_default.bot"}
+// and the scaffold templates.
+var shippedBotRoots = []string{"../../bots", "../../examples", "../../pkg/botscaffold/templates"}
 
 // The other side of the rule: a knob a shipped bot reads through
 // ${ITERION_*} is what bot vars exist to tune, so the deny list must not
