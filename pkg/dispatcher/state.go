@@ -70,6 +70,12 @@ type state struct {
 	// process rather than on every unassigned card. Actor-goroutine-owned; no
 	// mutex needed.
 	routerNoProbeWarned bool
+	// routerBotWarned holds the botregistry.NormalizeName of every bot
+	// ticket_router named that the dispatcher already warned it cannot run.
+	// Never cleared — not by a config reload, not by the bot resolving again —
+	// so each name is logged once per dispatcher instance. Actor-goroutine-owned;
+	// no mutex needed.
+	routerBotWarned map[string]bool
 	// lastRunHoldWarned records the "refusing a fresh sibling" warn
 	// already emitted for an issue (value = the reason). The dispatchSkips
 	// entry can't carry this dedup: dispatch() deletes it before
@@ -102,6 +108,7 @@ func newState() *state {
 		slotsByState:      map[string]int{},
 		tombstones:        map[string]struct{}{},
 		dispatchSkips:     map[string]DispatchSkipView{},
+		routerBotWarned:   map[string]bool{},
 		lastRunHoldWarned: map[string]string{},
 		degradedWarned:    map[string]bool{},
 		sourceHolds:       map[string]*sourceHold{},

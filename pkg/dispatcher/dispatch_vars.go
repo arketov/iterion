@@ -6,10 +6,11 @@ package dispatcher
 //  1. an explicit assignee_dispatch entry of the operator's config — found by
 //     the same tolerant name routing uses (lookupBotKey), so an entry for
 //     `my_helper` serves a card assigned `My-Helper`;
-//  2. the dispatch_vars of the bot's manifest, read from the catalogue at
-//     dispatch time (RoutingRunner.BotDispatchVars): a bot created or edited
-//     after the dispatcher was configured gets its inputs without anyone
-//     regenerating the config;
+//  2. the dispatch_vars of the bot's manifest (RoutingRunner.BotDispatchVars).
+//     For a discovered bot it is read from the catalogue at dispatch time, so a
+//     bot created or edited after the dispatcher was configured gets its inputs
+//     without anyone regenerating the config; for a static assignee_workflows
+//     entry it is the manifest of the bundle the routing was built from;
 //  3. the global dispatch.vars.
 //
 // The bot's own vars REPLACE the global ones wholesale (never merged), as an
