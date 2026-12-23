@@ -162,7 +162,7 @@ describe("axe", () => {
     fireEvent.click(GLOBAL.chip());
     fireEvent.change(field(GLOBAL), { target: { value: "5" } });
     fireEvent.click(button(GLOBAL, "Apply"));
-    expect(await screen.findByText("Save failed: write refused")).toBeTruthy();
+    expect(await popover(GLOBAL).findByText("Save failed: write refused")).toBeTruthy();
     await expectCleanDocument("the bar with a refused write");
   });
 
@@ -372,7 +372,7 @@ describe("where the focus goes", () => {
     if (confirm) await user.keyboard(confirm);
     else await user.click(button(GLOBAL, "Apply"));
 
-    expect(await screen.findByText("Save failed: write refused")).toBeTruthy();
+    expect(await popover(GLOBAL).findByText("Save failed: write refused")).toBeTruthy();
     await tick();
     expect(document.activeElement).toBe(stays());
   });
