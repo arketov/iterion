@@ -698,7 +698,7 @@ Five properties tune the answerer of `interaction: llm` and `llm_or_human` — o
 
 | Property | Value | Default | `0` |
 |---|---|---|---|
-| `interaction_context` | `none`, `digest` or `agent`: what the answerer knows — the questions and the system prompt, plus the node's task and the tail of its history, plus read-only tools and a fork of the node's session | `none` | — |
+| `interaction_context` | `none`, `digest` or `agent`: what the answerer knows — the questions and the system prompt, plus the node's task and the tail of its history, plus read-only tools and a fork of the node's conversation. History and `agent` exist on `claw` only; on every other backend, the frozen `claude_code` included, `digest` carries the task without history and `agent` degrades to it with an event | `none` | — |
 | `interaction_max_depth` | integer: the longest chain of consecutive auto-answers of one node execution | `5` (the former constant) | no ceiling |
 | `interaction_max_cost_usd` | number: the spend ceiling of one answer at `interaction_context: agent` | `0.50` | no ceiling |
 | `interaction_timeout` | quoted Go duration such as `"90s"`: the time ceiling of one answer at `interaction_context: agent` | `"180s"` | `"0"` — no ceiling |

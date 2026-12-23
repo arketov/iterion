@@ -1077,15 +1077,15 @@ to that same policy:
   backend and no override cell applies, exactly as dispatch spends it — so
   it narrows, is served or refused like any primary route. The answerer of
   an `agent` or `judge` node's question follows its context level
-  (`interaction_context`, [ADR-204](adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+  (`interaction_context`, [ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
   at `none` and `digest` it is that same direct generation on
-  `interaction_model` (the node's own model when none is set); at `agent` on
-  a node that resolves to `claw` it is read as the node's own dispatch, with
-  the answerer's model — it rides the node's route and spends the credential
-  that route resolves, never a credential of its own. No other backend has an
-  `agent` answerer: on a node that resolves to one, the level is lowered at
-  run time to `digest`, so its answerer is read as that direct generation. A
-  `human` node's answerer at `agent` stays the direct claw route above. A
+  `interaction_model` (the node's own model when none is set); at `agent` a
+  route on a backend that runs the answerer (`claw`) is read as the node's
+  own dispatch on that route, with the answerer's model — it spends the
+  credential the route resolves, never a credential of its own — while a
+  route on any other backend (`claude_code` included) is read as the direct
+  generation, and a `human` node's answerer at `agent` stays the direct claw
+  route above. A
   Verified Action's recovery rungs are read the same way, rung 3 as the direct
   generation it is and rung 4 as the synthetic agent dispatch it runs
   (override cell included, at the `<tool>__recover` id dispatch builds),
@@ -1470,8 +1470,8 @@ Semantics worth knowing:
     and the pool's own order does not read the facade policy. Direct
     generations (`interaction_model`, recoveries, the review companion) read
     the process env, not the run's credentials — except an answerer at
-    `interaction_context: agent` on a `claw` node, which is a dispatch on
-    that node's route and spends what the route resolves. pi's `openai-codex`
+    `interaction_context: agent` on a `claw` route, which is a dispatch on its
+    asking node's route and spends what that route resolves. pi's `openai-codex`
     provider is not an iterion provider id: its routes widen the
     resolution, and their spend of the ChatGPT forfait is booked on
     nobody. A claw `anthropic/…` node run in process spends the Claude

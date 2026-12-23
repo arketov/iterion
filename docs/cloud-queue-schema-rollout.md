@@ -831,7 +831,7 @@ ones alike. That parks the whole queue, not one feature.
 ## Checklist: answerer fields in the compiled IR — NOT YET BUMPED
 
 The bump will carry five author-declared controls of the `llm` /
-`llm_or_human` answerer ([ADR-204](adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+`llm_or_human` answerer ([ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
 `interaction_context`, `interaction_max_depth`, `interaction_max_cost_usd`,
 `interaction_timeout` and `on_ask_channel_missing`, on nodes and on the
 workflow. No `RunMessage` field is added: the values ride the compiled AST in

@@ -132,7 +132,7 @@ title: Журнал — события автоответа и эскалаци�
     "interaction_id": "run_123_review",
     "questions": { "q1": "Which credentials may I use?" },
     "source": "delegate",
-    "backend": "claude_code",
+    "backend": "claw",
     "escalated_by_answerer": true,
     "handoff_reason": "limit_cost",
     "question_key": "e5e7f72979a4cc736d16971952e264736a28610b2cbf3d597aecac3107c1c79b",
@@ -157,7 +157,7 @@ title: Журнал — события автоответа и эскалаци�
 | `iteration` | целое | всегда | итерация захода |
 | `iteration_path` | строка | если не пусто | путь итераций захода |
 | `context_level` | строка | всегда | всегда `agent`: понижается только он |
-| `degraded_reason` | строка | всегда | `no_session`, `human_node`, `session_missing_on_host`, `no_transcript`, `backend_unsupported` |
+| `degraded_reason` | строка | всегда | `human_node`, `backend_unsupported`, `no_transcript` |
 | `backend` | строка | если у узла есть backend | backend спрашивающего узла; у human-узла поля нет |
 
 До какого уровня опущен ответчик, читается по коду причины, как в таблице «Как ответчик отработал: вывод из полей» [журнала записи](journal-record.md): `backend_unsupported` — дайджест без инструментов, остальные коды — дайджест с инструментами чтения. Отдельного поля «достигнутый уровень» нет.
@@ -437,7 +437,7 @@ Run console показывает два потока: события и журн
 | 5 | ФТ-14 | порядок | в потоке: запись автоответа существует к моменту события; события повторного запуска узла идут после `interaction_auto_answered` |
 | 6 | ФТ-14 | эскалация по каждой причине: ответчик решил, `answerer_failed`, `limit_depth`, `limit_cost`, `limit_timeout` | `human_input_requested` с `escalated_by_answerer = true`; `handoff_reason` по таблице и отсутствует при «ответчик решил»; поля попытки есть, если ответчик вызывался, и нет при `limit_depth`; `async` нет; следом идёт `run_paused` |
 | 7 | ФТ-14 | паузы без ответчика (`human`, `async`, `review`, `ask_user` в режиме `human`, восстановление) | в событии нет ни одного нового поля: данные совпадают с эталоном до изменения |
-| 8 | ФТ-14 | деградация по каждому из пяти кодов | `interaction_context_degraded` по таблице; `backend` есть у узлов с backend’ом и нет у human-узла |
+| 8 | ФТ-14 | деградация по каждому из трёх кодов | `interaction_context_degraded` по таблице; `backend` есть у узлов с backend’ом и нет у human-узла |
 | 9 | ФТ-14 | превышение каждого из трёх потолков в `llm_or_human` и в `llm` | `interaction_limit_exceeded`: `limit` — имя поля DSL, `limit_value` — действующее значение (по умолчанию 5, 0,5, 180), `outcome` — `escalated` или `node_failed`; соответствие `limit` и `handoff_reason` выдержано |
 | 10 | ФТ-10, ФТ-14 | недоступный канал во всех трёх случаях | `ask_channel_unavailable` по таблице; `channel_case` — один из трёх кодов; в событии нет текста ошибки и путей |
 | 11 | ФТ-14, НФТ-6 | чтение событий на файловом хранилище и на Mongo | события всех пяти видов читаются с теми же полями и значениями; числа и вложенные карты не искажены; тип и узел — в API событий и в `iterion inspect --events` |

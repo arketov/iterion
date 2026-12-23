@@ -689,7 +689,7 @@ BSON names are identical.
 | `answerer_model` | string | model the answerer ran with; empty if it never ran |
 | `answer_cost_usd` | number | spend of the answerer call(s), up to the stop on a failure or a ceiling; absent means none |
 | `context_level` | string | `none`, `digest` or `agent`: the level configured for the node, not the level reached |
-| `degraded_reason` | string | why an `agent` answerer was lowered: `no_session`, `human_node`, `session_missing_on_host`, `no_transcript` or `backend_unsupported` |
+| `degraded_reason` | string | why an `agent` answerer was lowered: `human_node`, `backend_unsupported` or `no_transcript` |
 | `history_truncated` | boolean | the digest history was cut to fit the model window |
 | `history_unavailable` | boolean | the node had no history to put in the digest |
 | `handoff_reason` | string | on a pause only: `answerer_failed`, `limit_depth`, `limit_cost` or `limit_timeout`; absent when the answerer itself asked for a human |

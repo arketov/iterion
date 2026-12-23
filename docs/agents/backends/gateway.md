@@ -24,17 +24,18 @@ env tables (`OPENAI_COMPATIBLE_MODELS`, `OPENAI_COMPATIBLE_REASONING_EFFORTS`,
 of truth; a platform `scaleway` feed is `CATALOG_PROVIDER`'s database seat.
 
 The `interaction: llm` / `llm_or_human` answerer is one more route of that
-cascade, one rule per context level ([ADR-204](../../adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
+cascade, one rule per context level ([ADR-195](../../adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
 At `interaction_context: none` and `digest` it is a direct generation on the
 answerer's model — `interaction_model`, else the asking node's model (a
 `human` node: `model`, else `interaction_model`) — resolved from the model
 spec alone, so no override cell re-targets it. At `agent` on an `agent` or
-`judge` node whose question `claw` served, it is a dispatch on that route: the
-cascade moves the node's `backend`, provider and model, the answerer follows,
-and the credential is the one the node's route resolves — the answerer has no
-setting, key or fallback chain of its own. No other backend has an `agent`
-answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): a question
-one of them served is answered by the direct generation of `digest`.
+`judge` node whose question was served by `claw` it is a dispatch on that
+route: the cascade moves the node's `backend`, provider and model, the
+answerer follows, and the credential is the one the node's route resolves —
+the answerer has no setting, key or fallback chain of its own. A route on any
+other backend (`claude_code` included) runs no `agent` answerer
+([ADR-178](../../adr/178-claw-is-the-only-harness.md)): the call is the direct
+generation above, so its model needs a provider prefix.
 
 ## The price feed (ADR-163, ADR-166)
 

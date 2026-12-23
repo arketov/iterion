@@ -176,7 +176,7 @@ agent "worker" declares interaction_timeout: "60s", but its interaction_context 
 
 | Случай | Почему не проверяется |
 |---|---|
-| `interaction_context: agent` на узле с backend’ом, отличным от `claw` и `claude_code` | деградация к `digest` громкая во время исполнения (ФТ-6); backend часто определяется запуском |
+| `interaction_context: agent` на узле с backend’ом, отличным от `claw` | деградация к `digest` громкая во время исполнения (ФТ-6); backend часто определяется запуском |
 | недоступность канала `ask_user` | решается исполнением по закрытому перечню ФТ-9 (часть 10) |
 | `interaction_model` другого провайдера, чем у backend’а | решает часть 5 (ОВ-1.8) |
 | пустое пересечение `tools:` узла со списком чтения | не ошибка: ответчик запускается без инструментов (ОВ-1.1) |
@@ -308,7 +308,8 @@ prompt plan_task:
 
 agent planner:
   model: "anthropic/claude-sonnet-4-6"
-  backend: "claude_code"
+  backend: "claw"
+  tools: [read_file, grep, glob]
   user: plan_task
   output: plan_output
   interaction: llm_or_human
@@ -339,7 +340,8 @@ prompt escalate_text:
 
 agent reviewer:
   model: "anthropic/claude-sonnet-4-6"
-  backend: "claude_code"
+  backend: "claw"
+  tools: [read_file, grep, glob]
   user: review_task
   output: verdict
   interaction_context: agent
