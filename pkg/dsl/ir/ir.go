@@ -102,6 +102,7 @@ type Workflow struct {
 	// net would hold nothing, and it writes a branch to a repository the
 	// operator may only have meant to read.
 	WorkspaceCheckpoint string
+	WorkspaceTracking   string       // workspace captures of an in-place run: on|off ("" = unset → ITERION_WORKSPACE_TRACK → on)
 	Permission          string       // permission gate mode: off|ask|deny ("" = unset → off)
 	PermissionAllow     []string     // allow rules (Claude-Code `Tool(pattern)` syntax, e.g. "Bash(go test:*)")
 	PermissionAsk       []string     // ask rules

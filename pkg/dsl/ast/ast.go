@@ -1058,6 +1058,7 @@ type WorkflowDecl struct {
 	// → on). Off for a run that does not commit to the repo it is pointed
 	// at — the net has nothing to hold there, and it pushes a branch.
 	WorkspaceCheckpoint string
+	WorkspaceTracking   string        // workspace captures of an in-place run: on|off ("" = unset → ITERION_WORKSPACE_TRACK → on)
 	Permission          string        // permission gate mode: off|ask|deny ("" = unset → off)
 	Allow               []string      // permission allow rules (Claude-Code `Tool(pattern)` syntax)
 	Ask                 []string      // permission ask rules

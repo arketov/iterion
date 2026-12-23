@@ -2887,6 +2887,11 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "type": "string"
         },
+        "workspace_tracking": {
+          "description": "Workspace captures of a run that works in place: on (default) or off (C901)",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
         "worktree": {
           "description": "auto runs the workflow in a fresh git worktree, finalised into a branch; none runs in place",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -5778,6 +5783,11 @@
         },
         "workspace_checkpoint": {
           "description": "Mid-run preservation of a copy-based sandbox's workspace as a checkpoint branch pushed to the run's own remote: on (default) or off (C139)",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "workspace_tracking": {
+          "description": "Workspace captures of a run that works in place: on (default) or off (C901)",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "type": "string"
         },
