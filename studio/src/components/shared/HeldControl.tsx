@@ -58,19 +58,16 @@ export default function HeldControl({
       .filter(Boolean)
       .join(" ");
   }
-  if (said) {
-    props["aria-describedby"] = id;
-  } else if (hint !== undefined) {
-    // Named even when empty: left out, the tooltip would make the hint the
-    // control's description.
-    props["aria-describedby"] = own["aria-describedby"];
-  }
+  if (said) props["aria-describedby"] = id;
+  const control = cloneElement(children, props);
+  // Which of the two a caller is does not change while its control is mounted.
+  const describedApart = hint !== undefined || description !== undefined;
   // One tree shape whatever the reason: the control keeps its place — and the
   // keyboard focus it may hold — when the hold lifts or falls.
   return (
     <>
       <Tooltip content={hint === undefined ? reason : hint} stable>
-        {cloneElement(children, props)}
+        {describedApart ? <TooltipUndescribed>{control}</TooltipUndescribed> : control}
       </Tooltip>
       {said && (
         <span id={id} className="sr-only">
@@ -79,6 +76,23 @@ export default function HeldControl({
       )}
     </>
   );
+}
+
+/** Stands between the tooltip and a control that is described apart from it.
+ *  The tooltip hands its trigger its own id as a description, which Radix adds
+ *  to the control's rather than leave it be: it is dropped here, and the rest
+ *  reaches the control. */
+function TooltipUndescribed({
+  children,
+  ref: outerRef,
+  ...passed
+}: Omit<ControlProps, "children"> & { children: ReactElement<ControlProps> }) {
+  const ref = useBothRefs(outerRef, children.props.ref);
+  const outer = { ...passed };
+  delete outer["aria-describedby"];
+  const props = handedOn(children.props, outer);
+  if (ref) props.ref = ref;
+  return cloneElement(children, props);
 }
 
 /** What the trigger handed down, as the control takes it: its own attributes

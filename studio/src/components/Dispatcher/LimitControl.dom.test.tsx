@@ -371,7 +371,10 @@ describe("accessible name and hint", () => {
   ] as [string, Props, string[]][])("TC-08 hint and description of %s", (_case, props, lines) => {
     mount(props);
     act(() => chip().focus());
-    const shown = Array.from(screen.getByRole("tooltip").children, (line) => line.textContent);
+    // The tooltip holds its lines and, drawn as an svg, its arrow.
+    const shown = Array.from(screen.getByRole("tooltip").children)
+      .filter((child) => !child.querySelector("svg"))
+      .map((line) => line.textContent);
     expect(shown).toEqual(lines);
     // The first line is the name's to say; with no other there is no
     // description, the tooltip being open or not.
