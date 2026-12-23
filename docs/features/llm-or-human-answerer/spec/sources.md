@@ -38,7 +38,6 @@ title: Источники ТЗ — ответчик llm_or_human
 
 - У узлов `agent` и `judge` есть слот сессии — `pkg/dsl/ir/ir.go:270`, `pkg/dsl/ir/ir.go:320`; сессии узлов — `docs/adr/089-session-persist.md`.
 - Сохранённый транскрипт сессии `claw` — конверт с историей сообщений — `pkg/backend/model/executor_persist.go:29`.
-- Форк `claude_code` использует `--resume <id> --fork-session` — `pkg/backend/delegate/claude_code.go:1435`, `pkg/backend/delegate/claudesdk/process.go:160`.
 
 ### Хранилище, события, секреты
 
@@ -54,7 +53,7 @@ title: Источники ТЗ — ответчик llm_or_human
 - `board.comment` — возможность доски — `pkg/boardcaps/boardcaps.go:25`.
 - Боевые боты с `interaction: llm_or_human`: `bots/secured-renovacy/main.bot:4790`, `bots/dep-update-guard/main.bot:969`.
 - Режимы `interaction` и таблица «Interaction modes» — `docs/human-in-the-loop.md:134-173`; ответ человека и запись обмена — `docs/human-in-the-loop.md:184-203`.
-- Принципы «предупреждать, а не отвергать», «граница без переопределения — дефект», паритет `claw` и `claude_code` — `docs/philosophy.md:68-90`, `docs/philosophy.md:314-340`.
+- Принципы «предупреждать, а не отвергать» и «граница без переопределения — дефект» — `docs/philosophy.md:68-90`; `claw` — единственный harness, `claude_code` заморожен и не получает новых возможностей — `docs/adr/178-claw-is-the-only-harness.md`, `docs/philosophy.md`, раздел «Backend doctrine».
 - ADR-081: `interaction: async`, записи вида async — `docs/adr/081-async-human-interaction.md`; HTTP-транспорт `ask_user` в песочнице — `docs/async-interaction.md:130-145`.
 
 ## Часть 2 — контракт DSL
@@ -239,12 +238,12 @@ title: Источники ТЗ — ответчик llm_or_human
 - Строки про ответчика в реестре нет (поиск `answerer` по реестру пуст); вердикты соседних строк: `interaction-sync` — `shipped` у `claude_code` и `claw`, `partial` у `pi`, `inert` у остальных; `session-persist` — `shipped` у `claude_code`, `claw`, `codex`, `pi`; `session-id-resume` у `claw` — `inert`; `tool-resolution` — `shipped` только у `claw` — `pkg/backend/backendcaps/registry.json`.
 - Число ячеек реализации (175) публикуется в документе о реестре и сверяется тестом; тест соответствия потребителей реестру — `docs/backend-capability-registry.md:17`, `pkg/backend/backendcaps/backendcaps_test.go:296-335`, `pkg/backend/model/backendcaps_conformance_test.go:19-80`.
 - Слот сессии `claw` назначается только при `session: persist`, а пустой слот означает прежний ключ узла — `pkg/backend/model/executor_build_task.go:1874-1880`, `pkg/backend/delegate/delegate.go:976-978`; транскрипт `claw` — конверт сообщений — `pkg/backend/model/executor_persist.go:23-30`.
-- Форк `claude_code`: задача несёт `SessionID` и признак форка, который включает режим `session: fork`; отпечаток провайдера, не совпавший с отпечатком родителя, приводит к сбросу форка на чистую сессию с предупреждением — `pkg/backend/delegate/delegate.go:963-1015`, `pkg/backend/model/executor_build_task.go:2363-2380`.
+- Строка `claude_code` реестра заморожена: новая ячейка входит только со значением `typed-refused` и добавляется в перечень охраны правкой на ревью — `docs/adr/178-claw-is-the-only-harness.md`, `pkg/backend/backendcaps`.
 
 ### Документация и ADR
 
 - Таблица шагов паузы и перечень событий коллекции `events` — `docs/diagrams/flow-pause-resume-rewind.md:49-102`; строка узла «Human» — `docs/agents/engine/dsl-and-runtime.md:38`.
-- Последний ADR — 176; следующий свободный номер 177; номера ADR охраняет проверка коллизий — `docs/adr/README.md`, `internal/docsguard/adr_numbers_test.go:1-40`.
+- ADR ответчика — 195: номера 177–194 заняты другими решениями; повтор номера отвергает проверка — `docs/adr/README.md`, `internal/docsguard`.
 
 ## Часть 6 — потолки, сбой ответчика, перезапуск
 
@@ -412,10 +411,7 @@ title: Источники ТЗ — ответчик llm_or_human
 - Снимок беседы выставляет только пауза нативного `ask_user`; вопрос по запасному JSON-протоколу приходит из обычного результата узла и снимка не несёт — `pkg/backend/model/claw_backend.go:1155-1181`, `pkg/backend/model/executor_build_task.go:963-1030`; вывод о том, что у `claw` с запасным протоколом снимка нет, сделан чтением кода, прогон не выполнялся.
 - Сохранённый конверт сессии `claw`: версия, идентификатор, слот, отпечаток, сообщения; пишется упаковкой после успеха узла, сжимается до 32 000 токенов и ограничен 128 КиБ при воспроизведении — `pkg/backend/model/executor_persist.go:17-30`, `pkg/backend/model/executor_persist.go:144-170`; слот `claw` назначается только при `session: persist` — `pkg/backend/model/executor_build_task.go:1874-1880`.
 - Беседа `claw` в памяти процесса лежит под ключом слота или идентификатора узла независимо от `session:` и вытесняется при завершении узла — `pkg/backend/model/session.go:71`, `pkg/backend/model/session.go:316`, `pkg/backend/model/session.go:599-616`, `pkg/backend/model/executor_retry.go:288-293` (второй источник ТЗ не использует, ОВ-7.1).
-- Транскрипт `claude_code`: `~/.claude/projects/<ключ>/<идентификатор сессии>.jsonl` — `pkg/supervise/observer_transcript.go:12-24`, `docs/upstream/claude-code-positional-args-2-1-220.md:46-66`; существующий читатель разбирает строку как JSON, пропускает оборванные, берёт `type` (`user`, `assistant`), `uuid`, `isMeta`, `isSidechain`, `isCompactSummary`, `message.content` (строка или массив блоков `text`, `tool_use`, `tool_result` с `is_error`), отбрасывает повторы по `uuid` («resumed sessions replay history») — `pkg/supervise/observer_transcript.go:128-138`, `pkg/supervise/observer_transcript.go:178-210`, `pkg/supervise/observer_transcript.go:255-277`. Блоки `thinking` и изображения этот читатель не разбирает: ТЗ их отбрасывает; формат файла — внешний (Claude Code) и как стабильный не документирован.
-- Корень файлов сессий определяется на подпроцесс, а не окружением движка; файл сессии ищется по имени `<идентификатор>.jsonl` под корнем; пустой корень или пустой идентификатор — «нет файла» — `pkg/backend/delegate/session_root.go:9-38`, `pkg/backend/sessionpack/archive.go:222-252`, `pkg/backend/sessionpack/archive.go:277-290`.
-- В песочнице `~/.claude/projects/` привязан на запись, потому что процесс iterion вне контейнера читает те же транскрипты — `docs/sandbox.md:616-623`.
-- Читателя реплик сессий `codex`, `pi`, `kimi`, `grok`, `opencode` в iterion нет: для `codex` код знает только имя файла `rollout-*-<идентификатор>.jsonl` для упаковки — `pkg/backend/sessionpack/archive.go:240-252`, `pkg/backend/delegate/codex.go:532-560`; вывод «читателя нет» сделан поиском по коду и чтением, он не доказан прогоном.
+- Снимок беседы на паузе несёт только `claw`; читатель транскрипта `claude_code` есть у надзора, но ответчик его не использует: замороженный backend новых читателей не получает (`docs/adr/178-claw-is-the-only-harness.md`).
 
 ### Окно, оценка токенов, резерв ответа
 
@@ -472,33 +468,17 @@ title: Источники ТЗ — ответчик llm_or_human
 - Под песочницей шаги модели и вызовы инструментов исполнителя передаются хосту событиями, и метеринг питается ими — `docs/sandbox.md:2002-2568` (пункты «Per-step LLM observability — metering parity», «Tool, retry, compaction and turn observability»). Поведение расхода при завершении исполнителя по отмене проверено чтением документа, не прогоном (ОВ-8.6).
 - События шагов и вызовов инструментов получают идентификатор узла из задачи — `pkg/backend/model/claw_backend.go:777`; идентификатор `<узел>_interaction` у события промпта ответчика — часть 7 ТЗ, `pkg/backend/model/executor_human.go:188-252`.
 
-## Часть 9 — ответчик уровня agent на claude_code
+## Часть 9 — отказ уровня agent на claude_code
 
-Фича в коде не реализована: запуск ответчика, закрытый набор, проба сессии и учёт расхода описаны как новое поведение; ниже — то, на чём они стоят сегодня. CLI проверен установленной версией 2.1.330 (справка `claude --help` и запуск без обращения к провайдеру: учтена только раскладка аргументов и состав инструментов сессии), а не полным ответом модели.
+- `claude_code` — замороженный мост: новых возможностей не получает, а там, где возможности нет, отвечает типизированным отказом — `docs/adr/178-claw-is-the-only-harness.md`, `docs/philosophy.md`, раздел «Backend doctrine».
+- Ячейки строки `claude_code` реестра держит охрана заморозки; новая ячейка входит только значением `typed-refused` — `pkg/backend/backendcaps`.
+- Прямой вызов модели требует идентификатора с префиксом провайдера; модель узла `claude_code` может быть названа без префикса — `docs/backends.md`, `pkg/backend/model`.
 
-### Внешний контракт: флаги CLI
+## Часть 12 — план тестов
 
-- Флаги `--resume`, `--fork-session`, `--no-session-persistence`, `--strict-mcp-config`: https://code.claude.com/docs/en/cli-reference (формулировки — в `requirements/sources.md`, обращение 11-11-2026); те же флаги присутствуют в справке установленного CLI.
-- Флаг `--tools` («встроенные инструменты, которые доступны: `""` — никаких, `default` — набор по умолчанию, либо имена»): справка установленного CLI, не вошёл в источники требований. Запуск с `--tools "Read,Grep,Glob"`, `--json-schema` и `--strict-mcp-config` начинает сессию с инструментами `Glob`, `Grep`, `Read`, служебным инструментом результата и без MCP-серверов; с `--tools ""` — только со служебным инструментом результата.
-- Флаги `--allowedTools`, `--disallowedTools`, `--json-schema`, `--setting-sources`, `--append-system-prompt`: справка установленного CLI; флаги `--max-turns`, `--max-budget-usd`: справка, ответчиком не используются (ОВ-9.3).
-- Флаг `--system-prompt-snapshot on|off`: справка установленного CLI — при `on` (по умолчанию) системный текст записывается при первом запросе беседы и при возобновлении посылается записанным, даже если новый запуск передал другой; `off` — текст рендерится заново на каждом запросе (ОВ-9.2).
-- Запуск `--resume <несуществующий идентификатор> --fork-session --no-session-persistence` принимается разбором аргументов и отвечает «No conversation found with session ID»: комбинация флагов совместима, потеря сессии — ошибка без вызова модели (ОВ-9.6, ОВ-9.7).
-- У CLI нет флага времени запуска: в справке нет ни одного — потолок времени ответчика только отменой.
-
-### Что iterion делает сегодня
-
-- Сборка аргументов CLI в iterion (`pkg/backend/delegate/claudesdk`) умеет `--resume`, `--fork-session`, `--no-session-persistence`, `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--max-budget-usd`, `--json-schema`, `--append-system-prompt`, `--setting-sources`, `--settings`; флагов `--tools` и `--system-prompt-snapshot` у неё нет — их выдача входит в реализацию; `--no-session-persistence` сегодня никем не используется.
-- Узел `claude_code` запускается с `--permission-mode bypassPermissions`; проверка вызова перед исполнением инструмента (хук запуска) и отказ `deny` действуют и при нём — `pkg/backend/delegate/claude_code_hooks.go` (комментарий к проверке прав); таким же образом решение `ask` на проходе оформления результата узла отклоняется, а не ставит паузу — `pkg/backend/delegate/claude_code_hooks.go`.
-- Список родных инструментов CLI, которыми iterion управляет, берётся из реестра возможностей (`native_tools` у `claude_code`: `Agent`, `AskUserQuestion`, `Bash`, `BashOutput`, `Edit`, `Glob`, `Grep`, `KillShell`, `MultiEdit`, `NotebookEdit`, `Read`, `ScheduleWakeup`, `Skill`, `SlashCommand`, `Task`, `TodoWrite`, `ToolSearch`, `WebFetch`, `WebSearch`, `Write`) — `pkg/backend/backendcaps/registry.json`; отдельного инструмента листинга каталога в нём нет (ОВ-9.1). Перечень инструментов, которые безголовый запуск не может использовать (планировщики, `AskUserQuestion`, фоновые оболочки), — `pkg/backend/delegate/claude_code_creds.go`.
-- Список `tools:` узла на `claude_code` — граница видимости только при объявлении; без строки `tools:` узел сохраняет весь родной набор — `pkg/backend/delegate/claude_code.go` (комментарии к границе инструментов); спеллинги приводятся общим каталогом — `pkg/backend/toolcatalog/canonical.go`.
-- Хук канала `ask_user` выходит ни с чем, когда у задачи не включено взаимодействие; в песочнице при пустом адресе эндпоинта или токене сервер не регистрируется — `pkg/backend/delegate/claude_code_hooks.go` (хук канала и сборка HTTP-сервера песочницы); системная инструкция протокола вопросов добавляется только при включённом взаимодействии — `pkg/backend/delegate/delegate.go`.
-- Строгая MCP-конфигурация узла включается, если рабочая копия недоверенная, узел отказался от окружающего набора или задан режим окружения; иначе CLI наследует личные серверы хоста — `pkg/backend/delegate/claude_code.go` (комментарий к границам запуска). Для ответчика строгая конфигурация без `--mcp-config` обязательна без условий.
-- Защита форка: запуск узла молча заменяет форк чистой сессией, когда отпечаток провайдера родительской сессии неизвестен или относится к другому провайдеру — `pkg/backend/delegate/claude_code_creds.go` (решение о форке и сравнение маршрутов). Отпечаток входит в вопрос посреди шага — результат вопроса несёт отпечаток маршрута.
-- Корень файлов сессий и поиск `<идентификатор>.jsonl`, общие для упаковки `session: persist`, проверки присутствия сессии и читателя истории — `pkg/backend/delegate/session_root.go`, `pkg/backend/sessionpack/archive.go`.
-- Итоговая стоимость `claude_code` (`total_cost_usd`) — по описанию в коде итог по всей сессии, поэтому результат помечается «итог по сессии», а расход возобновлённой сессии складывается через максимум — `pkg/backend/delegate/claude_code.go`, `pkg/backend/delegate/delegate.go` (поле результата), `pkg/backend/model/executor_retry.go`; токены, напротив, по возобновлённой сессии раздельны. На этом решение ОВ-9.5: форк не использует итог CLI.
-- Использование токенов приходит по ходу потока: сообщения модели с повторами по блокам складываются заменой в пределах идентификатора сообщения и накоплением между сообщениями — `pkg/backend/delegate/claude_code.go` (накопление использования по сообщениям), `pkg/backend/delegate/delegate.go` (отчёт о ходе использования).
-- Схема результата вместе с инструментами принимается CLI одним проходом; запасной второй проход узла возобновляет сессию узла — `pkg/backend/delegate/claude_code.go` (комментарий к структурированному выходу); ответчик второго прохода не имеет (форк не сохраняется).
-- Опорная точка хода, на которую опирается форк узла, записывается хуком конца хода — `pkg/backend/delegate/claude_code.go` (комментарий к условию «ход завершён»); у ответчика хука нет.
-- Завершение процесса CLI в контейнере по записанному идентификатору при остановке потока — `pkg/backend/delegate/claude_code_sandbox_kill.go`.
-- Узел со слотом и `session: persist`: идентификатор сессии из вызова, который задал вопрос, определяет сессию форка; режим `session:` читателю не нужен — [дайджест](answerer-digest.md), «claude_code: как читать без запуска CLI».
-- Отдельные документы iterion: сессия при паузе и восстановление из упаковки — `docs/adr/089-session-persist.md`; политика окружающего контекста — `docs/adr/119-ambient-context-policy.md`; песочница и привязанный каталог сессий — `docs/sandbox.md`; реестр возможностей — `docs/backend-capability-registry.md`.
+- Слои доказательства: детерминированный (`task check`) и живой (`-tags live`, стоит денег, без задания CI) — `docs/agents/testing/testing.md`, раздел «The proof discipline».
+- Новая живая цель регистрируется в `Taskfile.yml`, журнале прогонов, его двойнике в реестре и матрице покрытия — `docs/live-e2e-coverage.md`.
+- Тяжёлый слой CI (`race-shard`, `mongo-conformance`, `cloud-e2e`) идёт на `main`, ночью и на PR с меткой `ci:full` — `docs/merge-policy.md`, раздел «Light runs, heavy main».
+- Матрица покрытия и счётчики плана стабилизации сверяются тестом — `docs/e2e-coverage-matrix.md`, `docs/e2e-stabilisation-plan.md`, `internal/sweep/e2ematrix`.
+- Каталог ботов компилируется охраной `internal/sweep/catalogcorpus`; проверки ссылок и прозы документации — `internal/docsguard`.
+- Описания живых целей на `claw` с Haiku называют стоимость прогона около 0,02–0,05 USD — `Taskfile.yml`.

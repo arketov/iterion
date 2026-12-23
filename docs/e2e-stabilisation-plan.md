@@ -33,19 +33,19 @@ Repeated from #1424 verbatim so the plan cannot drift from its own definition:
 
 | Surface | rows | det | live | uncov | unit-only | excluded |
 |---|--:|--:|--:|--:|--:|--:|
-| runtime | 60 | 59 | 1 | 0 | 0 | 0 |
+| runtime | 62 | 59 | 1 | 2 | 0 | 0 |
 | cli | 57 | 57 | 0 | 0 | 0 | 0 |
+| dsl | 52 | 49 | 0 | 1 | 2 | 0 |
 | cloud | 51 | 51 | 0 | 0 | 0 | 0 |
-| dsl | 51 | 49 | 0 | 0 | 2 | 0 |
 | server-api | 32 | 32 | 0 | 0 | 0 | 0 |
 | bots | 31 | 29 | 1 | 0 | 0 | 1 |
-| backends | 19 | 15 | 3 | 0 | 0 | 1 |
+| backends | 20 | 15 | 3 | 1 | 0 | 1 |
 | studio-ui | 16 | 16 | 0 | 0 | 0 | 0 |
 | dispatcher | 14 | 14 | 0 | 0 | 0 | 0 |
 | reliability | 14 | 9 | 0 | 4 | 1 | 0 |
 | tools-mcp | 14 | 13 | 0 | 0 | 1 | 0 |
 | triggers | 13 | 13 | 0 | 0 | 0 | 0 |
-| persistence | 9 | 9 | 0 | 0 | 0 | 0 |
+| persistence | 10 | 9 | 0 | 1 | 0 | 0 |
 | plugins | 9 | 7 | 2 | 0 | 0 | 0 |
 | sandbox | 9 | 8 | 0 | 0 | 0 | 1 |
 | webhooks | 9 | 9 | 0 | 0 | 0 | 0 |
@@ -53,7 +53,7 @@ Repeated from #1424 verbatim so the plan cannot drift from its own definition:
 | forge | 7 | 7 | 0 | 0 | 0 | 0 |
 | integrations | 6 | 3 | 0 | 0 | 0 | 3 |
 | desktop | 1 | 0 | 0 | 0 | 1 | 0 |
-| Total | 430 | 408 | 7 | 4 | 5 | 6 |
+| Total | 435 | 408 | 7 | 9 | 5 | 6 |
 
 The surface axis is the matrix's **Family** column — the one the gate reads and
 the "front door per family" section documents. The `ID` prefix is a naming

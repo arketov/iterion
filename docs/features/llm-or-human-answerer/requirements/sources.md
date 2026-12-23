@@ -23,7 +23,7 @@ title: Источники — llm-or-human-answerer
 - bots/secured-renovacy/main.bot:53-58 — «`interaction: llm_or_human` at workflow scope — every agent / judge can decide on its own to escalate via `ask_user`»
 - docs/human-in-the-loop.md:134-173 (через bars) — раздел Interaction modes; строки 163-169: синхронные режимы требуют backend с проведённым `ask_user`; строки 201-203: «Every exchange is persisted to `interactions/<id>.json`»
 - docs/philosophy.md:68-90 (через bars) — «Prefer to warn over to reject», «Never silently replace an operator's explicit choice», «A hardcoded constant that bounds user work, with no override, is a defect»
-- docs/philosophy.md:314-340 (через bars) — Backend parity: claw ↔ claude_code взаимозаменяемы
+- docs/philosophy.md, раздел «Backend doctrine», и docs/adr/178-claw-is-the-only-harness.md — `claw` единственный harness, `claude_code` заморожен: новых возможностей не получает
 - docs/adr/089-session-persist.md:77-110, 243-256 (через bars) — сессия при паузе; при сбое загрузки состояния CLI-сессии «strip `_session_id` … warn + fresh»
 - docs/async-interaction.md:130-145 (через bars) — HTTP MCP транспорт ask-user в песочнице; «If the listener fails to bind, the tools are disabled with a loud per-node warning (never silently)»
 - docs/persisted-formats.md:511-534 (через bars) — формат interactions/<interaction_id>.json
