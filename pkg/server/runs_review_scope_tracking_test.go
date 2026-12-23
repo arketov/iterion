@@ -47,11 +47,15 @@ func wantG3(cause string) string {
 // gateRun drives an in-place run the way the engine records one: events in the
 // run's log, and captures only while the current execution has tracking on.
 type gateRun struct {
-	t     *testing.T
-	srv   *Server
-	hs    *httptest.Server
-	st    store.RunStore
-	tr    *workspacetrack.Native
+	t   *testing.T
+	srv *Server
+	hs  *httptest.Server
+	st  store.RunStore
+	// tr is the service's own tracker, the one an engine launched by the
+	// service captures with. A second instance on the same store would not do:
+	// a tracker reads a run's index once, so the panel would miss what another
+	// one captures after the first request.
+	tr    workspacetrack.Tracker
 	ws    string
 	id    string
 	offBy string
@@ -64,8 +68,11 @@ func newGateRun(t *testing.T) *gateRun {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	f := &gateRun{t: t, srv: srv, hs: hs, st: st, tr: workspacetrack.NewNative(srv.cfg.StoreDir),
-		ws: t.TempDir(), id: "run-gate-tracking"}
+	tr := srv.runs.WorkspaceTracker()
+	if tr == nil {
+		t.Fatal("the service has no workspace tracker")
+	}
+	f := &gateRun{t: t, srv: srv, hs: hs, st: st, tr: tr, ws: t.TempDir(), id: "run-gate-tracking"}
 	if _, err := st.CreateRun(context.Background(), f.id, "wf", nil); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
