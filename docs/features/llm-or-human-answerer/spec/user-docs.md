@@ -360,6 +360,6 @@ At `agent` on an `agent` or `judge` node whose question was served by `claw` it 
 | `docs/references/dsl-properties.md` | пять полей, после перегенерации |
 | `docs/dsl.md` | расход ответа в разделе бюджета ([потолки и сбои](limits-failures.md)) |
 | `docs/persisted-formats.md` | поле `auto_answers` в разделе чекпоинта |
-| `docs/diagrams/flow-pause-resume-rewind.md`, `docs/diagrams/data-model-runs.md` | порядок «чекпоинт с переносом, запись, событие» и поле чекпоинта |
+| `docs/diagrams/data-model-runs.md` | поле `auto_answers` чекпоинта |
 | `docs/agents/engine/dsl-errors-resume.md` | отказ узла по потолку и способ снять потолок |
 | `docs/backend-capability-registry.md` | строка `interaction-answerer-agent`: `claude_code` — `typed-refused` |
