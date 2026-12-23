@@ -511,3 +511,4 @@ title: Источники ТЗ — ответчик llm_or_human
 - Фикстуры `e2e/testdata` компилируются по явному перечню — тесты в `e2e`; проверка форматирования обходит только `bots` и `examples` — `Taskfile.yml`.
 - Каждый блок `iter` в документации компилируется тестами, поэтому пример с новыми полями приведён блоком `text` — `pkg/dsl/ir`.
 - `claude_code` заморожен, новая ячейка реестра у него может быть только `typed-refused` — `docs/adr/178-claw-is-the-only-harness.md`, проверка в `pkg/backend/backendcaps`.
+- Текст запасного протокола добавляется к системному промпту при любом `interaction`, отличном от `none`; ответ любого backend’а, разобранный как JSON с `_needs_interaction`, движок превращает в вопрос — `pkg/backend/delegate`, `pkg/backend/model`.

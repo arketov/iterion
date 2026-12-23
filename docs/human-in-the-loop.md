@@ -164,12 +164,14 @@ flowchart TD
 | `human_or_host` | A human gate that also accepts an answer attested by the host application, on a field the manifest's `host_event_field` names (`POST /api/runs/{id}/host-event`); the first source to answer wins. | Chat gates whose answer can come from an action the host completed — see [assistant-dock.md](assistant-dock.md). |
 
 On an `agent` or `judge`, the synchronous modes (`human`, `llm`,
-`llm_or_human`, `human_or_host`) need a backend whose `ask_user` is wired —
-`claw`, `claude_code`, or `pi` on its RPC transport. Routed to `codex`,
-`kimi`, `grok` or `opencode` the node receives the interaction protocol only
-as prompt text: when it runs, it completes without ever pausing; **C271**
-warns when the source names one of them, and a route the source does not
-decide (`auto`, a `{{vars.x}}`) is not screened at compile time. At run time
+`llm_or_human`, `human_or_host`) depend on a backend whose `ask_user` is
+wired — `claw`, `claude_code`, or `pi` on its RPC transport. `codex`, `kimi`,
+`grok` and `opencode` have no such tool: the interaction protocol reaches the
+model as prompt text only, so the node pauses, or its question reaches the
+answerer, only when the model's answer itself carries `_needs_interaction`;
+otherwise it completes without asking. **C271** warns when the source names
+one of them, and a route the source does not decide (`auto`, a `{{vars.x}}`)
+is not screened at compile time. At run time
 an `agent` or `judge` under `llm` or `llm_or_human` is checked on the route
 that actually serves it: a missing channel is recorded, and a node whose
 prompt names `ask_user` is refused before it starts
@@ -276,11 +278,12 @@ starts, once per visit and backend. A node whose own rendered `system:` or
 before the CLI starts; set `on_ask_channel_missing: warn` to let it run
 instead.
 
-A node whose text does not name the tool runs. On `claude_code` a question
-then travels through the JSON fallback protocol and reaches the answerer or
-the pause as usual. On `codex`, `kimi`, `grok` and `opencode` the protocol is
-prompt text only: the node runs to completion without asking, and the event is
-what shows it.
+A node whose text does not name the tool runs. Without the tool a question has
+one way out, the JSON fallback protocol: the instruction is in the system
+prompt, and when the model's answer carries `_needs_interaction` the node
+pauses or the answerer takes the question, as its mode says. Nothing makes the
+model follow the instruction; when it does not, the node completes without
+asking, and the event is what shows that the tool was missing.
 
 `human` nodes and the `async`, `review` and `human_or_host` modes are not
 checked. At compile time,

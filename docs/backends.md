@@ -450,7 +450,8 @@ The citations, per cell that is not self-evident from the table:
   gate-enforcing table (`pkg/dsl/ir/validate_fallbacks.go`). ask_user
   has no wiring at all — the async pair is refused (C267), the sync
   form warned (C271): only the interaction protocol's prompt text
-  reaches the model, so the node never pauses.
+  reaches the model, so the node pauses only when the model's answer itself
+  carries `_needs_interaction`.
 - **pi.** Everything is wired through the embedded extension — gate,
   ask_user, MCP servers, session fork, provider-computed cost — and all
   of it on the **rpc transport only**; under `ITERION_PI_MODE=print` a
@@ -469,8 +470,9 @@ The citations, per cell that is not self-evident from the table:
   never saw) is refused with the **typed** capability refusal
   (`CAPABILITY_UNSUPPORTED`), never run ungated and never retried. `ask_user` is
   `refused (C267)` for the async pair and `warned (C271)` for the
-  synchronous one (the tool list never reaches the CLI, so the node
-  never pauses — the interaction protocol is prompt text only). Sandbox is `unwired (no image)`:
+  synchronous one (the tool list never reaches the CLI and the interaction
+  protocol is prompt text only, so the node pauses only when the model's
+  answer itself carries `_needs_interaction`). Sandbox is `unwired (no image)`:
   no published image ships an opencode binary, so a sandboxed run on a
   published image is refused at start — the refusal names the image, the
   `opencode` executable and both exits (`sandbox: none`, or an image of the
@@ -507,7 +509,8 @@ The citations, per cell that is not self-evident from the table:
   `delegate_*`-at-$0 risk) and sandbox are wired at best and unproven:
   unknown. ask_user is prompt-fallback only — no tool ever reaches the
   CLI — so the async pair is refused (C267) and the sync form warned
-  (C271): the node never pauses. On these two, as on `codex` and
+  (C271): the node pauses only when the model's answer itself carries
+  `_needs_interaction`. On these two, as on `codex` and
   `opencode`, a node under `llm` or `llm_or_human` is also checked at run
   time: it records `ask_channel_unavailable`, and fails before the CLI
   starts when its prompt names `ask_user`, unless

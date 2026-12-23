@@ -93,7 +93,7 @@ stateDiagram-v2
 - **409** — `ErrNotAwaitingHuman` on `answer-human`, `ErrInteractionNotAsync` and `ErrInteractionAlreadyAnswered` on an async answer, `ErrRunNotActive` on `pause` (no cross-process pause exists), and the assistant host-boundary refusals on `host-event`.
 - **`cannot park await_answers on run <id> in state <status>`** — `SetAwaitAnswersWait` writes the exemption token only on a `running` run, and an expired token never exempts.
 - **Rewind** — `ErrRewindNotRewindable` (`running` excluded: its engine owns the checkpoint), `nothing to rewind` (no checkpoint), `ErrRewindNodeNotReached`, `ErrRewindScopeUnavailable` (`--restore-scope produced` cannot be served for a worktree run), `ErrRewindAmbiguous` (an `--auto` edit on independent branches, candidates named), and a version-checked `SaveRun` for a concurrent writer.
-- **C240 / C241 / C267 / C271** — compile diagnostics, not runtime refusals. C271 warns that a synchronous interaction mode on `codex`, `kimi`, `grok` or `opencode` never pauses: the protocol survives as prompt text only.
+- **C240 / C241 / C267 / C271** — compile diagnostics, not runtime refusals. C271 warns that a synchronous interaction mode on `codex`, `kimi`, `grok` or `opencode` has no `ask_user` tool: the protocol survives as prompt text only, so a pause depends on the model's answer carrying `_needs_interaction`.
 
 ## Collections touched
 

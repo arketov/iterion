@@ -52,7 +52,7 @@ title: Пользовательская документация — разде�
 | три уровня контекста | что видит ответчик и чего это стоит; `agent` только на `claw`; причины понижения уровня |
 | ответчик только читает | чего он не может; правила разрешений узла; `ask` — отказ вызова |
 | потолки и переопределения | три потолка с умолчаниями, `0`, старшинство значений, `N+1`, реакция по режиму, сбой ответчика |
-| когда `ask_user` недоступен | три случая с кодами, событие, отказ узла, `on_ask_channel_missing: warn` |
+| когда `ask_user` недоступен | три случая с кодами, событие, отказ узла, `on_ask_channel_missing: warn`, как вопрос доходит без инструмента ([канал ask_user](ask-channel.md)) |
 | что записывается | запись Interaction, события, строки консоли, `handoff_reason`; комментарий пишет бот |
 | «годится» | 4 пункта |
 | «не годится» | 6 пунктов |
@@ -212,7 +212,9 @@ workflow llm_or_human_comment:
 | `docs/human-in-the-loop.md` | диаграмма и таблица режимов, абзац о синхронных режимах, новый раздел, конец раздела о возобновлении, «See also» | режимы, проверка канала при исполнении, раздел по ФТ-18, запись автоответов |
 | `docs/async-interaction.md` | инструменты, пункт `ask_user`; «Limits (v1)» | кто отвечает по режиму; реакция на недоступный канал |
 | `docs/sandbox.md` | «Claw backend in sandbox»; «MCP tools in a sandbox» | ответчик в контейнере; канал `ask_user` |
-| `docs/backends.md` | примечание о `kimi` и `grok`; разделы `claude_code` и `claw` | проверка канала; отсутствие `agent` на `claude_code`; ответчик на `claw` |
+| `docs/backends.md` | примечания о `codex`, `opencode`, `kimi` и `grok`; разделы `claude_code` и `claw` | когда узел без `ask_user` встаёт на паузу; проверка канала; отсутствие `agent` на `claude_code`; ответчик на `claw` |
+| `docs/references/diagnostics.md` | строка C271 | когда узел на четырёх backend’ах встаёт на паузу |
+| `docs/diagrams/flow-pause-resume-rewind.md` | примечание о C271 | то же |
 | `docs/references/patterns.md` | «Human Gate», ключевые пункты | автоответ не одобрение |
 | `docs/forge-conversations.md` | примечание о `interaction: human` | эскалация от ответчика |
 | `docs/permissions.md` | раздел о `tools:` | права ответчика |
@@ -236,7 +238,7 @@ workflow llm_or_human_comment:
 Абзац о синхронных режимах:
 
 ```text
-a route the source does not decide (`auto`, a `{{vars.x}}`) is not screened at compile time. At run time an `agent` or `judge` under `llm` or `llm_or_human` is checked on the route that actually serves it ([when `ask_user` is not there](#when-ask_user-is-not-there)).
+`codex`, `kimi`, `grok` and `opencode` have no such tool: the interaction protocol reaches the model as prompt text only, so the node pauses, or its question reaches the answerer, only when the model's answer itself carries `_needs_interaction`; otherwise it completes without asking. **C271** warns when the source names one of them, and a route the source does not decide (`auto`, a `{{vars.x}}`) is not screened at compile time. At run time an `agent` or `judge` under `llm` or `llm_or_human` is checked on the route that actually serves it: a missing channel is recorded, and a node whose prompt names `ask_user` is refused before it starts ([when `ask_user` is not there](#when-ask_user-is-not-there)).
 ```
 
 Раздел о возобновлении и «See also»:
@@ -266,7 +268,11 @@ For `ask_user` the reaction to a missing channel depends on the node's `interact
 ### Документ о backend’ах
 
 ```text
-… (C271): the node never pauses. On these two, as on `codex` and `opencode`, a node under `llm` or `llm_or_human` is also checked at run time: it records `ask_channel_unavailable`, and fails before the CLI starts when its prompt names `ask_user`, unless `on_ask_channel_missing: warn` ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
+… the sync form warned (C271): only the interaction protocol's prompt text reaches the model, so the node pauses only when the model's answer itself carries `_needs_interaction`.
+
+… `warned (C271)` for the synchronous one (the tool list never reaches the CLI and the interaction protocol is prompt text only, so the node pauses only when the model's answer itself carries `_needs_interaction`).
+
+… (C271): the node pauses only when the model's answer itself carries `_needs_interaction`. On these two, as on `codex` and `opencode`, a node under `llm` or `llm_or_human` is also checked at run time: it records `ask_channel_unavailable`, and fails before the CLI starts when its prompt names `ask_user`, unless `on_ask_channel_missing: warn` ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
 
 #### The answerer on a `claude_code` node
 
@@ -283,6 +289,14 @@ For a node with `interaction: llm` or `llm_or_human` ([human in the loop](human-
 - It holds `read_file`, `grep` and `glob`; there is no listing tool, `glob` does that. On an `agent` or `judge` node they are narrowed to the node's `tools:` list, so such a node with no `tools:` list gets an answerer with no tools. A `human` node declares no list and has no conversation: its answerer gets the digest and all three tools.
 - Its history is the asking node's conversation as it stood at the question, read without being changed — not the `session: persist` envelope. A question that carries no readable conversation (the JSON fallback protocol, a snapshot that did not cross a sandbox) is lowered with `no_transcript`.
 - It runs where the node runs, on the node's route and credential, under the node's permission rules.
+```
+
+### Справочник диагностик и диаграмма паузы
+
+```text
+What these four keep is the PROMPT text of the interaction protocol: nothing makes the model follow it, so the node pauses only when the model's answer itself carries `_needs_interaction`, and otherwise completes without asking (#1644).
+
+C271 warns that a synchronous interaction mode on `codex`, `kimi`, `grok` or `opencode` has no `ask_user` tool: the protocol survives as prompt text only, so a pause depends on the model's answer carrying `_needs_interaction`.
 ```
 
 ### Паттерны и диалоги в кузнице
