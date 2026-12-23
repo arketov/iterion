@@ -152,6 +152,8 @@ var Catalog = map[DiagCode]DiagInfo{
 
 	DiagInvalidWorkspaceCheckpoint: {"Invalid workspace_checkpoint value", "Use `on` or `off`, or drop the field to inherit. The default is `on`, so a typo keeps pushing the run's tree to the repository it was pointed at."},
 
+	DiagInvalidWorkspaceTracking: {"Invalid workspace_tracking value", "Use `on` or `off`, or drop the field to inherit `ITERION_WORKSPACE_TRACK` then the default `on`. A typo would otherwise leave the captures on for a bot that meant to switch them off."},
+
 	DiagEscapedQuoteInShellString: {"Escaped quote in a shell string", "In a `\"…\"` value, remove the backslash-escaped quotes: `\\\"` reaches the shell as a literal quote character. Leave a space-free value unquoted, or wrap a value with spaces in single quotes. In a backtick raw string or a `|` block scalar the sequence is verbatim by design and may be correct — ignore the warning."},
 
 	DiagProfileOneMatters: {"Profile 1 assumed, and it matters", "Run `iterion dsl migrate --to 2 <file>`: it adds the `dsl: 2` header, re-spells every quoted literal so its value is unchanged, and names the prompts whose paragraph breaks will now reach the model. Or keep profile 1 knowingly: a `\\` in a `\"…\"` literal is read verbatim, and a blank line inside a prompt body reaches the model as a single newline."},

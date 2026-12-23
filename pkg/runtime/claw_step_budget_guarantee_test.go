@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -322,7 +321,11 @@ func (w *guaranteeWorld) respond(req api.CreateMessageRequest) ([]api.StreamEven
 			record.Outcome = "die"
 			line, _ := json.Marshal(record)
 			w.appendLine("requests.log", string(line))
-			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			// The runner dies with no result envelope. Process.Kill is SIGKILL
+			// on Unix and, unlike syscall.Kill, also builds on Windows.
+			if self, err := os.FindProcess(os.Getpid()); err == nil {
+				_ = self.Kill()
+			}
 			select {}
 		case kind == 1:
 			record.Outcome = "5xx"

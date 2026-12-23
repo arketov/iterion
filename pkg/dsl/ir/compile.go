@@ -816,6 +816,7 @@ func (c *compiler) compile() *Workflow {
 		LoopBudgetGuard:     wf.LoopBudgetGuard,
 		RepoDevbox:          wf.RepoDevbox,
 		WorkspaceCheckpoint: wf.WorkspaceCheckpoint,
+		WorkspaceTracking:   wf.WorkspaceTracking,
 		Permission:          wf.Permission,
 		PermissionAllow:     wf.Allow,
 		PermissionAsk:       wf.Ask,

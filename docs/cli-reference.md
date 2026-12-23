@@ -339,6 +339,15 @@ The pre-rewind state is banked first either way — `--list-snapshots` /
 `--restore-snapshot` is the way back, and it is deliberately full-tree. See
 [resume](resume.md#rewind-resume-from-an-earlier-node).
 
+Where a run had [captures off](resume.md#stretches-without-captures) and no
+recorded state can stand for the pivot's starting state — an in-place run, or a
+`worktree: auto` run whose git refs cannot serve — the rewind restores no file:
+it rewinds the state, prints `workspace NOT restored — <reason>` and exits 0,
+without banking anything.
+`--list-snapshots` prints `no workspace snapshots for <run>` and exits 0 when
+the run has none. Snapshots recorded earlier stay listed and restorable,
+whatever `ITERION_WORKSPACE_TRACK` says in the process that runs the command.
+
 ### `iterion runs prune`
 
 ```bash

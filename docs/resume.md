@@ -1149,8 +1149,8 @@ unreachable. `--restore-scope none` (formerly `--keep-files`) opts out.
 
 A run **without** a worktree cannot use that path at all: its workspace is the
 operator's live checkout, and `git add -A` there would stage their own
-uncommitted work as a side effect of running a bot. That is the default shape
-(17 of 30 catalog bots), so those runs are versioned by iterion itself —
+uncommitted work as a side effect of running a bot. That shape is common in the
+catalog (17 of 30 bots), so those runs are versioned by iterion itself —
 see [workspace versioning](workspace-versioning.md). The rewind picks the
 mechanism per run and reports which one ran:
 
@@ -1235,6 +1235,36 @@ capture the resume takes folds it into that node's apparent output and the
 rewind deletes it. That is the only place authorship is decidable. An edit made
 *while a node is running* is not, and lands in `files.overwritten` if the
 restore takes it.
+
+#### Stretches without captures
+
+A run working in place records no snapshot while its mode is off —
+`workspace_tracking: off` in the workflow, or `ITERION_WORKSPACE_TRACK=off`
+([turning it off](workspace-versioning.md#turning-it-off)). A rewind cannot
+restore files *of* such a stretch. It still rewinds the run's state, but leaves
+the folder untouched and says why in `files.skip_reason` when:
+
+- the run has no snapshot at all;
+- the pivot has no pre-boundary because it ran without captures;
+- the recorded pre-boundary cannot stand for the state the pivot started from:
+  the pivot ran again later without captures, in a newer iteration or another
+  pass of an outer loop, or the first execution of that iteration had none, so
+  the marker was written after it. A later execution without captures that the
+  log cannot tie to the marker's pass counts as another one: it records no
+  iteration number, or no `iteration_path` while two loops count the pivot's
+  iteration;
+- the event log cannot be read, so the stretches are unknown.
+
+Otherwise the restore goes ahead from what was recorded, and a change made
+during the stretch follows the same rules as any change the run did not record.
+Snapshots recorded before or after the stretch stay available:
+`--list-snapshots` and `--restore-snapshot` work on them, whatever
+`ITERION_WORKSPACE_TRACK` says in the process that reads them.
+
+A restore of a `worktree: auto` run from its git refs is not affected. After a
+resume that answers a pause, though, the engine records such a run with
+snapshots instead of git refs, and a rewind that falls back to those snapshots
+applies the same checks before restoring from them.
 
 ## Human and agent interaction resume
 

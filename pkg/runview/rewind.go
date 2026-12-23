@@ -588,7 +588,7 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 	}
 	files := &FileRevertResult{Scope: string(RestoreScopeNone), SkipReason: "restore scope is \"none\" — the workspace was left exactly as it stands"}
 	if scope != RestoreScopeNone {
-		files, err = s.revertWorkspace(run, wf, cp, pivot, sourcePath, scope)
+		files, err = s.revertWorkspace(ctx, run, wf, cp, pivot, sourcePath, scope)
 		if err != nil {
 			return nil, err
 		}

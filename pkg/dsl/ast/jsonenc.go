@@ -1053,6 +1053,7 @@ type jsonWorkflowDecl struct {
 	LoopBudgetGuard     string               `json:"loop_budget_guard,omitempty"`
 	RepoDevbox          string               `json:"repo_devbox,omitempty"`
 	WorkspaceCheckpoint string               `json:"workspace_checkpoint,omitempty"`
+	WorkspaceTracking   string               `json:"workspace_tracking,omitempty"`
 	Permission          string               `json:"permission,omitempty"`
 	Allow               []string             `json:"allow,omitempty"`
 	Ask                 []string             `json:"ask,omitempty"`
@@ -1820,6 +1821,7 @@ func workflowToJSON(w *WorkflowDecl) *jsonWorkflowDecl {
 		LoopBudgetGuard:     w.LoopBudgetGuard,
 		RepoDevbox:          w.RepoDevbox,
 		WorkspaceCheckpoint: w.WorkspaceCheckpoint,
+		WorkspaceTracking:   w.WorkspaceTracking,
 		Permission:          w.Permission,
 		Allow:               w.Allow,
 		Ask:                 w.Ask,
@@ -2693,6 +2695,7 @@ func workflowFromJSON(jw *jsonWorkflowDecl) (*WorkflowDecl, error) {
 		LoopBudgetGuard:     jw.LoopBudgetGuard,
 		RepoDevbox:          jw.RepoDevbox,
 		WorkspaceCheckpoint: jw.WorkspaceCheckpoint,
+		WorkspaceTracking:   jw.WorkspaceTracking,
 		Permission:          jw.Permission,
 		Allow:               jw.Allow,
 		Ask:                 jw.Ask,

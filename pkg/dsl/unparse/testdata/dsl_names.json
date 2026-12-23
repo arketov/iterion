@@ -1414,6 +1414,10 @@
       "reads": true
     },
     {
+      "name": "workspace_tracking",
+      "reads": true
+    },
+    {
       "name": "worktree",
       "reads": true
     },

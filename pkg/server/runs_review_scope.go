@@ -79,7 +79,7 @@ func (s *Server) handleGetRunReviewScope(w http.ResponseWriter, r *http.Request)
 		}
 		gate = n
 	}
-	s.writeJSONFor(w, r, buildReviewScope(run, gate, s.workspaceTracker()))
+	s.writeJSONFor(w, r, s.reviewScope(r.Context(), run, gate, s.workspaceTracker()))
 }
 
 // handleGetRunReviewDiff serves GET /api/runs/{id}/review/diff.
@@ -113,7 +113,7 @@ func (s *Server) handleGetRunReviewDiff(w http.ResponseWriter, r *http.Request) 
 		gate = n
 	}
 	tracker := s.workspaceTracker()
-	scope := buildReviewScope(run, gate, tracker)
+	scope := s.reviewScope(r.Context(), run, gate, tracker)
 	if !scope.Available {
 		s.httpErrorFor(w, r, http.StatusConflict, "no review range: %s", scope.Reason)
 		return
@@ -193,7 +193,7 @@ func (s *Server) handleGetRunWorkspaceFile(w http.ResponseWriter, r *http.Reques
 		}
 		gate = n
 	}
-	scope := buildReviewScope(run, gate, tracker)
+	scope := s.reviewScope(r.Context(), run, gate, tracker)
 	if !scope.Available || scope.HeadRef == "" {
 		s.httpErrorFor(w, r, http.StatusNotFound, "file not found")
 		return
@@ -346,7 +346,7 @@ func safeJoinUnder(root, rel string) (string, error) {
 
 // workspaceTracker returns the runview service's workspace tracker, or a
 // freshly constructed one from the store dir when the service has none
-// (tests, CLI). nil when versioning is disabled.
+// (tests, CLI). nil when there is no local store dir.
 func (s *Server) workspaceTracker() workspacetrack.Tracker {
 	if s == nil || s.runs == nil {
 		return nil
@@ -358,16 +358,10 @@ func (s *Server) workspaceTracker() workspacetrack.Tracker {
 }
 
 // runviewWorkspaceTracker is a seam so tests can inject a tracker. It
-// DELEGATES rather than re-constructing: WorkspaceTrackerFor is the
-// function that honours ITERION_WORKSPACE_TRACK=off, so building a Native
-// here handed the review panel a live tracker on a host where the
-// operator had disabled versioning — and the panel then reported "this
-// run captured no workspace snapshots at all", which reads as data loss
-// rather than a config choice, on a surface whose contract is that
-// available:false always names the real cause.
-//
-// (The cycle the previous comment cited does not exist: pkg/server
-// already imports pkg/runview.)
+// DELEGATES rather than re-constructing, so the panel reads the store on
+// the same terms as the CLI. ITERION_WORKSPACE_TRACK plays no part here: it
+// decides what a run captures, and recorded gate anchors stay readable
+// whatever this process's environment says.
 var runviewWorkspaceTracker = func(storeDir string) workspacetrack.Tracker {
 	return runview.WorkspaceTrackerFor(storeDir)
 }

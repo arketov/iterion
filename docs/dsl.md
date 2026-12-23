@@ -1227,7 +1227,7 @@ workflow review:
   reviewer -> prepare when not approved as retry(3)
 ```
 
-Workflow controls are `vars`, `attachments`, `entry`, `default_backend`, `tool_policy`, `capabilities`, `skills`, `mcp`, `budget`, `resources`, `compaction`, `interaction`, `worktree`, `compress`, `permission`, `allow`, `ask`, `deny`, and `sandbox`.
+Workflow controls are `vars`, `attachments`, `entry`, `default_backend`, `tool_policy`, `capabilities`, `skills`, `mcp`, `budget`, `resources`, `compaction`, `interaction`, `worktree`, `workspace_tracking`, `compress`, `permission`, `allow`, `ask`, `deny`, and `sandbox`.
 
 #### Budget fields
 
@@ -1590,6 +1590,25 @@ workflow sec_audit_source:
   entry: inventory
   workspace_checkpoint: off   # reads the repo; writes findings, not commits
 ```
+
+### Workspace captures — `workspace_tracking:`
+
+A run working in place, without an isolated worktree, walks its workspace to
+capture the snapshots that `iterion rewind` restores files from, and the cost
+grows with the size of the folder. `workspace_tracking: off` in the `workflow`
+block switches those captures off for the bot's own runs.
+
+The values are `on` and `off`, in any letter case; any other word is diagnostic
+**C901**, not a silent fall back. Resolved `workspace_tracking:` →
+`ITERION_WORKSPACE_TRACK` → `on`; there is no per-run override.
+
+`on` means "do not opt out", not "turn it on". It enables nothing where no
+snapshot store is attached (cloud runs, root runs of the dispatcher's own
+engine) or on a host that refuses versioning, and a run with an isolated
+worktree (`worktree: auto`, the default) keeps its per-node git refs whatever
+the property says, except after a resume that answers a pause. What `off` means
+then, at any resume and for sub-bots:
+[Turning it off](workspace-versioning.md#turning-it-off).
 
 ### Edge forms
 

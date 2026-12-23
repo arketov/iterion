@@ -194,6 +194,7 @@ type Engine struct {
 	compiledFiles          map[string]string         // every file of the unit the launch compiled, by path from its root, set via WithCompiledSources
 	executionContext       *store.ExecutionContext   // resolved launch/resume context contract, set via WithExecutionContext
 	workspaceTracker       workspacetrack.Tracker    // iterion-owned workspace versioning; nil = disabled (see WithWorkspaceTracker)
+	workspaceTrackingOff   string                    // who made New drop an attached tracker: workflow|env, "" = it was not dropped (see applyWorkspaceTracking)
 	filePath               string                    // .bot source path stored verbatim as the launcher wrote it, set via WithFilePath; the sandbox bind-mount source absolutises at bundleResourceDir
 	parentRunID            string                    // immediate parent run, set via WithParentRunID for nested executions
 	runScratchOwner        string                    // run-family root ${RUN_SCRATCH_DIR} keys on, settled once per execution by runInitState/restoreRunEnv (#2869)
@@ -508,6 +509,7 @@ func New(wf *ir.Workflow, s store.RunStore, exec NodeExecutor, opts ...EngineOpt
 		opt(e)
 	}
 	e.installLogRedactor()
+	e.applyWorkspaceTracking()
 	// `run.url` renders empty when the deployment's public origin is unusable,
 	// and a bot then publishes its run id with no link. That is the safe
 	// behaviour, not a silent one: the reason is said HERE, the first place a

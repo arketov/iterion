@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -950,7 +949,7 @@ type Service struct {
 	// nil in cloud mode (no local store dir) and for injected stores.
 	workspaceTracker workspacetrack.Tracker
 	// workspaceTrackDisabled is the per-service opt-out (see
-	// WithoutWorkspaceTracking), checked alongside the env default.
+	// WithoutWorkspaceTracking): with it no tracker is built at all.
 	workspaceTrackDisabled bool
 	// boardMCPHandler serves the capability-gated board/runs MCP routes for
 	// the per-run gateway-reachable listener (C082); boardRegister mints
@@ -1497,36 +1496,26 @@ func WithStreamSource(src runstream.Source) ServiceOption {
 	return func(svc *Service) { svc.streamSrc = src }
 }
 
-// workspaceTrackingEnabled reports whether runs should version their
-// workspace. ITERION_WORKSPACE_TRACK=off|0|false disables it globally.
+// WorkspaceTrackerFor builds the workspace tracker for a store dir, or nil
+// without one. Exported so the CLI's own engine assembly (`iterion run` /
+// `iterion resume`, which do not go through Service) enables the same thing
+// on the same terms — without it, a run launched from the terminal captures
+// nothing and a later rewind reports "no snapshots" for a run created seconds
+// earlier.
 //
-// Default ON: without it a rewind cannot undo what a node actually
-// produced for the majority of bots, which is most of the point. The
-// escape hatch exists because the cost scales with the workspace, not
-// with the run.
-func workspaceTrackingEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("ITERION_WORKSPACE_TRACK"))) {
-	case "off", "0", "false", "no":
-		return false
-	}
-	return true
-}
-
-// WorkspaceTrackerFor builds the workspace tracker for a store dir, or
-// nil when versioning is disabled. Exported so the CLI's own engine
-// assembly (`iterion run` / `iterion resume`, which do not go through
-// Service) enables the same thing on the same terms — without it, a run
-// launched from the terminal captures nothing and a later rewind reports
-// "no snapshots" for a run created seconds earlier.
+// It does not read ITERION_WORKSPACE_TRACK: the tracker is access to the
+// store's snapshots, and what was recorded stays readable whatever the
+// reading process's environment says. Whether a run captures is the engine's
+// decision (runtime.WorkspaceTrackingEnabled).
 func WorkspaceTrackerFor(storeDir string) workspacetrack.Tracker {
-	if storeDir == "" || !workspaceTrackingEnabled() {
+	if storeDir == "" {
 		return nil
 	}
 	return workspacetrack.NewNative(storeDir)
 }
 
 // WithoutWorkspaceTracking disables workspace versioning for this
-// service, whatever the environment says.
+// service, whatever the workflow or the environment says.
 func WithoutWorkspaceTracking() ServiceOption {
 	return func(s *Service) { s.workspaceTrackDisabled = true }
 }
@@ -1592,11 +1581,12 @@ func NewService(storeDir string, opts ...ServiceOption) (*Service, error) {
 	// lets a rewind restore files for a run with NO isolated worktree —
 	// the default shape, where git cannot serve because the workspace is
 	// the operator's live checkout.
-	// Off switch: this walks and hashes the workspace at every node
-	// boundary of every non-worktree run, so an operator whose workspace is
-	// large (or who simply does not use rewind) needs a way out that is not
-	// "declare worktree: auto".
-	if s.storeDir != "" && s.workspaceTracker == nil && !s.workspaceTrackDisabled && workspaceTrackingEnabled() {
+	// Whether a run then captures is the engine's decision, not this one:
+	// the walk and hash at every node boundary is switched off per run by
+	// `workspace_tracking: off` or ITERION_WORKSPACE_TRACK=off
+	// (runtime.WorkspaceTrackingEnabled), and the tracker stays here so that
+	// what was already recorded remains readable.
+	if s.storeDir != "" && s.workspaceTracker == nil && !s.workspaceTrackDisabled {
 		s.workspaceTracker = workspacetrack.NewNative(s.storeDir)
 	}
 
