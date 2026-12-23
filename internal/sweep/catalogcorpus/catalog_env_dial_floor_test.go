@@ -278,9 +278,9 @@ func TestCatalogEnvDialFloor(t *testing.T) {
 // review-pr tool command — C315 and the floor above stay green, this fails.
 func TestCatalogSpellsNoRetiredDial(t *testing.T) {
 	// Every shipped `.bot`, declaration fragments (`lib/`) included: the
-	// bundles and examples by walk, then catalogRoots' other roots — the
-	// operator scripts and the dispatcher's embedded fallback.
-	files := []string{dispatchFallbackPath}
+	// bundles and examples by walk, then catalogRoots' other root — the
+	// operator scripts.
+	var files []string
 	adhoc, err := filepath.Glob("../scripts/adhoc/*.bot")
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +300,7 @@ func TestCatalogSpellsNoRetiredDial(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(files) <= len(adhoc)+1 {
+	if len(files) <= len(adhoc) {
 		t.Fatalf("found %d .bot files (%d under scripts/adhoc) — the walk's roots likely moved", len(files), len(adhoc))
 	}
 	for _, path := range files {

@@ -5,7 +5,7 @@
 # the gate).
 #
 # Syncs the embedded dispatcher bot catalogue, pkg/cli/templates/dispatch_bots/,
-# from bots/ and the default fallback template. The copies are generated and
+# from bots/. The copies are generated and
 # never committed (templates:dispatch-bots:check): git ships the directory
 # empty, holding only .gitkeep, so the `all:` embed pattern compiles on a clean
 # checkout. pkg/cli's catalogue tests need it populated; under CI they fail on
@@ -23,8 +23,6 @@ if [ ! -f "$dest/.gitkeep" ]; then
 fi
 # Wipe and resync, keeping .gitkeep so the directory stays tracked.
 find "$dest" -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
-mkdir -p "$dest/default"
-cp pkg/cli/templates/dispatch_bots_default.bot "$dest/default/main.bot"
 for bot in "${bots[@]}"; do
   cp -R "bots/$bot" "$dest/$bot"
 done

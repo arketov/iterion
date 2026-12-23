@@ -416,7 +416,10 @@ upgrade hint.
 the [dispatcher](dispatcher.md) runs the bot for a card, it renders each value
 once per card and passes the result as that var, so the bot receives the card
 (`task: "{{issue.title}}\n\n{{issue.body}}"`) without any dispatcher-code edit.
-The dispatcher reads it from the discovered bot's manifest.
+The dispatcher reads it from the manifest of the bot it runs: a bot discovered
+under `bots.paths` at every card, a bundle named by an `assignee_workflows`
+entry as opened when the routing was built (see
+[per-assignee dispatch overrides](dispatcher.md#per-assignee-dispatch-overrides)).
 
 - **Keys are var names** declared in the `vars:` block of `main.bot`. A key
   that names no var is silently dropped at dispatch time; `iterion validate`

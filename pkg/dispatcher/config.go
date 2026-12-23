@@ -87,8 +87,10 @@ type Config struct {
 type TicketRouterConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 	// ImplementBot is the bot a PR-less unassigned issue routes to. Empty =
-	// "feature-dev" (Featurly). It must be resolvable (bots.paths /
-	// assignee_workflows) or dispatch honest-fails on it.
+	// "feature-dev" (Featurly). The name needs an assignee_workflows entry,
+	// which is enough on its own, or a routable bot under bots.paths; otherwise
+	// dispatch honest-fails on it with a skip that says the router chose it
+	// (docs/dispatcher.md).
 	ImplementBot string `yaml:"implement_bot,omitempty" json:"implement_bot,omitempty"`
 }
 

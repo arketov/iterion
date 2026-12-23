@@ -31,3 +31,5 @@ iterion run workflow.bot --recipe fast_review.json
 ```
 
 Recipes can override variables, prompts, budgets, and define success criteria for automated evaluation.
+
+A recipe in this sense is the JSON overlay passed with `--recipe`. It is not a run *launched by name* (a saved path such as `feature-dev/main.bot`), which `iterion resume` re-finds in the run store's `embedded-recipes` folder; see [Resume](resume.md#source-integrity-and-bundles).

@@ -58,12 +58,11 @@ func exampleEntryFiles(t *testing.T) []string {
 // that root narrowed to nothing AND its floor dropped to 0: fourteen of the
 // sixteen guards over the corpus stay green; the two that redden are the
 // `bounded` census and the frozen class list, which names the five prompts
-// that left (144 against 149) — neither is a floor on the discovery itself.
-// Each floor is read against what the root CONTRIBUTES to the corpus (44, 7,
-// 18, 1, 0 — the declaration fragments already dropped) and sits under
+// that left (143 against 148) — neither is a floor on the discovery itself.
+// Each floor is read against what the root CONTRIBUTES to the corpus (45, 7,
+// 18, 0 — the declaration fragments already dropped) and sits under
 // today's count, so a workflow may be retired without touching this table
-// while a wholesale loss of its root cannot pass; the dispatcher fallback is
-// an exact path, so its floor of 1 says the file must be there.
+// while a wholesale loss of its root cannot pass.
 // catalogtest.CatalogRootFiles is where they redden. scripts/adhoc/ ships no workflow, so
 // its floor is 0: the root stays so that a `.bot` an operator drops there is
 // held by every guard of the corpus, the frozen class list first.
@@ -71,15 +70,8 @@ var catalogRoots = []catalogtest.CatalogRoot{
 	catalogtest.BundleRoot,
 	{Glob: "../examples/*.bot", Least: 5, What: "the standalone examples"},
 	{Glob: "../examples/*/*.bot", Least: 15, What: "the examples that ship a directory, subbot children included"},
-	{Glob: dispatchFallbackPath, Least: 1, What: "the dispatcher's former `default` assignee: no longer embedded in the binary (the zero-config preset runs only a project's own bots), kept parsed until it is removed"},
 	{Glob: "../scripts/adhoc/*.bot", Least: 0, What: "the operator scripts under scripts/adhoc/"},
 }
-
-// dispatchFallbackPath is the dispatcher's zero-config fallback. Shipped like
-// a bundle — compiled into every binary and run against a raw issue body —
-// it is one exact path rather than a glob, and shippedWorkflowPrefix keys its
-// nodes off this same spelling, so the root and the key cannot drift.
-const dispatchFallbackPath = "../pkg/cli/templates/dispatch_bots_default.bot"
 
 // catalogWorkflowFiles lists every shipped workflow — what every root of
 // catalogRoots contributes — sorted, so the order a guard reports in does not

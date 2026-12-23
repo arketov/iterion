@@ -108,3 +108,67 @@ func TestBotDispatchVarsIgnoresStaticRoute(t *testing.T) {
 		t.Fatal("an unknown bot has no vars")
 	}
 }
+
+// An assignee_dispatch entry wins over the manifest of a static route's bundle.
+func TestBuildSpec_AssigneeDispatchWinsOverStaticManifestVars(t *testing.T) {
+	cfg := globalVarsConfig()
+	cfg.AssigneeWorkflows = map[string]string{
+		"feature-dev": writeStaticBundle(t, t.TempDir(), "feature-dev", featureDevManifest),
+	}
+	cfg.AssigneeDispatch = map[string]DispatchConfig{
+		"feature-dev": {Vars: map[string]string{"task": "explicit {{issue.title}}"}},
+	}
+	d := routedDispatcher(t, cfg)
+
+	iss := tracker.Issue{ID: "i-1", Title: "T", Body: "B", Bot: "feature-dev"}
+	assertVars(t, specVars(d, cfg, iss), map[string]any{"task": "explicit T"})
+}
+
+// A config with one workflow: and nothing to route gets a bare EngineRunner,
+// whose manifest binds no card — whichever bot the card names.
+func TestBuildSpec_SingleWorkflowManifestVarsAreNeverApplied(t *testing.T) {
+	cfg := globalVarsConfig()
+	cfg.Workflow = writeStaticBundle(t, t.TempDir(), "feature-dev", featureDevManifest)
+	d := routedDispatcher(t, cfg)
+	if _, ok := d.currentRunner().(*EngineRunner); !ok {
+		t.Fatalf("runner = %T, want the bare *EngineRunner this test is about", d.currentRunner())
+	}
+
+	for _, bot := range []string{"feature-dev", "someone-else"} {
+		iss := tracker.Issue{ID: "i-" + bot, Title: "T", Body: "B", Assignee: bot}
+		assertVars(t, specVars(d, cfg, iss), map[string]any{"issue_title": "T"})
+	}
+}
+
+// The default workflow of a routing runner is a fallback, not a route: its
+// manifest binds no card, one naming its own bot included.
+func TestBuildSpec_DefaultWorkflowManifestVarsAreNeverApplied(t *testing.T) {
+	other := filepath.Join(t.TempDir(), "other.bot")
+	writeDispatcherBot(t, other, idleBot)
+	cfg := globalVarsConfig()
+	cfg.Workflow = writeStaticBundle(t, t.TempDir(), "feature-dev", featureDevManifest)
+	cfg.AssigneeWorkflows = map[string]string{"other": other}
+	d := routedDispatcher(t, cfg)
+
+	for _, bot := range []string{"feature-dev", "nobody"} {
+		iss := tracker.Issue{ID: "i-" + bot, Title: "T", Body: "B", Bot: bot}
+		assertVars(t, specVars(d, cfg, iss), map[string]any{"issue_title": "T"})
+	}
+}
+
+// A static route's manifest lives as long as the workflow compiled with it: an
+// edit on disk is seen only once the routing is rebuilt.
+func TestBuildSpec_StaticManifestVarsChangeOnlyWithRebuiltRouting(t *testing.T) {
+	dir := writeStaticBundle(t, t.TempDir(), "my-helper", "name: my-helper\ndispatch_vars:\n  task: \"{{issue.title}}\"\n")
+	cfg := globalVarsConfig()
+	cfg.AssigneeWorkflows = map[string]string{"my-helper": dir}
+	d := routedDispatcher(t, cfg)
+	iss := tracker.Issue{ID: "i-1", Title: "T", Bot: "my-helper"}
+	assertVars(t, specVars(d, cfg, iss), map[string]any{"task": "T"})
+
+	writeDispatcherBot(t, filepath.Join(dir, "manifest.yaml"), "name: my-helper\ndispatch_vars:\n  prompt: \"{{issue.title}}\"\n")
+	assertVars(t, specVars(d, cfg, iss), map[string]any{"task": "T"})
+
+	rebuilt := routedDispatcher(t, cfg)
+	assertVars(t, specVars(rebuilt, cfg, iss), map[string]any{"prompt": "T"})
+}

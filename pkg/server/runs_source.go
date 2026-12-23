@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -223,42 +222,29 @@ func (s *Server) resolvedStoreDir() string {
 }
 
 // resolveCachedEmbeddedRecipe returns the cached copy of a recipe an earlier
-// release materialised under the run store (<store>/embedded-recipes/<name>),
-// for a RELATIVE filePath such as "feature-dev/main.bot", or ok=false when no
-// such file is there. The binary no longer carries recipes and writes nothing
-// here: this only lets a run that was launched by name before the built-in
-// recipes were removed keep resuming from the bytes it ran with. A path that
-// climbs out of the cache (`..`) or is absolute is never served.
+// release materialised under the run store, for a RELATIVE filePath such as
+// "feature-dev/main.bot", or ok=false when no such file is there. The binary no
+// longer carries recipes and writes nothing here: this only lets a run that was
+// launched by name before the built-in recipes were removed keep resuming from
+// the bytes it ran with. The cache layout and what is never served are
+// store.CachedRecipePath's; the server only chooses the store directory.
 func (s *Server) resolveCachedEmbeddedRecipe(filePath string) (string, bool) {
-	cacheRoot := s.embeddedRecipeCacheDir()
-	if cacheRoot == "" || filePath == "" || filepath.IsAbs(filePath) {
-		return "", false
-	}
-	rel := path.Clean(filepath.ToSlash(filePath))
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
-		return "", false
-	}
-	dst := filepath.Join(cacheRoot, filepath.FromSlash(rel))
-	if info, err := os.Stat(dst); err != nil || info.IsDir() {
-		return "", false
-	}
-	return dst, true
+	return store.CachedRecipePath(s.recipeStoreDir(), filePath)
 }
 
-// embeddedRecipeCacheDir returns the directory under the run store
-// where embedded recipes are materialised, or "" when no store dir is
-// configured (in which case embedded recipes are unavailable). Mirrors
-// store.ResolveStoreDir's git-style discovery so the cache lands
-// alongside the actual run store — a divergent fallback (e.g.
-// <workDir>/.iterion when ResolveStoreDir picked an ancestor's
-// .iterion) would create stale recipes in a directory the engine
-// never reads.
+// embeddedRecipeCacheDir returns the recipe cache the server reads.
 func (s *Server) embeddedRecipeCacheDir() string {
-	storeDir := s.resolvedStoreDir()
-	if storeDir == "" {
-		storeDir = filepath.Join(os.TempDir(), "iterion-embedded-recipes")
+	return store.RecipeCacheDir(s.recipeStoreDir())
+}
+
+// recipeStoreDir is the store directory the recipe cache is read under: the
+// run store, or a directory of its own under the OS temp dir for a server
+// configured with neither a store nor a work directory.
+func (s *Server) recipeStoreDir() string {
+	if storeDir := s.resolvedStoreDir(); storeDir != "" {
+		return storeDir
 	}
-	return filepath.Join(storeDir, "embedded-recipes")
+	return filepath.Join(os.TempDir(), "iterion-embedded-recipes")
 }
 
 // launchBundleDirFor is the bundle directory a file launch of
