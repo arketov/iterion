@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Global dispatch limit: popover - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="default,step,invalid,saving,saving-closed,failed,failed-closed,changed,stale,config-gone">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="quick-limits.css">
+<!-- Covers: ФТ-2, ФТ-3, ФТ-7, ФТ-8, ФТ-9, НФТ-1, НФТ-2, НФТ-3; ТЗ: spec/screen.md (состояния для макета 8, 10-15), spec/data-and-save.md -->
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-err" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></symbol>
+</defs></svg>
+
+<div class="shell">
+<aside class="side" aria-label="Primary">
+  <div class="brand"><span class="mascot" aria-hidden="true"></span><span class="wm">ITERION</span><span class="caret" aria-hidden="true"></span></div>
+  <nav aria-label="Primary navigation">
+    <ul><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Home</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Runs</a></li></ul>
+    <div class="cap">Operate</div>
+    <ul><li><a href="#" aria-current="page"><svg class="i"><use href="#i-nav"/></svg>Board</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Dispatcher</a></li></ul>
+  </nav>
+  <div class="side-foot"><a href="#"><svg class="i"><use href="#i-nav"/></svg>Settings</a></div>
+</aside>
+
+<div class="app">
+  <header class="hdr"><h1>Board</h1><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage</button><button type="button" class="btn btn-primary">+ New issue</button></header>
+  <main class="page" id="main-content">
+    <div class="ctl">
+      <span class="pill pill-idle" data-show="default step invalid stale config-gone">dispatcher: idle</span>
+      <span class="pill pill-running" data-show="saving saving-closed failed failed-closed changed">dispatcher: running</span>
+      <div class="ctl-r">
+        <button type="button" class="btn btn-primary" data-show="default step invalid stale" aria-label="Start the dispatcher">▶ Start</button>
+        <button type="button" class="btn btn-primary" data-show="config-gone" aria-label="Start the dispatcher" title="Save a config in Settings first" disabled>▶ Start</button>
+        <button type="button" class="btn btn-secondary" data-show="saving saving-closed failed failed-closed changed" aria-label="Pause the dispatcher">⏸ Pause</button>
+        <button type="button" class="btn btn-danger" data-show="saving saving-closed failed failed-closed changed" aria-label="Stop the dispatcher">■ Stop</button>
+
+        <!-- The NEW element: chip + popover (LimitControl, global target) -->
+        <span class="anch">
+          <!-- chip per state -->
+          <button type="button" class="chip" data-show="default" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 1"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">1</span></button>
+          <button type="button" class="chip" data-show="step invalid" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">4</span></button>
+          <button type="button" class="chip" data-show="saving" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 2/4, 2 in use, saving"><span class="spin" aria-hidden="true"></span><span class="w">Limit</span><span class="v">2/4</span></button>
+          <button type="button" class="chip is-focus" data-show="saving-closed" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 2/4, 2 in use, saving"><span class="spin" aria-hidden="true"></span><span class="w">Limit</span><span class="v">2/4</span></button>
+          <button type="button" class="chip" data-show="failed" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 2/4, 2 in use, save failed" aria-describedby="d-fail"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">2/4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+          <button type="button" class="chip is-focus" data-show="failed-closed" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 2/4, 2 in use, save failed" aria-describedby="d-fail"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">2/4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+          <button type="button" class="chip" data-show="changed" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 2/6, 2 in use"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">2/6</span></button>
+          <button type="button" class="chip" data-show="stale" aria-haspopup="dialog" aria-expanded="true" aria-label="Global dispatch limit 4, settings not refreshed" aria-describedby="d-stale"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+          <button type="button" class="chip" data-show="config-gone" aria-haspopup="dialog" aria-expanded="true" aria-disabled="true" aria-label="Global dispatch limit, value unknown" aria-describedby="d-gone"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="w">Limit</span><span class="v">–</span></button>
+
+          <span class="sr-only" id="d-fail">Save failed: API error 400: manager: the dispatcher was started or stopped while the config was being applied; save again</span>
+          <span class="sr-only" id="d-stale">Couldn't refresh dispatcher settings: API error 502: Bad Gateway</span>
+          <span class="sr-only" id="d-gone">Save a config in Settings first</span>
+          <span class="tip tip-bot" role="tooltip" data-show="failed-closed"><span>Global dispatch limit</span><span>Save failed: API error 400: manager: the dispatcher was started or stopped while the config was being applied; save again</span></span>
+
+          <!-- value 1: minimum, "−" unavailable -->
+          <div class="pop" role="dialog" aria-labelledby="t1" data-show="default">
+            <h2 id="t1">Global dispatch limit</h2>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit" aria-disabled="true">−</button>
+              <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="1" aria-labelledby="t1" value="1">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit">Apply</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t2" data-show="step">
+            <h2 id="t2">Global dispatch limit</h2>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit">−</button>
+              <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="5" aria-labelledby="t2" value="5">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit">Apply</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t3" data-show="invalid">
+            <h2 id="t3">Global dispatch limit</h2>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit" aria-disabled="true">−</button>
+              <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-labelledby="t3" aria-invalid="true" aria-describedby="m3" value="">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <p class="msg msg-err" id="m3">Enter a whole number, 1 or more.</p>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit" aria-disabled="true">Apply</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t4" data-show="saving">
+            <h2 id="t4">Global dispatch limit</h2>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit" aria-disabled="true">−</button>
+              <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="6" aria-labelledby="t4" value="6" readonly>
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit" aria-disabled="true">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Saving global dispatch limit" aria-disabled="true"><span class="spin" aria-hidden="true"></span>Saving…</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t5" data-show="failed">
+            <h2 id="t5">Global dispatch limit</h2>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit">−</button>
+              <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="6" aria-labelledby="t5" value="6">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <p class="note b-danger" role="alert"><svg class="i" aria-hidden="true"><use href="#i-err"/></svg><span>Save failed: API error 400: manager: the dispatcher was started or stopped while the config was being applied; save again</span></p>
+            <div class="pop-f"><button type="button" class="btn btn-primary is-focus" aria-label="Apply global dispatch limit">Apply</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t6" data-show="changed">
+            <h2 id="t6">Global dispatch limit</h2>
+            <p class="note b-info" aria-live="polite"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span>Saved limit changed to 6.</span></p>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit">−</button>
+              <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="5" aria-labelledby="t6" value="5">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit">Apply</button></div>
+          </div>
+
+          <div class="pop" role="dialog" aria-labelledby="t7" data-show="stale">
+            <h2 id="t7">Global dispatch limit</h2>
+            <p class="note b-danger"><svg class="i" aria-hidden="true"><use href="#i-err"/></svg><span>Couldn't refresh dispatcher settings: API error 502: Bad Gateway</span></p>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit">−</button>
+              <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="4" aria-labelledby="t7" value="4">
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit">Apply</button></div>
+          </div>
+
+          <!-- config reset from another tab while the popover is open -->
+          <div class="pop" role="dialog" aria-labelledby="t8" data-show="config-gone">
+            <h2 id="t8">Global dispatch limit</h2>
+            <p class="note b-warning"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Save a config in Settings first</span></p>
+            <div class="step">
+              <button type="button" class="btn btn-secondary" aria-label="Decrease global dispatch limit" aria-disabled="true">−</button>
+              <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="1" aria-valuemax="9007199254740991" aria-valuenow="5" aria-labelledby="t8" value="5" readonly>
+              <button type="button" class="btn btn-secondary" aria-label="Increase global dispatch limit" aria-disabled="true">+</button>
+            </div>
+            <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply global dispatch limit" aria-disabled="true">Apply</button></div>
+          </div>
+        </span>
+
+        <button type="button" class="btn btn-ghost" aria-label="Dispatcher settings">⚙ Settings</button>
+      </div>
+    </div>
+
+    <div class="filters"><input class="inp" type="search" placeholder="Search title / body / id…" aria-label="Search issues"><label>Sort <select class="inp"><option>Priority</option></select></label><label>Group <select class="inp"><option>No grouping</option></select></label><span class="count">2 issues</span></div>
+    <div class="board">
+      <div class="cols">
+        <section class="col" style="border-top-color:var(--color-board-ready)" aria-label="Ready">
+          <div class="col-h"><span class="col-l"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span><h2 class="col-name">Ready</h2></span><span class="col-r"><span>2</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span></span></div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out</button><div class="ic-m"><code>a41f09c2</code><span>· updated 4m ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Show the run cost on the board card</button><div class="ic-m"><code>7be2d114</code><span>· updated 1h ago</span></div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>

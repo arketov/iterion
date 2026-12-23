@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Column dispatch limit: popover - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="default,no-limit,zero,invalid,too-big,saving,failed,stale,changed,removed">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="quick-limits.css">
+<!-- Covers: ФТ-2, ФТ-4, ФТ-5, ФТ-8, ФТ-9, НФТ-1, НФТ-2, НФТ-3; ТЗ: spec/screen.md (состояния для макета 9-12, 14, 15; куда переходит фокус), spec/data-and-save.md -->
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="i-err" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></symbol>
+</defs></svg>
+
+<div class="shell">
+<aside class="side" aria-label="Primary">
+  <div class="brand"><span class="mascot" aria-hidden="true"></span><span class="wm">ITERION</span><span class="caret" aria-hidden="true"></span></div>
+  <nav aria-label="Primary navigation">
+    <ul><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Home</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Runs</a></li></ul>
+    <div class="cap">Operate</div>
+    <ul><li><a href="#" aria-current="page"><svg class="i"><use href="#i-nav"/></svg>Board</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Dispatcher</a></li></ul>
+  </nav>
+  <div class="side-foot"><a href="#"><svg class="i"><use href="#i-nav"/></svg>Settings</a></div>
+</aside>
+
+<div class="app">
+  <header class="hdr"><h1>Board</h1><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage</button><button type="button" class="btn btn-primary">+ New issue</button></header>
+  <main class="page" id="main-content">
+    <div class="ctl">
+      <span class="pill pill-idle">dispatcher: idle</span>
+      <div class="ctl-r">
+        <button type="button" class="btn btn-primary">▶ Start</button>
+        <button type="button" class="chip" data-show="default no-limit zero invalid too-big saving failed changed removed" aria-label="Global dispatch limit 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">4</span></button>
+        <button type="button" class="chip" data-show="stale" aria-label="Global dispatch limit 4, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+        <button type="button" class="btn btn-ghost">⚙ Settings</button>
+      </div>
+    </div>
+    <div class="filters"><input class="inp" type="search" placeholder="Search title / body / id…" aria-label="Search issues"><label>Sort <select class="inp"><option>Priority</option></select></label><label>Group <select class="inp"><option>No grouping</option></select></label><span class="count">5 issues</span></div>
+
+    <div class="board">
+      <div class="cols">
+        <!-- not eligible, no saved limit: no chip -->
+        <section class="col" style="border-top-color:var(--color-board-backlog)" aria-label="Backlog">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Backlog"><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h2 class="col-name">Backlog</h2></span><span class="col-r"><span>2</span><button type="button" class="iconbtn" aria-label="Manage Backlog column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Group swimlanes by repository</button><div class="ic-m"><code>a8061fbc</code><span>· updated 6d ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Export the board as JSON</button><div class="ic-m"><code>1c84b7d2</code><span>· updated 8d ago</span></div></div>
+          </div>
+        </section>
+
+        <!-- eligible column with the popover -->
+        <section class="col" style="border-top-color:var(--color-board-ready)" aria-label="Ready">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Ready"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span>
+              <h2 class="col-name" data-show="default no-limit zero invalid saving failed stale changed removed">Ready</h2>
+              <h2 class="col-name" data-show="too-big" title="Ready for the platform team: security review, rollback window and release sign-off agreed">Ready for the platform team: security review, rollback window and release sign-off agreed</h2></span>
+            <span class="col-r"><span>2</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+              <span class="anch">
+                <button type="button" class="chip" data-show="default invalid too-big" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span></button>
+                <button type="button" class="chip" data-show="removed" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span></button>
+                <button type="button" class="chip" data-show="no-limit" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: no limit"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">no limit</span></button>
+                <button type="button" class="chip" data-show="zero" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: closed"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">closed</span></button>
+                <button type="button" class="chip" data-show="saving" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: 4, saving"><span class="spin" aria-hidden="true"></span><span class="v">4</span></button>
+                <button type="button" class="chip" data-show="failed" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: 4, save failed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+                <button type="button" class="chip" data-show="stale" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: 4, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+                <button type="button" class="chip" data-show="changed" aria-haspopup="dialog" aria-expanded="true" aria-label="Dispatch limit for Ready: closed"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">closed</span></button>
+
+                <div class="pop" role="dialog" aria-labelledby="t1" data-show="default">
+                  <h2 id="t1">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="4" aria-labelledby="t1" value="4">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t2" data-show="no-limit">
+                  <h2 id="t2">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready" aria-disabled="true">−</button>
+                    <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-labelledby="t2" value="" disabled>
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready" aria-disabled="true">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready" checked style="outline:2px solid var(--color-focus-ring);outline-offset:2px">No limit</label>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t3" data-show="zero">
+                  <h2 id="t3">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready" aria-disabled="true">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="0" aria-labelledby="t3" aria-describedby="m3" value="0">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <p class="msg" id="m3">0 closes the column.</p>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t4" data-show="invalid">
+                  <h2 id="t4">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready" aria-disabled="true">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-labelledby="t4" aria-invalid="true" aria-describedby="m4" value="abc">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <p class="msg msg-err" id="m4">Enter a whole number, 0 or more.</p>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready" aria-disabled="true">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t5" data-show="too-big">
+                  <h2 id="t5">Dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed" aria-disabled="true">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-labelledby="t5" aria-invalid="true" aria-describedby="m5" value="9007199254740992">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready for the platform team: security review, rollback window and release sign-off agreed">No limit</label>
+                  <p class="msg msg-err" id="m5">The limit can be at most 9007199254740991.</p>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed" aria-disabled="true">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t6" data-show="saving">
+                  <h2 id="t6">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready" aria-disabled="true">−</button>
+                    <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="6" aria-labelledby="t6" value="6" readonly>
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready" aria-disabled="true">+</button>
+                  </div>
+                  <label class="nolimit is-off"><input type="checkbox" aria-label="No limit for Ready" aria-disabled="true">No limit</label>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Saving dispatch limit for Ready" aria-disabled="true"><span class="spin" aria-hidden="true"></span>Saving…</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t7" data-show="failed">
+                  <h2 id="t7">Dispatch limit for Ready</h2>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready">−</button>
+                    <input class="inp" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="6" aria-labelledby="t7" value="6">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <p class="note b-danger" role="alert"><svg class="i" aria-hidden="true"><use href="#i-err"/></svg><span>Save failed: API error 400: manager: the dispatcher was started or stopped while the config was being applied; save again</span></p>
+                  <div class="pop-f"><button type="button" class="btn btn-primary is-focus" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t8" data-show="stale">
+                  <h2 id="t8">Dispatch limit for Ready</h2>
+                  <p class="note b-danger"><svg class="i" aria-hidden="true"><use href="#i-err"/></svg><span>Couldn't refresh dispatcher settings: API error 502: Bad Gateway</span></p>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="4" aria-labelledby="t8" value="4">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+
+                <div class="pop" role="dialog" aria-labelledby="t9" data-show="changed">
+                  <h2 id="t9">Dispatch limit for Ready</h2>
+                  <p class="note b-info" aria-live="polite"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span>Saved limit changed to 0 (closed).</span></p>
+                  <div class="step">
+                    <button type="button" class="btn btn-secondary" aria-label="Decrease dispatch limit for Ready">−</button>
+                    <input class="inp is-focus" type="text" inputmode="numeric" role="spinbutton" aria-valuemin="0" aria-valuemax="9007199254740991" aria-valuenow="5" aria-labelledby="t9" value="5">
+                    <button type="button" class="btn btn-secondary" aria-label="Increase dispatch limit for Ready">+</button>
+                  </div>
+                  <label class="nolimit"><input type="checkbox" aria-label="No limit for Ready">No limit</label>
+                  <div class="pop-f"><button type="button" class="btn btn-primary" aria-label="Apply dispatch limit for Ready">Apply</button></div>
+                </div>
+              </span>
+              <button type="button" class="iconbtn" aria-label="Manage Ready column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span>
+          </div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out</button><div class="ic-m"><code>a41f09c2</code><span>· updated 4m ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Show the run cost on the board card</button><div class="ic-m"><code>7be2d114</code><span>· updated 1h ago</span></div></div>
+          </div>
+        </section>
+
+        <!-- not eligible, saved limit 2; "removed": No limit was applied, the chip is gone -->
+        <section class="col" style="border-top-color:var(--color-board-in-progress)" aria-label="In progress">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in In progress"><span class="dot" style="background:var(--color-board-in-progress)" aria-hidden="true"></span><h2 class="col-name">In progress</h2></span>
+            <span class="col-r"><span>1</span>
+              <span class="anch" data-show="default no-limit zero invalid too-big saving failed changed"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span></button></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button></span>
+              <button type="button" class="iconbtn" data-show="default no-limit zero invalid too-big saving failed stale changed" aria-label="Manage In progress column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+              <button type="button" class="iconbtn is-focus" data-show="removed" aria-label="Manage In progress column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Rotate the deploy token without downtime</button><div class="ic-m"><code>0d5c41aa</code><span>· updated 8m ago</span></div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>
