@@ -258,6 +258,11 @@ export default function LimitControl({
             reason={reason}
             hint={open ? null : <HintLines lines={[title, ...said]} />}
             description={said.join(" ")}
+            // Radix names the open popover here. Beside aria-haspopup, axe
+            // cannot decide that pair and reports it for review; haspopup
+            // and expanded already say there is a window and whether it is
+            // open.
+            aria-controls={undefined}
           >
             <button
               type="button"
