@@ -1249,7 +1249,10 @@ the folder untouched and says why in `files.skip_reason` when:
 - the recorded pre-boundary cannot stand for the state the pivot started from:
   the pivot ran again later without captures, in a newer iteration or another
   pass of an outer loop, or the first execution of that iteration had none, so
-  the marker was written after it;
+  the marker was written after it. A later execution without captures that the
+  log cannot tie to the marker's pass counts as another one: it records no
+  iteration number, or no `iteration_path` while two loops count the pivot's
+  iteration;
 - the event log cannot be read, so the stretches are unknown.
 
 Otherwise the restore goes ahead from what was recorded, and a change made
