@@ -502,3 +502,12 @@ title: Источники ТЗ — ответчик llm_or_human
 - Завершение процесса CLI в контейнере по записанному идентификатору при остановке потока — `pkg/backend/delegate/claude_code_sandbox_kill.go`.
 - Узел со слотом и `session: persist`: идентификатор сессии из вызова, который задал вопрос, определяет сессию форка; режим `session:` читателю не нужен — [дайджест](answerer-digest.md), «claude_code: как читать без запуска CLI».
 - Отдельные документы iterion: сессия при паузе и восстановление из упаковки — `docs/adr/089-session-persist.md`; политика окружающего контекста — `docs/adr/119-ambient-context-policy.md`; песочница и привязанный каталог сессий — `docs/sandbox.md`; реестр возможностей — `docs/backend-capability-registry.md`.
+
+## Часть 13 — пользовательская документация
+
+- Действие `board.issue.comment` с параметрами `id` и `body` под возможностью `board.comment` — `docs/dsl.md`, `docs/adr/151-board-actions-behind-the-action-seam.md`.
+- `iterion inspect --run-id <id> --events`, `--json`, `--store-dir` и выбор локального хранилища без флага — `docs/cli-reference.md`; список событий в JSON-выводе лежит под ключом `events` — `pkg/cli`.
+- `{{run.id}}` в шаблонах — `docs/dsl.md`; `language: py` исполняется как `python3 -I`, а ссылка в скрипте подставляется JSON-литералом — `pkg/backend/model`.
+- Фикстуры `e2e/testdata` компилируются по явному перечню — тесты в `e2e`; проверка форматирования обходит только `bots` и `examples` — `Taskfile.yml`.
+- Каждый блок `iter` в документации компилируется тестами, поэтому пример с новыми полями приведён блоком `text` — `pkg/dsl/ir`.
+- `claude_code` заморожен, новая ячейка реестра у него может быть только `typed-refused` — `docs/adr/178-claw-is-the-only-harness.md`, проверка в `pkg/backend/backendcaps`.

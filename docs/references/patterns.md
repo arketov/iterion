@@ -307,7 +307,7 @@ workflow gated:
 
 **Key points:**
 - `interaction: human` (default for human nodes) always pauses for input
-- Use `interaction: llm_or_human` to let an LLM auto-answer when confident
+- Use `interaction: llm_or_human` to let an LLM auto-answer when confident and hand the rest to a person. An auto-answer is not an approval: keep `interaction: human` for a gate that only a person may open ([what it is good for](../human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not))
 - Resume paused workflows with `iterion resume --run-id <id> --file f.bot --answers-file answers.json`
 
 ---

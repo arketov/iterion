@@ -533,6 +533,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/features/llm-or-human-answerer/spec/migration.md`](../features/llm-or-human-answerer/spec/migration.md) | Миграция и обратная совместимость — каталог… | Часть 11 ТЗ. | — |
 | [`docs/features/llm-or-human-answerer/spec/open-questions.md`](../features/llm-or-human-answerer/spec/open-questions.md) | Открытые вопросы ТЗ — ответчик llm_or_human | Здесь собраны вопросы, по которым ТЗ принимает значение по умолчанию. | — |
 | [`docs/features/llm-or-human-answerer/spec/sources.md`](../features/llm-or-human-answerer/spec/sources.md) | Источники ТЗ — ответчик llm_or_human | Каждое утверждение ТЗ о том, как iterion работает сегодня, проверено чтением… | — |
+| [`docs/features/llm-or-human-answerer/spec/user-docs.md`](../features/llm-or-human-answerer/spec/user-docs.md) | Пользовательская документация — раздел… | Часть 13 ТЗ. | — |
 | [`docs/features/weeek-board-sync/Index.md`](../features/weeek-board-sync/Index.md) | Интеграция iterion с task-менеджером WEEEK | Необязательная (выключена по умолчанию) синхронизация выбранной доски… | — |
 | [`docs/features/weeek-board-sync/design/Index.md`](../features/weeek-board-sync/design/Index.md) | Макеты — интеграция с WEEEK | Заменено v2: макеты описывают экран v1 (выбор доски, карта по идентификаторам… | — |
 | [`docs/features/weeek-board-sync/requirements/Index.md`](../features/weeek-board-sync/requirements/Index.md) | Требования — интеграция с WEEEK | Статус: зафиксировано 11-11-2026 | — |

@@ -507,7 +507,12 @@ The citations, per cell that is not self-evident from the table:
   `delegate_*`-at-$0 risk) and sandbox are wired at best and unproven:
   unknown. ask_user is prompt-fallback only — no tool ever reaches the
   CLI — so the async pair is refused (C267) and the sync form warned
-  (C271): the node runs to completion without ever pausing.
+  (C271): the node never pauses. On these two, as on `codex` and
+  `opencode`, a node under `llm` or `llm_or_human` is also checked at run
+  time: it records `ask_channel_unavailable`, and fails before the CLI
+  starts when its prompt names `ask_user`, unless
+  `on_ask_channel_missing: warn`
+  ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
 - **`{{outputs.*}}` / `{{run.*}}`.** The resolver is engine-side — the
   executor substitutes templates before any backend sees the prompt
   (`pkg/backend/model/executor_template.go`), one resolver for seven
@@ -3174,6 +3179,24 @@ narrowing the child, and the resolution reported in the tool result, while a
 `tools: []` agent reads nothing. Last verdict: see the ledger
 (`e2e/testdata/live/ledger.json`).
 
+#### The answerer on a `claude_code` node
+
+For a node with `interaction: llm` or `llm_or_human`
+([human in the loop](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)):
+
+- **No `agent` answerer.** `interaction_context: agent` is lowered to
+  `digest` without tools, with `interaction_context_degraded`, reason
+  `backend_unsupported`. Route the node to `claw` for an answerer that reads
+  the code.
+- **`digest` has history.** It reads the asking session's CLI file on the
+  host; no CLI is started. A file that is absent or unreadable marks the
+  answer `history_unavailable`.
+- **The `ask_user` channel can be missing**: outside a sandbox when no
+  `iterion` binary is found (`no_iterion_binary`), inside one without the
+  ask-user endpoint or run token (`sandbox_endpoint_missing`). The node then
+  records `ask_channel_unavailable` and, when its prompt names `ask_user`,
+  fails with `CAPABILITY_UNSUPPORTED` unless `on_ask_channel_missing: warn`.
+
 ### `codex`
 
 > 🧱 **Legacy bridge.** `codex` is deprecated: it retires in the v8 pruning
@@ -3417,6 +3440,22 @@ One thing it does **not** let through: `tools:` is the single node field
 iterion never expands — `model:`, `backend:`, `command:` and `timeout:`
 all go through `${VAR}` substitution, this one reaches the registry
 verbatim. A `${VAR}` entry can therefore only fail, and C135 says so.
+
+#### The answerer at `interaction_context: agent`
+
+`claw` is the one backend whose answerer reads the working copy
+([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context)):
+
+- It holds `read_file`, `grep` and `glob`, narrowed to the node's `tools:`
+  list; there is no listing tool, `glob` does that. A node with no `tools:`
+  list gets an answerer with no tools.
+- Its history is the asking node's conversation as it stood at the question,
+  read without being changed — not the `session: persist` envelope. A
+  question that carries no readable conversation (the JSON fallback
+  protocol, a snapshot that did not cross a sandbox) is lowered with
+  `no_transcript`.
+- It runs where the node runs, on the node's route and credential, under the
+  node's permission rules.
 
 ### xAI Grok (`model: "xai/…"`)
 
