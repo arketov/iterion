@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { GripVertical, MoreVertical } from "lucide-react";
 
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -63,6 +63,8 @@ interface ColumnProps {
   // onReorderColumn fires when another column header is dropped onto this
   // one: move `dragged` to this column's position.
   onReorderColumn?: (dragged: string, target: string) => void;
+  // A control shown in the header, between the counts and the options menu.
+  headerSlot?: ReactNode;
 }
 
 export function Column({
@@ -93,7 +95,11 @@ export function Column({
   onDeleteColumn,
   onMoveColumn,
   onReorderColumn,
+  headerSlot,
 }: ColumnProps) {
+  // With a control in it the header gives way in this order: the title, then the
+  // control's text; the counts, marks and the menu button keep their size.
+  const slotted = !!headerSlot;
   const [dragOver, setDragOver] = useState(false);
   // Set by the menu item that opens a dialog: the dialog focuses its own field,
   // and the closing menu must not pull the focus back behind it.
@@ -149,7 +155,8 @@ export function Column({
       }}
     >
       <div
-        className="px-3 py-2 border-b border-border-default flex items-center justify-between text-xs"
+        data-column-header=""
+        className={`px-3 py-2 border-b border-border-default flex items-center justify-between text-xs ${slotted ? "gap-2" : ""}`}
         // The header is the drag handle for column reorder. Made
         // draggable only for manageable columns; the grip icon signals it.
         draggable={manageable && !!onReorderColumn}
@@ -159,7 +166,9 @@ export function Column({
           e.dataTransfer.effectAllowed = "move";
         }}
       >
-        <span className="flex items-center gap-2 min-w-0">
+        {/* Slotted, the title counts for nothing in this group's own width
+            and takes what the right side leaves. */}
+        <span className={`flex items-center gap-2 ${slotted ? "flex-1" : "min-w-0"}`}>
           {manageable && onReorderColumn && (
             <GripVertical
               className="h-3.5 w-3.5 shrink-0 text-fg-muted cursor-grab"
@@ -183,11 +192,15 @@ export function Column({
             style={{ backgroundColor: color }}
             aria-hidden="true"
           />
-          <span className="font-semibold uppercase tracking-wide text-fg-default truncate">
+          <span
+            className={`font-semibold uppercase tracking-wide text-fg-default truncate ${slotted ? "w-0 flex-1" : ""}`}
+          >
             {display}
           </span>
         </span>
-        <span className="text-fg-muted flex items-center gap-1">
+        <span
+          className={`text-fg-muted flex items-center gap-1 ${slotted ? "min-w-0 whitespace-nowrap" : ""}`}
+        >
           {selCount > 0 && (
             <span className="text-accent-text font-medium">{selCount} sel ·</span>
           )}
@@ -204,6 +217,7 @@ export function Column({
               <span className="sr-only">terminal column</span>
             </>
           )}
+          {headerSlot}
           {manageable && (onEditColumn || onDeleteColumn || onMoveColumn || onCreateCard) && (
             <Popover
               align="end"
@@ -213,7 +227,8 @@ export function Column({
                   variant="ghost"
                   label={`Manage ${display} column`}
                   tooltip="Column options"
-                  className="ml-1"
+                  className={slotted ? "ml-1 shrink-0" : "ml-1"}
+                  data-column-options=""
                   // Don't let the header's dragstart hijack a menu click.
                   draggable={false}
                   onDragStart={(e) => e.preventDefault()}

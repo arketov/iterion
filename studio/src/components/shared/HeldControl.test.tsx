@@ -77,4 +77,70 @@ describe("HeldControl", () => {
     expect(document.activeElement).toBe(node);
     expect(node.getAttribute("aria-disabled")).toBe("true");
   });
+
+  it("describes the control apart from why it is held, held or not", () => {
+    const tree = (reason: string | null) => (
+      <HeldControl reason={reason} hint="Said on hover" description="Said of the control">
+        <button type="button">Go</button>
+      </HeldControl>
+    );
+    const described = () =>
+      document.getElementById(control().getAttribute("aria-describedby") ?? "")?.textContent;
+    const { rerender } = render(tree(null));
+    expect(control().getAttribute("aria-disabled")).toBeNull();
+    expect(described()).toBe("Said of the control");
+    act(() => control().focus());
+    expect(screen.getByRole("tooltip").textContent).toBe("Said on hover");
+
+    rerender(tree("not yet"));
+    expect(control().getAttribute("aria-disabled")).toBe("true");
+    expect(described()).toBe("Said of the control");
+  });
+
+  it("does not let the hint become the description of a control that has none", () => {
+    render(
+      <HeldControl reason={null} hint="Said on hover" description="">
+        <button type="button">Go</button>
+      </HeldControl>,
+    );
+    act(() => control().focus());
+    expect(screen.getByRole("tooltip").textContent).toBe("Said on hover");
+    expect(control().getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("shows no tooltip for a null hint, the control still held and described", () => {
+    render(
+      <HeldControl reason="not yet" hint={null}>
+        <button type="button">Go</button>
+      </HeldControl>,
+    );
+    act(() => control().focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.getElementById(control().getAttribute("aria-describedby") ?? "")?.textContent).toBe("not yet");
+  });
+
+  // A popover trigger hands its props and its ref to what it wraps.
+  it("hands a trigger's props and ref to the control, beside the control's own", () => {
+    const seen: string[] = [];
+    let node: HTMLElement | null = null;
+    render(
+      <HeldControl
+        reason={null}
+        ref={(el) => {
+          node = el;
+        }}
+        aria-expanded={false}
+        onClick={() => seen.push("trigger")}
+      >
+        <button type="button" data-own="kept" onClick={() => seen.push("own")}>
+          Go
+        </button>
+      </HeldControl>,
+    );
+    expect(node).toBe(control());
+    expect(control().getAttribute("aria-expanded")).toBe("false");
+    expect(control().getAttribute("data-own")).toBe("kept");
+    act(() => control().click());
+    expect(seen).toEqual(["own", "trigger"]);
+  });
 });
