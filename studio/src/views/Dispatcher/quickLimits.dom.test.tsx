@@ -71,6 +71,13 @@ afterEach(() => {
 /** Delivers the answers due within `ms`; no poll falls due under 2000. */
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
+/** The page draws the bar once it has its snapshot, and the bar asks for what
+ *  its chip shows only once it is drawn: one step for each. */
+async function openPage() {
+  await advance(10);
+  await advance(10);
+}
+
 function savedLimit(limit: number) {
   const cfg = k1();
   cfg.agent!.max_concurrent = limit;
@@ -98,7 +105,7 @@ async function saveSettings() {
 describe("the global limit on the Dispatcher page", () => {
   it("TC-44 shows the saved limit and takes a saved form's at once", async () => {
     const server = mount();
-    await advance(10);
+    await openPage();
     expect(screen.getByText("Limit 3")).toBeTruthy();
     expect(screen.queryAllByRole("button", { name: /^Dispatch limit for / })).toHaveLength(0);
 
@@ -119,7 +126,7 @@ describe("the global limit on the Dispatcher page", () => {
         <DispatcherView />
       </QueryClientProvider>,
     );
-    await advance(10);
+    await openPage();
     expect(screen.getByText("Limit –")).toBeTruthy();
 
     server.config = savedLimit(5);
