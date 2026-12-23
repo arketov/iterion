@@ -262,13 +262,18 @@ func (c *Dispatcher) serveRetryNow(w http.ResponseWriter, r *http.Request) {
 // "given_up","state"}; 404 when the issue has no pending retry; 409 when there
 // is no state to file the card under or the board refuses the move; 502 when
 // the tracker fails; 503 when the request was cancelled or timed out before
-// the dispatcher answered.
+// the dispatcher answered, and 503 native_store_busy when the move ran out of
+// wait for the board write lock (nothing was written, the entry stays queued).
 func (c *Dispatcher) serveRetryDrop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	state, err := c.GiveUpRetry(r.Context(), id)
 	switch {
 	case err == nil:
 		WriteJSON(w, http.StatusOK, map[string]string{"issue_id": id, "status": "given_up", "state": state})
+	case native.IsStoreBusy(err):
+		// The card move ran out of wait for the board lock: 503 native_store_busy,
+		// nothing written, the retry entry stays queued (the hold is lifted).
+		native.WriteStoreBusy(w, err)
 	case errors.Is(err, ErrRetryNotQueued):
 		WriteErr(w, http.StatusNotFound, err)
 	case errors.Is(err, ErrRetryNoFailedState):

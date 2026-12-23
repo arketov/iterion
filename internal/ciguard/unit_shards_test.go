@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -51,9 +52,12 @@ func TestUnitShardsRunEveryIndexAndPropagateSelectionFailure(t *testing.T) {
 		for _, selectionExit := range []int{0, 7} {
 			t.Run(fmt.Sprintf("shard%d/selection%d", index, selectionExit), func(t *testing.T) {
 				dir := t.TempDir()
+				// The quarantine call answers on its own branch, so RUN_ARGS keeps
+				// the partition's arguments (quarantine_gate_test.go owns the skip).
 				goScript := `#!/bin/sh
 case "$1" in
   run)
+    case "$*" in *./scripts/ci/testquarantine*) printf '%s\n' '^TestQuarantined$'; exit 0 ;; esac
     printf '%s\n' "$@" > "$RUN_ARGS"
     printf '%s\n' "` + chosen + `"
     exit "$SELECTION_EXIT"
@@ -107,9 +111,11 @@ esac
 					t.Fatalf("selection %v does not match matrix %v", selection, indices)
 				}
 				skip, err := regexp.Compile(flagValue(selection, "-skip"))
-				if err != nil || !skip.MatchString("github.com/arketov/iterion/e2e") || skip.MatchString("github.com/arketov/iterion/pkg/e2ehelpers") {
+				if err != nil || !skip.MatchString("github.com/arketov/iterion/e2e") || slices.ContainsFunc([]string{"pkg/e2ehelpers", "pkg/x/e2e", "studio/e2e"}, func(other string) bool { return skip.MatchString("github.com/arketov/iterion/" + other) }) {
 					t.Fatalf("the partition does not exclude exactly the e2e package, which test-e2e owns: %v", selection)
 				}
+				// native_exec_runner_test.go holds the Bubblewrap-driven
+				// packages out of this partition and into test-native-exec.
 				weights := flagValue(selection, "-weights")
 				if _, err := os.Stat(filepath.Join("..", "..", weights)); err != nil {
 					t.Fatalf("the unit weights table %s is not committed: %v", weights, err)
@@ -164,8 +170,67 @@ func TestUnitOneTimeStepsRunOnAShardThatExists(t *testing.T) {
 	}
 }
 
+// unitLegOverheadMinutes is what a test-unit leg spends BEFORE its `Unit
+// tests` step on the scale set, with margin: over the 335 successful ARC legs
+// of 2026-11-25 the slowest reached the step after 10.85 minutes (run
+// 45572758932, last shard, which also runs the freshness gate, gofmt, vet and
+// the census). The steps after it (the live e2e compile check and the post
+// steps, up to ~5.8 minutes) do not count: a hung step never reaches them.
+// The bound is on the step's start, not each package's: `go test -timeout`
+// counts from each test binary's own start, so a package whose binary starts
+// later than the ceiling minus the timeout minus this setup can still be cut
+// bare (run 45572758932, pkg/runview, ~4.4 minutes into the step).
+const unitLegOverheadMinutes = 15
+
+// The leg's job ceiling must leave the `go test -timeout` its own room: a
+// package that runs to that per-package bound panics with a goroutine dump
+// naming the hung test, while a job cut by `timeout-minutes` reports a bare
+// cancellation and turns `test` red with nothing to read. With setup on a
+// loaded pool, a 30-minute ceiling cut legs whose every package was still
+// within its 25 minutes (runs 45652256463 and 45663630605). The ceiling also
+// stays under the heavy legs', since test-unit is the light layer's fast
+// signal. The rule covers test-unit only;
+// test-native-exec, whose plain and race runs sit back to back under a
+// 30-minute ceiling, does not meet it. The floor holds for a package that
+// starts with the step; one whose binary starts later in the step has less
+// room, so the rule keeps the step's start inside the bound, not every
+// package's.
+func TestUnitLegCeilingLeavesThePackageTimeoutRoom(t *testing.T) {
+	job := unitJob(t)
+	var step string
+	for _, candidate := range job.Steps {
+		if strings.Contains(candidate.Run, "./scripts/ci/testshards") {
+			step = candidate.Run
+		}
+	}
+	timeout, err := time.ParseDuration(goTestTimeout(t, "test-unit", step))
+	if err != nil {
+		t.Fatalf("test-unit's go test -timeout is not a duration: %v", err)
+	}
+	floor := int(timeout.Minutes()) + unitLegOverheadMinutes
+	if job.TimeoutMinutes < floor {
+		t.Errorf("test-unit's job ceiling is %d minutes, under its go test -timeout (%s) plus the %d minutes a leg spends outside that step on the scale set: the job is cancelled before a hung package can panic and name itself", job.TimeoutMinutes, timeout, unitLegOverheadMinutes)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			TimeoutMinutes int `yaml:"timeout-minutes"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(mustRead(t, workflowPaths[0]), &wf); err != nil {
+		t.Fatal(err)
+	}
+	race, ok := wf.Jobs["race-shard"]
+	if !ok || race.TimeoutMinutes == 0 {
+		t.Fatal("tests.yml has no race-shard job with a timeout-minutes")
+	}
+	if job.TimeoutMinutes >= race.TimeoutMinutes {
+		t.Errorf("test-unit's job ceiling (%d minutes) reaches race-shard's (%d): the light layer's fast signal must stay under the heavy legs' bound", job.TimeoutMinutes, race.TimeoutMinutes)
+	}
+}
+
 type unitJobShape struct {
-	Strategy struct {
+	TimeoutMinutes int `yaml:"timeout-minutes"`
+	Strategy       struct {
 		FailFast *bool            `yaml:"fail-fast"`
 		Matrix   map[string][]int `yaml:"matrix"`
 	} `yaml:"strategy"`

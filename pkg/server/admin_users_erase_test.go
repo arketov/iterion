@@ -151,7 +151,7 @@ func TestAdminEraseUser(t *testing.T) {
 	if lines := f.tenantEvents(t, f.user.ActiveTeamID, "pat.created", 1); len(lines) != 1 {
 		t.Fatalf("the mint wrote %d audit line(s), want 1", len(lines))
 	}
-	if err := f.push.Upsert(ctx, &webpush.Subscription{TenantID: "ta", UserID: userID, Endpoint: "https://push.example/one", P256dh: "k", Auth: "a"}); err != nil {
+	if _, err := f.push.Upsert(ctx, &webpush.Subscription{TenantID: "ta", UserID: userID, Endpoint: "https://push.example/one", P256dh: "k", Auth: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	digest, ok := f.svc.SubjectDigest(fixtureEmail)
@@ -390,9 +390,9 @@ func TestAdminEraseUser(t *testing.T) {
 	})
 
 	t.Run("nothing of the account signs in or mints again", func(t *testing.T) {
-		// An access token is stateless until its own expiry, as after a
-		// disable; what reads the account refuses it — a mint, a switch,
-		// a refresh — and nothing signs the account in again.
+		// An access token stands only while its account does: the identity
+		// middleware refuses it on every request, a refresh token refreshes
+		// nothing, and nothing signs the account in again.
 		if code, _, body := f.call(t, http.MethodPost, "/api/me/tokens", f.user.AccessToken, `{"name":"after"}`); code != http.StatusUnauthorized {
 			t.Fatalf("a mint with an access token of the erased account: %d %s, want 401", code, body)
 		}

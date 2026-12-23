@@ -35,7 +35,7 @@ import (
 // config pins under forge_token.
 func enableProjectBotRepo(t *testing.T, s *Server, base string) (forge.ProvisionResult, string) {
 	t.Helper()
-	ctx := superAdminCtx()
+	ctx := liveSuperAdminCtx(t, s)
 	w := httptest.NewRecorder()
 	s.handleAdminRegisterForgeOAuthApp(w, forgeReq(ctx, "POST", "/api/admin/forge/oauth-apps",
 		`{"provider":"gitlab","forge_base_url":"`+base+`","client_id":"cid","client_secret":"csecret","webhook_base_url":"https://iterion.fabrique.example/"}`, ""))
@@ -72,19 +72,24 @@ func pinSecretElsewhere(t *testing.T, s *Server, secID string) {
 	t.Helper()
 	ctx := store.WithTenant(context.Background(), "t1")
 	pins := map[string]string{"forge_token": secID}
-	if err := s.validateSecretOverrides(ctx, "t1", pins); err != nil {
-		t.Fatalf("the managed secret is refused as an operator pin, the class does not exist: %v", err)
+	other := webhooks.Config{
+		ID: "wh-other", TenantID: "t1", Provider: webhooks.ProviderGitLab, TokenHash: "hash-other", Enabled: true,
+		SecretOverrides: pins,
 	}
-	if err := s.webhookConfigs.Create(ctx, webhooks.Config{
-		ID: "wh-other", TenantID: "t1", TokenHash: "hash-other", Enabled: true,
-		SecretOverrides: map[string]string{"forge_token": secID},
-	}); err != nil {
+	if err := s.validateSecretOverrides(ctx, "t1", pins, s.webhookOverrideLane(ctx, other)); err != nil {
+		t.Fatalf("the managed secret is refused as an operator pin on a webhook of its forge, the class does not exist: %v", err)
+	}
+	if err := s.webhookConfigs.Create(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.cfg.TriggerStore.Create(ctx, trigger.Subscription{
-		ID: "sub-other", TenantID: "t1", BotID: "review-pr", Enabled: true,
+	sub := trigger.Subscription{
+		ID: "sub-other", TenantID: "t1", BotID: "review-pr", Repo: "group/api", Enabled: true,
 		SecretOverrides: map[string]string{"forge_token": secID},
-	}); err != nil {
+	}
+	if err := s.validateSecretOverrides(ctx, "t1", sub.SecretOverrides, s.triggerOverrideLane(ctx, sub)); err != nil {
+		t.Fatalf("the managed secret is refused as an operator pin on a subscription of its repository, the class does not exist: %v", err)
+	}
+	if err := s.cfg.TriggerStore.Create(ctx, sub); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -92,7 +97,7 @@ func pinSecretElsewhere(t *testing.T, s *Server, secID string) {
 func disableRepo(t *testing.T, s *Server, integrationID string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	r := forgeReq(superAdminCtx(), "DELETE", "/api/teams/t1/forge/repo-bots/"+integrationID, "", "t1")
+	r := forgeReq(liveSuperAdminCtx(t, s), "DELETE", "/api/teams/t1/forge/repo-bots/"+integrationID, "", "t1")
 	r.SetPathValue("integration_id", integrationID)
 	s.handleDisableForgeRepoBots(w, r)
 	return w

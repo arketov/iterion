@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Spinner } from "@/components/ui/Spinner";
 import { errorMessage } from "@/lib/errorHints";
+import { WeeekPointer } from "@/views/Board/weeek/boardEntry";
 import { useConfirm } from "@/hooks/useConfirm";
 import { listForgeConnections } from "@/api/forgeConnections";
 import {
@@ -85,7 +86,7 @@ export default function ProjectBoardTab({
     const [owner, num] = project.split("/");
     const number = Number(num);
     if (!owner?.trim() || !Number.isInteger(number) || number <= 0) {
-      setErr("The board is <owner>/<number> — e.g. SocialGouv/203.");
+      setErr("The board is <owner>/<number> — e.g. iterion-cloud/1.");
       return;
     }
     const { map, error } = parseStatusMap(statusMap);
@@ -151,6 +152,8 @@ export default function ProjectBoardTab({
         </p>
       </div>
 
+      <WeeekPointer />
+
       {err && (
         <InlineBanner tone="danger" layout="inline">
           {err}
@@ -177,7 +180,7 @@ export default function ProjectBoardTab({
                     size="md"
                     value={project}
                     onChange={(e) => setField("project")(e.target.value)}
-                    placeholder="SocialGouv/203"
+                    placeholder="iterion-cloud/1"
                     required
                   />
                 </label>

@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/store"
 )
 
@@ -30,7 +31,7 @@ func (e *Engine) prepareCorrectionAccounting(ctx context.Context, r *store.Run) 
 	}
 	b := e.newRunBudget()
 	if b == nil {
-		b = &SharedBudget{logger: e.logger, startedAt: time.Now(), warningsEmitted: map[string]bool{}}
+		b = &SharedBudget{logger: e.logger, startedAt: activeclock.Now(), warningsEmitted: map[string]bool{}}
 	}
 	b.Restore(cp.BudgetTokensUsed, cp.BudgetCostUSD, cp.BudgetIterationsUsed, time.Duration(cp.BudgetElapsedNS), cp.BudgetUnpricedTokens, cp.BudgetUnpricedNodes, cp.BudgetUnreportedCalls)
 	a, err := newCorrectionAccounts(b, cp.CorrectionAccounting)

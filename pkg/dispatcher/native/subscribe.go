@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/arketov/iterion/internal/fswatch"
 	"github.com/fsnotify/fsnotify"
+	"github.com/arketov/iterion/internal/fswatch"
 )
 
 // eventTailer follows <root>/events.jsonl and invokes a listener for

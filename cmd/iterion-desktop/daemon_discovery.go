@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -249,6 +249,40 @@ func daemonAlive(pid int, url string) bool {
 	return true
 }
 
+// stopRegisteredDaemon asks the daemon a registry entry names to stop,
+// and only while the entry still describes a live daemon (daemonAlive,
+// checked right before the stop). A dead daemon leaves its entry behind,
+// and its pid may since belong to an unrelated process — another
+// project's daemon on Windows, any process on Unix — which a stop by pid
+// alone would reach.
+func stopRegisteredDaemon(info daemonInfo) error {
+	if !daemonAlive(info.PID, info.URL) {
+		return fmt.Errorf("no live daemon at pid=%d url=%s: %w, nothing stopped", info.PID, info.URL, errStaleRegistryEntry)
+	}
+	return requestDaemonStop(info.PID)
+}
+
+// requestDaemonStop is stopDaemonProcess; a variable so tests can stand in
+// a stop request the daemon refuses.
+var requestDaemonStop = stopDaemonProcess
+
+// errStaleRegistryEntry marks a registry entry that names no live daemon.
+// Any other stopRegisteredDaemon error comes from a live daemon that the
+// stop request did not reach.
+var errStaleRegistryEntry = errors.New("its registry entry is stale")
+
+// sameProjectDir reports whether a registry entry's recorded project is
+// the given one. encodeProjectDirKey maps distinct directories to one key
+// ("/a/b" and "/a-b"), so one registry file can hold another project's
+// entry. Windows paths compare case-insensitively.
+func sameProjectDir(recorded, projectDir string) bool {
+	a, b := filepath.Clean(recorded), filepath.Clean(projectDir)
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // activeRunsOnDaemon probes a daemon's HTTP surface for in-flight runs
 // and returns the count of entries with status=="running". Returns -1
 // on any probe failure so callers fall back to the safe path (don't
@@ -360,7 +394,7 @@ func projectKeyForStorePath(storePath string) (string, bool) {
 // decoded directory encodes back to exactly that key; otherwise a sibling
 // directory with the same stem would be returned.
 func projectDirFromKey(key string) string {
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		return decodeHashedWindowsProjectKey(key, dirExists)
 	}
 	return decodeUnixProjectKey(key)
@@ -529,12 +563,23 @@ func findDaemonForStorePath(storePath string) (string, bool) {
 	return "", false
 }
 
-// encodeProjectDirKey is the project key of store.EncodeWorkDirKey, so the
-// discovery file, the lock and the log file are named after the same key as
-// the project's store directory.
+// encodeProjectDirKey mirrors pkg/store/storedir.go's encodeWorkDirKey
+// without importing the store package (which would drag the runtime in
+// via init chains). Same encoding rules: forward + backward separators
+// become "-", colons too (Windows drive letters), and a leading "-" is
+// guaranteed so the result is a single safe filesystem component.
 //
 //	/home/user/work/<project>  ->  -home-user-work-<project>
-//	C:\users\u\<project>       ->  -C--users-u-<project>
+//	C:\users\u\<project>       ->  -C-users-u-<project>
+//
+// Keep this in sync with pkg/store/storedir.go if that encoding changes.
 func encodeProjectDirKey(absPath string) string {
-	return store.EncodeWorkDirKey(absPath)
+	p := filepath.ToSlash(absPath)
+	p = strings.ReplaceAll(p, `\`, "-")
+	p = strings.ReplaceAll(p, ":", "-")
+	p = strings.ReplaceAll(p, "/", "-")
+	if !strings.HasPrefix(p, "-") {
+		p = "-" + p
+	}
+	return p
 }

@@ -1,6 +1,6 @@
 # ADR-046 — Event-driven runs: a unified trigger spine (board events first)
 
-Status: **accepted (phases 1–4)** (2026-06-25) — shipped end-to-end, local +
+- **Status**: Accepted (phases 1–4) (2026-06-25) — shipped end-to-end, local +
 cloud-ready: the spine (`pkg/trigger` + `pkg/eventbus`); **board events**
 (board-mode promote); a **direct-mode launcher** over `runview.Service`;
 **run-completion chaining** (`run.finished`/`failed`/`cancelled`);
@@ -15,6 +15,7 @@ and manages every subscription by repo/by bot with a create form per source.
 Staged follow-ons: the forge *cutover* (spine becomes the forge launcher,
 inline path retired behind a parity flag), forge-derived subscription
 provisioning, and dispatcher `EngineRunner` convergence.
+- **Amended by**: [ADR-172](172-a-forge-delivery-is-routed-by-the-subscriptions-its-integration-projects.md)
 
 ## Context
 
@@ -81,7 +82,12 @@ A native-board card created/moved/labeled fires a bot **without** the 30s wait:
   `pkg/server/watch_coordinator.go`.
 - **Effect is "promote the card," never launch directly.**
   `NativeBoardEffect.Promote` stamps the matched card's `Bot`/`BotArgs` (and,
-  if the subscription names one, an eligible state). The dispatcher's existing
+  if the subscription names one, an eligible state). `BotArgs` are **merged,
+  not replaced**: the card's stored args stay, the subscription's vars
+  (reserved `__iterion_*` keys dropped) land over them, and the stored
+  reserved launch context is kept — a key the subscription does not set
+  survives the change of bot (`native.MergePromotedBotArgs`, shared by the
+  local and the cloud effect). The dispatcher's existing
   `tracker.Claim` stays the **sole launch authority** — so the event fast-path
   and the poll safety-net are **structurally unable to double-launch**, and the
   promote is idempotent (a card already pinned to the bot is left untouched, so

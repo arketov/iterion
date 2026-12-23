@@ -6,21 +6,25 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
-	"github.com/gofrs/flock"
+	"golang.org/x/sys/windows"
 )
 
-// tryStreamReadLock is the Windows counterpart of stream_lock_unix.go: an
-// existing reader-accessible lock file is probed with the very lock the
-// writers take (lock_windows.go: an OS LockFileEx lock, released when its
-// holder lets go or dies), never by reading a PID out of it. A held lock is
-// busy; a free one is returned owned, as flock is on Unix; a missing file is
-// quiescent and is never created here.
-//
-// (Fork-only. Upstream's Windows reader read a decimal PID from the lock file
-// and asked the OS whether it was alive; that protocol needs writers that
-// publish their PID into it, which the OS lock does not — an empty lock file
-// would read as "PID publication pending" forever.)
+// streamWriterLockRange is the byte range writers lock: gofrs/flock (behind
+// lockFile) takes LockFileEx on one byte at offset 0. A reader locks the same
+// range, or it would never conflict with a writer.
+const (
+	streamWriterLockOffset = 0
+	streamWriterLockLength = 1
+)
+
+// tryStreamReadLock takes the writers' own LockFileEx lock on the existing
+// lock file, as the Unix reader takes their flock: owned when free, busy
+// while a writer holds it. A reader never creates or removes the file. Its
+// handle shares read, write and delete, so a reader never makes a writer's
+// open or Unlock fail. The file's content is not read: a pid left there by
+// an older binary is not a lock.
 func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, error) {
 	before, e := os.Lstat(path)
 	if errors.Is(e, os.ErrNotExist) {
@@ -32,21 +36,64 @@ func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, erro
 	if !before.Mode().IsRegular() {
 		return nil, streamReadLockFailure, ErrRunDataIdentityChanged
 	}
-	fl := flock.New(path, flock.SetPermissions(filePerm))
-	ok, e := fl.TryLock()
+	nativePath, e := streamWindowsReadPath(path)
 	if e != nil {
 		return nil, streamReadLockFailure, e
 	}
-	if !ok {
-		return nil, streamReadLockBusy, fmt.Errorf("store: %s is locked by another process", label)
+	ptr, e := windows.UTF16PtrFromString(nativePath)
+	if e != nil {
+		return nil, streamReadLockFailure, e
 	}
-	current, e := os.Lstat(path)
-	if e != nil || !current.Mode().IsRegular() || !os.SameFile(before, current) {
-		err := errors.Join(e, fl.Unlock())
-		if err == nil {
-			err = ErrRunDataIdentityChanged
-		}
-		return nil, streamReadLockFailure, err
+	handle, e := windows.CreateFile(ptr, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if errors.Is(e, windows.ERROR_FILE_NOT_FOUND) || errors.Is(e, windows.ERROR_PATH_NOT_FOUND) {
+		return nil, streamReadLockQuiescent, nil
 	}
-	return &fileLock{fl: fl}, streamReadLockOwned, nil
+	if e != nil {
+		return nil, streamReadLockFailure, e
+	}
+	f := os.NewFile(uintptr(handle), path)
+	if f == nil {
+		return nil, streamReadLockFailure, errors.Join(ErrRunDataCapability, windows.CloseHandle(handle))
+	}
+	info, e := f.Stat()
+	if e != nil {
+		f.Close()
+		return nil, streamReadLockFailure, e
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, streamReadLockFailure, ErrRunDataIdentityChanged
+	}
+	if !os.SameFile(before, info) {
+		f.Close()
+		return nil, streamReadLockBusy, fmt.Errorf("store: %s lock file changed", label)
+	}
+	e = windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, streamWriterLockLength, 0, &windows.Overlapped{Offset: streamWriterLockOffset})
+	if errors.Is(e, windows.ERROR_LOCK_VIOLATION) || errors.Is(e, windows.ERROR_IO_PENDING) {
+		f.Close()
+		return nil, streamReadLockBusy, fmt.Errorf("store: %s writer active: %w", label, e)
+	}
+	if e != nil {
+		f.Close()
+		return nil, streamReadLockFailure, fmt.Errorf("store: %s read lock: %w", label, e)
+	}
+	return &streamWindowsReadLock{f: f}, streamReadLockOwned, nil
+}
+
+type streamWindowsReadLock struct {
+	f *os.File
+}
+
+func (l *streamWindowsReadLock) Unlock() error {
+	e := windows.UnlockFileEx(windows.Handle(l.f.Fd()), 0, streamWriterLockLength, 0, &windows.Overlapped{Offset: streamWriterLockOffset})
+	if e != nil {
+		e = fmt.Errorf("store: stream read unlock: %w", e)
+	}
+	return errors.Join(e, l.f.Close())
+}
+
+// Match Go's long-path support when calling the native sharing-aware opener.
+// The input is the already captured canonical store path, not a fresh alias.
+func streamWindowsReadPath(path string) (string, error) {
+	return windowsExtendedName(path, filepath.Abs)
 }

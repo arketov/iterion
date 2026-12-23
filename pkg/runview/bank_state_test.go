@@ -15,7 +15,7 @@ func TestBankStateOnRunReadModels(t *testing.T) {
 			r.FinalBranchError = "push exit 12"
 			want = "bank_failed"
 		}
-		for _, view := range []any{headerFromRun(r), summarizeRun(r, false)} {
+		for _, view := range []any{headerFromRun(r), summarizeRun(r, false, false)} {
 			raw, err := json.Marshal(view)
 			if err != nil {
 				t.Fatal(err)

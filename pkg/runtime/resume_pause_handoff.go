@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/store"
-	"github.com/google/uuid"
 )
 
 func (e *Engine) pauseHandoffForClaim(r *store.Run, cp *store.Checkpoint) *store.ResumePauseHandoff {
@@ -51,10 +51,14 @@ func (e *Engine) parkResumePauseHandoff(ctx context.Context, r *store.Run, cause
 	defer cancel()
 	const reason = "resume pause handoff did not complete"
 	changed, err := s.ParkResumePauseHandoff(writeCtx, r.ID, r.ResumePauseHandoff.ID, reason, e.resumePauseBudget)
+	returned := errors.Join(cause, err)
 	if changed {
+		// The event first: the hook shares this write budget, and a slow
+		// hold must not cost the run its run_failed event.
 		e.emitSetupFailure(writeCtx, r.ID, "resume pause handoff", store.RunStatusFailedResumable, reason, store.FailureInterrupted, Remedy{})
+		e.resumablePark(writeCtx, store.FailureInterrupted, returned)
 	}
-	return errors.Join(cause, err)
+	return returned
 }
 
 func (e *Engine) reclaimResumePauseHandoff(ctx context.Context, r *store.Run, next *store.ResumePauseHandoff) (bool, error) {

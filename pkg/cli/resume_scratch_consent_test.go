@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/runtime"
 	"github.com/arketov/iterion/pkg/store"
@@ -42,7 +43,7 @@ workflow operator_resume:
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err = cli.RunResumeWithFile(ctx, botPath, cli.ResumeOptions{RunID: r.ID, StoreDir: storeDir, Force: true}, p)
 	var rt *runtime.RuntimeError
 	if !errors.As(err, &rt) || rt.Code != runtime.ErrCodeScratchNotPortable {

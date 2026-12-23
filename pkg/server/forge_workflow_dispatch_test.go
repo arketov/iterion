@@ -309,7 +309,7 @@ func (w *dispatchWorld) manifestOf(t *testing.T, botID string) *bundle.Manifest 
 // integ1, with the schedule row's vars.
 func (w *dispatchWorld) tick(t *testing.T, botID, scheduleID string, vars map[string]string) (map[string]string, mintedGrant, error) {
 	t.Helper()
-	return w.s.scheduledDispatchGrant(context.Background(), cloudsched.ScheduledBot{
+	return w.s.scheduledRunGrant(context.Background(), cloudsched.ScheduledBot{
 		ID: scheduleID, TenantID: "team1", BotID: botID, RepoIntegrationID: "integ1",
 	}, w.manifestOf(t, botID), vars)
 }
@@ -328,7 +328,7 @@ func (w *dispatchWorld) scheduleGrantFor(t *testing.T, botID, runID, workflow st
 	t.Helper()
 	vars, minted, err := w.tick(t, botID, "sch-"+runID, map[string]string{"workflow": workflow})
 	if err != nil {
-		t.Fatalf("scheduledDispatchGrant: %v", err)
+		t.Fatalf("scheduledRunGrant: %v", err)
 	}
 	if minted == "" || vars[forgePublishVarToken] != string(minted) {
 		t.Fatalf("no grant minted for %s (vars %v) — the fixture cannot witness a dispatch it could not make", botID, vars)
@@ -352,6 +352,7 @@ func (w *dispatchWorld) holdRun(t *testing.T, runID string, vars map[string]stri
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindHeldRun(t, w.s, runID, vars)
 	if trust != store.RunTrustDefault {
 		run.Trust = trust
 		if err := w.runs.SaveRun(context.Background(), run); err != nil {
@@ -456,8 +457,8 @@ func TestWorkflowDispatch_ABotWithoutTheActionsScopeHoldsNoCapability(t *testing
 			t.Fatalf("PR grant for gitops-warden = (%q, %v), want one minted — the fixture must hold a grant to be refused", minted, err)
 		}
 		g, _ := w.s.forgePublishTokens.lookup(string(minted))
-		if !slices.Equal(g.Capabilities, []string{publishCapApprove, publishCapMerge, publishCapReviewers}) {
-			t.Fatalf("gitops-warden grant capabilities = %v, want its three merge-gate gestures and nothing else", g.Capabilities)
+		if !slices.Equal(g.Capabilities, []string{publishCapApprove, publishCapGateHistoryRead, publishCapGateStatus, publishCapMerge, publishCapMergeDequeue, publishCapMergeDisarm, publishCapMergeEnqueue, publishCapMergeNow, publishCapPRThreadRead, publishCapPRThreadReply, publishCapReviewers}) {
+			t.Fatalf("gitops-warden grant capabilities = %v, want its three merge-gate gestures, its gate status, its four merge gestures, the two pull-request reads and the thread reply its scopes mint, and no dispatch", g.Capabilities)
 		}
 		w.holdRun(t, "run-warden", vars, store.RunTrustDefault)
 		code, out, raw := w.dispatch(t, string(minted), "run-warden", "acme/widgets", "renovate.yml")
@@ -508,6 +509,7 @@ func TestWorkflowDispatch_ARepositoryOutsideTheGrantIsRefused(t *testing.T) {
 // name reaches the mint (the client's own guard then refuses it with
 // another code) → red on both the code and the untouched forge.
 func TestWorkflowDispatch_AWorkflowThatIsNotAPlainYAMLFileNameIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"../renovate.yml", "dir/renovate.yml", "renovate.sh", ".yml", "renovate", "renovate.yml/", "renovate%2F.yml", "renovate.yml?ref=x", "re novate.yml", ".github.yml"} {
 		t.Run(name, func(t *testing.T) {
 			w := newDispatchWorld(t)
@@ -550,7 +552,7 @@ func TestWorkflowDispatch_AConnectionThatCannotDispatchIsRefusedTyped(t *testing
 			}); err != nil {
 				t.Fatal(err)
 			}
-			vars, minted, err := w.s.scheduledDispatchGrant(context.Background(), cloudsched.ScheduledBot{
+			vars, minted, err := w.s.scheduledRunGrant(context.Background(), cloudsched.ScheduledBot{
 				ID: "sch-" + tc.name, TenantID: "team1", BotID: "workflow-kick", RepoIntegrationID: "integ-" + tc.name,
 			}, w.manifestOf(t, "workflow-kick"), map[string]string{"workflow": "renovate.yml"})
 			if err != nil || minted == "" {
@@ -876,7 +878,7 @@ func TestWorkflowDispatch_ForgePublishMutationsDisarmsTheScheduleGrant(t *testin
 	// orchestrator treats as authoritative — is the pull-request lane's
 	// reading (repoLaunchPolicy); the schedule lane reads the same one.
 	//
-	// Mutation witnessed: scheduledDispatchGrant reading integ.LaunchVars
+	// Mutation witnessed: scheduledRunGrant reading integ.LaunchVars
 	// instead of repoLaunchPolicy → the schedule mints its dispatch grant
 	// while the pull-request lane is disarmed → red.
 	t.Run("on the webhook config", func(t *testing.T) {
@@ -947,7 +949,7 @@ const kickProbeManifest = "name: kick\nversion: 0.1.0\nschema_version: 1\nforge:
 // dispatch capability. A bot that does not declare the scope launches with
 // neither, as every scheduled launch did before.
 //
-// Mutation witnessed: the scheduledDispatchGrant call removed from
+// Mutation witnessed: the scheduledRunGrant call removed from
 // launchScheduledBot → the dispatch bot launches with no grant → red.
 func TestLaunchScheduledBot_ADispatchBotLaunchesHoldingItsGrant(t *testing.T) {
 	pub := &spinePublisher{}
@@ -1038,5 +1040,16 @@ func TestWorkflowDispatch_AStoreThatCannotAnswerIsNotARefusalOfTheRun(t *testing
 	w.assertForgeUntouched(t)
 	if c := w.claims(t, token); len(c) != 0 {
 		t.Errorf("a blind store left claims %v on the grant", c)
+	}
+}
+
+// bindHeldRun binds the grant behind the token vars carry to runID, as the
+// launch chokepoint binds a launched run to its grant (bindLaunchGrant).
+func bindHeldRun(t *testing.T, s *Server, runID string, vars map[string]string) {
+	t.Helper()
+	if tok := vars[forgePublishVarToken]; tok != "" {
+		if _, err := s.bindGrantRun(tok, runID); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

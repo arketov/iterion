@@ -20,8 +20,10 @@ import (
 
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/auth/desktopsso"
+	"github.com/arketov/iterion/pkg/auth/mfa"
 	"github.com/arketov/iterion/pkg/auth/oidc"
 	"github.com/arketov/iterion/pkg/auth/orgsso"
+	"github.com/arketov/iterion/pkg/auth/passwordseal"
 	"github.com/arketov/iterion/pkg/auth/wsticket"
 	"github.com/arketov/iterion/pkg/identity"
 	"github.com/arketov/iterion/pkg/pat"
@@ -41,37 +43,66 @@ var sentinelStatus = map[string]struct {
 	err    error
 	status int
 }{
-	"auth.ErrInvalidCredentials":     {auth.ErrInvalidCredentials, http.StatusUnauthorized},
-	"auth.ErrAccountDisabled":        {auth.ErrAccountDisabled, http.StatusUnauthorized},
-	"auth.ErrAccountErased":          {auth.ErrAccountErased, http.StatusUnauthorized},
-	"auth.ErrLastOrgOwner":           {auth.ErrLastOrgOwner, http.StatusConflict},
-	"auth.ErrGrantRefused":           {auth.ErrGrantRefused, http.StatusUnprocessableEntity},
-	"auth.ErrSessionNotFound":        {auth.ErrSessionNotFound, http.StatusUnauthorized},
-	"auth.ErrSessionRevoked":         {auth.ErrSessionRevoked, http.StatusUnauthorized},
-	"auth.ErrSessionExpired":         {auth.ErrSessionExpired, http.StatusUnauthorized},
-	"auth.ErrResetNotFound":          {auth.ErrResetNotFound, http.StatusUnauthorized},
-	"auth.ErrTokenExpired":           {auth.ErrTokenExpired, http.StatusUnauthorized},
-	"auth.ErrTokenInvalid":           {auth.ErrTokenInvalid, http.StatusUnauthorized},
-	"auth.ErrTokenRevoked":           {auth.ErrTokenRevoked, http.StatusUnauthorized},
-	"auth.ErrPasswordWeak":           {auth.ErrPasswordWeak, http.StatusBadRequest},
-	"auth.ErrSignupClosed":           {auth.ErrSignupClosed, http.StatusBadRequest},
-	"auth.ErrInvitationMismatch":     {auth.ErrInvitationMismatch, http.StatusBadRequest},
-	"auth.ErrPasswordChangeRequired": {auth.ErrPasswordChangeRequired, http.StatusForbidden},
-	"auth.ErrSSORestricted":          {auth.ErrSSORestricted, http.StatusForbidden},
-	"auth.ErrNotAMember":             {auth.ErrNotAMember, http.StatusForbidden},
-	"auth.ErrNotAnOrgMember":         {auth.ErrNotAnOrgMember, http.StatusForbidden},
-	"auth.ErrNoTeamInOrg":            {auth.ErrNoTeamInOrg, http.StatusForbidden},
-	"auth.ErrInvitationNotFound":     {auth.ErrInvitationNotFound, http.StatusNotFound},
-	"auth.ErrTeamNotFound":           {auth.ErrTeamNotFound, http.StatusNotFound},
-	"auth.ErrOrgNotFound":            {auth.ErrOrgNotFound, http.StatusNotFound},
-	"auth.ErrLinkRequiresConsent":    {auth.ErrLinkRequiresConsent, http.StatusConflict},
-	"auth.ErrLinkAlreadyOwned":       {auth.ErrLinkAlreadyOwned, http.StatusConflict},
-	"auth.ErrNotDerivable":           {auth.ErrNotDerivable, http.StatusForbidden},
+	"auth.ErrDispatchHeld":             {auth.ErrDispatchHeld, http.StatusConflict},
+	"auth.ErrCredentialConflict":       {auth.ErrCredentialConflict, http.StatusConflict},
+	"auth.ErrCredentialNotDurable":     {auth.ErrCredentialNotDurable, http.StatusServiceUnavailable},
+	"auth.ErrIdempotencyKeyMismatch":   {auth.ErrIdempotencyKeyMismatch, http.StatusUnprocessableEntity},
+	"auth.ErrMFAUnknown":               {auth.ErrMFAUnknown, http.StatusServiceUnavailable},
+	"auth.ErrPolicyInvalid":            {auth.ErrPolicyInvalid, http.StatusBadRequest},
+	"auth.ErrPolicyConflict":           {auth.ErrPolicyConflict, http.StatusConflict},
+	"auth.ErrPolicyNotMet":             {auth.ErrPolicyNotMet, http.StatusForbidden},
+	"auth.ErrPATPolicy":                {auth.ErrPATPolicy, http.StatusForbidden},
+	"auth.ErrRestricted":               {auth.ErrRestricted, http.StatusForbidden},
+	"auth.ErrStepUp":                   {auth.ErrStepUp, http.StatusForbidden},
+	"auth.ErrSecondFactor":             {auth.ErrSecondFactor, http.StatusForbidden},
+	"identity.ErrCredentialWrite":      {identity.ErrCredentialWrite, http.StatusInternalServerError},
+	"auth/mfa.ErrKeyUnavailable":       {mfa.ErrKeyUnavailable, http.StatusInternalServerError},
+	"auth/mfa.ErrTransactionRequired":  {mfa.ErrTransactionRequired, http.StatusInternalServerError},
+	"auth.ErrInvalidCredentials":       {auth.ErrInvalidCredentials, http.StatusUnauthorized},
+	"auth.ErrAccountDisabled":          {auth.ErrAccountDisabled, http.StatusUnauthorized},
+	"auth.ErrAccountErased":            {auth.ErrAccountErased, http.StatusUnauthorized},
+	"auth.ErrLastOrgOwner":             {auth.ErrLastOrgOwner, http.StatusConflict},
+	"auth.ErrGrantRefused":             {auth.ErrGrantRefused, http.StatusUnprocessableEntity},
+	"auth.ErrSessionNotFound":          {auth.ErrSessionNotFound, http.StatusUnauthorized},
+	"auth.ErrSessionRevoked":           {auth.ErrSessionRevoked, http.StatusUnauthorized},
+	"auth.ErrSessionExpired":           {auth.ErrSessionExpired, http.StatusUnauthorized},
+	"auth.ErrResetNotFound":            {auth.ErrResetNotFound, http.StatusUnauthorized},
+	"auth.ErrTokenExpired":             {auth.ErrTokenExpired, http.StatusUnauthorized},
+	"auth.ErrTokenInvalid":             {auth.ErrTokenInvalid, http.StatusUnauthorized},
+	"auth.ErrTokenRevoked":             {auth.ErrTokenRevoked, http.StatusUnauthorized},
+	"auth.ErrPasswordWeak":             {auth.ErrPasswordWeak, http.StatusBadRequest},
+	"auth.ErrSignupClosed":             {auth.ErrSignupClosed, http.StatusBadRequest},
+	"auth.ErrInvitationMismatch":       {auth.ErrInvitationMismatch, http.StatusBadRequest},
+	"auth.ErrPasswordChangeRequired":   {auth.ErrPasswordChangeRequired, http.StatusForbidden},
+	"auth.ErrSSORestricted":            {auth.ErrSSORestricted, http.StatusForbidden},
+	"auth.ErrNotAMember":               {auth.ErrNotAMember, http.StatusForbidden},
+	"auth.ErrNotAnOrgMember":           {auth.ErrNotAnOrgMember, http.StatusForbidden},
+	"auth.ErrNoTeamInOrg":              {auth.ErrNoTeamInOrg, http.StatusForbidden},
+	"auth.ErrInvitationNotFound":       {auth.ErrInvitationNotFound, http.StatusNotFound},
+	"auth.ErrTeamNotFound":             {auth.ErrTeamNotFound, http.StatusNotFound},
+	"auth.ErrOrgNotFound":              {auth.ErrOrgNotFound, http.StatusNotFound},
+	"auth.ErrLinkRequiresConsent":      {auth.ErrLinkRequiresConsent, http.StatusConflict},
+	"auth.ErrLinkAlreadyOwned":         {auth.ErrLinkAlreadyOwned, http.StatusConflict},
+	"auth.ErrNotDerivable":             {auth.ErrNotDerivable, http.StatusForbidden},
+	"auth.ErrInvitationNeedsEmail":     {auth.ErrInvitationNeedsEmail, http.StatusForbidden},
+	"auth.ErrInvitationCredentialGone": {auth.ErrInvitationCredentialGone, http.StatusGone},
 	// Failures: a token hash the store already holds is a collision Refresh
 	// resolves itself; a stored password hash the server cannot parse is the
 	// server's own state.
 	"auth.ErrSessionExists":       {auth.ErrSessionExists, http.StatusInternalServerError},
 	"auth.ErrInvalidPasswordHash": {auth.ErrInvalidPasswordHash, http.StatusInternalServerError},
+	// A sealed hash whose key is gone is the server's own state too; the
+	// sign-in paths turn it into a credential refusal before any route
+	// sees it.
+	"auth.ErrPasswordKeyUnavailable": {auth.ErrPasswordKeyUnavailable, http.StatusInternalServerError},
+	// The hashing memory budget was full: transient, retried (authError adds
+	// the Retry-After).
+	"auth.ErrPasswordHashingBusy": {auth.ErrPasswordHashingBusy, http.StatusServiceUnavailable},
+	// The ring stopped matching the key pins while the server runs: its own
+	// state, no client's to fix.
+	"auth.ErrPasswordSealRefused": {auth.ErrPasswordSealRefused, http.StatusInternalServerError},
+	// An SSO sign-in whose link was removed under it: a credential refusal.
+	"auth.ErrSSOLinkRemoved": {auth.ErrSSOLinkRemoved, http.StatusUnauthorized},
 
 	"identity.ErrNotFound":             {identity.ErrNotFound, http.StatusNotFound},
 	"identity.ErrInvalidRole":          {identity.ErrInvalidRole, http.StatusBadRequest},
@@ -84,6 +115,17 @@ var sentinelStatus = map[string]struct {
 	"identity.ErrUserStatusChanged":    {identity.ErrUserStatusChanged, http.StatusConflict},
 	"identity.ErrInvitationUsed":       {identity.ErrInvitationUsed, http.StatusConflict},
 	"identity.ErrInvitationExpired":    {identity.ErrInvitationExpired, http.StatusGone},
+	// The address change's refusals (emailChangeError adds their codes).
+	"identity.ErrInvalidEmail":         {identity.ErrInvalidEmail, http.StatusBadRequest},
+	"identity.ErrUserEmailChanged":     {identity.ErrUserEmailChanged, http.StatusConflict},
+	"auth.ErrEmailUnchanged":           {auth.ErrEmailUnchanged, http.StatusBadRequest},
+	"auth.ErrEmailChangeLinkInvalid":   {auth.ErrEmailChangeLinkInvalid, http.StatusBadRequest},
+	"auth.ErrPasswordRequired":         {auth.ErrPasswordRequired, http.StatusConflict},
+	"auth.ErrEmailDeliveryUnavailable": {auth.ErrEmailDeliveryUnavailable, http.StatusConflict},
+	"auth.ErrEmailDeclaredByOperator":  {auth.ErrEmailDeclaredByOperator, http.StatusConflict},
+	// A patch naming Email without IfEmail is the writer's defect, never a
+	// client's: every writer names the address it replaces.
+	"identity.ErrEmailPatchUnguarded": {identity.ErrEmailPatchUnguarded, http.StatusInternalServerError},
 }
 
 // sentinelAnsweredElsewhere lists the sentinels of the scanned packages that
@@ -94,26 +136,40 @@ var sentinelAnsweredElsewhere = map[string]struct {
 	err   error
 	where string
 }{
-	"auth/desktopsso.ErrTicketNotFound": {desktopsso.ErrTicketNotFound, "handleDesktopExchange: 401 invalid or expired ticket"},
-	"auth/wsticket.ErrTicketNotFound":   {wsticket.ErrTicketNotFound, "wsTicketIdentity: errWSTicketRefused, the 401 of requireAuth's WS-ticket branch"},
-	"auth/oidc.ErrUnknownProvider":      {oidc.ErrUnknownProvider, "resolveConnector and LoginWithExternalForOrg: 404 at /start, an sso_error redirect at the callback, 400 on the GitHub-orgs routes"},
-	"auth/oidc.ErrProviderDisabled":     {oidc.ErrProviderDisabled, "resolveConnector: 404 at /start, sso_error=disabled at the callback, 400 on the GitHub-orgs routes"},
-	"auth/oidc.ErrProviderUnavailable":  {oidc.ErrProviderUnavailable, "resolveConnector wraps the failed provider read and the unsealable secret in it: identityFailure (500, the cause logged) at /start, sso_error=provider_unavailable at the callback"},
-	"auth/oidc.ErrStateNotFound":        {oidc.ErrStateNotFound, "the OIDC state stores' Take: sso_error=state_expired at the callback"},
-	"auth/oidc.ErrEmailMissing":         {oidc.ErrEmailMissing, "the connectors' ExchangeCode and the SSO logins: an sso_error redirect at the callback, identityFailure on the GitHub-orgs callback"},
-	"auth/oidc.ErrEmailNotVerified":     {oidc.ErrEmailNotVerified, "the Google and generic connectors' ExchangeCode: sso_error=exchange_failed at the callback"},
-	"auth/orgsso.ErrNotFound":           {orgsso.ErrNotFound, "the org SSO provider routes (loadTenantOrgSSORow: 404) and the SSO logins and resolver, which turn it into oidc.ErrUnknownProvider"},
-	"auth/orgsso.ErrExists":             {orgsso.ErrExists, "writeOrgSSOError: 409"},
-	"auth/orgsso.ErrInvalid":            {orgsso.ErrInvalid, "writeOrgSSOError: 400"},
-	"auth/orgsso.ErrOwnerNotGrant":      {orgsso.ErrOwnerNotGrant, "writeOrgSSOError: 400"},
-	"auth/orgsso.ErrDomainNotFound":     {orgsso.ErrDomainNotFound, "the org SSO domain routes: 404 domain not found"},
-	"auth/orgsso.ErrDomainExists":       {orgsso.ErrDomainExists, "handleCreateOrgSSODomain: 409"},
-	"auth.ErrLastSignInMethod":          {auth.ErrLastSignInMethod, "handleUnlinkMySSO: 409 last_sign_in_method"},
-	"auth/orgsso.ErrDomainInvalid":      {orgsso.ErrDomainInvalid, "the domain stores' Create, behind handleCreateOrgSSODomain's own 400 for an empty domain"},
-	"pat.ErrNotFound":                   {pat.ErrNotFound, "identityFromPAT (patReadFailure: a 401 refusal) and handleRevokePAT (204)"},
-	"auth.ErrPasswordChangedSignIn":     {auth.ErrPasswordChangedSignIn, "credentialChangeError: 409 password_changed_sign_in, the cookies cleared"},
-	"auth.ErrCredentialChangeBusy":      {auth.ErrCredentialChangeBusy, "credentialChangeError and handleAdminResetUserPassword: 409 credential_change_busy"},
-	"identity.ErrUserPasswordChanged":   {identity.ErrUserPasswordChanged, "the password sign-in's stamp and the credential flows' commits: auth.ErrInvalidCredentials"},
+	"auth.ErrBootstrapReplaced":              {auth.ErrBootstrapReplaced, "consumed by bootstrap reconciliation and the password login challenge"},
+	"auth/mfa.ErrBadCode":                    {mfa.ErrBadCode, "factorFailure: 401 mfa_invalid"},
+	"auth/mfa.ErrExpiredChallenge":           {mfa.ErrExpiredChallenge, "factorFailure: 401 mfa_invalid"},
+	"auth/mfa.ErrFactorChanged":              {mfa.ErrFactorChanged, "factorFailure: 401 mfa_invalid"},
+	"auth/mfa.ErrAmbiguousCode":              {mfa.ErrAmbiguousCode, "factorFailure: 409 mfa_ambiguous_code"},
+	"auth/mfa.ErrRecordsDormant":             {mfa.ErrRecordsDormant, "factorFailure: 403 mfa_not_armed"},
+	"identity.ErrProvenanceChanged":          {identity.ErrProvenanceChanged, "a failed compare-and-set while migrating or arming, retried as a credential conflict"},
+	"auth/desktopsso.ErrTicketNotFound":      {desktopsso.ErrTicketNotFound, "handleDesktopExchange: 401 invalid or expired ticket"},
+	"auth/wsticket.ErrTicketNotFound":        {wsticket.ErrTicketNotFound, "wsTicketIdentity: errWSTicketRefused, the 401 of requireAuth's WS-ticket branch"},
+	"auth/oidc.ErrUnknownProvider":           {oidc.ErrUnknownProvider, "resolveConnector and LoginWithExternalForOrg: 404 at /start, an sso_error redirect at the callback, 400 on the GitHub-orgs routes"},
+	"auth/oidc.ErrProviderDisabled":          {oidc.ErrProviderDisabled, "resolveConnector: 404 at /start, sso_error=disabled at the callback, 400 on the GitHub-orgs routes"},
+	"auth/oidc.ErrProviderUnavailable":       {oidc.ErrProviderUnavailable, "resolveConnector wraps the failed provider read and the unsealable secret in it: identityFailure (500, the cause logged) at /start, sso_error=provider_unavailable at the callback"},
+	"auth/oidc.ErrStateNotFound":             {oidc.ErrStateNotFound, "the OIDC state stores' Take: sso_error=state_expired at the callback"},
+	"auth/oidc.ErrEmailMissing":              {oidc.ErrEmailMissing, "the connectors' ExchangeCode and the SSO logins: an sso_error redirect at the callback, identityFailure on the GitHub-orgs callback"},
+	"auth/oidc.ErrEmailNotVerified":          {oidc.ErrEmailNotVerified, "the Google and generic connectors' ExchangeCode: sso_error=exchange_failed at the callback"},
+	"auth/passwordseal.ErrStoreMovedPast":    {passwordseal.ErrStoreMovedPast, "the password-hash sealing's tools (migrate password-hashes, the step's PreApply under migrate epoch): a refusal printed to the operator, never an HTTP answer"},
+	"auth/orgsso.ErrNotFound":                {orgsso.ErrNotFound, "the org SSO provider routes (loadTenantOrgSSORow: 404) and the SSO logins and resolver, which turn it into oidc.ErrUnknownProvider"},
+	"auth/orgsso.ErrExists":                  {orgsso.ErrExists, "writeOrgSSOError: 409"},
+	"auth/orgsso.ErrInvalid":                 {orgsso.ErrInvalid, "writeOrgSSOError: 400"},
+	"auth/orgsso.ErrOwnerNotGrant":           {orgsso.ErrOwnerNotGrant, "writeOrgSSOError: 400"},
+	"auth/orgsso.ErrDomainNotFound":          {orgsso.ErrDomainNotFound, "the org SSO domain routes: 404 domain not found"},
+	"auth/orgsso.ErrDomainExists":            {orgsso.ErrDomainExists, "handleCreateOrgSSODomain: 409"},
+	"auth.ErrLastSignInMethod":               {auth.ErrLastSignInMethod, "handleUnlinkMySSO: 409 last_sign_in_method"},
+	"auth.ErrLastSSOIdentity":                {auth.ErrLastSSOIdentity, "handleUnlinkMySSO: 409 last_sso_identity"},
+	"auth/orgsso.ErrDomainInvalid":           {orgsso.ErrDomainInvalid, "the domain stores' Create, behind handleCreateOrgSSODomain's own 400 for an empty domain"},
+	"pat.ErrNotFound":                        {pat.ErrNotFound, "identityFromPAT (patReadFailure: a 401 refusal) and handleRevokePAT (204)"},
+	"pat.ErrRevoked":                         {pat.ErrRevoked, "patStateError, behind handleDisablePAT and handleEnablePAT: 409 pat_revoked"},
+	"pat.ErrNotRevoked":                      {pat.ErrNotRevoked, "patStateError, behind handlePurgePAT: 409 pat_not_revoked"},
+	"auth.ErrPasswordChangedSignIn":          {auth.ErrPasswordChangedSignIn, "credentialChangeError: 409 password_changed_sign_in, the cookies cleared"},
+	"auth.ErrEmailChangeNotFound":            {auth.ErrEmailChangeNotFound, "ConfirmEmailChange: collapsed into ErrEmailChangeLinkInvalid (400 email_change_link_invalid) before any caller sees it"},
+	"auth.ErrCredentialChangeBusy":           {auth.ErrCredentialChangeBusy, "authError (every credential route, the SSO unlink included) and handleAdminResetUserPassword: 409 credential_change_busy"},
+	"identity.ErrUserPasswordChanged":        {identity.ErrUserPasswordChanged, "the password sign-in's stamp and the credential flows' commits: auth.ErrInvalidCredentials"},
+	"identity.ErrUserLocked":                 {identity.ErrUserLocked, "the password sign-in's stamp (stampLogin) and the password change and forced rotation commits: auth.ErrInvalidCredentials, audit reason locked"},
+	"identity.ErrGrantRevocationMarkChanged": {identity.ErrGrantRevocationMarkChanged, "the bootstrap administrator's reconcile at boot (cmd/iterion lostConcurrentChange): a concurrent grant's mark, retried or left to the next boot, never an HTTP answer"},
 }
 
 // isSentinelName reports whether name is a sentinel error's name: Err or
@@ -327,8 +383,8 @@ func TestHandleSwitchOrg_RefusalsAreRefusals(t *testing.T) {
 		status int
 		want   error
 	}{
-		{"a non-member", auth.Identity{UserID: f.user.User.ID, Credential: auth.CredentialAccessToken}, "o2", http.StatusForbidden, auth.ErrNotAnOrgMember},
-		{"a super-admin naming no org", auth.Identity{UserID: f.user.User.ID, IsSuperAdmin: true, Credential: auth.CredentialAccessToken}, "o-missing", http.StatusNotFound, auth.ErrOrgNotFound},
+		{"a non-member", withLiveSession(t, f.s, auth.Identity{UserID: f.user.User.ID}), "o2", http.StatusForbidden, auth.ErrNotAnOrgMember},
+		{"a super-admin naming no org", withLiveSession(t, f.s, auth.Identity{UserID: f.user.User.ID, IsSuperAdmin: true}), "o-missing", http.StatusNotFound, auth.ErrOrgNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.id.IsSuperAdmin {

@@ -7,7 +7,7 @@ import (
 
 const (
 	Name    = "iterion"
-	RepoURL = "https://github.com/SocialGouv/iterion"
+	RepoURL = "https://github.com/iterion-cloud/iterion"
 )
 
 // Version is intended to be overridden at build time. The Taskfile

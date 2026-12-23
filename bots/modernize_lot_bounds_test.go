@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/internal/catalogtest"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/tool"
 	"github.com/arketov/iterion/pkg/backend/toolcatalog"
@@ -188,7 +189,7 @@ func longestLot(t *testing.T) time.Duration {
 			continue
 		}
 		children++
-		wf := compileBotFile(t, filepath.Join(botsDir(t), "modernize", sb.Source))
+		wf := catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "modernize", sb.Source))
 		child = max(child, graced(literalWall(t, "modernize's subbot "+id, wf.Budget)))
 	}
 	if children == 0 {

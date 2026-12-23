@@ -7,6 +7,9 @@ interface Props {
   editorClassName?: string;
   rows?: number;
   placeholder?: string;
+  /** Accessible name of the editor textarea, for a host whose visible label
+   *  cannot point at it (the control is created in here). */
+  textareaLabel?: string;
 }
 
 /** MarkdownPreview is a small Edit / Preview toggle for body text.
@@ -21,6 +24,7 @@ export function MarkdownPreview({
   editorClassName = "",
   rows = 6,
   placeholder,
+  textareaLabel,
 }: Props) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const preview = useMemo<ReactNode>(() => {
@@ -63,6 +67,7 @@ export function MarkdownPreview({
           value={value}
           rows={rows}
           placeholder={placeholder}
+          aria-label={textareaLabel}
           onChange={(e) => onChange(e.target.value)}
           className={`w-full bg-surface-1 text-fg-default rounded-md border border-border-control outline-none focus:border-accent focus:ring-1 focus:ring-accent px-2 py-1.5 text-xs font-mono resize-y ${editorClassName}`.trim()}
         />

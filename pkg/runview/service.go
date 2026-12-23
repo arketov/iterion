@@ -15,6 +15,7 @@ import (
 	"github.com/arketov/iterion/pkg/alert"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/clock"
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/notify"
@@ -22,6 +23,7 @@ import (
 	"github.com/arketov/iterion/pkg/runtime/recovery"
 	"github.com/arketov/iterion/pkg/runview/runstream"
 	"github.com/arketov/iterion/pkg/secrets"
+	"github.com/arketov/iterion/pkg/secure/httpdial"
 	"github.com/arketov/iterion/pkg/sessionboard"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/trigger"
@@ -271,6 +273,21 @@ type LaunchSpec struct {
 	// operator has no local checkout.
 	RepoURL string
 	RepoRef string
+	// CloneForgeProvider is the forge provider (github, gitlab, forgejo) of
+	// the lane that named RepoURL, when the lane knows it: a forge webhook,
+	// a pinned connection, a repository integration. The publisher binds a
+	// hand-entered forge credential to that provider's SaaS origin and
+	// operator-listed hosts only, and stores it on the run so every resume
+	// binds the same way; empty binds it to every provider's, and a
+	// credential a connection manages is bound to that connection's base
+	// either way.
+	CloneForgeProvider string
+	// GitPush is what the run may push to RepoURL, decided by the server's
+	// launch chokepoint alone (Server.launchRunWith, from the bot manifest's
+	// forge.push, the lane's own facts and Trust) — never by a launch var.
+	// The publisher stores it on the run and seals it beside the clone
+	// credential; nil pushes nothing.
+	GitPush *store.RunGitPush
 	// Trust classifies who wrote the code RepoURL/RepoRef resolve to. The
 	// zero value is the trusted default; a launch surface that admits an
 	// outsider's tree (the fork review lane) sets store.RunTrustFork, and
@@ -654,6 +671,17 @@ type ResumeSpec struct {
 	// studio, MCP) leave this false.
 	Automatic bool
 
+	// Frozen, when set, re-admits the program a park froze (FrozenResume,
+	// LoadFrozenProgram) instead of the run's current source — a capacity
+	// park's always, a usage-window park's once its current source was
+	// refused for a change: no file path or source is resolved or compiled,
+	// the envelope's IR and bundle reference are republished verbatim, and
+	// the record's binding to the run is checked again on every document the
+	// resume acts on (ErrFrozenProgramStale). Cloud only, never forced; the
+	// credentials, the capacity admission and everything else an attempt
+	// carries are resolved as every resume's are. Set by the retry sweeper.
+	Frozen *FrozenResume
+
 	// Budget re-states the operator's cap ask FOR THIS RESUME. Non-nil
 	// overrides the launch-time budget persisted on the run doc (which
 	// is otherwise the replay source) — the "raise the cap + resume"
@@ -664,6 +692,22 @@ type ResumeSpec struct {
 	// UnlimitedWorkflow can also be activated between conversational turns;
 	// once active, subsequent resumes preserve that choice.
 	Budget *ir.BudgetOverrides
+
+	// OnOutcome, when set, is invoked once with the error the in-process
+	// resume's run goroutine ended on (nil on success,
+	// runtime.ErrRunPaused/ErrRunPausedOperator when the resumed run pauses
+	// again), just before LaunchResult.Done closes. It runs on the run
+	// goroutine while Resume may still be waiting on that goroutine, so it
+	// must not block on Resume's return: buffer or hand the outcome off, or
+	// Resume never returns. It is the channel a refusal the
+	// engine makes after Resume answered "started" travels on: past the
+	// admission, Resume holds its caller resumeRefusalGrace at most, and a
+	// refusal at the claim (the claim's fresh read of a run replaced under
+	// the ID) can land after it. A refusal Resume returns itself is handed
+	// here first, the same error, before Resume returns it. Never invoked
+	// when Resume fails before it spawns the run; not honoured on the
+	// cloud-queue or detached paths.
+	OnOutcome func(error)
 }
 
 // CodemodeResumeQuota extracts only a resume request's explicit scratch quota
@@ -791,6 +835,11 @@ type RunSummary struct {
 	// belongs to another process or to a previous boot — Cancel won't
 	// reach it from here.
 	Active bool `json:"active"`
+	// Pausable is Active and also able to take an operator pause from this
+	// process: an in-process handle with a pause channel. A detached
+	// runner, a cloud run and a run owned by another process are false —
+	// POST /api/runs/{id}/pause answers 409 for them.
+	Pausable bool `json:"pausable"`
 	// RetryAfter is when a failed_resumable run will be resumed
 	// automatically, once its provider quota window reopens. Nil means no
 	// retry is armed — which is the whole point of surfacing it: a row
@@ -861,6 +910,11 @@ type ListFilter struct {
 	// fine for hundreds of runs; wire an inverted index later if the
 	// store grows past low thousands.
 	Node string
+	// Match keeps only the runs it accepts. It is Go-only, never on the wire:
+	// a server-side reader states a predicate over the whole record (a bot's
+	// identity across BotID, BotSourceTenant and the bundle name) that no
+	// single field filter expresses.
+	Match func(*store.Run) bool
 }
 
 // ArtifactSummary is the lightweight shape returned by ListArtifacts —
@@ -1046,6 +1100,11 @@ type Service struct {
 	// reconcileNoAuthorityOnce says once per process why the orphan scan is
 	// skipped on a store without a cross-process lock (reconcileOrphans).
 	reconcileNoAuthorityOnce sync.Once
+	// episodeBoards hands the board-outcome step the file task store beside the
+	// runs folder (episode.go); episodeStepOnce builds the step on first use.
+	episodeBoards   *episode.LocalBoards
+	episodeStepOnce sync.Once
+	episodeStepVal  *episode.Step
 	// reconcileCancel interrupts the scan that goroutine may be running
 	// right now; reconcileDone is closed when it has returned. Signalling
 	// reconcileStop alone only stops the NEXT tick — the scan already in
@@ -1081,6 +1140,12 @@ type Service struct {
 	// WithForgeTokenResolver; nil on local studios, where merges happen
 	// in the user's own checkout.
 	forgeToken ForgeTokenResolver
+	// strictMergeEgress makes the repo-targeted merge's connect-time guard
+	// strict (WithStrictMergeEgress). mergeResolver answers that guard's
+	// lookups; nil is the system resolver, a test answers a name no DNS
+	// carries.
+	strictMergeEgress bool
+	mergeResolver     httpdial.HostResolver
 
 	// forkKeyPinCheck reports whether a key pin's row still exists, so a fork
 	// drops a pin the credential sweep would have cleared (Fork). Installed by
@@ -1125,6 +1190,10 @@ type Service struct {
 	// subscribers; the tailer stops when the last subscriber releases.
 	fileSrcMu sync.Mutex
 	fileSrcs  map[string]*fileSrcHandle
+	// eventTailers owns every events tailer startEventSource spawns (the
+	// fileSrcs ones and the detached producers' ones): Stop and Drain join
+	// them, so none emits or persists an alert's run_health twin after.
+	eventTailers eventTailerSet
 	// logSrcs is the run.log twin of fileSrcs: on-demand run.log tailers
 	// started by ensureLogSource for active runs not produced in this process,
 	// so the WS log stream is live instead of a one-shot replay. Guarded by
@@ -1353,6 +1422,14 @@ func WithForgeTokenResolver(fn ForgeTokenResolver) ServiceOption {
 	return func(s *Service) { s.forgeToken = fn }
 }
 
+// WithStrictMergeEgress makes the server-side merge of a repo-targeted run
+// reach its forge as a cloud service must: over https only, at a public
+// address judged at connect time. Set by the cloud server, whose run
+// repositories are named by teams; a local studio leaves it off.
+func WithStrictMergeEgress() ServiceOption {
+	return func(s *Service) { s.strictMergeEgress = true }
+}
+
 // WithMaxConcurrentPipelines caps how many ROOT pipelines run at once on
 // this machine. Over-limit launches wait in a FIFO (surfaced on the
 // pipeline board's TODO lane) and start when a slot frees. 0 (or
@@ -1462,6 +1539,7 @@ func NewService(storeDir string, opts ...ServiceOption) (*Service, error) {
 
 	s := &Service{
 		storeDir:               storeDir,
+		episodeBoards:          episode.NewLocalBoards(),
 		logger:                 logger,
 		broker:                 NewEventBroker(),
 		manager:                NewManager(),
@@ -1585,6 +1663,9 @@ func NewService(storeDir string, opts ...ServiceOption) (*Service, error) {
 
 	if !s.recoveryPassive {
 		s.reconcileOrphans(context.Background())
+		// After the orphan recovery, so a status it just wrote gets its comment
+		// too: the board outcome reconcile (one pass per process start).
+		s.reconcileEpisodesAtStart(context.Background())
 		s.reconcileSandboxContainers()
 		s.reconcileSandboxK8sResources(context.Background())
 		s.startPeriodicReconcile()
@@ -1934,6 +2015,11 @@ func (s *Service) asyncAskBinder() model.AsyncAskBinder {
 // handlers can fall back to persisted run.log when the in-memory
 // buffer is gone.
 func (s *Service) StoreDir() string { return s.storeDir }
+
+// StrictMergeEgress reports whether the server-side merge of a
+// repo-targeted run reaches its forge under the strict guard
+// (WithStrictMergeEgress).
+func (s *Service) StrictMergeEgress() bool { return s.strictMergeEgress }
 
 // WorkspaceTracker returns the service's workspace versioning tracker,
 // or nil when versioning is disabled. Used by the review-scope panel to

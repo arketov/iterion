@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	codexsdk "github.com/ethpandaops/codex-agent-sdk-go"
 	"github.com/arketov/iterion/pkg/backend/ambient"
 	"github.com/arketov/iterion/pkg/internal/proc"
-	codexsdk "github.com/ethpandaops/codex-agent-sdk-go"
 )
 
 func TestCodexConfigCarriesTheWorkspaceSwitchOnBothPasses(t *testing.T) {

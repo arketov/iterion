@@ -51,6 +51,7 @@ export function useBoardBulkActions({
   addToast,
   confirm,
   setLocation,
+  onDeleted,
 }: {
   board: NativeBoard | null;
   selectedIssues: NativeIssue[];
@@ -70,6 +71,8 @@ export function useBoardBulkActions({
   addToast: AddToast;
   confirm: ConfirmFn;
   setLocation: (to: string, opts?: { replace?: boolean }) => void;
+  /** An issue was deleted from here: the board closes the panel that showed it. */
+  onDeleted?: (id: string) => void;
 }): UseBoardBulkActionsResult {
   const onBulkDispatch = useCallback(async () => {
     const ids = selectedIssues.filter((i) => isDispatchable(i.state)).map((i) => i.id);
@@ -247,14 +250,17 @@ export function useBoardBulkActions({
     )
       return;
     try {
-      for (const id of ids) await deleteIssue(id);
+      for (const id of ids) {
+        await deleteIssue(id);
+        onDeleted?.(id);
+      }
       setSingleSelection(null);
       addToast(`Deleted ${ids.length} issue${ids.length > 1 ? "s" : ""}`, "success");
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [selectedIssues, confirm, setSingleSelection, addToast, refresh, setError]);
+  }, [selectedIssues, confirm, setSingleSelection, addToast, refresh, setError, onDeleted]);
 
   return {
     onBulkDispatch,

@@ -18,7 +18,7 @@ export function needsApproval(iss: NativeIssue): boolean {
 // approveTriageLabels is the label swap the approve gesture performs:
 // needs:approval out, triage:auto in — the trigger spine picks the card up
 // from there (consumes triage:auto and launches the triage bot on it).
-function approveTriageLabels(iss: NativeIssue): string[] {
+export function approveTriageLabels(iss: NativeIssue): string[] {
   const rest = (iss.labels ?? []).filter(
     (l) => l !== LABEL_NEEDS_APPROVAL && l !== LABEL_TRIAGE_AUTO,
   );
@@ -47,8 +47,6 @@ export function ApproveTriageBanner({
 
   if (!needsApproval(iss)) return null;
 
-  const author = iss.external?.author;
-
   const approve = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const next = approveTriageLabels(iss);
@@ -70,29 +68,61 @@ export function ApproveTriageBanner({
   };
 
   return (
-    <div
-      className={`flex items-center gap-2 rounded bg-warning-soft px-1.5 py-1 text-caption text-warning-fg ${
-        compact ? "mt-1" : ""
-      }`}
-      title={
-        "This issue was opened by an external author without write access on the repo. " +
-        "No bot runs on it until you approve — approving swaps needs:approval for triage:auto, " +
-        "which fires a cheap triage run that stamps the handler bot (the card stays here; " +
-        "drag to Ready to launch the handler)."
-      }
-    >
-      <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span className="flex-1 truncate">
-        external{author ? `: @${author}` : " author"} — approval required
-      </span>
-      <Button
-        variant="secondary"
-        size="sm"
-        loading={approveAction.busy}
-        onClick={(e) => void approve(e)}
+    <ApproveTriageView
+      iss={iss}
+      compact={compact}
+      busy={approveAction.busy}
+      onApprove={(e) => void approve(e)}
+    />
+  );
+}
+
+// ApproveTriageView is the banner itself — the same copy wherever it is shown
+// (the card footer, the task panel): who opened the card and the "Approve &
+// triage" action. The behaviour (the label swap, where a refusal goes) is the
+// caller's.
+export function ApproveTriageView({
+  iss,
+  compact,
+  busy,
+  error,
+  onApprove,
+}: {
+  iss: NativeIssue;
+  compact?: boolean;
+  busy?: boolean;
+  /** A refusal shown in the banner itself. */
+  error?: string | null;
+  onApprove: (e: React.MouseEvent) => void;
+}) {
+  if (!needsApproval(iss)) return null;
+  const author = iss.external?.author;
+  return (
+    <div className="space-y-1">
+      <div
+        className={`flex items-center gap-2 rounded bg-warning-soft px-1.5 py-1 text-caption text-warning-fg ${
+          compact ? "mt-1" : ""
+        }`}
+        title={
+          "This issue was opened by an external author without write access on the repo. " +
+          "No bot runs on it until you approve — approving swaps needs:approval for triage:auto, " +
+          "which fires a cheap triage run that stamps the handler bot (the card stays here; " +
+          "drag to Ready to launch the handler)."
+        }
       >
-        Approve &amp; triage
-      </Button>
+        <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="flex-1 truncate">
+          external{author ? `: @${author}` : " author"} — approval required
+        </span>
+        <Button variant="secondary" size="sm" loading={busy} onClick={onApprove}>
+          Approve &amp; triage
+        </Button>
+      </div>
+      {error && (
+        <p className="text-caption text-danger-fg" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/arketov/iterion/pkg/server"
 	"github.com/arketov/iterion/pkg/server/projects"
 	"github.com/arketov/iterion/pkg/store"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 func runWorkspaceStudio(ctx context.Context, opts StudioOptions, p *Printer) error {
@@ -218,6 +219,7 @@ func newWorkspaceProjectServer(opts StudioOptions, project projects.Project, log
 	} else {
 		nativeStore.SetLogger(logger)
 		cfg.NativeTrackerStore = nativeStore
+		cfg.WeeekBindings = weekbinding.NewFileStore(weekbinding.FilePath(project.StoreDir))
 		if !opts.RecoveryPassive {
 			manager, managerErr := dispatcher.NewManager(dispatcher.ManagerOptions{
 				StoreDir:         project.StoreDir,

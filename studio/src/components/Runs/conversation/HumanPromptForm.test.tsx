@@ -8,11 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { WORKFLOW_SOURCE_CHANGED_ERROR_CODE } from "@/api/runs";
 
+import { resetAnswerDrafts } from "./answerDrafts";
 import HumanPromptForm from "./HumanPromptForm";
 
 // useHumanNodeSchema fetches the run workflow via react-query, so every
@@ -646,7 +647,7 @@ describe("HumanPromptForm — the gate's inbound payload", () => {
     expect(context?.textContent).not.toContain("Nexie's whole answer");
   });
 
-  // The kanban card (LastRunSection) rebuilds the pause from the
+  // The task panel's run entry rebuilds the pause from the
   // checkpoint, which never carries the resolved instructions — it passes
   // neither `instructions` nor `shownPrompt`. Suppressing there would
   // hide the value on every surface, which is exactly the blind-answering
@@ -778,5 +779,103 @@ describe("HumanPromptForm — the gate's inbound payload", () => {
 
     await screen.findByRole("textbox");
     expect(container.querySelector("section[aria-label='Review context']")).toBeNull();
+  });
+});
+
+// The kanban panel's answer form keeps what the operator typed, by run id, in
+// the page's memory (activity-tab.md, "Форма ответа"): it survives the form
+// being torn down (a tab switch, another issue, the panel closing), is dropped
+// by a successful submit and does not carry over to a different pause.
+describe("HumanPromptForm — rememberAnswers (the panel's answer form)", () => {
+  const schema = {
+    nodes: [
+      { id: "review", output_schema: [{ name: "approved", type: "bool" }, { name: "notes", type: "string" }] },
+      { id: "second", output_schema: [{ name: "approved", type: "bool" }, { name: "notes", type: "string" }] },
+    ],
+    stale_hash: false,
+  };
+  const form = (over: { nodeId?: string; remember?: boolean; runId?: string } = {}) => (
+    <HumanPromptForm
+      runId={over.runId ?? "run-1"}
+      nodeId={over.nodeId ?? "review"}
+      questions={{}}
+      sourceOverride={null}
+      rememberAnswers={over.remember ?? true}
+      onResumed={() => {}}
+    />
+  );
+  const notes = async () => (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+
+  beforeEach(() => {
+    resetAnswerDrafts();
+    getRunWorkflow.mockResolvedValue(schema);
+  });
+
+  it("puts back what was typed when the form is mounted again", async () => {
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "my draft" } });
+    first.unmount();
+    renderWithClient(form());
+    expect((await notes()).value).toBe("my draft");
+  });
+
+  it("keeps the draft of each run apart", async () => {
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "run one" } });
+    first.unmount();
+    renderWithClient(form({ runId: "run-2" }));
+    expect((await notes()).value).toBe("");
+  });
+
+  it("starts clean for a different pause of the same run", async () => {
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "old pause" } });
+    first.unmount();
+    renderWithClient(form({ nodeId: "second" }));
+    expect((await notes()).value).toBe("");
+  });
+
+  it("remembers nothing without the flag (the run console's form)", async () => {
+    const first = renderWithClient(form({ remember: false }));
+    fireEvent.change(await notes(), { target: { value: "gone" } });
+    first.unmount();
+    renderWithClient(form({ remember: false }));
+    expect((await notes()).value).toBe("");
+  });
+
+  it("sends the put-back text with a verdict button, not the defaults", async () => {
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "kept notes" } });
+    first.unmount();
+    renderWithClient(form());
+    await notes();
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    await waitFor(() =>
+      expect(resumeRun).toHaveBeenCalledWith(
+        "run-1",
+        expect.objectContaining({ answers: { approved: false, notes: "kept notes" } }),
+      ),
+    );
+  });
+
+  it("drops the draft after a successful submit", async () => {
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "sent" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(resumeRun).toHaveBeenCalled());
+    first.unmount();
+    renderWithClient(form());
+    expect((await notes()).value).toBe("");
+  });
+
+  it("keeps the draft when the submit is refused", async () => {
+    resumeRun.mockRejectedValueOnce(new ApiError(500, "API error 500: boom"));
+    const first = renderWithClient(form());
+    fireEvent.change(await notes(), { target: { value: "still here" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(resumeRun).toHaveBeenCalled());
+    first.unmount();
+    renderWithClient(form());
+    expect((await notes()).value).toBe("still here");
   });
 });

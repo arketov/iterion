@@ -9,6 +9,7 @@ import (
 
 	gitlib "github.com/arketov/iterion/pkg/git"
 
+	"github.com/arketov/iterion/pkg/connection"
 	"github.com/arketov/iterion/pkg/forge"
 	"github.com/arketov/iterion/pkg/runview"
 	"github.com/arketov/iterion/pkg/secrets"
@@ -24,6 +25,11 @@ type mergeRunRequest struct {
 	MergeInto     string `json:"merge_into,omitempty"`
 	CommitMessage string `json:"commit_message,omitempty"`
 }
+
+// mergeRequestOverBoundCode is the stable code of the 400 refusing a merge
+// request whose commit message or target exceeds what a run records of it
+// (runview.ErrMergeRequestOverBound).
+const mergeRequestOverBoundCode = "merge_request_over_bound"
 
 // mergeRunResponse echoes the persisted state after a successful merge,
 // so the studio can update its local snapshot without an extra GET.
@@ -73,6 +79,10 @@ func (s *Server) handleMergeRun(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if s.writeActionFailure(w, r, a, err) || s.writeBotTreeWait(w, r, err) {
+			return
+		}
+		if errors.Is(err, runview.ErrMergeRequestOverBound) {
+			s.httpErrorCode(w, r, http.StatusBadRequest, mergeRequestOverBoundCode, "merge: %v", err)
 			return
 		}
 		// The service's error messages are descriptive enough to surface
@@ -148,27 +158,6 @@ func (s *Server) handleCommitAndFinalize(w http.ResponseWriter, r *http.Request)
 	s.writeJSONFor(w, r, res)
 }
 
-// forgeProjectBotIntegrationBySecret finds the integration whose minted bot
-// a forge_token secret belongs to. Nothing indexes secrets by owner, and
-// nothing needs to: a tenant's integrations are few, and this runs once per
-// merge. A listing that fails is an error, not an absence: the caller's host
-// check hangs on the answer, and a blip must not wave the token through.
-func (s *Server) forgeProjectBotIntegrationBySecret(ctx context.Context, tenantID, secID string) (forge.RepoIntegration, bool, error) {
-	if s.forgeIntegrations == nil || secID == "" {
-		return forge.RepoIntegration{}, false, nil
-	}
-	ints, err := s.forgeIntegrations.ListByTenant(ctx, tenantID)
-	if err != nil {
-		return forge.RepoIntegration{}, false, err
-	}
-	for _, ri := range ints {
-		if ri.ProjectBot != nil && ri.ManagedSecretID == secID {
-			return ri, true, nil
-		}
-	}
-	return forge.RepoIntegration{}, false, nil
-}
-
 // forgeTokenForRun is the runview.ForgeTokenResolver for repo-targeted
 // merges: it opens the managed forge secret the launch pinned on the run
 // (SecretOverrides["forge_token"]), re-minting it first when it belongs to
@@ -189,7 +178,7 @@ func (s *Server) forgeTokenForRun(ctx context.Context, r *store.Run) (string, er
 	if !r.Trust.Trusted() {
 		return "", fmt.Errorf("run %s runs on an untrusted workspace (trust=%q): the tenant's forge token is never opened for it", r.ID, string(r.Trust))
 	}
-	secID := r.SecretOverrides["forge_token"]
+	secID := r.SecretOverrides[repoLaunchSecretName]
 	if secID == "" {
 		return "", fmt.Errorf("run %s is repo-targeted but pins no forge_token secret — its connection could not be resolved at launch", r.ID)
 	}
@@ -198,70 +187,115 @@ func (s *Server) forgeTokenForRun(ctx context.Context, r *store.Run) (string, er
 		return "", fmt.Errorf("forge integrations are not wired on this server — cannot open the run's forge token")
 	}
 	tctx := store.WithTenant(ctx, r.TenantID)
-	conns, err := o.Connections.ListByTenant(tctx, r.TenantID)
+	// Bind the token before opening it, through the same provenance rule
+	// every lane applies (forgeSecretOwner): a connection's managed secret,
+	// or a per-repository bot's secret, reaches the owning connection's
+	// base; a secret its integration names a connection the team no longer
+	// holds reaches nothing; a pinned secret nothing manages any more (forge
+	// re-linked since launch) is a hand-entered secret, bound to the SaaS
+	// origins and the operator's ITERION_WEBHOOK_FORGE_HOSTS.
+	owner, managed, err := s.forgeSecretOwner(tctx, r.TenantID, secID)
 	if err != nil {
-		// A listing failure would silently skip the re-mint and surface
-		// later as an opaque push-auth error — fail here, with the cause.
-		return "", fmt.Errorf("list forge connections for the merge of %s: %w", r.ID, err)
+		// A listing failure would silently skip the re-mint and the host
+		// check — fail here, with the cause.
+		return "", fmt.Errorf("bind the forge token of the merge of %s: %w", r.ID, err)
 	}
+	strict := s.outboundStrict()
 	var conn *forge.Connection
-	for i := range conns {
-		if conns[i].ManagedSecretID == secID {
-			conn = &conns[i]
-			break
-		}
-	}
-	// A per-repository bot's secret is the integration's, not a connection's:
-	// its connection is read through the integration, and there is nothing
-	// to re-mint — the rotation worker keeps that token live.
+	// A per-repository bot's secret is the integration's, not the
+	// connection's own: the merge does not use it (see below).
 	projectBot := false
-	if conn == nil {
-		ri, ok, lerr := s.forgeProjectBotIntegrationBySecret(tctx, r.TenantID, secID)
-		if lerr != nil {
-			// Same rule as the connection listing above: a failure here would
-			// skip the host check and open the token on a drifted run doc.
-			return "", fmt.Errorf("list forge integrations for the merge of %s: %w", r.ID, lerr)
-		}
-		if ok {
-			for i := range conns {
-				if conns[i].ID == ri.ConnectionID {
-					conn, projectBot = &conns[i], true
-					break
-				}
-			}
+	var cred boundForgeCredential
+	switch {
+	case managed && owner.Provider == "":
+		return "", fmt.Errorf("run %s: forge token secret %s is managed through connection %s, which the team no longer holds — refusing to open the token", r.ID, secID, owner.ID)
+	case managed:
+		cred = forgeCredentialForManagedSecret(owner, "", secID, "", strict)
+		conn = &owner
+		projectBot = owner.ManagedSecretID != secID
+	default:
+		s.logWarn("merge: no connection backs forge token secret %s (run %s) — binding the stored token as a hand-entered secret, without re-mint", secID, r.ID)
+		cred, err = forgeCredentialForHandEnteredSecret(secID, "", strict, forge.ProviderGitHub, forge.ProviderGitLab, forge.ProviderForgejo)
+		if err != nil {
+			return "", fmt.Errorf("bind the forge token of the merge of %s: %w", r.ID, err)
 		}
 	}
-	if conn == nil {
-		// The pinned secret can outlive its connection (forge re-linked
-		// since launch) and the stored token may still be live, so this
-		// is a visible degradation, not a refusal.
-		s.logWarn("merge: no connection backs forge token secret %s (run %s) — using the stored token without re-mint", secID, r.ID)
-	} else {
-		// The token authenticates to the connection's forge host; refuse
-		// to open it for a run whose RepoURL points elsewhere (a
-		// mismatch means the run doc drifted from what launch resolved).
-		base := conn.ForgeBaseURL
-		if base == "" {
-			base = forge.DefaultBaseURL(conn.Provider)
+	// The merge presents the token to the http(s) RepoURL's origin only
+	// (gitlib.AuthEnv scopes it there, and sends nothing for an ssh or
+	// scp-like remote): refuse to open it for an origin cred is not bound
+	// to. A non-http(s) remote still has to name the connection's host — a
+	// mismatch means the run doc drifted from what launch resolved.
+	lower := strings.ToLower(strings.TrimSpace(r.RepoURL))
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+		if err := cred.permits(r.RepoURL, strict); err != nil {
+			return "", fmt.Errorf("run %s targets %s: refusing to open its forge token: %w", r.ID, r.RepoURL, err)
 		}
-		if !sameForgeHost(base, r.RepoURL) {
-			return "", fmt.Errorf("run %s targets %s but its pinned forge connection authenticates to %s — refusing to open the token", r.ID, r.RepoURL, base)
+	} else if conn != nil && !sameForgeHost(conn.BaseURL(), r.RepoURL) {
+		return "", fmt.Errorf("run %s targets %s but its pinned forge connection authenticates to %s — refusing to open the token", r.ID, r.RepoURL, conn.BaseURL())
+	}
+	if projectBot {
+		// A member's merge goes out under the repository's project bot —
+		// the narrowest credential that may merge — never escalated to the
+		// connection's admin grant (a group token, a person's OAuth): a bot
+		// whose role may not merge refuses the merge, naming the remedy
+		// (forge_merge_credential.go).
+		ri, err := s.integrationManagingSecret(tctx, r.TenantID, secID)
+		if err != nil {
+			return "", fmt.Errorf("run %s: %w", r.ID, err)
 		}
+		if err := projectBotMergeRefusal(ri); err != nil {
+			return "", fmt.Errorf("run %s: %w", r.ID, err)
+		}
+	}
+	if conn != nil && !projectBot {
 		// Best-effort: a mint failure keeps the stored token,
 		// which may still be live within its hour.
-		if !projectBot {
-			_, _ = o.EnsureManagedSecret(tctx, conn, "merge")
-		}
+		_, _ = o.EnsureManagedSecret(tctx, conn, "merge")
 	}
 	gs, err := o.Secrets.Get(tctx, secID)
 	if err != nil {
 		return "", fmt.Errorf("forge token secret %s: %w", secID, err)
 	}
-	raw, err := secrets.OpenGenericSecret(o.Sealer, gs.ID, gs.SealedSecret)
+	// The use is committed once the token passes the refusal below: a
+	// refused token is not handed on, so it records nothing.
+	pending, err := secrets.NewPendingUses(o.CredentialUses())
+	if err != nil {
+		return "", fmt.Errorf("run %s: %w", r.ID, err)
+	}
+	raw, err := secrets.UseGenericSecret(tctx, pending, o.Sealer, gs)
 	if err != nil {
 		return "", fmt.Errorf("unseal forge token %s: %w", secID, err)
 	}
+	// The binding above ran before the value was known; a pat connection's
+	// managed secret copies its token, and a token the pasted-token policy
+	// refuses is not presented — the refusal forgeCredentialForManagedSecret
+	// and connection.ForgeAdminToken apply to every other opener.
+	if conn != nil {
+		if err := connection.StoredPATRefusal(*conn, string(raw)); err != nil {
+			clear(raw)
+			return "", fmt.Errorf("run %s: refusing to open its forge token: %w", r.ID, err)
+		}
+	}
+	pending.Commit(tctx)
 	return string(raw), nil
+}
+
+// integrationManagingSecret is the repository integration whose minted
+// project bot secret is secretID.
+func (s *Server) integrationManagingSecret(ctx context.Context, tenantID, secretID string) (forge.RepoIntegration, error) {
+	if s.forgeIntegrations == nil {
+		return forge.RepoIntegration{}, errors.New("no integration store is wired")
+	}
+	ints, err := s.forgeIntegrations.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return forge.RepoIntegration{}, fmt.Errorf("list the forge integrations of team %s: %w", tenantID, err)
+	}
+	for _, ri := range ints {
+		if ri.ManagedSecretID == secretID {
+			return ri, nil
+		}
+	}
+	return forge.RepoIntegration{}, fmt.Errorf("no repository integration manages secret %s", secretID)
 }
 
 // maybeTransitionMergedIssue fires the dispatcher's MergedState
@@ -304,12 +338,20 @@ func (s *Server) handleGetMergeConflicts(w http.ResponseWriter, r *http.Request)
 		s.httpErrorFor(w, r, http.StatusBadRequest, "missing run id")
 		return
 	}
+	adm, ok := s.admitConflictListing(w, r, false)
+	if !ok {
+		return
+	}
+	defer adm.release()
 	res, err := s.runs.GetMergeConflicts(r.Context(), id)
 	if err != nil {
+		if s.writeConflictPendingRefusal(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusNotFound, "conflicts: %v", err)
 		return
 	}
-	s.writeJSONFor(w, r, res)
+	s.writeConflictListing(w, r, adm, res)
 }
 
 // resolveMergeConflictRequest carries one file's resolved content. The
@@ -351,8 +393,13 @@ func (s *Server) handleResolveMergeConflict(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	adm, ok := s.admitConflictListing(w, r, false)
+	if !ok {
+		return
+	}
+	defer adm.release()
 	if err := s.runs.ResolveMergeConflictFile(ctx, id, req.Path, req.Content); err != nil {
-		if s.writeActionFailure(w, r, a, err) || s.writeBotTreeWait(w, r, err) {
+		if s.writeActionFailure(w, r, a, err) || s.writeBotTreeWait(w, r, err) || s.writeConflictPendingRefusal(w, r, err) {
 			return
 		}
 		s.httpErrorFor(w, r, http.StatusConflict, "resolve: %v", err)
@@ -362,13 +409,13 @@ func (s *Server) handleResolveMergeConflict(w http.ResponseWriter, r *http.Reque
 	// without polling.
 	res, err := s.runs.GetMergeConflicts(ctx, id)
 	if err != nil {
-		if s.writeActionFailure(w, r, a, err) {
+		if s.writeActionFailure(w, r, a, err) || s.writeConflictPendingRefusal(w, r, err) {
 			return
 		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "refresh: %v", err)
 		return
 	}
-	s.writeJSONFor(w, r, res)
+	s.writeConflictListing(w, r, adm, res)
 }
 
 // resolveConflictWithAgentRequest is the body of the "resolve all
@@ -422,9 +469,18 @@ func (s *Server) handleResolveConflictWithAgent(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	res, err := s.runs.ResolveAllConflictsWithAgent(ctx, id, req.Model)
+	// The agent's resolution is admitted for its first phase (the listing
+	// and the prompt), then resizes its share to each later one — the
+	// model call, the staging, its answer (runview.ConflictHold).
+	adm, ok := s.admitConflictListing(w, r, true)
+	if !ok {
+		return
+	}
+	defer adm.release()
+	res, err := s.runs.ResolveAllConflictsWithAgent(runview.WithConflictHold(ctx, adm), id, req.Model)
 	if err != nil {
-		if s.writeActionFailure(w, r, a, err) || s.writeContentBoundaryRefusedError(w, r, "agent resolve", err) || s.writeBotTreeWait(w, r, err) {
+		if s.writeActionFailure(w, r, a, err) || s.writeContentBoundaryRefusedError(w, r, "agent resolve", err) || s.writeBotTreeWait(w, r, err) ||
+			s.writeConflictAdmissionRefusal(w, r, err) || s.writeConflictPendingRefusal(w, r, err) {
 			return
 		}
 		if errors.Is(err, runview.ErrConflictSetChanged) {
@@ -434,7 +490,7 @@ func (s *Server) handleResolveConflictWithAgent(w http.ResponseWriter, r *http.R
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "agent resolve: %v", err)
 		return
 	}
-	s.writeJSONFor(w, r, res)
+	s.writeConflictListing(w, r, adm, res)
 }
 
 // finalizeMergeConflictRequest accepts an optional message override

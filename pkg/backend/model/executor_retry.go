@@ -31,6 +31,13 @@ import (
 // errors) and claw-code-go's *clawapi.APIError (returned by provider HTTP
 // clients on non-2xx responses, e.g. 429 / 5xx).
 func isRetryable(err error) bool {
+	// A deterministic provider refusal (budget, capability, grammar, a 4xx
+	// refusing the request) meets the same answer on every attempt, however
+	// its status or its wording reads — LiteLLM serves a grammar refusal as
+	// a 500 whose text the network reading below would retry.
+	if api.RefusalOf(err) != api.RefusalNone {
+		return false
+	}
 	// Iterion's own stream-silence watchdog owns this expiry and cancels only
 	// one provider attempt. It is therefore safe to retry, unlike a parent
 	// run/node context deadline which must still stop immediately below.
@@ -77,6 +84,11 @@ func statusCodeOf(err error) int {
 // been migrated yet (and for SDK-internal errors we don't own).
 func isDelegateRetryable(err error) bool {
 	if err == nil {
+		return false
+	}
+	// Before every arm below, for isRetryable's reason: a provider refusal
+	// is deterministic whatever wrapper, status or wording carries it.
+	if api.RefusalOf(err) != api.RefusalNone {
 		return false
 	}
 	if isStreamIdleError(err) {
@@ -1492,7 +1504,7 @@ func (e *ClawExecutor) dispatchChain(
 		// the session, and never written to the CACHED task.
 		turnsAnchor := newToolTurnsAnchorCarry(ctx, task)
 		result, err = e.retryDelegateLoopChain(ctx, nodeID, backendName, sharesSession(task), accepts, func() (delegate.Result, error) {
-			res, err := e.executeDelegate(withExecutionUsageBackend(ctx, backendName), backend, turnsAnchor.attempt(*task))
+			res, err := e.executeDelegate(withExecutionUsageBackend(ctx, backendName), backendName, backend, turnsAnchor.attempt(*task))
 			turnsAnchor.observe(res)
 			return res, err
 		}, "", func(prev delegate.Result) {
@@ -1587,7 +1599,7 @@ func (e *ClawExecutor) dispatchChain(
 				ranFresh := fresh
 				lastTask = &ranFresh
 				freshResult, freshErr := e.retryDelegateLoopChain(ctx, nodeID, backendName, sharesSession(&fresh), accepts, func() (delegate.Result, error) {
-					return e.executeDelegate(withExecutionUsageBackend(ctx, backendName), backend, fresh)
+					return e.executeDelegate(withExecutionUsageBackend(ctx, backendName), backendName, backend, fresh)
 				}, "")
 				if freshErr == nil {
 					task = &fresh
@@ -1598,19 +1610,22 @@ func (e *ClawExecutor) dispatchChain(
 		var elemCorrCost float64
 		var elemCorrTokens int
 		if err == nil && result.ParseFallback && len(schemas) > 0 && schemas[0] != nil {
-			adoptJSONObjectText(&result)
-			// The adopted map is the model's: restamp the typed counters on it
-			// (`_tokens`, `_cost_usd`…) before the correction policy reads the
-			// spend it budgets from that output.
-			stampDelegateOutputMeta(result.Output, result, backendName)
-			// Durable ownership settles corrections after the serving route returns.
-			if _, owned := OutputCorrectionOwnershipFromContext(ctx); !owned {
-				before := result
-				result, err = e.validateAndRetry(ctx, backendFields{id: nodeID, inChain: true}, backendName, backend, task, result, schemas[0])
-				elemCorrCost = max(0, result.CostUSD-before.CostUSD)
-				elemCorrTokens = max(0, result.Tokens-before.Tokens)
-				correctionCost += elemCorrCost
-				correctionTokens += elemCorrTokens
+			// The text is read under the node's value contract, whose refusal
+			// is this route's failure.
+			if err = adoptJSONObjectText(ctx, &result); err == nil {
+				// The adopted map is the model's: restamp the typed counters on it
+				// (`_tokens`, `_cost_usd`…) before the correction policy reads the
+				// spend it budgets from that output.
+				stampDelegateOutputMeta(result.Output, result, backendName)
+				// Durable ownership settles corrections after the serving route returns.
+				if _, owned := OutputCorrectionOwnershipFromContext(ctx); !owned {
+					before := result
+					result, err = e.validateAndRetry(ctx, backendFields{id: nodeID, inChain: true}, backendName, backend, task, result, schemas[0])
+					elemCorrCost = max(0, result.CostUSD-before.CostUSD)
+					elemCorrTokens = max(0, result.Tokens-before.Tokens)
+					correctionCost += elemCorrCost
+					correctionTokens += elemCorrTokens
+				}
 			}
 		}
 		if err == nil {

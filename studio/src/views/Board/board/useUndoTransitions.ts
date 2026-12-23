@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
+import { isInsidePanelOrDialog } from "@/hooks/useBoardKeyboard";
+
 export interface TransitionHistoryEntry {
   id: string;
   from: string;
@@ -60,6 +62,9 @@ export function useUndoKeyboardShortcut({
         target?.tagName === "TEXTAREA" ||
         target?.isContentEditable;
       if (inInput) return;
+      // Focus in the task panel or a dialog: Ctrl+Z is theirs (in a panel
+      // field it is the browser's own undo of typing).
+      if (isInsidePanelOrDialog(e.target)) return;
       if (modalOpen) return;
       if (historyRef.current.length === 0) return;
       e.preventDefault();

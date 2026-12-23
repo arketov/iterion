@@ -16,7 +16,7 @@ interface BoardData {
   issues: NativeIssue[];
 }
 
-const BOARD_DATA_KEY = ["board-data"] as const;
+export const BOARD_DATA_KEY = ["board-data"] as const;
 
 // Stable empty fallback so the undefined→loaded transition doesn't hand
 // downstream memos a fresh [] reference each render.

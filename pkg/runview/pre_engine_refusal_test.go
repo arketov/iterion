@@ -12,7 +12,7 @@ import (
 func TestPreEngineRefusalViewsPreservePendingState(t *testing.T) {
 	at := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	r := &store.Run{ID: "pending", Status: store.RunStatusQueued, Error: "repair MCP", PreEngineRefusal: &store.PreEngineRefusal{Phase: "mcp", Code: store.FailureExecutionFailed, Message: "repair MCP", QueuedAt: &at}}
-	summary := summarizeRun(r, false)
+	summary := summarizeRun(r, false, false)
 	header := headerFromRun(r)
 	for _, view := range []any{summary, header} {
 		raw, err := json.Marshal(view)
@@ -33,7 +33,7 @@ func TestPreEngineRefusalViewsPreservePendingState(t *testing.T) {
 		t.Fatal("header aliases stored refusal")
 	}
 	r.PreEngineRefusal = nil
-	if summarizeRun(r, false).PreEngineRefusal != nil || headerFromRun(r).PreEngineRefusal != nil {
+	if summarizeRun(r, false, false).PreEngineRefusal != nil || headerFromRun(r).PreEngineRefusal != nil {
 		t.Fatal("cleared refusal retained by view")
 	}
 }

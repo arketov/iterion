@@ -315,6 +315,13 @@ type ToolDef struct {
 	// In-process only: it does not cross the sandbox IPC, where the runner
 	// serves every tool declared.
 	AuthorDeclared bool
+
+	// ImageResult attests that Execute's output is a claw image result
+	// (tool.ImageResultContent's input): the tool loop hands the model its
+	// image blocks rather than their JSON text. Set from the native
+	// registration; it does not cross the sandbox IPC — the runner reads it
+	// off its own registration of a sandbox-placed tool.
+	ImageResult bool
 }
 
 // TaskMCPServer is a resolved, user/plugin-declared MCP server carried on
@@ -653,6 +660,13 @@ type Task struct {
 	// carry. Launcher-side only; it is not part of the sandbox IPC task.
 	HomeScope string
 
+	// TodoScope names the delegation whose todo_write checklist this is (run
+	// or fan-out branch, node, loop round). The launcher computes it and it
+	// crosses the sandbox IPC, so the in-container claw keys the list by it
+	// too — keyed by the workspace alone, the parallel branches of a fan-out
+	// shared one checklist and worked each other's items (#3746).
+	TodoScope string
+
 	// ExtraEnv is a list of KEY=value process-environment additions for
 	// every subprocess this task spawns on the HOST — delegate CLI
 	// spawns (claude_code, kimi/grok) and the claw bash builtin. The
@@ -825,6 +839,20 @@ type Task struct {
 	// spent its budget of 64 tool calls" — is loud rather than silent.
 	CodemodeBounds *scripthost.Limits
 
+	// SubagentReserve is the node-level budget the node's programs'
+	// sub-agent calls draw against (CM-13, ADR-165): a finite reserve booked
+	// before a child runs, settled with the child's actual usage. Arming it
+	// — the author declared subagents_tokens and the executor resolved the
+	// ladder — is what makes the agent tool callable from this node's
+	// programs; nil keeps it withheld. nil here and nil at the node are the
+	// same thing on purpose, like CodemodeBounds: a backend that drops the
+	// field keeps the tool withheld, the tighter direction.
+	//
+	// Admission control, not durable accounting: the reserve lives as long
+	// as the node execution that declared it. The durable reservation
+	// machinery (ADR-155) is a different, credential-sized lane.
+	SubagentReserve *scripthost.SubagentReserve
+
 	// Rewriters is the active rewriter-plugin chain (rtk by default) carried
 	// alongside CompressMode so both the in-process claude_code hook and the
 	// (possibly sandboxed, IPC) claw runner can rebuild the rewrite.Chain. Each
@@ -899,6 +927,14 @@ type Task struct {
 	// operator's choice, or the in-container claw runner, whose IOTask cannot
 	// carry a closure (see io.go).
 	ScreenModelText func(string) string
+
+	// Values is the numeric contract the run's values cross this backend
+	// under (ADR-181 P9b): the executor stamps it at the seam every task
+	// crosses (model.ClawExecutor.executeDelegate) from the contract the
+	// node's context carries, and the sandbox wire carries it to the
+	// in-container runner in the exact task frame (IOTask). A backend that
+	// does not read it (CarriesExactValues) is refused an exact task.
+	Values ValueContract
 
 	// CursorFragments are resolved prompt-engineering cursor fragments
 	// to append to the system prompt under a "## Calibration" section.
@@ -2157,6 +2193,13 @@ type Result struct {
 
 	// BackendName identifies which backend produced this result (e.g. "claude_code", "codex").
 	BackendName string
+
+	// Values is the contract the backend read Output under: the claw backend
+	// stamps the task's (Task.Values) on every result it returns, its own
+	// pre-run refusals included. Across the sandbox wire it is the
+	// in-container runner's announcement (IOResult.ValueFormat) that it read
+	// the task under the exact contract (2), absent for a legacy task.
+	Values ValueContract
 
 	// RawOutputLen is the byte length of raw stdout before parsing.
 	RawOutputLen int

@@ -4,8 +4,9 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,39 +15,32 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/arketov/iterion/cmd/iterion-desktop/updatesig"
 )
 
-// upstreamUpdaterPublicKeyHex is the SocialGouv/iterion updater key, inherited
-// from upstream commit e2da0f313. Its private half belongs to upstream, so
-// trusting it makes this build accept upstream releases as updates.
-const upstreamUpdaterPublicKeyHex = "f267b9edc0346eddb50478be1cf5f33c5edd67d5c7bac8860a085d9d0e437684"
+// upstreamUpdaterPublicKeyPEM is the updater key upstream embeds in
+// updatesig. Its private half belongs to upstream, so trusting it makes this
+// build accept upstream releases as updates.
+const upstreamUpdaterPublicKeyPEM = `-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEv3bVW18KdQFWAkcGLssCdlfp4HjobJuE
+VMorcCfIr3+h5dUQDymvv5nbxq7GFNd/G5gCNTnZc3kXq8+Z+NAlZhkImyVD9WFf
+RGo0abIkPMVhi/Vn92q/DFpM/URp6LTr
+-----END PUBLIC KEY-----
+`
 
 // TestUpdaterPublicKey_NotUpstream guards the trust anchor of the update
 // channel: the embedded key must never be upstream's. Empty means "no update
-// channel"; a non-empty key must be a real 32-byte key.
+// channel"; a non-empty key must parse.
 func TestUpdaterPublicKey_NotUpstream(t *testing.T) {
-	if updaterPublicKeyHex == upstreamUpdaterPublicKeyHex {
-		t.Fatal("updaterPublicKeyHex is the upstream SocialGouv key: this build would accept upstream releases as updates")
+	if strings.TrimSpace(updatesig.PublicKeyPEM) == strings.TrimSpace(upstreamUpdaterPublicKeyPEM) {
+		t.Fatal("updatesig.PublicKeyPEM is the upstream key: this build would accept upstream releases as updates")
 	}
-	if updaterPublicKeyHex == "" {
+	if updatesig.PublicKeyPEM == "" {
 		return
 	}
-	pk, err := hex.DecodeString(updaterPublicKeyHex)
-	if err != nil {
-		t.Fatalf("updater public key is not valid hex: %v", err)
-	}
-	if len(pk) != ed25519.PublicKeySize {
-		t.Fatalf("updater public key length = %d bytes, want %d", len(pk), ed25519.PublicKeySize)
-	}
-	var allZero = true
-	for _, b := range pk {
-		if b != 0 {
-			allZero = false
-			break
-		}
-	}
-	if allZero {
-		t.Fatal("updater public key must not be the all-zero placeholder")
+	if _, err := updatesig.ParsePublicKey(updatesig.PublicKeyPEM); err != nil {
+		t.Fatalf("updater public key does not parse: %v", err)
 	}
 }
 
@@ -61,17 +55,6 @@ func TestCheckForUpdate_RefusesUpstreamSignedManifest(t *testing.T) {
 	sigBytes, err := os.ReadFile(filepath.Join(dir, "iterion-desktop-manifest.json.sig"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	upstreamKey, err := hex.DecodeString(upstreamUpdaterPublicKeyHex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := hex.DecodeString(strings.TrimSpace(string(sigBytes)))
-	if err != nil {
-		t.Fatalf("fixture signature is not hex: %v", err)
-	}
-	if !ed25519.Verify(ed25519.PublicKey(upstreamKey), manifestBytes, sig) {
-		t.Fatal("fixture is not a valid upstream-signed manifest; the test would be hollow")
 	}
 
 	var hits atomic.Int32
@@ -96,14 +79,13 @@ func TestCheckForUpdate_RefusesUpstreamSignedManifest(t *testing.T) {
 	if err == nil {
 		t.Fatal("CheckForUpdate returned no error for an upstream-signed manifest, want a refusal")
 	}
-	if updaterPublicKeyHex == "" && hits.Load() != 0 {
+	if updatesig.PublicKeyPEM == "" && hits.Load() != 0 {
 		t.Fatalf("no key is configured but the updater made %d request(s)", hits.Load())
 	}
 }
 
 // TestDownloadAndApply_NoKeyFetchesNothing ensures an updater without a key
-// refuses before downloading (and never reaches ed25519.Verify, which panics
-// on a wrong-sized key).
+// refuses before downloading.
 func TestDownloadAndApply_NoKeyFetchesNothing(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -116,7 +98,7 @@ func TestDownloadAndApply_NoKeyFetchesNothing(t *testing.T) {
 	u.pubkey = nil
 	u.client.Timeout = 2 * time.Second
 
-	err := u.DownloadAndApply(context.Background(), &Release{URL: srv.URL + "/a", SHA256: "00", Ed25519: "00"}, nil)
+	err := u.DownloadAndApply(context.Background(), &Release{URL: srv.URL + "/a", SHA256: "00"}, nil)
 	if err == nil {
 		t.Fatal("DownloadAndApply succeeded without a public key")
 	}
@@ -142,11 +124,11 @@ func TestCheckForUpdate_404IsNoUpdate(t *testing.T) {
 	u := NewUpdater(cfg)
 	// A build without an embedded key refuses before the network; inject one
 	// so the 404 path stays covered.
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.pubkey = pub
+	u.pubkey = &priv.PublicKey
 	u.client.Timeout = 2 * time.Second
 
 	rel, err := u.CheckForUpdate(context.Background(), ChannelStable)

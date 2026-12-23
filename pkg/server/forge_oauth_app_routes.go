@@ -81,6 +81,15 @@ type forgeOAuthAppReq struct {
 	// here, an existing App has to be edited on GitHub by hand and the new
 	// grant re-approved by an org owner.
 	AllowProjectBoard bool `json:"allow_project_board,omitempty"`
+	// AllowSecurityAlerts (github-manifest): request security_events:write +
+	// vulnerability_alerts:write so the server can read a repository's
+	// code-scanning and Dependabot alerts and dismiss them for a posture bot
+	// (ADR-177, docs/forge-security-alerts.md). Opt-in, because a dismissal
+	// hides an alert. At run time they are minted per server call only,
+	// narrowed to one repository and one permission, and never reach a run.
+	// Without it here, an existing App has to be edited on GitHub by hand
+	// and the new grant re-approved by an org owner.
+	AllowSecurityAlerts bool `json:"allow_security_alerts,omitempty"`
 	// WebhookBaseURL (manual and auto modes) is the hook base every
 	// connection made through this app inherits unless it pins its own — for
 	// an instance that only delivers to allowlisted hosts
@@ -159,6 +168,9 @@ func (s *Server) handleRegisterForgeOAuthApp(w http.ResponseWriter, r *http.Requ
 			httpError(w, http.StatusBadRequest, "%v", err)
 			return
 		}
+		if !s.oauthAppHookBaseAdmitted(w, r, webhookBase) {
+			return
+		}
 		app, err := s.createForgeOAuthApp(r, teamID, id.UserID, provider, req.ForgeBaseURL, clientID, clientSecret, "", false, mode, githubAppFacts{WebhookBaseURL: webhookBase})
 		if err != nil {
 			s.writeForgeOAuthAppError(w, err)
@@ -172,20 +184,49 @@ func (s *Server) handleRegisterForgeOAuthApp(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// oauthAppHookBaseAdmitted asks the derivation chokepoint whether the
+// request's credential may pin an app's hook base: every connection made
+// through the app inherits it, and the reconcile of each of their repos
+// registers the hook, durable secret included, at that base — the pin a
+// connection's own webhook_base_url takes a live session for
+// (handlePatchForgeConnection). So a non-empty base asks the same question
+// (auth.MintTeamToken): a personal access token pins none (403), the access
+// token of a revoked session neither (401). An app with no base leaves its
+// connections on the deployment's own public URL, and stays open. Reports
+// whether the registration may proceed, having answered the refusal when it
+// may not.
+func (s *Server) oauthAppHookBaseAdmitted(w http.ResponseWriter, r *http.Request, webhookBase string) bool {
+	if webhookBase == "" {
+		return true
+	}
+	id, _ := auth.FromContext(r.Context())
+	if _, err := s.checkDerivation(r.Context(), id, auth.MintTeamToken); err != nil {
+		s.derivationError(w, r, err)
+		return false
+	}
+	return true
+}
+
 // autoCreateForgeOAuthApp obtains an admin token (pasted, or reused from an
 // existing connection), calls the forge's create-app API, then persists the
 // returned credentials — so the operator never hand-creates the app on the
 // forge or pastes its secret.
 func (s *Server) autoCreateForgeOAuthApp(w http.ResponseWriter, r *http.Request, teamID, userID string, provider forge.Provider, mode string, req forgeOAuthAppReq) {
-	baseURL := forge.CanonicalBaseURL(provider, req.ForgeBaseURL)
-	var adminToken string
+	baseURL, err := forge.ParseForgeBaseURL(provider, req.ForgeBaseURL)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "%v", err)
+		return
+	}
+	var cred boundForgeCredential
 	switch mode {
 	case "auto":
-		adminToken = strings.TrimSpace(req.AdminToken)
+		adminToken := strings.TrimSpace(req.AdminToken)
 		if adminToken == "" {
 			httpError(w, http.StatusBadRequest, "admin_token is required for mode=auto")
 			return
 		}
+		// The caller's own token, for the instance it names.
+		cred = forgeCredentialForCallerToken(provider, baseURL, adminToken, s.outboundStrict())
 	case "auto_from_connection":
 		connID := strings.TrimSpace(req.ConnectionID)
 		if connID == "" {
@@ -196,15 +237,21 @@ func (s *Server) autoCreateForgeOAuthApp(w http.ResponseWriter, r *http.Request,
 		if !ok {
 			return // forgeConnForTenant already wrote the 404
 		}
-		tok, err := connection.ForgeAdminToken(s.sealer, conn)
+		if conn.Provider != provider {
+			httpError(w, http.StatusBadRequest, "connection %s is a %s connection, not %s", conn.ID, conn.Provider, provider)
+			return
+		}
+		tok, err := connection.ForgeAdminToken(r.Context(), s.credentialUses(), s.sealer, conn)
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, "open connection token: %v", err)
 			return
 		}
-		adminToken = tok
 		if strings.TrimSpace(req.ForgeBaseURL) == "" {
 			baseURL = conn.BaseURL() // default to the connection's instance
 		}
+		// The connection's token reaches the connection's instance only: a
+		// forge_base_url naming another host is refused below, not served.
+		cred = forgeCredentialForConnection(conn, tok, s.outboundStrict())
 	}
 
 	// The hook base is a fact about the instance, whatever created the app.
@@ -213,7 +260,10 @@ func (s *Server) autoCreateForgeOAuthApp(w http.ResponseWriter, r *http.Request,
 		httpError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
-	prov, err := s.forgeOAuthAppProvisioner(provider, baseURL, adminToken)
+	if !s.oauthAppHookBaseAdmitted(w, r, webhookBase) {
+		return
+	}
+	prov, err := s.forgeOAuthAppProvisioner(cred, baseURL)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, "%v", err)
 		return
@@ -327,7 +377,10 @@ type githubAppFacts struct {
 // Returns the stored app with SealedSecret nilled, ready to serialise.
 func (s *Server) createForgeOAuthApp(r *http.Request, teamID, userID string, provider forge.Provider, rawBaseURL, clientID, clientSecret, providerAppID string, autoCreated bool, mode string, gh githubAppFacts) (forge.ForgeOAuthApp, error) {
 	appManageURL, appSlug, privateKeyPEM := gh.ManageURL, gh.Slug, gh.PrivateKeyPEM
-	baseURL := forge.CanonicalBaseURL(provider, rawBaseURL)
+	baseURL, err := forge.ParseForgeBaseURL(provider, rawBaseURL)
+	if err != nil {
+		return forge.ForgeOAuthApp{}, forgeOAuthAppInputError{err}
+	}
 	appID := uuid.NewString()
 	sealed, err := forge.SealOAuthAppSecret(s.sealer, appID, clientSecret)
 	if err != nil {
@@ -352,12 +405,20 @@ func (s *Server) createForgeOAuthApp(r *http.Request, teamID, userID string, pro
 		SecurityReadOnly: gh.SecurityReadOnly, WebhookBaseURL: gh.WebhookBaseURL,
 		CreatedBy: userID, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.forgeOAuthApps.Create(store.WithTenant(r.Context(), teamID), app); err != nil {
+	if teamID == secrets.PlatformTenantID && s.authSvc.RecordsEnabled() {
+		replay, err := s.platformMutation(store.WithTenant(r.Context(), teamID), "platform-forge-register", []string{string(provider), baseURL, clientID, providerAppID, mode, gh.WebhookBaseURL}, func(tx context.Context) error { return s.forgeOAuthApps.Create(tx, app) })
+		if replay || err != nil && !errors.Is(err, forge.ErrOAuthAppExists) {
+			return forge.ForgeOAuthApp{}, platformWriteResult{err}
+		}
+		if err != nil {
+			return forge.ForgeOAuthApp{}, err
+		}
+	} else if err := s.forgeOAuthApps.Create(store.WithTenant(r.Context(), teamID), app); err != nil {
 		return forge.ForgeOAuthApp{}, err
 	}
 	meta := map[string]any{
-		"provider": provider, "mode": mode, "instance": baseURL, "auto_created": autoCreated,
-		"webhook_base_url": gh.WebhookBaseURL,
+		"provider": provider, "mode": mode, "instance": auditURL(baseURL), "auto_created": autoCreated,
+		"webhook_base_url": auditURL(gh.WebhookBaseURL),
 	}
 	if teamID == secrets.PlatformTenantID {
 		s.auditPlatform(r, teamID, "forge.oauth_app.created", "forge_oauth_app", appID, meta)
@@ -369,13 +430,25 @@ func (s *Server) createForgeOAuthApp(r *http.Request, teamID, userID string, pro
 	return app, nil
 }
 
+// forgeOAuthAppInputError is a refusal of what the caller sent, found by
+// createForgeOAuthApp before any write: a 400. The store's own refusal of
+// the same value is not one — reaching it means a write skipped the gate,
+// an iterion fault.
+type forgeOAuthAppInputError struct{ err error }
+
+func (e forgeOAuthAppInputError) Error() string { return e.err.Error() }
+func (e forgeOAuthAppInputError) Unwrap() error { return e.err }
+
 // writeForgeOAuthAppError maps store / provider errors to HTTP responses,
 // including the auto-create scope errors used in a later step. The two
 // forge-shaped refusals keep their own wording (they name the remedy); the
 // rest goes through the shared upstream table, so a rate limit reads as one
 // and only an iterion fault reaches 500.
 func (s *Server) writeForgeOAuthAppError(w http.ResponseWriter, err error) {
+	var input forgeOAuthAppInputError
 	switch {
+	case errors.As(err, &input):
+		httpError(w, http.StatusBadRequest, "%v", input.err)
 	case errors.Is(err, forge.ErrOAuthAppExists):
 		httpError(w, http.StatusConflict, "%v", err)
 	case errors.Is(err, forge.ErrForbidden):

@@ -254,6 +254,8 @@ describe("referenceForRoute", () => {
   it("reports a view when the route has no single entity behind it", () => {
     expect(referenceForRoute("/board")?.label).toBe("Board");
     expect(referenceForRoute("/board/labels")?.label).toBe("Board labels");
+    expect(referenceForRoute("/board/weeek")?.label).toBe("WEEEK sync");
+    expect(referenceForRoute("/board/weeek")?.ref).toBe("view/board-weeek");
     expect(referenceForRoute("/pipelines")?.label).toBe("Pipelines");
     expect(referenceForRoute("/skills")?.label).toBe("Skills");
     expect(referenceForRoute("/admin/users")?.label).toBe("Admin");

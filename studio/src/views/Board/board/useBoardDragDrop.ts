@@ -9,7 +9,7 @@ export interface UseBoardDragDropResult {
   onDrop: (
     issueID: string,
     toState: string,
-    opts?: { recordHistory?: boolean },
+    opts?: { recordHistory?: boolean; reportError?: (e: unknown) => void },
   ) => Promise<boolean>;
   onColumnDrop: (ids: string[], toState: string) => void;
 }
@@ -23,10 +23,14 @@ export function useBoardDragDrop({
   setIssues,
   setError,
   recordTransition,
+  onTransitioned,
 }: {
   setIssues: React.Dispatch<React.SetStateAction<NativeIssue[]>>;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   recordTransition: (id: string, from: string) => void;
+  /** Called once the server has accepted a transition (the task panel re-reads
+   *  the issue it shows). */
+  onTransitioned?: (issueID: string) => void;
 }): UseBoardDragDropResult {
   const onDrop = useCallback<UseBoardDragDropResult["onDrop"]>(
     async (issueID, toState, opts) => {
@@ -49,12 +53,16 @@ export function useBoardDragDrop({
       });
       try {
         await transitionIssue(issueID, toState);
+        onTransitioned?.(issueID);
         if (recordHistory && draft.prevState && draft.prevState !== toState) {
           recordTransition(issueID, draft.prevState);
         }
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        // A caller with its own place for the refusal (the task panel's strip
+        // under its header) takes it; the board's banner then stays quiet.
+        if (opts?.reportError) opts.reportError(e);
+        else setError(e instanceof Error ? e.message : String(e));
         // Only revert this issue's row to its pre-drop state — leave
         // other concurrent edits in place. Falls back to full revert
         // when the row was reordered out of the snapshot.
@@ -72,7 +80,7 @@ export function useBoardDragDrop({
         return false;
       }
     },
-    [setIssues, setError, recordTransition],
+    [setIssues, setError, recordTransition, onTransitioned],
   );
 
   const onColumnDrop = useCallback(

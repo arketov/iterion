@@ -38,9 +38,15 @@ func standingStack(t *testing.T, status store.RunStatus) (*Server, *httptest.Ser
 }
 
 // dialWithTicket opens path with a single-use ticket minted for id, the way
-// the studio's desktop pane and the cloud SPA reach a WebSocket.
+// the studio's desktop pane and the cloud SPA reach a WebSocket. An access
+// token identity is given a live session first (withLiveSession): a ticket
+// stands as the credential that minted it, and an access token stands only
+// on a session.
 func dialWithTicket(t *testing.T, srv *Server, ts *httptest.Server, path string, id auth.Identity) *websocket.Conn {
 	t.Helper()
+	if id.Credential == auth.CredentialAccessToken {
+		id = withLiveSession(t, srv, id)
+	}
 	ticket, err := srv.wsTickets.Mint(context.Background(), id)
 	if err != nil {
 		t.Fatalf("mint a ws ticket: %v", err)
@@ -194,7 +200,6 @@ func expectedCloseReason(token, cause string) string {
 func TestRunWS_ARevokedSessionsMutatingEnvelopeIsRefusedAndTheSocketCloses(t *testing.T) {
 	srv, ts, _ := standingStack(t, store.RunStatusPausedWaitingHuman)
 	id := caller("u-member-a", "tenant-A")
-	id.SessionLineage = "lineage-1"
 	conn := dialWithTicket(t, srv, ts, "/api/ws/runs/run-1", id)
 
 	if err := srv.authSvc.RevokeUserSessions(context.Background(), "u-member-a"); err != nil {
@@ -628,6 +633,9 @@ func TestBrowserCDP_ARemovedMemberClosesAtItsNextStandingTick(t *testing.T) {
 	stopped := false
 	for time.Now().Before(deadline) {
 		if err := driveCDPCommand(t, conn, chromium, 2); err != nil {
+			// Kept for a red run: a refused write and a closed pipe tell two
+			// different stories about how the drive ended.
+			t.Logf("the drive stopped with: %v", err)
 			stopped = true
 			break
 		}
@@ -671,6 +679,9 @@ func TestBrowserCDP_ADemotedSuperAdminClosesAtItsNextStandingTick(t *testing.T) 
 	stopped := false
 	for time.Now().Before(deadline) {
 		if err := driveCDPCommand(t, conn, chromium, 2); err != nil {
+			// Kept for a red run: a refused write and a closed pipe tell two
+			// different stories about how the drive ended.
+			t.Logf("the drive stopped with: %v", err)
 			stopped = true
 			break
 		}

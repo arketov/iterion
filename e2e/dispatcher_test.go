@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/arketov/iterion/pkg/dispatcher"
 	"github.com/arketov/iterion/pkg/dispatcher/native"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/runtime"
-	"github.com/google/uuid"
 )
 
 // newDispatcherFixture wires a native tracker + workspaces + StubRunner
