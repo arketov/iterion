@@ -98,6 +98,15 @@ func (r *RoutingRunner) staticRoute(key string) (Runner, bool) {
 	return rn, true
 }
 
+// HasStaticRoute reports whether an assignee_workflows entry routes key — the
+// entry Dispatch would pick. It reads no disk and walks no catalogue. Only the
+// routing runner has this method: on a single-workflow runner no name is a
+// static route.
+func (r *RoutingRunner) HasStaticRoute(key string) bool {
+	_, ok := r.staticRoute(key)
+	return ok
+}
+
 // routeFor resolves the Runner for a routing key: the static map first,
 // then (when BotsPaths is set) a dynamic registry resolution that
 // compiles and caches the resolved bot's workflow. Returns (nil,false)

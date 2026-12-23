@@ -447,12 +447,16 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 	// The router therefore OUTRANKS require_assignee: it names a bot before
 	// refuseWithoutBot runs, so with the router on an unassigned card is never
 	// refused for want of an assignee (docs/adr/179-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+	// routerChosen lives for this pass only: it is never written to the card,
+	// the snapshot or the run journal.
+	routerChosen := false
 	if cfg.TicketRouter.Enabled && iss.Bot == "" && iss.Assignee == "" {
 		bot, ok := c.routeUnassignedIssue(ctx, cfg, iss)
 		if !ok {
 			return // a PR owns this issue; skip recorded, PR-webhook runs Billy
 		}
 		iss.Bot = bot
+		routerChosen = true
 	}
 
 	// require_assignee: a card with no bot executor does not start — no
@@ -462,7 +466,7 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 		return
 	}
 
-	if !c.resolveExplicitBot(cfg, iss) {
+	if !c.resolveExplicitBot(cfg, iss, routerChosen) {
 		return
 	}
 	// Durable last_run holds are read-only decisions. Resolve the indefinite
@@ -856,19 +860,36 @@ func (c *Dispatcher) dispatchWorkspaceLifecycle(
 // in review/done with nothing relevant done. Skip the dispatch instead
 // — the issue stays eligible in its source state, so a transient scan
 // failure (e.g. mid dev-server rebuild) recovers on the next tick, and
-// a persistent one (typo'd / missing bot) stays visible via the warn
-// rather than burning a default run every poll. buildSpec re-resolves
-// for the happy path; this guard only gates the explicit-bot case.
+// a persistent one (typo'd / missing bot) stays visible in the
+// snapshot's dispatch_skips and the log rather than burning a default
+// run every poll. buildSpec re-resolves for the happy path; this guard
+// only gates the explicit-bot case.
+//
+// routerChosen says ticket_router named iss.Bot in this pass, not the
+// card. For such a name an assignee_workflows entry is enough and nothing
+// else is read; a refusal says the router chose it and is warned once per
+// bot name (skipRouterBot). A bot the card names gets no credit for a
+// static entry and is warned about on every tick.
 //
 // Returns false to signal "skip dispatch"; the caller must not claim.
 // Runs on the actor goroutine (recordDispatchSkip touches c.state).
-func (c *Dispatcher) resolveExplicitBot(cfg *Config, iss tracker.Issue) bool {
+func (c *Dispatcher) resolveExplicitBot(cfg *Config, iss tracker.Issue, routerChosen bool) bool {
 	if iss.Bot == "" {
 		return true
 	}
+	if routerChosen {
+		if sr, ok := c.currentRunner().(interface{ HasStaticRoute(string) bool }); ok && sr.HasStaticRoute(iss.Bot) {
+			return true
+		}
+	}
 	if _, err := botregistry.ResolveBotPath(iss.Bot, cfg.Bots.Paths); err != nil {
+		reason := fmt.Sprintf("bot %q can't be resolved (%v)", iss.Bot, err)
+		if routerChosen {
+			c.skipRouterBot(cfg, iss, reason, "put the bot under bots.paths")
+			return false
+		}
 		c.logger.Warn("dispatcher: %s names bot %q which can't be resolved: %v — skipping (refusing to silently run the default workflow); will retry next tick", iss.Identifier, iss.Bot, err)
-		c.recordDispatchSkip(iss, fmt.Sprintf("bot %q can't be resolved (%v)", iss.Bot, err))
+		c.recordDispatchSkip(iss, reason)
 		return false
 	}
 	// The bot FILE resolves — but does it have an actual dispatch
@@ -884,11 +905,37 @@ func (c *Dispatcher) resolveExplicitBot(cfg *Config, iss tracker.Issue) bool {
 	// there an explicit bot has no routing concept, so we don't gate
 	// it and preserve the legacy single-workflow behaviour.)
 	if rc, ok := c.currentRunner().(interface{ HasRoute(string) bool }); ok && !rc.HasRoute(iss.Bot) {
+		reason := fmt.Sprintf("bot %q has no active dispatch route (disabled in catalog or unrouted)", iss.Bot)
+		if routerChosen {
+			c.skipRouterBot(cfg, iss, reason, "enable the bot in the catalog")
+			return false
+		}
 		c.logger.Warn("dispatcher: %s names bot %q which resolves to a file but has no active dispatch route — skipping (refusing to silently run the default workflow). Likely disabled in the catalog (enable it in the studio Catalog manager) or, with no bots discovery configured, missing from assignee_workflows.", iss.Identifier, iss.Bot)
-		c.recordDispatchSkip(iss, fmt.Sprintf("bot %q has no active dispatch route (disabled in catalog or unrouted)", iss.Bot))
+		c.recordDispatchSkip(iss, reason)
 		return false
 	}
 	return true
+}
+
+// skipRouterBot records the skip of a card whose bot ticket_router named:
+// reason is what a card-named bot would get, followed by where the name came
+// from and the ways to fix it, firstFix being the one specific to the refusal.
+// The skip is rewritten on every tick; the WARN is logged once per bot name
+// for the life of the dispatcher. Runs on the actor goroutine.
+func (c *Dispatcher) skipRouterBot(cfg *Config, iss tracker.Issue, reason, firstFix string) {
+	origin := fmt.Sprintf("ticket_router.implement_bot is %q", cfg.TicketRouter.ImplementBot)
+	if cfg.TicketRouter.ImplementBot == "" {
+		origin = fmt.Sprintf("ticket_router.implement_bot is empty, so it defaults to %q", cfg.TicketRouter.ImplementBotOrDefault())
+	}
+	reason = fmt.Sprintf("%s; it was chosen by ticket_router, not by the card (%s); fix: %s, route it in assignee_workflows, or set ticket_router.implement_bot to another bot", reason, origin, firstFix)
+	c.recordDispatchSkip(iss, reason)
+
+	name := botregistry.NormalizeName(iss.Bot)
+	if c.state.routerBotWarned[name] {
+		return
+	}
+	c.state.routerBotWarned[name] = true
+	c.logger.Warn("dispatcher: %s — skipping the cards ticket_router sends to this bot (refusing to silently run the default workflow); logged once per bot name, retried every tick", reason)
 }
 
 // linkedPRProbe is an OPTIONAL tracker capability: report whether an issue is
