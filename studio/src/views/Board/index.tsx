@@ -8,6 +8,7 @@
 // parameter), bulk actions and keyboard shortcuts.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 
 import { cancelIssue } from "@/api/dispatcher";
@@ -16,7 +17,9 @@ import { resumeRun } from "@/api/runs";
 import DispatcherControlBar from "@/components/shared/DispatcherControlBar";
 import TrackerErrorBanner from "@/components/shared/TrackerErrorBanner";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
+import ColumnLimitControl from "@/components/Dispatcher/ColumnLimitControl";
 import SettingsDrawer from "@/components/Dispatcher/SettingsDrawer";
+import { refreshDispatcherConfig } from "@/components/Dispatcher/useQuickLimit";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { useBoardKeyboard } from "@/hooks/useBoardKeyboard";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -33,7 +36,7 @@ import { ColumnDialogHost } from "./board/ColumnDialogHost";
 import { EmptyBoard } from "./board/EmptyBoard";
 import { EmptyBoardBanner } from "./board/EmptyBoardBanner";
 import { IssueModalHost } from "./board/IssueModalHost";
-import type { NativeIssue } from "@/api/native";
+import type { NativeIssue, NativeState } from "@/api/native";
 import { isDispatchable } from "./board/boardSort";
 import { useBoardBulkActions } from "./board/useBoardBulkActions";
 import { useBoardColumns } from "./board/useBoardColumns";
@@ -62,6 +65,18 @@ import {
 import { weeekStatus } from "./weeek/statusStore";
 import { useWeeekAccess, useWeeekStatus } from "./weeek/useWeeekStatus";
 
+/** The limit chip of a column's header; the control itself knows whether the
+ *  column has one. */
+function renderColumnLimit(state: NativeState) {
+  return (
+    <ColumnLimitControl
+      name={state.name}
+      label={state.display ?? state.name}
+      eligible={!!state.eligible}
+    />
+  );
+}
+
 export default function BoardView() {
   const [, setLocation] = useLocation();
   const search = useSearch();
@@ -88,6 +103,7 @@ export default function BoardView() {
   const { board, issues, setIssues, loading, error, setError, refresh, forceRefresh } =
     useBoardData();
 
+  const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -510,7 +526,10 @@ export default function BoardView() {
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onSaved={() => void refresh()}
+        onSaved={() => {
+          void refresh();
+          void refreshDispatcherConfig(queryClient);
+        }}
       />
 
       {error && <InlineBanner tone="danger">{error}</InlineBanner>}
@@ -570,6 +589,7 @@ export default function BoardView() {
         dispatcherPaused={dispatcherPaused}
         activeLabels={filters.labelFilter}
         columns={columns}
+        renderColumnLimit={dispatcherEnabled ? renderColumnLimit : undefined}
         onCreateInColumn={openCreateIn}
         onColumnDrop={onColumnDrop}
         onCardClick={onCardClick}
