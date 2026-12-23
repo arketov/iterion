@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,8 +83,30 @@ func TestWorkspaceTrackingRefusesAnotherWord(t *testing.T) {
 	}
 }
 
-// Anything that is not one word is the parser's refusal, never a C901.
+// Anything that is not one word is refused by the parser, read the same way as
+// workspace_checkpoint: the same parser codes, and the value check fires for the
+// one exactly when it fires for the other (a number or a list leaves a token in
+// the recovered tree, which the compiler still judges).
 func TestWorkspaceTrackingThatIsNotOneWordIsAParseError(t *testing.T) {
+	read := func(t *testing.T, property, v string, valueCheck DiagCode) (codes []parser.DiagCode, judged bool) {
+		t.Helper()
+		pr := parsertest.Parse("p.bot", trackingSource(property+": "+v))
+		refused := false
+		for _, d := range pr.Diagnostics {
+			codes = append(codes, d.Code)
+			refused = refused || d.Severity == parser.SeverityError
+		}
+		if !refused {
+			t.Fatalf("%s: %q parsed without an error: %v", property, v, pr.Diagnostics)
+		}
+		if pr.File == nil {
+			return codes, false
+		}
+		for _, d := range Compile(pr.File).Diagnostics {
+			judged = judged || d.Code == valueCheck
+		}
+		return codes, judged
+	}
 	for name, v := range map[string]string{
 		"quoted":       `"off"`,
 		"number":       "0",
@@ -92,16 +115,14 @@ func TestWorkspaceTrackingThatIsNotOneWordIsAParseError(t *testing.T) {
 		"substitution": "${TRACK}",
 	} {
 		t.Run(name, func(t *testing.T) {
-			pr := parsertest.Parse("p.bot", trackingSource("workspace_tracking: "+v))
-			refused := false
-			for _, d := range pr.Diagnostics {
-				refused = refused || d.Severity == parser.SeverityError
+			codes, judged := read(t, "workspace_tracking", v, DiagInvalidWorkspaceTracking)
+			wantCodes, wantJudged := read(t, "workspace_checkpoint", v, DiagInvalidWorkspaceCheckpoint)
+			if !slices.Equal(codes, wantCodes) || judged != wantJudged {
+				t.Errorf("parser codes %v, C901 %v; workspace_checkpoint reads %q as %v, C139 %v", codes, judged, v, wantCodes, wantJudged)
 			}
-			if !refused {
-				t.Fatalf("%q parsed without an error: %v", v, pr.Diagnostics)
-			}
-			if pr.File != nil {
-				expectNoDiag(t, Compile(pr.File), DiagInvalidWorkspaceTracking)
+			// A quoted `"off"` is the right word wrongly written: no C901.
+			if name == "quoted" && judged {
+				t.Errorf("C901 on a quoted %s", v)
 			}
 		})
 	}
