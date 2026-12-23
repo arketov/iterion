@@ -536,7 +536,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/features/llm-or-human-answerer/requirements/overview.md`](../features/llm-or-human-answerer/requirements/overview.md) | Обзор — llm-or-human-answerer | Источник цитаты: тело родительской карточки native:1c427e35-c9c8-4de1-89be-4ac3b86fdf92… | — |
 | [`docs/features/llm-or-human-answerer/requirements/rounds.md`](../features/llm-or-human-answerer/requirements/rounds.md) | Журнал раундов — llm-or-human-answerer | Класс: крупная. | — |
 | [`docs/features/llm-or-human-answerer/requirements/sources.md`](../features/llm-or-human-answerer/requirements/sources.md) | Источники — llm-or-human-answerer | — | — |
-| [`docs/features/llm-or-human-answerer/spec/Index.md`](../features/llm-or-human-answerer/spec/Index.md) | ТЗ — ответчик llm_or_human, канал ask_user и журнал… | Статус: ТЗ собирается частями; состав частей — в карте ТЗ файла `concept.md`,… | — |
+| [`docs/features/llm-or-human-answerer/spec/Index.md`](../features/llm-or-human-answerer/spec/Index.md) | ТЗ — ответчик llm_or_human, канал ask_user и журнал… | Статус: ТЗ состоит из 13 частей, все написаны; документы перечислены в… | — |
 | [`docs/features/llm-or-human-answerer/spec/answerer-agent-claude-code.md`](../features/llm-or-human-answerer/spec/answerer-agent-claude-code.md) | Уровень agent на claude_code — отказ замороженного… | Часть 9 ТЗ. | — |
 | [`docs/features/llm-or-human-answerer/spec/answerer-agent-claw.md`](../features/llm-or-human-answerer/spec/answerer-agent-claw.md) | Ответчик уровня agent на claw — инструменты чтения,… | Часть 8 ТЗ. | — |
 | [`docs/features/llm-or-human-answerer/spec/answerer-digest.md`](../features/llm-or-human-answerer/spec/answerer-digest.md) | Ответчик уровней none и digest — запрос, история,… | Часть 7 ТЗ. | — |
@@ -663,8 +663,6 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/references/external-methodologies.md`](external-methodologies.md) | External Methodologies Cross-Check — IACDM & AI-DLC 2026 | Two independent 2026 methodology papers mapped onto iterion's mechanisms: | — |
 | [`docs/references/live-agents-openmausbot.md`](live-agents-openmausbot.md) | Live agents — OpenMausBot, mapped onto iterion | What an always-on agent product does that a parked iterion run does not. | — |
 | [`docs/references/map-bots.md`](map-bots.md) | Bot and skill map | Run `task map:gen` and commit; `task map:check` fails on drift. | — |
-| [`docs/references/map-docs.md`](map-docs.md) | Docs and ADR map | Run `task map:gen` and commit; `task map:check` fails on drift. | — |
-| [`docs/references/map-docs.md`](map-docs.md) | Docs and ADR map | Run `task map:gen` and commit; `task map:check` fails on drift. | — |
 | [`docs/references/map-docs.md`](map-docs.md) | Docs and ADR map | Run `task map:gen` and commit; `task map:check` fails on drift. | — |
 | [`docs/references/map-packages.md`](map-packages.md) | Package map | Run `task map:gen` and commit; `task map:check` fails on drift. | — |
 | [`docs/references/patterns.md`](patterns.md) | Iterion DSL — Common Workflow Patterns | Reusable patterns for building `.bot` workflows. | — |

@@ -63,7 +63,7 @@ The checkpoint embedded in `run.json` is the authoritative source for resume —
 
 **Key event types:** `run_started`, `node_started`, `llm_request`, `llm_retry`, `tool_called`, `artifact_written`, `human_input_requested`, `run_paused`, `run_resumed`, `join_ready`, `edge_selected`, `budget_warning`, `budget_exceeded`, `budget_exit_grace`, `run_finished`, `run_failed`
 
-**Answerer journal events** (`interaction: llm` / `llm_or_human`): `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `ask_channel_unavailable`; a question handed to a human is the ordinary `human_input_requested` with `escalated_by_answerer: true` and, on a failure or a ceiling, `handoff_reason`. Keys: `docs/persisted-formats.md` (Answerer journal events).
+**Answerer journal events**: `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `ask_channel_unavailable`; escalation is `human_input_requested` with `escalated_by_answerer`. Keys: `docs/persisted-formats.md`.
 
 ### Resume from Failed/Cancelled Runs
 
