@@ -27,20 +27,16 @@ title: Пользовательская документация — разде�
 
 ## Где работает уровень `agent`
 
-Уровень `interaction_context: agent` даёт ответчика с инструментами чтения и форком беседы только на `claw`. `claude_code` — замороженный мост, новых возможностей он не получает ([ADR-178](../../../adr/178-claw-is-the-only-harness.md)).
+Правило задают требования (ФТ-3…ФТ-6, НФТ-7) и [отказ на `claude_code`](answerer-agent-claude-code.md): уровень `agent` есть только на `claw`, замороженный `claude_code` отказывает в нём типизированно и отвечает без инструментов и без истории узла. Учётные данные и проверки до запуска — [архитектура](architecture.md), «Модель и учётные данные».
 
-| Случай | Поведение |
+Из этого правила пользовательская документация сообщает читателю:
+
+| Что | Где читатель это видит |
 |---|---|
-| вопрос задал узел на `claude_code` | ступень 3 лестницы: `digest` без инструментов, `interaction_context_degraded` с кодом `backend_unsupported`, ошибки узла нет |
-| строка реестра `interaction-answerer-agent` для `claude_code` | вердикт `typed-refused` |
-| история узла `claude_code` | читается из файла сессии CLI и на уровне `digest`, и на ступени 3 |
-| потолки стоимости и времени | действуют при опущенном уровне так же, как на любой ступени |
-| модель и учётные данные опущенного вызова | по правилам уровня `digest` ([дайджест](answerer-digest.md)) |
-| коды пробы `no_session` и `session_missing_on_host` | остаются в закрытом перечне ФТ-6; встроенные backend’ы их не выдают |
-| узел без заданного backend’а | может разрешиться в `claude_code`; чтобы ответчик читал код, автор задаёт `backend: "claw"` |
-| проверки до запуска и запечатывание учётных данных | узел, который разрешается в `claw`, читается как исполнение на его маршруте; узел на другом backend’е — как прямой вызов на модели ответчика, как на уровне `digest` |
-
-Это правило имеет силу над любым утверждением требований (ФТ-4, ФТ-5, ФТ-6, НФТ-7), других частей ТЗ, глоссария и [ADR-204](../../../adr/204-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md) о том, что `claude_code` несёт уровень `agent`, форкает свою сессию для ответчика, читается проверками до запуска как запуск узла для ответчика уровня `agent` или на ступени 3 не имеет читателя истории. Всё, что эти документы говорят о форке, инструментах и пробе ответчика на `claude_code`, не входит в первую поставку.
+| `agent` только на `claw`; на остальных backend’ах — понижение с `backend_unsupported`, а не ошибка узла | раздел по ФТ-18, `docs/backends.md` |
+| у `claude_code` в `digest` нет истории узла, ответ отмечен `history_unavailable` | там же |
+| на `claude_code` ответчик — прямой вызов, его модели нужен префикс провайдера | `docs/backends.md` |
+| узел без заданного backend’а может разрешиться в `claude_code`; чтобы ответчик читал код, автор задаёт `backend: "claw"` | раздел по ФТ-18 |
 
 ## Раздел в docs/human-in-the-loop.md
 
@@ -262,7 +258,7 @@ If the listener fails to bind, the tools are disabled with a loud per-node warni
 ```text
 - ✅ **The answerer at `interaction_context: agent`** ([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context)) runs in the asking node's container and reads the same working copy. The node's conversation reaches it over the same channel as the slot history; a conversation that does not cross leaves the question without one (`no_transcript`). No approval channel is declared for it, so a permission rule that would ask refuses the call.
 
-For `ask_user` the reaction to a missing channel depends on the node's `interaction:` mode. Under `llm` or `llm_or_human`, a `claude_code` node with no way to reach the tool — no ask-user endpoint or run token inside a sandbox, no `iterion` binary outside one — records `ask_channel_unavailable` and a warning. Unlike the board, it is refused only when its own prompt names `ask_user` and `on_ask_channel_missing:` is not `warn` ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)). `claude_code` has no `agent` answerer, so no answerer runs in the container: `digest` reads the node's history on the host, from the bind-mounted session directory.
+For `ask_user` the reaction to a missing channel depends on the node's `interaction:` mode. Under `llm` or `llm_or_human`, a `claude_code` node with no way to reach the tool — no ask-user endpoint or run token inside a sandbox, no `iterion` binary outside one — records `ask_channel_unavailable` and a warning. Unlike the board, it is refused only when its own prompt names `ask_user` and `on_ask_channel_missing:` is not `warn` ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)). `claude_code` has no `agent` answerer, so no answerer runs in the container: the answer is a direct model call from the engine, without the node's history.
 ```
 
 ### Документ о backend’ах
@@ -279,7 +275,8 @@ For `ask_user` the reaction to a missing channel depends on the node's `interact
 For a node with `interaction: llm` or `llm_or_human` ([human in the loop](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)):
 
 - **No `agent` answerer.** `interaction_context: agent` is lowered to `digest` without tools, with `interaction_context_degraded`, reason `backend_unsupported`. Route the node to `claw` for an answerer that reads the code.
-- **`digest` has history.** It reads the asking session's CLI file on the host; no CLI is started. A file that is absent or unreadable marks the answer `history_unavailable`.
+- **`digest` has no history.** Nothing reads a `claude_code` session for the answerer: it gets the node's task and the questions, and the answer is marked `history_unavailable`.
+- **The answerer is a direct model call** at every level, so its model needs a provider prefix.
 - **The `ask_user` channel can be missing**: outside a sandbox when no `iterion` binary is found (`no_iterion_binary`), inside one without the ask-user endpoint or run token (`sandbox_endpoint_missing`). The node then records `ask_channel_unavailable` and, when its prompt names `ask_user`, fails with `CAPABILITY_UNSUPPORTED` unless `on_ask_channel_missing: warn`.
 
 #### The answerer at `interaction_context: agent`
@@ -324,13 +321,13 @@ Both fields also bound the [automatic answerer](human-in-the-loop.md#the-answere
 ### Учётные данные и маршруты
 
 ```text
-… at `agent` on a node that resolves to `claw` it is read as the node's own dispatch, with the answerer's model — it rides the node's route and spends the credential that route resolves, never a credential of its own. No other backend has an `agent` answerer: on a node that resolves to one, the level is lowered at run time to `digest`, so its answerer is read as that direct generation. A `human` node's answerer at `agent` stays the direct claw route above.
+… at `agent` a route on a backend that runs the answerer (`claw`) is read as the node's own dispatch on that route, with the answerer's model — it spends the credential the route resolves, never a credential of its own — while a route on any other backend (`claude_code` included) is read as the direct generation, and a `human` node's answerer at `agent` stays the direct claw route above.
 
-… except an answerer at `interaction_context: agent` on a `claw` node, which is a dispatch on that node's route and spends what the route resolves.
+… except an answerer at `interaction_context: agent` on a `claw` route, which is a dispatch on its asking node's route and spends what that route resolves.
 
-At `agent` on an `agent` or `judge` node whose question `claw` served, it is a dispatch on that route: the cascade moves the node's `backend`, provider and model, the answerer follows, and the credential is the one the node's route resolves — the answerer has no setting, key or fallback chain of its own. No other backend has an `agent` answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): a question one of them served is answered by the direct generation of `digest`.
+At `agent` on an `agent` or `judge` node whose question was served by `claw` it is a dispatch on that route: the cascade moves the node's `backend`, provider and model, the answerer follows, and the credential is the one the node's route resolves — the answerer has no setting, key or fallback chain of its own. A route on any other backend (`claude_code` included) runs no `agent` answerer ([ADR-178](../../adr/178-claw-is-the-only-harness.md)): the call is the direct generation above, so its model needs a provider prefix.
 
-… or `agent` (read-only tools in a fork of the asking node's conversation, on `claw` only, degrading loudly to `digest` with an `interaction_context_degraded` event when the conversation cannot be forked or another backend served the question; …)
+… or `agent` (read-only tools in a fork of the asking node's conversation on `claw`, degrading loudly to `digest` with an `interaction_context_degraded` event when the conversation cannot be forked or the backend runs no such answerer — `claude_code` is frozen and refuses the level; …)
 ```
 
 ### Инвентарь функций

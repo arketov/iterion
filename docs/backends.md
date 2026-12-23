@@ -3191,9 +3191,11 @@ For a node with `interaction: llm` or `llm_or_human`
   `digest` without tools, with `interaction_context_degraded`, reason
   `backend_unsupported`. Route the node to `claw` for an answerer that reads
   the code.
-- **`digest` has history.** It reads the asking session's CLI file on the
-  host; no CLI is started. A file that is absent or unreadable marks the
-  answer `history_unavailable`.
+- **`digest` has no history.** Nothing reads a `claude_code` session for the
+  answerer: it gets the node's task and the questions, and the answer is
+  marked `history_unavailable`.
+- **The answerer is a direct model call** at every level, so its model needs a
+  provider prefix.
 - **The `ask_user` channel can be missing**: outside a sandbox when no
   `iterion` binary is found (`no_iterion_binary`), inside one without the
   ask-user endpoint or run token (`sandbox_endpoint_missing`). The node then

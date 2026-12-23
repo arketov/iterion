@@ -201,9 +201,9 @@ model (a `human` node: its `model`, else `interaction_model`).
 | `digest` | the same, plus the node's rendered task and the latest part of its history that fits the answerer's window | one model call with a larger input |
 | `agent` | the node's conversation and, with read-only tools, the run's working copy | a tool loop of several model calls, under the cost and time ceilings |
 
-`digest` reads the history from the CLI session file on a `claude_code`
-node and from the node's conversation on a `claw` node. On every other
-backend there is no history to read and the answer is marked
+`digest` reads the history from the node's conversation on a `claw` node. On
+every other backend, `claude_code` included, there is no history to read: the
+answerer gets the node's task and the questions, and the answer is marked
 `history_unavailable`. A `human` node's history is its input.
 
 **`agent` runs on `claw` only.** The answerer starts from the asking node's

@@ -2759,8 +2759,8 @@ and a warning. Unlike the board, it is refused only when its own prompt
 names `ask_user` and `on_ask_channel_missing:` is not `warn`
 ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
 `claude_code` has no `agent` answerer, so no answerer runs in the container:
-`digest` reads the node's history on the host, from the bind-mounted session
-directory.
+the answer is a direct model call from the engine, without the node's
+history.
 
 Pi's RPC extension owns a separate MCP client. In a sandbox it uses the same
 per-run HTTP board endpoint, while `ask_user` and async questions ride its
