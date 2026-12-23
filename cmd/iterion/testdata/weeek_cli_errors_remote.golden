@@ -6,11 +6,31 @@ exit 0
   "binding": null
 }
 --- stderr
-== boards without --project
+== boards is not a command
+exit 1
+--- stdout
+--- stderr
+error: unknown command "boards" for "iterion remote weeek"
+== columns without --project
 exit 1
 --- stdout
 --- stderr
 error: required flag(s) "project" not set
+== --board is not a flag
+exit 1
+--- stdout
+--- stderr
+error: unknown flag: --board
+== --entry-state is not a flag
+exit 1
+--- stdout
+--- stderr
+error: unknown flag: --entry-state
+== --map is not a flag
+exit 1
+--- stdout
+--- stderr
+error: unknown flag: --map
 == projects without a token
 exit 1
 --- stdout
@@ -18,6 +38,18 @@ exit 1
   "error": "HTTP 409 GET /api/teams/local/weeek-binding/projects: no WEEEK token is saved for this team; save one first (error_code: token_not_set)"
 }
 --- stderr
+== members without a token
+exit 1
+--- stdout
+{
+  "error": "HTTP 409 GET /api/teams/local/weeek-binding/members: no WEEEK token is saved for this team; save one first (error_code: token_not_set)"
+}
+--- stderr
+== tags without a token
+exit 1
+--- stdout
+--- stderr
+error: HTTP 409 GET /api/teams/local/weeek-binding/tags: no WEEEK token is saved for this team; save one first (error_code: token_not_set)
 == a token WEEEK does not accept
 exit 1
 --- stdout
@@ -54,6 +86,58 @@ exit 2
 --- stdout
 --- stderr
 error: user input: --project must be an integer from 1 to 9007199254740991
+== an import rule without =
+exit 2
+--- stdout
+--- stderr
+error: user input: --import-rule "backlog" must be STATE=NAME: a native state, "=", the name of a WEEEK column
+== a status row with an empty state
+exit 2
+--- stdout
+--- stderr
+error: user input: --status-map "=Done" must be STATE=NAME: a native state, "=", the name of a WEEEK column
+== a tag row whose id is not a number
+exit 2
+--- stdout
+--- stderr
+error: user input: --tag-map "bug=31" must be TAG_ID=LABEL: the id of a WEEEK tag (an integer from 1 to 9007199254740991), "=", a native label
+== an empty assignee
+exit 2
+--- stdout
+--- stderr
+error: user input: --assignee needs the id of a participant (`members` prints them)
+== an interval that is off
+exit 2
+--- stdout
+--- stderr
+error: user input: --interval "off" is not a duration like 2m or 90s (to switch the sync off, use `disable`)
+== --import-rule with --no-import-rules
+exit 2
+--- stdout
+--- stderr
+error: user input: --import-rule and --no-import-rules together: name the rows of the new list, or clear it, not both
+== --assignee with --no-assignees
+exit 2
+--- stdout
+--- stderr
+error: user input: --assignee and --no-assignees together: name the rows of the new list, or clear it, not both
+== --status-map with --no-status-map, as json
+exit 2
+--- stdout
+{
+  "error": "user input: --status-map and --no-status-map together: name the rows of the new list, or clear it, not both"
+}
+--- stderr
+== --tag-map with --no-tag-map
+exit 2
+--- stdout
+--- stderr
+error: user input: --tag-map and --no-tag-map together: name the rows of the new list, or clear it, not both
+== update with no binding
+exit 1
+--- stdout
+--- stderr
+error: no WEEEK binding for this team (binding_not_found); create it with `bind`
 == an interval of 30 seconds, as json
 exit 1
 --- stdout
@@ -64,7 +148,7 @@ exit 1
     {
       "code": "interval_too_short",
       "field": "interval_seconds",
-      "message": "interval 30 s is below the minimum of 60 s"
+      "message": "interval 30 s is below the floor of 60 s"
     }
   ]
 }
@@ -74,7 +158,14 @@ exit 1
 --- stdout
 --- stderr
 error: HTTP 400 POST /api/teams/local/weeek-binding: the settings are invalid: 1 violation (error_code: validation_failed)
-  interval_seconds: interval_too_short — interval 30 s is below the minimum of 60 s
+  interval_seconds: interval_too_short — interval 30 s is below the floor of 60 s
+== a state and a tag nobody has
+exit 1
+--- stdout
+--- stderr
+error: HTTP 400 POST /api/teams/local/weeek-binding: the settings are invalid: 2 violations (error_code: validation_failed)
+  status_map[0].state: state_not_on_board — state "ghost" is not on the native board
+  tag_map[0].tag_id: tag_not_found — tag 99 is not in the WEEEK workspace
 == an interval of 60 is accepted
 exit 0
 --- stdout
@@ -87,38 +178,53 @@ exit 1
   "error": "HTTP 409 POST /api/teams/local/weeek-binding: this team already has a WEEEK binding; change it instead of creating another one (error_code: binding_exists)"
 }
 --- stderr
-== a board changes with no map
-exit 2
---- stdout
-{
-  "error": "user input: the project or the board changes and the map of the previous board is not carried over: give the new rows with --map STATE=COLUMN_ID, or clear the map with --no-map"
-}
---- stderr
-== --map with --no-map
-exit 2
---- stdout
---- stderr
-error: user input: --map and --no-map together: name the rows of the new map, or clear it, not both
-== a board changes with --no-map
+== columns with a board that is not read
 exit 0
 --- stdout
 {
-  "token_set": true,
-  "binding": {
-    "project_id": 101,
-    "project_name": "Разработка",
-    "board_id": 203,
-    "board_name": "Архив",
-    "mapping": [],
-    "entry_state": "inbox",
-    "interval_seconds": 60,
-    "enabled": false,
-    "health": "disabled",
-    "failure_streak": 0,
-    "cards_with_conflict": 0,
-    "created_at": "<time>",
-    "updated_at": "<time>"
-  }
+  "columns": [
+    {
+      "name": "Backlog",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    },
+    {
+      "name": "Done",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    },
+    {
+      "name": "Todo",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    }
+  ],
+  "complete": false,
+  "unread_boards": [
+    {
+      "id": 203,
+      "name": "Архив",
+      "error_code": "weeek_unavailable"
+    }
+  ]
 }
 --- stderr
 == enable
@@ -134,10 +240,25 @@ exit 3
   "binding": {
     "project_id": 101,
     "project_name": "Разработка",
-    "board_id": 203,
-    "board_name": "Архив",
-    "mapping": [],
-    "entry_state": "inbox",
+    "import_rules": [
+      {
+        "column_name": "Todo",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13",
+        "name": "Иван Петров"
+      }
+    ],
+    "status_map": [],
+    "tag_map": [],
+    "mark_completed_on_done": false,
+    "close_on_completed": true,
+    "comments_from_weeek": false,
+    "comments_to_weeek": false,
     "interval_seconds": 60,
     "enabled": true,
     "health": "suspended",
@@ -165,10 +286,25 @@ exit 0
   "binding": {
     "project_id": 101,
     "project_name": "Разработка",
-    "board_id": 203,
-    "board_name": "Архив",
-    "mapping": [],
-    "entry_state": "inbox",
+    "import_rules": [
+      {
+        "column_name": "Todo",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13",
+        "name": "Иван Петров"
+      }
+    ],
+    "status_map": [],
+    "tag_map": [],
+    "mark_completed_on_done": false,
+    "close_on_completed": true,
+    "comments_from_weeek": false,
+    "comments_to_weeek": false,
     "interval_seconds": 60,
     "enabled": false,
     "health": "disabled",

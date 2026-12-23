@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/arketov/iterion/pkg/weeek/client"
 )
 
 // Place is the position of a task on a board; Column 0 is "no column"
@@ -62,6 +64,18 @@ type TaskSpec struct {
 	Places    []Place
 	Layout    Layout
 	Override  map[string]string
+
+	// Assignees are the participant identifiers, as written (the client lower-
+	// cases them). Three answers exist ([client spec], "Новые расхождения
+	// источников"): a list (also empty), null (AssigneesNull) and no key at
+	// all (AssigneesAbsent).
+	Assignees       []string
+	AssigneesNull   bool
+	AssigneesAbsent bool
+	// Tags are the identifiers of the workspace tags of the task; TagsAbsent
+	// leaves the key out of the answer.
+	Tags       []int64
+	TagsAbsent bool
 }
 
 // ProjectSpec is a project of the fake.
@@ -119,6 +133,16 @@ type World struct {
 	rules    []*Rule
 	log      []Entry
 	inflight map[string]int
+
+	// The state of v2 (world_v2.go).
+	members     []*MemberSpec
+	tags        []*TagSpec
+	owners      map[string]string
+	comments    map[int64][]*CommentSpec
+	nextComment int64
+	contracts   map[client.Capability]ContractVariant
+	virtual     *VirtualClock
+	marks       map[string]int
 }
 
 // NewWorld returns an empty World: the workspace "Test workspace", no token
@@ -131,6 +155,10 @@ func NewWorld() *World {
 		clock:      func() time.Time { return time.Now().UTC() },
 		successKey: map[string]string{},
 		inflight:   map[string]int{},
+		owners:     map[string]string{},
+		comments:   map[int64][]*CommentSpec{},
+		contracts:  map[client.Capability]ContractVariant{},
+		marks:      map[string]int{},
 	}
 }
 

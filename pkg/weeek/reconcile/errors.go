@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 
 	"github.com/arketov/iterion/pkg/weeek/client"
 	"github.com/arketov/iterion/pkg/weeek/token"
@@ -28,10 +32,14 @@ const (
 	ClassContractViolation Class = Class(client.ClassContractViolation)
 	ClassWriteUnconfirmed  Class = Class(client.ClassWriteUnconfirmed)
 	ClassMisconfigured     Class = Class(client.ClassMisconfigured)
+	// ClassContractUnconfirmed: a capability whose contract is not confirmed.
+	// Only an item of the failure list carries it, never last_error.
+	ClassContractUnconfirmed Class = Class(client.ClassContractUnconfirmed)
 
-	// ClassBoardUnavailable: the project or the board is absent from a
-	// successful answer (the pass suspends the binding).
-	ClassBoardUnavailable Class = "board_unavailable"
+	// ClassProjectUnavailable: the project is absent from a successful project
+	// list, or the board list of the project answers 404 (the pass suspends
+	// the binding).
+	ClassProjectUnavailable Class = "project_unavailable"
 	// ClassTokenNotSet, ClassTokenUnreadable and ClassSecretsUnavailable are
 	// the token refusals (token spec, "Отказы"): no request left.
 	ClassTokenNotSet        Class = Class(token.CodeNotSet)
@@ -49,11 +57,12 @@ const (
 // path, a card or a task title never enter them (rule З2 of the token spec).
 const (
 	textProjectMissing   = "the WEEEK project of the binding is not in the project list of the token"
-	textBoardMissing     = "the WEEEK board of the binding is not in the board list of the project"
 	textNativeBoard      = "the native board failed"
+	textCardTooLarge     = "the card of the task does not fit in its document"
 	textInternal         = "internal error in the pass"
 	textDeadline         = "the pass did not fit in its deadline"
 	textRetryPauseConfig = "the value of " + EnvRetryMaxPause + " is not a whole number of seconds from 1 to 315360000"
+	textPassLeaseConfig  = "the value of " + EnvPassLease + " is not a whole number of seconds from 120 to 86400"
 )
 
 // ErrDeadline is what a step returns when it found the deadline of the pass
@@ -74,6 +83,9 @@ type passError struct {
 	retryAfter time.Duration
 	// status is the HTTP status, 0 when no answer came.
 	status int
+	// level is the level of the failure of a client error: a 403 of the level
+	// "binding" suspends the binding.
+	level client.Level
 	// taskID is the task of an unconfirmed write.
 	taskID int64
 	// cause is the underlying error, for the log.
@@ -102,6 +114,28 @@ func (e *NativeError) Unwrap() error { return e.Err }
 // Native wraps err as the failure of a native board operation.
 func Native(op string, err error) error { return &NativeError{Op: op, Err: err} }
 
+// documentTooLarge says the card store refused a write because the document of
+// the card would pass the size limit of the database. It is the one refusal of
+// the native board that is about a single task: the others mean the board
+// cannot be written and end the pass. The database says it in several ways: the
+// codes for a document or a command above the limit, "bad value" with its text
+// for an insert, and the driver's own refusal of a document above the size of a
+// message.
+func documentTooLarge(err error) bool {
+	if errors.Is(err, driver.ErrDocumentTooLarge) {
+		return true
+	}
+	var se interface {
+		HasErrorCode(int) bool
+		HasErrorCodeWithMessage(int, string) bool
+	}
+	if !errors.As(err, &se) {
+		return false
+	}
+	return slices.ContainsFunc([]int{10334, 17280, 17419, 17420}, se.HasErrorCode) ||
+		se.HasErrorCodeWithMessage(2, "object to insert too large")
+}
+
 // classify maps any error a step or the client returned to the error of the
 // pass. context errors are not handled here: the caller tells a deadline from
 // a cancellation first.
@@ -112,10 +146,16 @@ func classify(err error) *passError {
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) {
-		return &passError{
+		out := &passError{
 			class: Class(ce.Class), text: ce.Error(), detail: ce.LogDetail(), cause: err,
-			retryAfter: ce.RetryAfter, status: ce.Status, taskID: ce.TaskID,
+			retryAfter: ce.RetryAfter, status: ce.Status, taskID: ce.TaskID, level: ce.Level,
 		}
+		// A 404 that takes down the binding is the board list of a project that
+		// is gone ("проект пропал или 404 проекта").
+		if ce.Status == http.StatusNotFound && ce.Level == client.LevelBinding {
+			out.class = ClassProjectUnavailable
+		}
+		return out
 	}
 	var te *token.Error
 	if errors.As(err, &te) {

@@ -21,13 +21,14 @@ func TestSnapshot_ReadsTheWholeBoardInPagesOf100AndCountsTheRequests(t *testing.
 	for _, c := range []struct{ tasks, pages int }{{250, 3}, {126, 2}, {0, 1}, {100, 1}, {101, 2}, {1, 1}} {
 		t.Run(fmt.Sprintf("%d tasks", c.tasks), func(t *testing.T) {
 			f := newFixture(t, c.tasks)
+			f.oneBoard()
 			cl := f.client()
-			snap, err := cl.Snapshot(ctx, pid, bid)
+			snap, err := readBoard(cl, bid)
 			if err != nil {
-				t.Fatalf("Snapshot: %v", err)
+				t.Fatalf("snapshot: %v", err)
 			}
-			if snap.Outcome != client.SnapshotOK || len(snap.Tasks) != c.tasks || len(snap.Columns) != 2 || len(snap.Skipped) != 0 {
-				t.Fatalf("snapshot = outcome %d, %d tasks, %d columns, %d skipped", snap.Outcome, len(snap.Tasks), len(snap.Columns), len(snap.Skipped))
+			if !snap.Read || len(snap.Tasks) != c.tasks || len(snap.Columns) != 2 || len(snap.Skipped) != 0 {
+				t.Fatalf("snapshot = read %v, %d tasks, %d columns, %d skipped", snap.Read, len(snap.Tasks), len(snap.Columns), len(snap.Skipped))
 			}
 			seen := map[int64]bool{}
 			for i, task := range snap.Tasks {
@@ -61,8 +62,9 @@ func TestSnapshot_ReadsTheWholeBoardInPagesOf100AndCountsTheRequests(t *testing.
 
 func TestSnapshot_PageSizeIsAPropertyOfTheClient(t *testing.T) {
 	f := newFixture(t, 10)
+	f.oneBoard()
 	cl := f.client(func(o *client.Options) { o.PageSize = 4 })
-	snap, err := cl.Snapshot(ctx, pid, bid)
+	snap, err := readBoard(cl, bid)
 	if err != nil || len(snap.Tasks) != 10 {
 		t.Fatalf("snapshot: %d tasks, %v", len(snap.Tasks), err)
 	}
@@ -76,11 +78,12 @@ func TestSnapshot_PageSizeIsAPropertyOfTheClient(t *testing.T) {
 // the tasks received, so none is skipped.
 func TestWalk_ShortPageAdvancesTheOffsetByTheTasksReceived(t *testing.T) {
 	f := newFixture(t, 10)
+	f.oneBoard()
 	f.w.AddRule(weeektest.Rule{Method: "GET", Path: "/tm/tasks", Query: map[string]string{"offset": "0"},
 		Action: weeektest.Respond(200, rawPage(true, rawTask(1, colTodo), rawTask(2, colTodo), rawTask(3, colTodo)))})
-	snap, err := f.client().Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(), bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	if len(snap.Tasks) != 10 {
 		t.Fatalf("%d tasks: %v", len(snap.Tasks), ids(snap.Tasks))
@@ -93,27 +96,28 @@ func TestWalk_ShortPageAdvancesTheOffsetByTheTasksReceived(t *testing.T) {
 
 // A walk that does not advance is a contract violation: an empty page with
 // hasMore, a page with no task not seen before, a page without hasMore. The
-// result is no task at all, and the client takes no further call.
+// board is not read and gives no task at all. It is a failure of that board
+// alone (NFT-7): the other board is read and the client goes on.
 func TestWalk_AWalkThatDoesNotAdvanceIsAContractViolation(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		rules []weeektest.Rule
 	}{
 		{"empty page with hasMore", []weeektest.Rule{
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "0"}, Action: weeektest.Respond(200, rawPage(true))},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "0"}, Action: weeektest.Respond(200, rawPage(true))},
 		}},
 		{"a page without a new task", []weeektest.Rule{
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "0"}, Action: weeektest.Respond(200, rawPage(true, rawTask(1, colTodo)))},
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "1"}, Action: weeektest.Respond(200, rawPage(true, rawTask(1, colTodo)))},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "0"}, Action: weeektest.Respond(200, rawPage(true, rawTask(1, colTodo)))},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "1"}, Action: weeektest.Respond(200, rawPage(true, rawTask(1, colTodo)))},
 		}},
 		{"no hasMore key", []weeektest.Rule{
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"tasks":[]}`)},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"tasks":[]}`)},
 		}},
 		{"hasMore is not a boolean", []weeektest.Rule{
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"tasks":[],"hasMore":"no"}`)},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"tasks":[],"hasMore":"no"}`)},
 		}},
 		{"no tasks key", []weeektest.Rule{
-			{Path: "/tm/tasks", Query: map[string]string{"offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"hasMore":false}`)},
+			{Path: "/tm/tasks", Query: map[string]string{"boardId": "20", "offset": "0"}, Action: weeektest.Respond(200, `{"success":true,"hasMore":false}`)},
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -122,17 +126,22 @@ func TestWalk_AWalkThatDoesNotAdvanceIsAContractViolation(t *testing.T) {
 				f.w.AddRule(r)
 			}
 			cl := f.client()
-			snap, err := cl.Snapshot(ctx, pid, bid)
-			requireClass(t, err, client.ClassContractViolation)
-			if snap.Tasks != nil || snap.Skipped != nil {
-				t.Fatalf("a partial list was returned: %+v", snap)
+			snap, err := cl.ProjectSnapshot(ctx, pid, false)
+			if err != nil || len(snap.Boards) != 2 {
+				t.Fatalf("the failure of one board ended the read of the project: %v, %d boards", err, len(snap.Boards))
 			}
-			n := len(f.w.Log())
-			if _, err2 := cl.Projects(ctx); err2 != err {
-				t.Fatalf("the next call answered %v, want the same error", err2)
+			broken, other := snap.Boards[0], snap.Boards[1]
+			if ce := requireClass(t, broken.Err, client.ClassContractViolation); ce.Level != client.LevelBoard {
+				t.Fatalf("level = %q, want the board's", ce.Level)
 			}
-			if len(f.w.Log()) != n {
-				t.Fatal("the client made a request after its first error")
+			if broken.Read || broken.Tasks != nil || broken.Skipped != nil {
+				t.Fatalf("a partial list was returned: %+v", broken)
+			}
+			if !other.Read {
+				t.Fatalf("the other board was not read: %v", other.Err)
+			}
+			if _, err := cl.Projects(ctx); err != nil {
+				t.Fatalf("the client stopped after an error of one board: %v", err)
 			}
 		})
 	}
@@ -154,9 +163,10 @@ func TestWalk_AFailureOfTheSecondPageEndsTheWalkWithNoTasks(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, 250)
+			f.oneBoard()
 			f.w.AddRule(weeektest.Rule{Path: "/tm/tasks", Query: map[string]string{"offset": "100"}, Action: c.act})
 			cl := f.client()
-			snap, err := cl.Snapshot(ctx, pid, bid)
+			snap, err := readBoard(cl, bid)
 			requireClass(t, err, c.class)
 			if len(snap.Tasks) != 0 {
 				t.Fatalf("%d tasks returned from a broken walk", len(snap.Tasks))
@@ -173,6 +183,7 @@ func TestWalk_AFailureOfTheSecondPageEndsTheWalkWithNoTasks(t *testing.T) {
 // move pushed beyond the pages is missing in this pass.
 func TestWalk_TheSameTaskOnTwoPagesIsOneTaskAndTheLaterCopyWins(t *testing.T) {
 	f := newFixture(t, 5)
+	f.oneBoard()
 	f.w.SetOrder(func(call int, all []int64) []int64 {
 		if call >= 2 {
 			return []int64{1, 2, 4, 3, 5} // page 2 (offset 3) is now [3 5]
@@ -180,9 +191,9 @@ func TestWalk_TheSameTaskOnTwoPagesIsOneTaskAndTheLaterCopyWins(t *testing.T) {
 		return all
 	})
 	f.w.AddRule(weeektest.Rule{Path: "/tm/tasks", Nth: 2, Before: func(w *weeektest.World) { w.OperatorRename(3, "later copy") }})
-	snap, err := f.client(func(o *client.Options) { o.PageSize = 3 }).Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(func(o *client.Options) { o.PageSize = 3 }), bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	if fmt.Sprint(ids(snap.Tasks)) != "[1 2 3 5]" {
 		t.Fatalf("ids = %v", ids(snap.Tasks))
@@ -207,9 +218,9 @@ func TestSnapshot_PlacementFollowsTheRuleOfTheBindingBoard(t *testing.T) {
 	add(6, weeektest.LayoutBoth, weeektest.Place{Board: bid2, Column: colX}, weeektest.Place{Board: bid, Column: colDone})
 	add(7, weeektest.LayoutBoth, weeektest.Place{Board: bid2, Column: colX}) // another board's task in the list
 	f.w.LeakForeignTasks(true)
-	snap, err := f.client().Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(), bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	want := map[int64]int64{1: colTodo, 2: colDone, 3: colDone, 4: colTodo, 5: 0, 6: colDone}
 	if len(snap.Tasks) != len(want) {
@@ -246,7 +257,7 @@ func TestSnapshot_UnusableTasksAreSkippedWithAReasonAndZeroOneAreBooleans(t *tes
 	} {
 		f.w.AddTask(weeektest.TaskSpec{ID: c.id, Places: []weeektest.Place{{Board: bid, Column: colTodo}}, Override: c.override})
 	}
-	snap, err := f.client().Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(), bid)
 	if err != nil {
 		t.Fatalf("a task that cannot be parsed stopped the pass: %v", err)
 	}
@@ -274,10 +285,11 @@ func TestSnapshot_SubtasksAreOrdinaryTasksWithTheirParentIdAndNothingIsResolved(
 	f.w.AddTask(weeektest.TaskSpec{ID: 2, ParentID: 1, Places: on})
 	f.w.AddTask(weeektest.TaskSpec{ID: 3, ParentID: 2, Places: on})
 	f.w.AddTask(weeektest.TaskSpec{ID: 4, ParentID: 999, Places: on}) // the parent is not on the board
+	f.oneBoard()
 	cl := f.client()
-	snap, err := cl.Snapshot(ctx, pid, bid)
+	snap, err := readBoard(cl, bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	var parents []int64
 	for _, task := range snap.Tasks {
@@ -295,9 +307,9 @@ func TestSnapshot_DeletedTasksAreReturnedAndVanishedOnesAreNot(t *testing.T) {
 	f := newFixture(t, 3)
 	f.w.OperatorDelete(2)
 	f.w.OperatorVanish(3)
-	snap, err := f.client().Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(), bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	if fmt.Sprint(ids(snap.Tasks)) != "[1 2]" || snap.Tasks[0].Deleted || !snap.Tasks[1].Deleted {
 		t.Fatalf("tasks = %+v", snap.Tasks)
@@ -310,9 +322,9 @@ func TestSnapshot_UpdatedAtIsParsedToAMomentAndUnknownWhenNotATime(t *testing.T)
 	f.w.AddTask(weeektest.TaskSpec{ID: 1, Places: on, Override: map[string]string{"updatedAt": `"2026-03-04T05:06:07+03:00"`}})
 	f.w.AddTask(weeektest.TaskSpec{ID: 2, Places: on, Override: map[string]string{"updatedAt": `"not a time"`}})
 	f.w.AddTask(weeektest.TaskSpec{ID: 3, Places: on, Override: map[string]string{"updatedAt": ""}})
-	snap, err := f.client().Snapshot(ctx, pid, bid)
+	snap, err := readBoard(f.client(), bid)
 	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+		t.Fatalf("snapshot: %v", err)
 	}
 	if got := snap.Tasks[0].UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"); got != "2026-03-04T02:06:07Z" {
 		t.Fatalf("updatedAt = %s", got)
@@ -329,21 +341,24 @@ func TestSnapshot_AMissingProjectOrBoardIsAnOutcomeAndStopsTheReads(t *testing.T
 		f := newFixture(t, 3)
 		f.w.OperatorRemoveProject(pid)
 		cl := f.client()
-		snap, err := cl.Snapshot(ctx, pid, bid)
-		if err != nil || snap.Outcome != client.SnapshotProjectMissing || cl.Counters().Total() != 1 {
+		snap, err := cl.ProjectSnapshot(ctx, pid, false)
+		if err != nil || snap.Outcome != client.ProjectMissing || cl.Counters().Total() != 1 {
 			t.Fatalf("outcome %d, %v, %d requests", snap.Outcome, err, cl.Counters().Total())
 		}
 		if _, err := cl.Projects(ctx); err != nil {
 			t.Fatalf("an outcome is not an error, yet the client stopped: %v", err)
 		}
 	})
+	// The binding names no board: one that left the project is simply not in
+	// the list, and nothing of it is read.
 	t.Run("board", func(t *testing.T) {
 		f := newFixture(t, 3)
+		f.oneBoard()
 		f.w.OperatorRemoveBoard(bid)
 		cl := f.client()
-		snap, err := cl.Snapshot(ctx, pid, bid)
-		if err != nil || snap.Outcome != client.SnapshotBoardMissing || cl.Counters().Total() != 2 {
-			t.Fatalf("outcome %d, %v, %d requests", snap.Outcome, err, cl.Counters().Total())
+		snap, err := cl.ProjectSnapshot(ctx, pid, false)
+		if err != nil || snap.Outcome != client.ProjectOK || len(snap.Boards) != 0 || cl.Counters().Total() != 2 {
+			t.Fatalf("outcome %d, %v, %d boards, %d requests", snap.Outcome, err, len(snap.Boards), cl.Counters().Total())
 		}
 	})
 }
@@ -351,8 +366,8 @@ func TestSnapshot_AMissingProjectOrBoardIsAnOutcomeAndStopsTheReads(t *testing.T
 func TestSnapshot_AVanishedColumnIsLeftOutOfTheFullListOfColumns(t *testing.T) {
 	f := newFixture(t, 2)
 	f.w.OperatorRemoveColumn(colDone)
-	snap, err := f.client().Snapshot(ctx, pid, bid)
-	if err != nil || snap.Outcome != client.SnapshotOK || len(snap.Columns) != 1 || snap.Columns[0].ID != colTodo {
+	snap, err := readBoard(f.client(), bid)
+	if err != nil || !snap.Read || len(snap.Columns) != 1 || snap.Columns[0].ID != colTodo {
 		t.Fatalf("columns = %+v, %v", snap.Columns, err)
 	}
 }
@@ -375,8 +390,11 @@ func TestSnapshot_AnUnreadableListIsAnErrorAndNeverAnOutcome(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, 2)
 			f.w.AddRule(weeektest.Rule{Path: c.path, Action: weeektest.Respond(c.status, `{"success":false}`)})
-			_, err := f.client().Snapshot(ctx, pid, bid)
+			b, err := readBoard(f.client(), bid)
 			requireClass(t, err, c.class)
+			if b.Read {
+				t.Fatalf("a board with an unreadable list was taken as read: %+v", b)
+			}
 		})
 	}
 }
@@ -387,7 +405,7 @@ func TestStructure_AnInvalidIdentifierOrHasMoreInAListIsAContractViolation(t *te
 			f := newFixture(t, 1)
 			f.w.AddProject(weeektest.ProjectSpec{ID: 77, Name: "Bad", Override: map[string]string{"id": bad}})
 			cl := f.client()
-			if _, err := cl.Snapshot(ctx, pid, bid); err == nil {
+			if _, err := cl.ProjectSnapshot(ctx, pid, false); err == nil {
 				t.Fatal("the snapshot was taken from a list with an invalid id")
 			} else {
 				requireClass(t, err, client.ClassContractViolation)
@@ -409,7 +427,7 @@ func TestStructure_AnInvalidIdentifierOrHasMoreInAListIsAContractViolation(t *te
 	t.Run("hasMore true in the board list", func(t *testing.T) {
 		f := newFixture(t, 1)
 		f.w.AddRule(weeektest.Rule{Path: "/tm/boards", Action: weeektest.Respond(200, `{"success":true,"boards":[],"hasMore":true}`)})
-		_, err := f.client().Snapshot(ctx, pid, bid)
+		_, err := f.client().ProjectSnapshot(ctx, pid, false)
 		requireClass(t, err, client.ClassContractViolation)
 	})
 }
@@ -512,7 +530,7 @@ func TestWire_HeadersMethodsPathsAndBodiesOfTheNineCalls(t *testing.T) {
 	if _, err := cl.CheckToken(ctx, tok); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.Snapshot(ctx, 10, 20); err != nil {
+	if _, err := cl.ProjectSnapshot(ctx, 10, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := cl.MoveToColumn(ctx, 5, 101); err != nil {
@@ -563,7 +581,7 @@ func TestBaseURL_TheEnvironmentVariableOfTheProcessPointsTheClientAtTheServer(t 
 	cl := client.New(f.tm, client.Options{})
 	t.Cleanup(cl.Close)
 	f.clients = append(f.clients, cl)
-	snap, err := cl.Snapshot(ctx, pid, bid)
+	snap, err := readBoard(cl, bid)
 	if err != nil || len(snap.Tasks) != 3 {
 		t.Fatalf("snapshot through the process environment: %d tasks, %v", len(snap.Tasks), err)
 	}

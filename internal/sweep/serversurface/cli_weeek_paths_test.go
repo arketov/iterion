@@ -10,7 +10,7 @@ import (
 
 // The paths of the WEEEK binding are new, and the two gates above judge a path
 // only when the CLI spells it whole as a literal next to its method. This one
-// holds the family itself, in both directions: every route R1…R10 is sent by
+// holds the family itself, in both directions: every route of the contract is sent by
 // `iterion remote weeek` in the spelling the gates read, and every route of the
 // family the server registers has a command that sends it, so a route added
 // without a command — or a command whose path drifted — turns this red rather
@@ -25,8 +25,9 @@ func TestEveryRouteOfTheWeeekBindingIsSentByTheCLIAndServed(t *testing.T) {
 		{"GET", base},               // R1 show
 		{"PUT", base + "/token"},    // R2 token set
 		{"GET", base + "/projects"}, // R3 projects
-		{"GET", base + "/boards"},   // R4 boards
 		{"GET", base + "/columns"},  // R5 columns
+		{"GET", base + "/members"},  // R11 members
+		{"GET", base + "/tags"},     // R12 tags
 		{"POST", base},              // R6 bind
 		{"PUT", base},               // R7 update
 		{"POST", base + "/enable"},  // R8 enable

@@ -37,19 +37,37 @@ var (
 	tNew = time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC)
 )
 
+// mapRow is a row of the status map of the tests, written by the id of the
+// column; ColumnName overrides the name colName gives the id.
+type mapRow struct {
+	State      string
+	ColumnID   int64
+	ColumnName string
+}
+
 // scene is the settings of a plan: the board, the map, the columns of the
-// WEEEK board.
+// WEEEK board and the two switches. The map is written here by the ids of the
+// columns; input gives the plan the same map by their names (colName), which
+// is how a binding keeps it.
 type scene struct {
 	board   *native.Board
-	mapping []binding.MapRow
+	mapping []mapRow
 	columns []int64
-	now     time.Time
+	// names are the columns named otherwise than colName names them.
+	names map[int64]string
+	now   time.Time
+	// markOff switches the flag of completion off, closeOff the closing of the
+	// card of a completed task: the zero value is both on.
+	markOff, closeOff bool
 }
+
+// colName is the name of a column of the scene by its id.
+func colName(id int64) string { return fmt.Sprintf("column %d", id) }
 
 func newScene() *scene {
 	return &scene{
 		board: native.DefaultBoard(),
-		mapping: []binding.MapRow{
+		mapping: []mapRow{
 			{State: native.StateBacklog, ColumnID: cBacklog},
 			{State: native.StateReady, ColumnID: cReady},
 			{State: native.StateInProgress, ColumnID: cProg},
@@ -63,7 +81,7 @@ func newScene() *scene {
 
 // without drops the row of a state from the map.
 func (sc *scene) without(states ...string) *scene {
-	var out []binding.MapRow
+	var out []mapRow
 	for _, r := range sc.mapping {
 		keep := true
 		for _, s := range states {
@@ -101,15 +119,62 @@ type tk struct {
 	at   time.Time
 }
 
-func (sc *scene) input(cards []*native.Issue, tasks []client.Task) PlanInput {
-	var cols []client.Column
+// statusRows is the map of the scene by the names of the columns.
+func (sc *scene) statusRows() []binding.StatusRow {
+	var out []binding.StatusRow
+	for _, r := range sc.mapping {
+		name := r.ColumnName
+		if name == "" {
+			name = colName(r.ColumnID)
+		}
+		out = append(out, binding.StatusRow{State: r.State, ColumnName: name})
+	}
+	return out
+}
+
+// boardSnapshot is the one board of the scene with the tasks on it.
+func (sc *scene) boardSnapshot(tasks []client.Task) client.BoardSnapshot {
+	b := client.BoardSnapshot{Board: client.Board{ID: bid, Name: "Board"}, Read: true, Tasks: tasks}
 	for _, id := range sc.columns {
-		cols = append(cols, client.Column{ID: id, BoardID: bid})
+		name := sc.names[id]
+		if name == "" {
+			name = colName(id)
+		}
+		b.Columns = append(b.Columns, client.Column{ID: id, BoardID: bid, Name: name})
 	}
+	return b
+}
+
+func (sc *scene) input(cards []*native.Issue, tasks []client.Task) PlanInput {
 	return PlanInput{
-		Key: teamKey, BoardID: bid, Mapping: sc.mapping, Entry: binding.DefaultEntryState,
-		Board: sc.board, Columns: cols, Tasks: tasks, Cards: cards, Now: sc.now,
+		Key: teamKey, StatusMap: sc.statusRows(),
+		MarkCompletedOnDone: !sc.markOff, CloseOnCompleted: !sc.closeOff,
+		Board: sc.board, Boards: []client.BoardSnapshot{sc.boardSnapshot(tasks)}, Cards: cards, Now: sc.now,
 	}
+}
+
+// classify are the facts the table reads for a card and its task.
+func (sc *scene) classify(card *native.Issue, task client.Task) facts {
+	board := sc.boardSnapshot([]client.Task{task})
+	at, _ := surveyProject([]client.BoardSnapshot{board}).tasks[task.ID].on(bid)
+	return classifyPair(newEffective(sc.input(nil, nil)), card, task, board, at)
+}
+
+// degraded are the degraded rows the pass computes for the map of the scene
+// (degraded.go).
+func (sc *scene) degraded(cards []*native.Issue, tasks []client.Task, prior *binding.Degraded, since time.Time) []binding.DegradedRow {
+	boards := []client.BoardSnapshot{sc.boardSnapshot(tasks)}
+	sv := surveyProject(boards)
+	linked := map[int64]*native.Issue{}
+	for _, c := range cards {
+		if id := linkTask(c); classOf(teamKey, sv, id, c) == classLinked {
+			linked[id] = c
+		}
+	}
+	return degradedRows(degradedInput{
+		statusMap: sc.statusRows(), union: UnionColumns(boards), board: sc.board, sv: sv,
+		linked: linked, prior: prior, since: since,
+	})
 }
 
 func cardOfPair(task int64, c cd, l lk) *native.Issue {
@@ -118,7 +183,7 @@ func cardOfPair(task int64, c cd, l lk) *native.Issue {
 		Conflict: l.conflict,
 	}
 	return &native.Issue{
-		ID: CardID(teamKey, bid, task), Title: "card", State: c.s, StateReason: c.reason, StateAt: c.at, BoardLink: link,
+		ID: CardID(teamKey, task), Title: "card", State: c.s, StateReason: c.reason, StateAt: c.at, BoardLink: link,
 	}
 }
 
@@ -234,6 +299,8 @@ func TestPlan_S0_CardsWithoutAnActiveLinkOfTheBoardAreNotInThePlan(t *testing.T)
 	sc := newScene()
 	own := cardOfPair(tid, cd{s: native.StateReady}, lk{s: native.StateReady, col: cReady})
 	noLink := &native.Issue{ID: "native:plain", State: native.StateReady}
+	// The board of a link takes no part in its being active: the card of a task
+	// that left that board is planned on the board the task is on now.
 	otherBoard := cardOfPair(tid+1, cd{s: native.StateReady}, lk{s: native.StateReady})
 	otherBoard.BoardLink.BoardID = bid + 1
 	otherKind := cardOfPair(tid+2, cd{s: native.StateReady}, lk{s: native.StateReady})
@@ -243,8 +310,11 @@ func TestPlan_S0_CardsWithoutAnActiveLinkOfTheBoardAreNotInThePlan(t *testing.T)
 
 	tasks := []client.Task{taskOf(tid, tk{col: cReady}), taskOf(tid+1, tk{}), taskOf(tid+2, tk{}), taskOf(tid+3, tk{})}
 	p := PlanStatus(sc.input([]*native.Issue{foreignID, otherKind, otherBoard, noLink, own}, tasks))
-	if len(p.Items) != 1 || p.Items[0].TaskID != tid || len(p.Skipped) != 0 {
-		t.Fatalf("plan = %d items, skipped %v: only the card with its own link of this board is planned", len(p.Items), p.Skipped)
+	if len(p.Items) != 2 || p.Items[0].TaskID != tid || p.Items[1].TaskID != tid+1 || len(p.Skipped) != 0 {
+		t.Fatalf("plan = %d items, skipped %v: only the cards with an active link are planned", len(p.Items), p.Skipped)
+	}
+	if moved := p.Items[1]; moved.Board != bid || moved.Link.BoardID != bid {
+		t.Fatalf("own board = %d, link board = %d, want %d", moved.Board, moved.Link.BoardID, bid)
 	}
 }
 
@@ -750,13 +820,20 @@ func TestPlan_S10_AStateWithoutAColumnWritesNothing(t *testing.T) {
 }
 
 func TestPlan_S10_AColumnThatIsGoneIsNotWritten(t *testing.T) {
-	// The row of ready names a column the board no longer has: inert.
+	// The row of ready names a column the board no longer has: nothing is
+	// written, the move is recorded as skipped and waits: the agreed state does
+	// not advance (ФТ-5).
 	sc := newScene()
 	sc.columns = []int64{cBacklog, cProg, cDone, cBlocked, cNone}
 	it := sc.one(t, cd{s: native.StateReady}, lk{s: native.StateBacklog, col: cBacklog}, tk{col: cBacklog})
 	wantRows(t, it, Row10)
 	wantWrite(t, it, 0, FlagKeep)
-	wantBucket(t, it, BucketUnchanged, "")
+	wantBucket(t, it, BucketSkippedColumn, "")
+	wantLink(t, it, native.StateBacklog, cBacklog, false)
+	want := binding.DegradedSkip{TaskID: tid, BoardTitle: "Board", ColumnName: colName(cReady), Reason: binding.SkipColumnAbsent}
+	if it.Skip == nil || *it.Skip != want {
+		t.Fatalf("skip = %+v, want %+v", it.Skip, want)
+	}
 }
 
 func TestPlan_S10_AStateThatIsGoneFromTheBoardMapsNothing(t *testing.T) {
@@ -768,7 +845,7 @@ func TestPlan_S10_AStateThatIsGoneFromTheBoardMapsNothing(t *testing.T) {
 		}
 	}
 	sc.board.States = states
-	sc.mapping = append(sc.mapping, binding.MapRow{State: native.StateReview, ColumnID: cNone})
+	sc.mapping = append(sc.mapping, mapRow{State: native.StateReview, ColumnID: cNone})
 	// A task lying in the column of the deleted state expresses nothing.
 	it := sc.one(t, cd{s: native.StateReady}, lk{s: native.StateReady, col: cReady}, tk{col: cNone})
 	wantRows(t, it, Row3)
@@ -1012,7 +1089,7 @@ func TestPlan_ClassesOfTheCardByTheReasonOfItsLastMove(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card := cardOfPair(tid, cd{s: c.s, reason: c.reason}, lk{s: native.StateReady, col: cReady})
-			f := classifyPair(newEffective(newScene().input(nil, nil)), card, taskOf(tid, tk{col: cReady}))
+			f := newScene().classify(card, taskOf(tid, tk{col: cReady}))
 			if f.kc != c.want {
 				t.Fatalf("class = %s, want %s", f.kc, c.want)
 			}
@@ -1021,7 +1098,7 @@ func TestPlan_ClassesOfTheCardByTheReasonOfItsLastMove(t *testing.T) {
 }
 
 func TestPlan_ClassesOfTheTask(t *testing.T) {
-	eff := newEffective(newScene().input(nil, nil))
+	sc := newScene()
 	card := cardOfPair(tid, cd{s: native.StateReady}, lk{s: native.StateReady, col: cReady})
 	for _, c := range []struct {
 		name string
@@ -1040,7 +1117,7 @@ func TestPlan_ClassesOfTheTask(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			card.BoardLink.ColumnID, card.BoardLink.Completed = c.l.col, c.l.done
-			f := classifyPair(eff, card, taskOf(tid, c.task))
+			f := sc.classify(card, taskOf(tid, c.task))
 			if f.zc != c.want {
 				t.Fatalf("class = %s, want %s", f.zc, c.want)
 			}
@@ -1054,11 +1131,20 @@ func TestPlan_ARowActsOnlyWhenItsStateIsOnTheBoardAndItsColumnInTheList(t *testi
 	sc := newScene()
 	sc.columns = []int64{cBacklog, cProg, cDone, cBlocked, cNone} // the column of ready is gone
 	eff := newEffective(sc.input(nil, nil))
-	if eff.column(native.StateReady) != 0 || eff.state(cReady) != "" {
-		t.Fatalf("the row of ready acts with its column gone")
+	board := sc.boardSnapshot(nil)
+	// A row without its column stays in force and writes nothing: the move it
+	// asks for is skipped. A row acts no more only with its state gone.
+	if got := eff.target(native.StateReady, board, place{}); got.write != 0 || got.skip != binding.SkipColumnAbsent {
+		t.Fatalf("the row of ready with its column gone = %+v", got)
 	}
-	if eff.column(native.StateBacklog) != cBacklog || eff.state(cBlocked) != native.StateBlocked {
-		t.Fatalf("a row that is whole does not act")
+	if got := eff.target(native.StateBacklog, board, place{}); got.write != cBacklog || got.skip != "" ||
+		eff.state(binding.NameKey(colName(cBlocked))) != native.StateBlocked {
+		t.Fatalf("a row that is whole does not act: %+v", got)
+	}
+	sc.board.States = sc.board.States[:0]
+	eff = newEffective(sc.input(nil, nil))
+	if got := eff.target(native.StateBacklog, board, place{}); got != (columnTarget{}) || eff.state(binding.NameKey(colName(cBlocked))) != "" {
+		t.Fatalf("a row whose state is not on the board acts: %+v", got)
 	}
 }
 
@@ -1115,7 +1201,7 @@ func TestPlan_ANewMapRowDoesNotAlignWhatLiesAlready(t *testing.T) {
 	it := sc.one(t, cd{s: native.StateReview}, lk{s: native.StateReview, col: cNone}, tk{col: cNone})
 	wantRows(t, it, Row3)
 	wantWrite(t, it, 0, FlagKeep)
-	sc.mapping = append(sc.mapping, binding.MapRow{State: native.StateReview, ColumnID: cNone})
+	sc.mapping = append(sc.mapping, mapRow{State: native.StateReview, ColumnID: cNone})
 	it = sc.one(t, cd{s: native.StateReview}, lk{s: native.StateReview, col: cNone}, tk{col: cNone})
 	wantRows(t, it, Row3)
 	wantWrite(t, it, 0, FlagKeep)
@@ -1136,29 +1222,29 @@ func TestPlan_DegradationOfARowWhoseColumnIsGoneCountsTheCardsOfItsState(t *test
 	gone := cardOfPair(tid+10, cd{s: native.StateReady}, lk{s: native.StateReady, col: cBacklog})
 	cards = append(cards, gone)
 
-	in := sc.input(cards, tasks)
-	p := PlanStatus(in)
-	if len(p.Degraded.Rows) != 1 {
-		t.Fatalf("rows = %+v", p.Degraded.Rows)
+	rows := sc.degraded(cards, tasks, nil, sc.now)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v", rows)
 	}
-	r := p.Degraded.Rows[0]
-	if r.State != native.StateReady || r.ColumnID != cReady || r.Reason != binding.DegradedColumnMissing ||
+	r := rows[0]
+	if r.State != native.StateReady || r.List != binding.ListStatusMap || r.Reason != binding.DegradedColumnMissing ||
 		r.Affected != 2 || r.ColumnName != "Ready, as it was" || !r.Since.Equal(sc.now) {
 		t.Fatalf("row = %+v", r)
 	}
 
 	// The first moment survives while the row degrades, and the level heals
 	// itself when the column returns.
-	in.Prior = &binding.Degraded{Rows: []binding.DegradedRow{{State: native.StateReady, ColumnID: cReady, Reason: binding.DegradedColumnMissing, Since: tOld}}}
-	in.Now = tNew
-	if got := PlanStatus(in).Degraded.Rows[0].Since; !got.Equal(tOld) {
-		t.Fatalf("since = %v, want the first %v", got, tOld)
+	prior := &binding.Degraded{Rows: []binding.DegradedRow{{
+		List: binding.ListStatusMap, State: native.StateReady, ColumnName: "Ready, as it was",
+		Reason: binding.DegradedColumnMissing, Since: tOld,
+	}}}
+	if got := sc.degraded(cards, tasks, prior, tNew); !got[0].Since.Equal(tOld) {
+		t.Fatalf("since = %v, want the first %v", got[0].Since, tOld)
 	}
 	sc.columns = append(sc.columns, cReady)
-	in = sc.input(cards, tasks)
-	in.Prior = &binding.Degraded{Rows: []binding.DegradedRow{{State: native.StateReady, ColumnID: cReady, Reason: binding.DegradedColumnMissing, Since: tOld}}}
-	if d := PlanStatus(in).Degraded; len(d.Rows) != 0 || d.Entry != nil {
-		t.Fatalf("the degradation did not heal: %+v", d)
+	sc.names = map[int64]string{cReady: "Ready, as it was"}
+	if got := sc.degraded(cards, tasks, prior, tNew); len(got) != 0 {
+		t.Fatalf("the degradation did not heal: %+v", got)
 	}
 }
 
@@ -1176,22 +1262,62 @@ func TestPlan_DegradationOfARowWhoseStateIsGoneCountsTheTasksInItsColumn(t *test
 		cardOfPair(tid+1, cd{s: native.StateReady}, lk{s: native.StateReady, col: cReady}),
 	}
 	tasks := []client.Task{taskOf(tid, tk{col: cBlocked}), taskOf(tid+1, tk{col: cReady})}
-	p := PlanStatus(sc.input(cards, tasks))
-	if len(p.Degraded.Rows) != 1 || p.Degraded.Rows[0].Reason != binding.DegradedStateMissing || p.Degraded.Rows[0].Affected != 1 {
-		t.Fatalf("degraded = %+v", p.Degraded)
+	rows := sc.degraded(cards, tasks, nil, sc.now)
+	if len(rows) != 1 || rows[0].Reason != binding.DegradedStateMissing || rows[0].Affected != 1 {
+		t.Fatalf("degraded = %+v", rows)
 	}
 }
 
-func TestPlan_DegradationOfTheEntryStateMissingFromTheBoard(t *testing.T) {
+// ---- the pending projection ------------------------------------------------
+
+func TestPlan_S13_TheCardWinsAndItsColumnIsAbsentSoTheProjectionWaits(t *testing.T) {
 	sc := newScene()
-	in := sc.input(nil, nil)
-	in.Entry = "qa"
-	p := PlanStatus(in)
-	if p.Degraded.Entry == nil || p.Degraded.Entry.Reason != binding.DegradedStateMissing || !p.Degraded.Entry.Since.Equal(sc.now) {
-		t.Fatalf("entry = %+v", p.Degraded.Entry)
+	sc.columns = []int64{cBacklog, cReady, cDone, cBlocked, cNone} // no column of in_progress
+	it := sc.one(t, cd{s: native.StateInProgress, at: tNew}, lk{s: native.StateBacklog, col: cBacklog}, tk{col: cReady, at: tOld})
+	wantRows(t, it, Row13)
+	wantBucket(t, it, BucketSkippedColumn, "")
+	wantWrite(t, it, 0, FlagKeep)
+	wantNoNative(t, it)
+	wantLink(t, it, native.StateBacklog, cReady, false)
+	if it.Skip == nil || it.Skip.Reason != binding.SkipColumnAbsent || it.Skip.ColumnName != colName(cProg) {
+		t.Fatalf("skip = %+v", it.Skip)
 	}
-	if p2 := PlanStatus(sc.input(nil, nil)); p2.Degraded.Entry != nil {
-		t.Fatalf("the default entry state is on the board: %+v", p2.Degraded.Entry)
+}
+
+func TestPlan_S2_AForcedDoneAfterAPendingProjectionLeavesNoSkip(t *testing.T) {
+	// The card reopened into a state whose column is absent, the task still in
+	// the column of done: the card closes again, and nothing waits.
+	sc := newScene()
+	sc.columns = []int64{cBacklog, cProg, cDone, cBlocked, cNone}
+	it := sc.one(t, cd{s: native.StateReady, at: tMid}, lk{s: native.StateDone, col: cDone, done: true}, tk{col: cDone, done: true, at: tOld})
+	wantRows(t, it, Row2, Row10, Row1)
+	wantBucket(t, it, BucketForcedDone, "")
+	wantLink(t, it, native.StateDone, cDone, false)
+	if it.Skip != nil {
+		t.Fatalf("skip = %+v", it.Skip)
+	}
+}
+
+func TestPlan_EveryCombinationWithAColumnMissingKeepsTheBucketsAddingUp(t *testing.T) {
+	// The identity with skipped moves in the space: the row of ready names a
+	// column the board lacks. A pending projection writes no column and holds
+	// the agreed state.
+	sc := newScene()
+	sc.columns = []int64{cBacklog, cProg, cDone, cBlocked, cNone}
+	var all []*Item
+	pending := 0
+	everyPair(t, sc, func(it *Item, c cd, l lk, k tk) {
+		if it.Bucket == BucketSkippedColumn {
+			pending++
+			if it.Write.Writes() || it.Skip == nil || it.Link.State != l.s {
+				t.Fatalf("a pending projection = %+v for %+v %+v %+v", it, c, l, k)
+			}
+		}
+		all = append(all, it)
+	})
+	cnt := (&Plan{Items: all}).Counts()
+	if pending == 0 || cnt.SkippedColumn != pending || cnt.Sum() != cnt.Processed {
+		t.Fatalf("pending %d, counts %+v", pending, cnt)
 	}
 }
 

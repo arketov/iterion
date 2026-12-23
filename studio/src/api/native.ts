@@ -112,9 +112,27 @@ export interface BoardLinkConflict {
   at?: string;
 }
 
+// BoardLinkLabel mirrors Go's native.BoardLinkLabel: a card label and the
+// external key of its tag that both sides last agreed were present.
+export interface BoardLinkLabel {
+  label: string;
+  external_key: string;
+}
+
+// BoardLinkComment mirrors Go's native.BoardLinkComment: a comment carried
+// between the card and the external task. With both ids it is a pair; with one
+// it is a carry still in flight.
+export interface BoardLinkComment {
+  card_comment_id?: string;
+  external_id?: string;
+  fingerprint: string;
+}
+
 // BoardLink mirrors Go's native.BoardLink: which task of which external board
-// a card mirrors and the values both sides last agreed on. `kind` names the
-// integration; nothing in the studio branches on it.
+// a card mirrors and the values both sides last agreed on. `board_id` is the
+// board the task is on now. `kind` names the integration; nothing in the
+// studio branches on it. `label_base` and `comment_pairs` are absent when
+// empty.
 export interface BoardLink {
   kind: string;
   board_id: number;
@@ -125,6 +143,8 @@ export interface BoardLink {
   conflict?: BoardLinkConflict;
   parent_task_id?: number;
   blocker_placed?: boolean;
+  label_base?: BoardLinkLabel[];
+  comment_pairs?: BoardLinkComment[];
 }
 
 // LaunchFailure mirrors Go's native.LaunchFailure: one dispatch attempt that

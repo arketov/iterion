@@ -140,7 +140,9 @@ func TestPass_ATruncatedPassByTheDeadlineIsNotAnError(t *testing.T) {
 	h.seed(binding.Result{
 		Error:       &binding.LastError{Class: "rate_limited", Message: "earlier", At: t0},
 		Unconfirmed: binding.Replace(binding.Unconfirmed{Key: "5001:101:1", Streak: 2}),
-		Degraded:    binding.Replace(binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing, Since: t0}}),
+		Degraded: binding.Replace(binding.Degraded{Rows: []binding.DegradedRow{
+			{List: binding.ListImportRules, State: "inbox", ColumnName: "Todo", Reason: binding.DegradedStateMissing, Since: t0},
+		}}),
 	})
 	b0 := h.get()
 	if b0.FailureStreak != 2 {
@@ -150,7 +152,7 @@ func TestPass_ATruncatedPassByTheDeadlineIsNotAnError(t *testing.T) {
 	var wrote bool
 	h.steps = Steps{
 		P4: func(_ context.Context, p *Pass) error {
-			p.Degraded = binding.Degraded{Rows: []binding.DegradedRow{{State: "done", ColumnID: colDone, Reason: binding.DegradedColumnMissing, Affected: 1, Since: t0}}}
+			p.Degraded = binding.Degraded{Rows: []binding.DegradedRow{{List: binding.ListStatusMap, State: "done", ColumnName: "Finished", Reason: binding.DegradedColumnMissing, Affected: 1, Since: t0}}}
 			return nil
 		},
 		// The import is in progress when the deadline comes: the step stops at
@@ -183,15 +185,15 @@ func TestPass_ATruncatedPassByTheDeadlineIsNotAnError(t *testing.T) {
 	if b.Unconfirmed == nil || b.Unconfirmed.Streak != 2 {
 		t.Fatalf("unconfirmed = %+v", b.Unconfirmed)
 	}
-	if b.Degraded == nil || b.Degraded.Entry != nil || len(b.Degraded.Rows) != 1 {
+	if b.Degraded == nil || len(b.Degraded.Rows) != 1 || b.Degraded.Rows[0].State != "done" {
 		t.Fatalf("degraded = %+v", b.Degraded)
 	}
 	if b.ProjectName != "Project A" {
 		t.Fatalf("names = %q", b.ProjectName)
 	}
-	// Warn, with the outcome `cut`.
+	// Warn, an `ok` pass cut in the import.
 	lines := h.logs.hooked()
-	if len(lines) != 1 || lines[0].level != log.LevelWarn || !strings.Contains(lines[0].msg, "outcome=cut") {
+	if len(lines) != 1 || lines[0].level != log.LevelWarn || !strings.Contains(lines[0].msg, "outcome=ok cut=import ") {
 		t.Fatalf("hooked = %+v", lines)
 	}
 }
@@ -370,6 +372,9 @@ func TestPass_AnUnconfirmedWriteWithoutAKeyFromTheStepStillHasAKey(t *testing.T)
 
 // --- the pass and the operator -------------------------------------------
 
+// otherProject is the project an operator moves the binding to.
+const otherProject = int64(11)
+
 func TestPass_AnOperatorThatTurnedTheBindingOffOrSuspendedItAfterTheClaimIsFirst(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -382,7 +387,7 @@ func TestPass_AnOperatorThatTurnedTheBindingOffOrSuspendedItAfterTheClaimIsFirst
 			}
 		}, StatusSkipped},
 		{"suspended", func(h *harness, b binding.Binding) {
-			ref := binding.PassRef{Owner: b.SyncLeaseOwner, ProjectID: b.ProjectID, BoardID: b.BoardID}
+			ref := binding.PassRef{Owner: b.SyncLeaseOwner, ProjectID: b.ProjectID}
 			if ok, err := h.store.Suspend(ctx, teamKey, ref, binding.SuspendedToken, t0); err != nil || !ok {
 				t.Fatalf("suspend: %v %v", ok, err)
 			}
@@ -392,8 +397,8 @@ func TestPass_AnOperatorThatTurnedTheBindingOffOrSuspendedItAfterTheClaimIsFirst
 				t.Fatal(err)
 			}
 		}, StatusGone},
-		{"changed the board", func(h *harness, _ binding.Binding) {
-			if _, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: pid, BoardID: 21, IntervalSeconds: 120}); err != nil {
+		{"changed the project", func(h *harness, _ binding.Binding) {
+			if _, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: otherProject, IntervalSeconds: 120}); err != nil {
 				t.Fatal(err)
 			}
 		}, StatusAddressChanged},
@@ -435,41 +440,41 @@ func TestPass_TheOperatorTurnsTheBindingOffDuringThePassAndThePassWritesItsResul
 	}
 }
 
-func TestPass_TheOperatorChangesTheBoardDuringThePassAndItsResultIsRejectedByTheAddress(t *testing.T) {
+func TestPass_TheOperatorChangesTheProjectDuringThePassAndItsResultIsRejectedByTheAddress(t *testing.T) {
 	h := newHarness(t)
 	h.steps = Steps{P5: func(context.Context, *Pass) error {
-		_, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: pid, BoardID: 21, IntervalSeconds: 120})
+		_, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: otherProject, IntervalSeconds: 120})
 		return err
 	}}
 	rep := h.pass(h.reconciler())
 	requireStatus(t, rep, StatusAddressChanged)
 	if rep.Recorded {
-		t.Fatal("the result of the old board was recorded")
+		t.Fatal("the result of the old project was recorded")
 	}
 	b := h.get()
-	// The history of the new board is clean: no result, no series, the
-	// watermark "never" stays, so the first pass of the new board goes at the
+	// The history of the new project is clean: no result, no series, the
+	// watermark "never" stays, so the first pass of the new project goes at the
 	// next tick.
 	if b.LastPass != nil || b.FailureStreak != 0 || b.LastError != nil || !b.LastSyncedAt.IsZero() || b.ProjectName == "Project A" {
-		t.Fatalf("the new board got the history of the old one: %+v", b)
+		t.Fatalf("the new project got the history of the old one: %+v", b)
 	}
 	if lines := h.logs.passLines(); len(lines) != 1 || !strings.Contains(lines[0], "not_recorded(address_changed)") {
 		t.Fatalf("the pass must still write its line: %q", lines)
 	}
 }
 
-func TestPass_ASuspensionOfTheOldBoardIsRejectedByTheAddressToo(t *testing.T) {
+func TestPass_ASuspensionOfTheOldProjectIsRejectedByTheAddressToo(t *testing.T) {
 	h := newHarness(t)
 	h.w.RevokeToken(h.tok)
 	h.w.AddRule(weeektest.Rule{Path: "/tm/projects", Nth: 1, Before: func(*weeektest.World) {
-		if _, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: pid, BoardID: 21, IntervalSeconds: 120}); err != nil {
+		if _, err := h.store.UpdateSettings(ctx, teamKey, binding.Settings{ProjectID: otherProject, IntervalSeconds: 120}); err != nil {
 			t.Error(err)
 		}
 	}})
 	rep := h.pass(h.reconciler())
 	requireStatus(t, rep, StatusAddressChanged)
 	if b := h.get(); b.SuspendedReason != "" || b.LastPass != nil || b.FailureStreak != 0 {
-		t.Fatalf("the new board was suspended by the pass of the old one: %+v", b)
+		t.Fatalf("the new project was suspended by the pass of the old one: %+v", b)
 	}
 }
 
@@ -484,7 +489,7 @@ func TestPass_ALeaseTakenByAnotherReplicaMeansNothingIsWritten(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, t0.Add(time.Second), "replica-other")
+		_, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, t0.Add(time.Second), "replica-other", binding.LeaseTTL)
 		if err != nil || !ok {
 			return errors.New("the other replica did not get the binding")
 		}

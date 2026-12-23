@@ -43,8 +43,8 @@ const (
 	teamA    = "team-a"
 	teamB    = "team-b"
 	projID   = int64(10)
-	boardA   = int64(20) // the board of team-1 and team-a
-	boardB   = int64(21) // the board of team-b
+	boardA   = int64(20) // the first board of the project
+	boardB   = int64(21) // the second board of the project
 	interval = 60 * time.Second
 )
 
@@ -133,6 +133,8 @@ func newWorld(t *testing.T, pair storePair) *world {
 		w.AddTask(weeektest.TaskSpec{ID: bd.task, Title: "Task", Places: []weeektest.Place{{Board: bd.id, Column: bd.todo}}})
 	}
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over every test of the pass.
+	weeektest.Watch(t, w, 1, tok)
 
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -155,17 +157,23 @@ func newWorld(t *testing.T, pair storePair) *world {
 	}
 }
 
-// createBinding creates and enables a binding of a team over a board, with the
-// team's token saved.
-func (wd *world) createBinding(key string, board int64) {
+// createBinding creates and enables a binding of a team over the project, with
+// the team's token saved: the open tasks of "Todo" and "Finished" are imported
+// into inbox, and the two columns carry backlog and done.
+func (wd *world) createBinding(key string) {
 	wd.t.Helper()
-	todo, done := int64(100), int64(101) // the columns of boardA
-	if board == boardB {
-		todo, done = 110, 111
-	}
+	off := false
 	if _, err := wd.a.Create(wd.ctx, key, binding.Settings{
-		ProjectID: projID, BoardID: board,
-		Mapping:         []binding.MapRow{{State: "backlog", ColumnID: todo}, {State: "done", ColumnID: done}},
+		ProjectID: projID,
+		ImportRules: []binding.ImportRule{
+			{State: "inbox", ColumnName: "Todo"},
+			{State: "inbox", ColumnName: "Finished"},
+		},
+		AssigneeFilter: &off,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
+		},
 		IntervalSeconds: int(interval / time.Second),
 	}); err != nil {
 		wd.t.Fatalf("create binding %s: %v", key, err)
@@ -242,7 +250,7 @@ func (r *passRunner) Run(c context.Context, claimed binding.Binding) {
 	}
 	rec, err := reconcile.New(reconcile.Deps{
 		Store: r.store, Native: r.wd.board, Tokens: m,
-		NewClient: func(op token.Opener) client.API {
+		NewClient: func(op token.Opener) client.ProjectAPI {
 			r.built.Add(1)
 			return client.New(op, client.Options{
 				Env:     func(k string) string { return map[string]string{client.EnvAPIURL: r.wd.srv.URL()}[k] },
@@ -340,7 +348,7 @@ func TestReplicas_Mongo(t *testing.T) { runReplicaSuite(t, mongoPair) }
 // fake server, and never a second pass inside an interval.
 func scenarioTenIntervals(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 
 	for k := 1; k <= 10; k++ {
@@ -378,7 +386,7 @@ func scenarioTenIntervals(t *testing.T, pair storePair) {
 // Scenario 2: N workers on one tick, one claim wins.
 func scenarioOneTickManyWorkers(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	var reps []*replica
 	for i, name := range []string{"r1", "r2", "r3", "r4", "r5", "r6"} {
 		st := wd.a
@@ -408,7 +416,7 @@ func scenarioOneTickManyWorkers(t *testing.T, pair storePair) {
 // moving the watermark; after the release the next claim goes through.
 func scenarioPassLongerThanInterval(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 
 	started, release := make(chan struct{}), make(chan struct{})
@@ -466,7 +474,7 @@ func (c *crashStore) Release(context.Context, string, string) error {
 // one replica does; the cards are not duplicated or touched.
 func scenarioReplicaDies(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	crash := &crashStore{Store: wd.a}
 	ra, rb := wd.replica("replica-a", crash), wd.replica("replica-b", wd.b)
 	before := wd.cards()
@@ -519,7 +527,7 @@ func scenarioReplicaDies(t *testing.T, pair storePair) {
 // before it.
 func scenarioRateLimitHint(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Nth: 1, Action: weeektest.Respond(429, ``, "Retry-After", "600")})
 
@@ -557,7 +565,7 @@ func scenarioRateLimitHint(t *testing.T, pair storePair) {
 // early.
 func scenarioGrowingPause(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamOne, boardA)
+	wd.createBinding(teamOne)
 	ra, rb := wd.replica("replica-a", wd.a), wd.replica("replica-b", wd.b)
 	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/projects", Action: weeektest.Respond(503, ``)})
 
@@ -585,15 +593,26 @@ func scenarioGrowingPause(t *testing.T, pair storePair) {
 	}
 }
 
-// Scenario 3 of НФТ-5 (ФТ-14.2): two bindings, WEEEK answers 503 for one board
-// and well for the other. The failing one pauses, the neighbour passes in the
-// same tick, and the native board stays usable.
+// Scenario 3 of НФТ-5 (ФТ-14.2): two bindings, WEEEK answers 503 to one of
+// them and well to the other. The failing one pauses, the neighbour passes in
+// the same tick, and the native board stays usable. Both bindings are on one
+// project, so the failure is told apart by the token of the binding: a pass
+// reads every board of its project.
 func scenarioNeighbourPasses(t *testing.T, pair storePair) {
 	wd := newWorld(t, pair)
-	wd.createBinding(teamA, boardA)
-	wd.createBinding(teamB, boardB)
+	wd.createBinding(teamA)
+	wd.createBinding(teamB)
+	other := weeektest.RandomToken(t)
+	wd.weeek.AcceptToken(other, "token-b")
+	m, err := token.New(wd.secretStore, wd.sealer, teamB)
+	if err != nil {
+		t.Fatalf("token manager: %v", err)
+	}
+	if err := m.Save(wd.ctx, token.SaveInput{Value: other, APIHost: wd.srv.Host()}); err != nil {
+		t.Fatalf("save the token of %s: %v", teamB, err)
+	}
 	ra := wd.replica("replica-a", wd.a)
-	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/tasks", Query: map[string]string{"boardId": "20"}, Action: weeektest.Respond(503, ``)})
+	wd.weeek.AddRule(weeektest.Rule{Path: "/tm/boards", Token: "token", Action: weeektest.Respond(503, ``)})
 
 	if got := ra.worker.Tick(wd.ctx); got != 2 {
 		t.Fatalf("the tick started %d passes, want 2: one failing binding must not stop the tick", got)

@@ -27,8 +27,9 @@ const DueIndexName = "weeek_binding_due"
 const maxCASAttempts = 200
 
 // MongoStore is the cloud binding store. The document is flat except for the
-// nested groups `mapping`, `last_pass`, `last_error`, `unconfirmed` and
-// `degraded`; times are BSON dates (milliseconds), identifiers int64.
+// lists of the settings (arrays of sub-documents in the operator's order) and
+// the nested groups `last_pass`, `last_error`, `unconfirmed` and `degraded`;
+// times are BSON dates (milliseconds), identifiers int64.
 //
 // Every operation writes only the fields it owns, with `$set` and `$unset`
 // by `_id`: a document is never replaced whole, so a field a later build
@@ -71,28 +72,49 @@ func (s *MongoStore) EnsureSchema(ctx context.Context) error {
 // allFields lists the fields of a record in the order a new document gets
 // them; `_id` first.
 var allFields = []string{
-	fProjectID, fProjectName, fBoardID, fBoardName, fMapping, fEntryState, fIntervalSeconds,
+	fProjectID, fProjectName,
+	fImportRules, fAssigneeFilter, fAssigneeMembers, fMemberNames, fStatusMap, fTagMap,
+	fMarkCompletedOnDone, fCloseOnCompleted, fCommentsFromWeeek, fCommentsToWeeek, fCommentPrefix,
+	fCommentsFromWeeekSince, fCommentsToWeeekSince, fIntervalSeconds,
 	fEnabled, fSuspendedReason, fSuspendedAt, fLastSyncedAt, fSyncLeaseUntil, fSyncLeaseOwner,
 	fRetryNotBefore, fFailureStreak, fLastPass, fLastError, fUnconfirmed, fDegraded, fCreatedAt, fUpdatedAt,
 }
 
 // mongoValue returns the value a field is stored with and whether it is
 // stored at all: an optional field with an empty value is not written (and an
-// update unsets it).
+// update unsets it). The five logical settings are always stored.
 func mongoValue(b *Binding, name string) (any, bool) {
 	switch name {
 	case fProjectID:
 		return b.ProjectID, true
 	case fProjectName:
 		return b.ProjectName, b.ProjectName != ""
-	case fBoardID:
-		return b.BoardID, true
-	case fBoardName:
-		return b.BoardName, b.BoardName != ""
-	case fMapping:
-		return b.Mapping, len(b.Mapping) > 0
-	case fEntryState:
-		return b.EntryState, true
+	case fImportRules:
+		return b.ImportRules, len(b.ImportRules) > 0
+	case fAssigneeFilter:
+		return b.AssigneeFilter, true
+	case fAssigneeMembers:
+		return b.AssigneeMembers, len(b.AssigneeMembers) > 0
+	case fMemberNames:
+		return b.MemberNames, len(b.MemberNames) > 0
+	case fStatusMap:
+		return b.StatusMap, len(b.StatusMap) > 0
+	case fTagMap:
+		return b.TagMap, len(b.TagMap) > 0
+	case fMarkCompletedOnDone:
+		return b.MarkCompletedOnDone, true
+	case fCloseOnCompleted:
+		return b.CloseOnCompleted, true
+	case fCommentsFromWeeek:
+		return b.CommentsFromWeeek, true
+	case fCommentsToWeeek:
+		return b.CommentsToWeeek, true
+	case fCommentPrefix:
+		return b.CommentPrefix, b.CommentPrefix != ""
+	case fCommentsFromWeeekSince:
+		return b.CommentsFromWeeekSince, !b.CommentsFromWeeekSince.IsZero()
+	case fCommentsToWeeekSince:
+		return b.CommentsToWeeekSince, !b.CommentsToWeeekSince.IsZero()
 	case fIntervalSeconds:
 		return b.IntervalSeconds, true
 	case fEnabled:
@@ -225,9 +247,11 @@ func (s *MongoStore) cas(ctx context.Context, key string, reads []string, fn fun
 }
 
 func (s *MongoStore) UpdateSettings(ctx context.Context, key string, settings Settings) (Binding, error) {
-	// The decision reads the address (a change erases the history) and the
-	// degradation (it is pruned against the new map and entry state).
-	return s.cas(ctx, key, []string{fProjectID, fBoardID, fEntryState, fDegraded},
+	// The decision reads the project (a change erases the history), the
+	// degradation (it is pruned against the new lists) and the two comment flags with their moments (a flag that goes on is stamped, one
+	// that stays on keeps its moment).
+	return s.cas(ctx, key, []string{fProjectID, fDegraded,
+		fCommentsFromWeeek, fCommentsToWeeek, fCommentsFromWeeekSince, fCommentsToWeeekSince},
 		func(b *Binding) ([]string, error) { return b.applySettings(settings, s.now()) })
 }
 
@@ -311,7 +335,7 @@ func (s *MongoStore) Due(ctx context.Context, now time.Time) ([]Binding, error) 
 	return out, nil
 }
 
-func (s *MongoStore) Claim(ctx context.Context, key string, seen, at time.Time, owner string) (Binding, bool, error) {
+func (s *MongoStore) Claim(ctx context.Context, key string, seen, at time.Time, owner string, lease time.Duration) (Binding, bool, error) {
 	if err := checkOwner(owner); err != nil {
 		return Binding{}, false, err
 	}
@@ -320,7 +344,7 @@ func (s *MongoStore) Claim(ctx context.Context, key string, seen, at time.Time, 
 	b, err := s.cas(ctx, key,
 		[]string{fEnabled, fSuspendedReason, fRetryNotBefore, fLastSyncedAt, fSyncLeaseUntil, fSyncLeaseOwner},
 		func(b *Binding) ([]string, error) {
-			touched, won := b.claim(seen, at, owner)
+			touched, won := b.claim(seen, at, owner, lease)
 			claimed = won
 			return touched, nil
 		})
@@ -335,20 +359,20 @@ func (s *MongoStore) Suspend(ctx context.Context, key string, pass PassRef, reas
 		return false, err
 	}
 	applied := false
-	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fBoardID, fEnabled, fSuspendedReason},
+	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fEnabled, fSuspendedReason},
 		func(b *Binding) ([]string, error) {
 			if err := b.checkPass(pass); err != nil {
 				return nil, err
 			}
-			touched, ok := b.suspend(reason, at)
+			touched, ok, err := b.suspend(reason, at)
 			applied = ok
-			return touched, nil
+			return touched, err
 		})
 	return applied, err
 }
 
 func (s *MongoStore) RecordResult(ctx context.Context, key string, pass PassRef, r Result) error {
-	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fBoardID, fMapping, fFailureStreak},
+	_, err := s.cas(ctx, key, []string{fSyncLeaseOwner, fProjectID, fTagMap, fFailureStreak},
 		func(b *Binding) ([]string, error) {
 			if err := b.checkPass(pass); err != nil {
 				return nil, err

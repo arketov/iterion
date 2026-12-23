@@ -16,6 +16,10 @@ const (
 	// EnvRequestTimeout is the one override of the request timeout, in whole
 	// seconds from 1 to 600.
 	EnvRequestTimeout = "ITERION_WEEEK_REQUEST_TIMEOUT_SECONDS"
+	// EnvReadConcurrency is the number of read requests the client may have in
+	// flight: a whole number of at least 1, 1 by default (strictly one request
+	// at a time, as in v1). Writes are always alone. There is no upper bound.
+	EnvReadConcurrency = "ITERION_WEEEK_READ_CONCURRENCY"
 
 	// DefaultBaseURL is the base address of the WEEEK API.
 	DefaultBaseURL = "https://api.weeek.net/public/v1"
@@ -81,6 +85,31 @@ func ParseTimeout(raw string) (d time.Duration, set bool, err error) {
 	return time.Duration(n) * time.Second, true, nil
 }
 
+// ParseReadConcurrency applies the rules of ITERION_WEEEK_READ_CONCURRENCY:
+// empty is "not set" (1); otherwise a whole number of at least 1 written with
+// digits. A value that does not fit an int is not an error: the bound is the
+// largest int.
+func ParseReadConcurrency(raw string) (n int, set bool, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 1, false, nil
+	}
+	if !isDigits(raw) {
+		return 0, true, errReadConcurrency
+	}
+	v, perr := strconv.Atoi(raw)
+	if perr != nil {
+		if ne, ok := perr.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
+			return int(^uint(0) >> 1), true, nil
+		}
+		return 0, true, errReadConcurrency
+	}
+	if v < 1 {
+		return 0, true, errReadConcurrency
+	}
+	return v, true, nil
+}
+
 type configError string
 
 func (e configError) Error() string { return string(e) }
@@ -88,6 +117,8 @@ func (e configError) Error() string { return string(e) }
 const (
 	errBaseURL configError = ReasonBaseURL
 	errTimeout configError = ReasonTimeout
+
+	errReadConcurrency configError = ReasonReadConcurrency
 )
 
 func isLoopbackHost(host string) bool {

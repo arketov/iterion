@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WeeekFailure } from "@/api/weeek";
-import { failureText, lastErrorClassText, violationText } from "./errorText";
+import { errorCodeText, failureClassText, failureText, lastErrorClassText, violationText } from "./errorText";
 import { t } from "./texts";
 
 // The table "Соответствие кодов" and the table "Классы последней ошибки" of
@@ -96,7 +96,9 @@ describe("lastErrorClassText: the classes of the last error", () => {
     ["weeek_refused", "problem.weeek_refused"],
     ["contract_violation", "problem.bad_response"],
     ["write_unconfirmed", "problem.write_unconfirmed"],
-    ["board_unavailable", "problem.board_unavailable"],
+    ["project_unavailable", "problem.project_unavailable"],
+    // The older name of the same reading.
+    ["board_unavailable", "problem.project_unavailable"],
     ["client_misconfigured", "problem.client_misconfigured"],
     ["token_not_set", "problem.token_not_set"],
     ["token_unreadable", "problem.token_unreadable"],
@@ -116,7 +118,22 @@ describe("lastErrorClassText: the classes of the last error", () => {
 describe("violationText", () => {
   it("uses the catalog's text for a known code and the server's message otherwise", () => {
     expect(violationText("project_not_found", "x")).toBe(t("violation.project_not_found"));
-    expect(violationText("column_not_on_board", "x", { column: "QA" })).toBe("Column QA is not on the selected board.");
+    expect(violationText("member_not_found", "x", { member: "Alex" })).toBe(
+      t("violation.member_not_found", { member: "Alex" }),
+    );
     expect(violationText("interval_too_short", "interval below 60 seconds")).toBe("interval below 60 seconds");
+  });
+});
+
+describe("the reason of an unprocessed item and of an unread board", () => {
+  it("uses the class table and names a class outside it", () => {
+    expect(failureClassText("rate_limited")).toBe(t("problem.rate_limited"));
+    expect(failureClassText("from_the_future")).toBe(t("class.unknown", { class: "from_the_future" }));
+    expect(failureClassText("from_the_future")).toContain("from_the_future");
+  });
+
+  it("writes the text of an error_code and shows an unknown one as is", () => {
+    expect(errorCodeText("weeek_unavailable")).toBe(t("problem.unavailable"));
+    expect(errorCodeText("a_new_code")).toBe("a_new_code");
   });
 });

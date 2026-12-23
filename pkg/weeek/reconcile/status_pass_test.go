@@ -27,16 +27,31 @@ const (
 	colNone    = int64(105)
 )
 
+// columnNames are the names of the columns of the board of the status tests.
+var columnNames = map[int64]string{
+	colTodo: "Todo", colDone: "Finished", colReady: "Ready", colProg: "Doing", colBlocked: "Parked", colNone: "Misc",
+}
+
+// byName is a map written by the ids of the columns as a binding keeps it: by
+// their names.
+func byName(mapping []mapRow) []binding.StatusRow {
+	var out []binding.StatusRow
+	for _, r := range mapping {
+		out = append(out, binding.StatusRow{State: r.State, ColumnName: columnNames[r.ColumnID]})
+	}
+	return out
+}
+
 // mapRows is the map of the tests, without the rows of the given states.
-func mapRows(without ...string) []binding.MapRow {
-	all := []binding.MapRow{
+func mapRows(without ...string) []mapRow {
+	all := []mapRow{
 		{State: native.StateBacklog, ColumnID: colTodo},
 		{State: native.StateReady, ColumnID: colReady},
 		{State: native.StateInProgress, ColumnID: colProg},
 		{State: native.StateDone, ColumnID: colDone},
 		{State: native.StateBlocked, ColumnID: colBlocked},
 	}
-	var out []binding.MapRow
+	var out []mapRow
 	for _, r := range all {
 		skip := false
 		for _, s := range without {
@@ -52,8 +67,9 @@ func mapRows(without ...string) []binding.MapRow {
 }
 
 // newStatusHarness is a world whose board has no tasks yet, with more columns
-// than the base one, the status steps in the pass and the map of mapRows.
-func newStatusHarness(t *testing.T, mapping []binding.MapRow) *harness {
+// than the base one, the status steps in the pass, and a binding with the map
+// of mapRows by the names of the columns and both switches on.
+func newStatusHarness(t *testing.T, mapping []mapRow) *harness {
 	t.Helper()
 	h := newHarness(t)
 	for _, id := range []int64{5001, 5002, 5003} {
@@ -65,13 +81,23 @@ func newStatusHarness(t *testing.T, mapping []binding.MapRow) *harness {
 	}{{colReady, "Ready"}, {colProg, "Doing"}, {colBlocked, "Parked"}, {colNone, "Misc"}} {
 		h.w.AddColumn(weeektest.ColumnSpec{ID: c.id, BoardID: bid, Name: c.name})
 	}
-	s := binding.SettingsOf(h.get())
-	s.Mapping = mapping
-	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
-		t.Fatalf("update settings: %v", err)
-	}
+	off := false
+	h.makeV2(func(s *binding.Settings) {
+		s.StatusMap, s.MarkCompletedOnDone, s.AssigneeFilter = byName(mapping), true, &off
+	})
 	h.steps = PassSteps()
 	return h
+}
+
+// importColumn adds the import rule of a column: the open tasks of it get a
+// card in the state.
+func (h *harness) importColumn(col int64, state string) {
+	h.t.Helper()
+	s := binding.SettingsOf(h.get())
+	s.ImportRules = append(s.ImportRules, binding.ImportRule{State: state, ColumnName: columnNames[col]})
+	if _, err := h.store.UpdateSettings(ctx, teamKey, s); err != nil {
+		h.t.Fatalf("add the import rule: %v", err)
+	}
 }
 
 // addTask puts a task in a column of the WEEEK board.
@@ -87,7 +113,7 @@ func (h *harness) addTask(id, col int64, done bool) {
 func (h *harness) linkCard(task int64, state string, col int64, done bool) {
 	h.t.Helper()
 	_, err := h.board.Create(native.Issue{
-		ID: CardID(teamKey, bid, task), Title: fmt.Sprintf("Card %d", task), State: state,
+		ID: CardID(teamKey, task), Title: fmt.Sprintf("Card %d", task), State: state,
 		BoardLink: &native.BoardLink{Kind: LinkKind, BoardID: bid, TaskID: task, State: state, ColumnID: col, Completed: done},
 	})
 	if err != nil {
@@ -105,7 +131,7 @@ func (h *harness) pair(task int64, state string, col int64, done bool) {
 // operatorMove is a person moving the card on the native board.
 func (h *harness) operatorMove(task int64, to string) {
 	h.t.Helper()
-	if _, err := h.board.SetState(CardID(teamKey, bid, task), to); err != nil {
+	if _, err := h.board.SetState(CardID(teamKey, task), to); err != nil {
 		h.t.Fatalf("move the card of task %d to %s: %v", task, to, err)
 	}
 }
@@ -113,7 +139,7 @@ func (h *harness) operatorMove(task int64, to string) {
 // operatorReopen is a person reopening a card on the native board.
 func (h *harness) operatorReopen(task int64, to string) {
 	h.t.Helper()
-	if _, err := h.board.Reopen(CardID(teamKey, bid, task), to); err != nil {
+	if _, err := h.board.Reopen(CardID(teamKey, task), to); err != nil {
 		h.t.Fatalf("reopen the card of task %d to %s: %v", task, to, err)
 	}
 }
@@ -121,7 +147,7 @@ func (h *harness) operatorReopen(task int64, to string) {
 // moveWithReason is a writer of the board moving a card with a reason.
 func (h *harness) moveWithReason(task int64, from, to, reason string) {
 	h.t.Helper()
-	if _, ok, err := h.board.SetStateFromReason(CardID(teamKey, bid, task), from, to, reason); err != nil || !ok {
+	if _, ok, err := h.board.SetStateFromReason(CardID(teamKey, task), from, to, reason); err != nil || !ok {
 		h.t.Fatalf("move the card of task %d %s → %s with %q: changed=%v err=%v", task, from, to, reason, ok, err)
 	}
 }
@@ -144,7 +170,7 @@ func wantBuckets(t *testing.T, rep Report, want Stats) {
 	if g.Processed != want.Processed || g.Unchanged != want.Unchanged || g.MovedToCard != want.MovedToCard ||
 		g.MovedToWeeek != want.MovedToWeeek || g.Reopened != want.Reopened || g.ForcedDone != want.ForcedDone ||
 		g.Conflicts != want.Conflicts || g.Refused != want.Refused || g.SkippedMachine != want.SkippedMachine ||
-		g.Raced != want.Raced || g.Errors != want.Errors {
+		g.SkippedColumn != want.SkippedColumn || g.Raced != want.Raced || g.Errors != want.Errors {
 		t.Fatalf("buckets = %+v, want %+v", g, want)
 	}
 }
@@ -153,7 +179,7 @@ func wantBuckets(t *testing.T, rep Report, want Stats) {
 func wantIdentity(t *testing.T, rep Report) {
 	t.Helper()
 	s := rep.Stats
-	sum := s.Unchanged + s.Moved() + s.ForcedDone + s.Conflicts + s.Refused + s.SkippedMachine + s.Raced + s.Errors
+	sum := s.Unchanged + s.Moved() + s.ForcedDone + s.Conflicts + s.Refused + s.SkippedMachine + s.SkippedColumn + s.Raced + s.Errors
 	if s.Processed != sum {
 		t.Fatalf("processed = %d, the buckets add up to %d: %+v", s.Processed, sum, s)
 	}
@@ -207,7 +233,7 @@ func TestStatus_AStateWithoutNewDivergencesWritesNothingToEitherBoard(t *testing
 
 	h.w.OperatorRename(5001, "Renamed in WEEEK")
 	title := "Retitled on the card"
-	if _, err := h.board.Update(CardID(teamKey, bid, 5002), native.Patch{Title: &title}); err != nil {
+	if _, err := h.board.Update(CardID(teamKey, 5002), native.Patch{Title: &title}); err != nil {
 		t.Fatalf("retitle: %v", err)
 	}
 	before = h.fingerprint()
@@ -218,7 +244,7 @@ func TestStatus_AStateWithoutNewDivergencesWritesNothingToEitherBoard(t *testing
 		t.Fatalf("the title of the card changed to %q", c.Title)
 	}
 	line := h.logs.passLines()
-	if got := line[len(line)-1]; !strings.Contains(got, "processed=2 unchanged=2 moved=0 (to_card=0 to_weeek=0 reopened=0) forced_done=0 conflicts=0 refused=0 skipped_machine=0 raced=0 errors=0") {
+	if got := line[len(line)-1]; !strings.Contains(got, "processed=2 unchanged=2 moved=0 (to_card=0 to_weeek=0 reopened=0) forced_done=0 conflicts=0 refused=0 skipped_machine=0 skipped_column=0 raced=0 errors=0") {
 		t.Fatalf("the line of the pass: %s", got)
 	}
 }
@@ -379,7 +405,7 @@ func TestStatus_S5_ACardCloseByATaskMoveStillClosesThroughTheCommonPath(t *testi
 	// promoted, ФТ-19).
 	h := newStatusHarness(t, mapRows())
 	h.pair(5001, native.StateInProgress, colProg, false)
-	dep, err := h.board.Create(native.Issue{Title: "dependent", State: native.StateWaitingDeps, Blockers: []string{CardID(teamKey, bid, 5001)}})
+	dep, err := h.board.Create(native.Issue{Title: "dependent", State: native.StateWaitingDeps, Blockers: []string{CardID(teamKey, 5001)}})
 	if err != nil {
 		t.Fatalf("create the dependent: %v", err)
 	}
@@ -583,7 +609,7 @@ func TestStatus_S11_BothSidesMovedToTheSameStateAndNothingIsWritten(t *testing.T
 
 // conflict builds a card moved by an operator to in_progress and its task moved
 // in WEEEK to Ready, from the agreed backlog.
-func conflictHarness(t *testing.T, mapping []binding.MapRow, taskTime time.Time, override map[string]string) *harness {
+func conflictHarness(t *testing.T, mapping []mapRow, taskTime time.Time, override map[string]string) *harness {
 	t.Helper()
 	h := newStatusHarness(t, mapping)
 	h.w.AddTask(weeektest.TaskSpec{
@@ -864,9 +890,10 @@ func TestStatus_AFailureOfTheNativeBoardEndsThePassAndLeavesTheLinkAsItWas(t *te
 
 func TestStatus_ACardCreatedByTheImportOfThePassTakesPartInItsPlan(t *testing.T) {
 	// ОВ-6.4: a task open in WEEEK, in the column of done, with no card yet: the
-	// import creates the card in the entry state and the forced done of the same
-	// pass closes it, because the plan is made over the cards read again.
+	// import creates the card in the state of its rule and the forced done of the
+	// same pass closes it, because the plan is made over the cards read again.
 	h := newStatusHarness(t, mapRows())
+	h.importColumn(colDone, native.StateBacklog)
 	h.addTask(5001, colDone, false)
 	r := h.reconciler()
 	rep := h.run(r)
@@ -898,7 +925,7 @@ func TestStatus_ADeletedColumnIsRecordedAsDegradedAndMovesNoCard(t *testing.T) {
 		t.Fatalf("the card followed a task out of a deleted column: %s", c.State)
 	}
 	d := h.get().Degraded
-	if d == nil || len(d.Rows) != 1 || d.Rows[0].State != native.StateReady || d.Rows[0].ColumnID != colReady ||
+	if d == nil || len(d.Rows) != 1 || d.Rows[0].State != native.StateReady || d.Rows[0].ColumnName != columnNames[colReady] ||
 		d.Rows[0].Reason != binding.DegradedColumnMissing || d.Rows[0].Affected != 1 || d.Rows[0].Since.IsZero() {
 		t.Fatalf("degraded = %+v", d)
 	}

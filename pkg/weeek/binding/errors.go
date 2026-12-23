@@ -55,15 +55,15 @@ var (
 	// (it expired and another replica took the binding, or the binding was
 	// re-enabled and claimed again). Nothing was written.
 	ErrLeaseLost = &Error{code: CodeLeaseLost, text: "the pass lease is no longer held"}
-	// ErrAddressChanged: the operator changed the project or the board while
-	// the pass was running; the pass describes the previous board and its
-	// suspension or result is rejected whole. Not an error of the pass.
-	ErrAddressChanged = &Error{code: CodeAddressChanged, text: "the project or the board changed during the pass"}
+	// ErrAddressChanged: the operator changed the project while the pass was
+	// running; the pass describes the previous one and its suspension or result
+	// is rejected whole. Not an error of the pass.
+	ErrAddressChanged = &Error{code: CodeAddressChanged, text: "the project changed during the pass"}
 	// ErrFileBusy: the cross-process lock of the binding file was not
 	// obtained within the wait. The operation did nothing.
 	ErrFileBusy = &Error{code: CodeFileBusy, text: "the binding file is busy"}
 	// ErrFileUnreadable: the binding file cannot be read (not JSON, breaks an
-	// invariant, I/O failure) or was written by a newer iterion. The file is
+	// invariant, I/O failure) or is of another format version. The file is
 	// left as it is.
 	ErrFileUnreadable = &Error{code: CodeFileUnreadable, text: "the binding file cannot be read"}
 	// ErrValidation matches every *ValidationError.
@@ -72,6 +72,16 @@ var (
 
 func wrapErr(sentinel *Error, cause error) *Error {
 	return &Error{code: sentinel.code, text: sentinel.text, cause: cause}
+}
+
+// olderVersionError is the failure of a file of a format this build replaced.
+// It is an ErrFileUnreadable (one REST code) with a text that names both
+// versions and the remedy.
+func olderVersionError(found int) *Error {
+	return &Error{
+		code: CodeFileUnreadable,
+		text: fmt.Sprintf("the binding file was written in format version %d, this build reads version %d; delete the file and set the binding up again", found, FileVersion),
+	}
 }
 
 // newerVersionError is the failure of a file whose version is above the one
@@ -93,15 +103,27 @@ func IsCode(err error, code string) bool {
 // Codes of the first-layer violations (data-model.md, "Правила проверки"), and
 // of the checks a result or a suspension carries.
 const (
-	ViolationTeamRequired         = "team_required"
-	ViolationProjectIDInvalid     = "project_id_invalid"
-	ViolationBoardIDInvalid       = "board_id_invalid"
-	ViolationIntervalTooShort     = "interval_too_short"
-	ViolationIntervalTooLong      = "interval_too_long"
-	ViolationMappingStateEmpty    = "mapping_state_empty"
-	ViolationMappingColumnInvalid = "mapping_column_invalid"
-	ViolationStateDuplicated      = "state_duplicated"
-	ViolationColumnDuplicated     = "column_duplicated"
+	ViolationTeamRequired     = "team_required"
+	ViolationProjectIDInvalid = "project_id_invalid"
+	ViolationIntervalTooShort = "interval_too_short"
+	ViolationIntervalTooLong  = "interval_too_long"
+
+	ViolationImportRuleColumnEmpty      = "import_rule_column_empty"
+	ViolationImportRuleStateEmpty       = "import_rule_state_empty"
+	ViolationImportRuleColumnDuplicated = "import_rule_column_duplicated"
+	ViolationStatusMapStateEmpty        = "status_map_state_empty"
+	ViolationStatusMapColumnEmpty       = "status_map_column_empty"
+	ViolationStatusMapStateDuplicated   = "status_map_state_duplicated"
+	ViolationStatusMapColumnDuplicated  = "status_map_column_duplicated"
+	ViolationTagMapTagInvalid           = "tag_map_tag_invalid"
+	ViolationTagMapLabelEmpty           = "tag_map_label_empty"
+	ViolationTagMapTagDuplicated        = "tag_map_tag_duplicated"
+	ViolationTagMapLabelDuplicated      = "tag_map_label_duplicated"
+	ViolationAssigneeMemberInvalid      = "assignee_member_invalid"
+	ViolationAssigneeMemberDuplicated   = "assignee_member_duplicated"
+	ViolationMemberNameInvalid          = "member_name_invalid"
+	ViolationMemberNameDuplicated       = "member_name_duplicated"
+	ViolationCommentPrefixInvalid       = "comment_prefix_invalid"
 
 	ViolationReasonInvalid   = "suspended_reason_invalid"
 	ViolationOwnerRequired   = "lease_owner_required"

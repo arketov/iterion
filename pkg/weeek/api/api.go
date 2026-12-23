@@ -1,5 +1,6 @@
-// Package api is the REST of the WEEEK binding: the ten routes R1…R10 of the
-// family /api/teams/{id}/weeek-binding (contracts.md, "Маршруты"). A handler
+// Package api is the REST of the WEEEK binding: the eleven routes of the family
+// /api/teams/{id}/weeek-binding, numbered R1…R12 without R4 (contracts.md,
+// "Маршруты"). A handler
 // reads the request strictly, checks the right of the caller, calls one
 // operation of pkg/weeek/ops, writes the answer or the error in the common
 // shape {error, error_code}, and writes the line of the audit.
@@ -13,7 +14,7 @@
 // reference as data.
 //
 // The package starts no listener and receives no webhook: the sync polls, and
-// the set of the routes is exactly R1…R10 (guard О7).
+// the set of the routes is exactly these eleven (guard О7).
 package api
 
 import (
@@ -66,15 +67,16 @@ type API struct{ d Deps }
 // New builds the handlers.
 func New(d Deps) *API { return &API{d: d} }
 
-// Mount registers R1…R10. The registrations are literal on purpose: the
+// Mount registers the eleven routes. The registrations are literal on purpose: the
 // generator of the annex and the tests of the reference read them from this
 // source (ОВ-8.1).
 func (a *API) Mount(mux Registrar) {
 	mux.Handle("GET /api/teams/{id}/weeek-binding", a.member(a.show), docShow)
 	mux.Handle("PUT /api/teams/{id}/weeek-binding/token", a.manager(a.putToken), docToken)
 	mux.Handle("GET /api/teams/{id}/weeek-binding/projects", a.manager(a.projects), docProjects)
-	mux.Handle("GET /api/teams/{id}/weeek-binding/boards", a.manager(a.boards), docBoards)
 	mux.Handle("GET /api/teams/{id}/weeek-binding/columns", a.manager(a.columns), docColumns)
+	mux.Handle("GET /api/teams/{id}/weeek-binding/members", a.manager(a.members), docMembers)
+	mux.Handle("GET /api/teams/{id}/weeek-binding/tags", a.manager(a.tags), docTags)
 	mux.Handle("POST /api/teams/{id}/weeek-binding", a.manager(a.create), docCreate)
 	mux.Handle("PUT /api/teams/{id}/weeek-binding", a.manager(a.update), docUpdate)
 	mux.Handle("POST /api/teams/{id}/weeek-binding/enable", a.manager(a.enable), docEnable)

@@ -28,7 +28,7 @@ func TestHealthOf_TheFirstConditionThatHoldsTopToBottom(t *testing.T) {
 	}{
 		"off":                           {binding.Binding{}, HealthDisabled},
 		"off wins over a suspension":    {binding.Binding{SuspendedReason: binding.SuspendedToken}, HealthDisabled},
-		"suspended":                     {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedBoardUnavailable, LastSyncedAt: t0, LastPass: pass}, HealthSuspended},
+		"suspended":                     {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedProjectUnavailable, LastSyncedAt: t0, LastPass: pass}, HealthSuspended},
 		"suspended wins over an error":  {binding.Binding{Enabled: true, SuspendedReason: binding.SuspendedToken, FailureStreak: 3}, HealthSuspended},
 		"never passed":                  {binding.Binding{Enabled: true}, HealthWaiting},
 		"watermark never, old result":   {binding.Binding{Enabled: true, LastPass: pass}, HealthWaiting},
@@ -36,7 +36,9 @@ func TestHealthOf_TheFirstConditionThatHoldsTopToBottom(t *testing.T) {
 		"waiting wins over a streak":    {binding.Binding{Enabled: true, FailureStreak: 2}, HealthWaiting},
 		"a streak":                      {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, FailureStreak: 1}, HealthPassError},
 		"ok":                            {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass}, HealthOK},
-		"a degradation is not a health": {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, Degraded: &binding.Degraded{Entry: &binding.DegradedEntry{Reason: binding.DegradedStateMissing}}}, HealthOK},
+		"partial":                       {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}}, HealthPartial},
+		"a streak wins over partial":    {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: &binding.LastPass{Outcome: binding.OutcomePartial}, FailureStreak: 1}, HealthPassError},
+		"a degradation is not a health": {binding.Binding{Enabled: true, LastSyncedAt: t0, LastPass: pass, Degraded: &binding.Degraded{Rows: []binding.DegradedRow{{List: binding.ListImportRules, State: "inbox", ColumnName: "Todo", Reason: binding.DegradedStateMissing}}}}, HealthOK},
 	} {
 		if got := HealthOf(c.b); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -121,7 +123,7 @@ func TestOperations_ThatDoNotReadWEEEKBuildNoClient(t *testing.T) {
 	o, err := New(Deps{
 		Bindings: store,
 		Boards:   func(string) native.BoardStore { return board },
-		NewClient: func(token.Opener) client.API {
+		NewClient: func(token.Opener) client.ProjectAPI {
 			built++
 			return nil
 		},
@@ -129,7 +131,7 @@ func TestOperations_ThatDoNotReadWEEEKBuildNoClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Create(bg, "k", binding.Settings{ProjectID: 1, BoardID: 2}); err != nil {
+	if _, err := store.Create(bg, "k", binding.Settings{ProjectID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.State(bg, "k"); err != nil {
@@ -158,12 +160,39 @@ func TestOperations_ANonexistentBindingIsTheTypedError(t *testing.T) {
 	if _, _, err := o.Disable(bg, "nobody"); !errors.Is(err, binding.ErrNotFound) {
 		t.Errorf("disable: %v", err)
 	}
-	if _, _, err := o.Update(bg, "nobody", Settings{ProjectID: 1, BoardID: 1, IntervalSeconds: 120}); !errors.Is(err, binding.ErrNotFound) {
+	if _, _, err := o.Update(bg, "nobody", Settings{ProjectID: 1, IntervalSeconds: 120}); !errors.Is(err, binding.ErrNotFound) {
 		t.Errorf("update: %v", err)
 	}
 	doc, err := o.State(bg, "nobody")
 	if err != nil || doc.Binding != nil {
 		t.Errorf("the state of nobody: %+v %v", doc, err)
+	}
+}
+
+// Settings that break a rule of the record are refused before anything is read
+// and nothing is written; an interval of 0 is not the default here: the caller
+// that means "not set" sends the default itself.
+func TestCreate_SettingsThatBreakARuleWriteNothing(t *testing.T) {
+	store := binding.NewMemoryStore()
+	o, err := New(Deps{Bindings: store, NewClient: func(token.Opener) client.ProjectAPI {
+		t.Error("a client was built for settings the first layer refuses")
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, s := range map[string]Settings{
+		binding.ViolationProjectIDInvalid: {IntervalSeconds: 120},
+		binding.ViolationIntervalTooShort: {ProjectID: 1},
+	} {
+		_, _, err = o.Create(bg, "k", s)
+		var ve *binding.ValidationError
+		if !errors.As(err, &ve) || !ve.Has(code) {
+			t.Errorf("error = %v, want %s", err, code)
+		}
+	}
+	if _, err := store.Get(bg, "k"); !errors.Is(err, binding.ErrNotFound) {
+		t.Fatalf("a record was written: %v", err)
 	}
 }
 

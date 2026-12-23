@@ -163,7 +163,7 @@ func TestParseTask_UnusableTasksAreNamedByTheirFirstDefect(t *testing.T) {
 func TestParseTask_ZeroOneAreBooleansNullParentIsNoParentAndUnknownFieldsAreIgnored(t *testing.T) {
 	got, placed, skip := task(t, `{"id":7,"parentId":null,"title":"T","description":null,"isCompleted":1,"isDeleted":0,
 		"updatedAt":"2026-03-04T05:06:07.5+03:00","boardId":5,"boardColumnId":50,
-		"tags":[1,2],"subTasks":[{"id":99}],"assignees":"x","customFields":{"a":1}}`, 5)
+		"tags":[1,2],"subTasks":[{"id":99}],"watchers":"x","customFields":{"a":1}}`, 5)
 	if skip != "" || !placed {
 		t.Fatalf("skip %q placed %v", skip, placed)
 	}

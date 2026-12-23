@@ -141,6 +141,8 @@ func newHarness(t *testing.T) *harness {
 		w.AddTask(weeektest.TaskSpec{ID: int64(5001 + i), Title: "Task", Places: []weeektest.Place{{Board: bid, Column: col}}})
 	}
 	srv := weeektest.NewServer(t, w)
+	// Guard О10 over every test of the pass.
+	weeektest.Watch(t, w, 1, tok)
 
 	board, err := native.NewStore(t.TempDir())
 	if err != nil {
@@ -154,11 +156,16 @@ func newHarness(t *testing.T) *harness {
 
 	clock := &fakeClock{t: t0}
 	store := binding.NewMemoryStore(binding.WithClock(clock.Now))
+	// Every open task of the two columns is imported into inbox, whoever it is
+	// assigned to; the two columns also carry backlog and done.
+	off := false
 	if _, err := store.Create(ctx, teamKey, binding.Settings{
-		ProjectID: pid, ProjectName: "stale project", BoardID: bid, BoardName: "stale board",
-		Mapping: []binding.MapRow{
-			{State: "backlog", ColumnID: colTodo, ColumnName: "stale todo"},
-			{State: "done", ColumnID: colDone},
+		ProjectID: pid, ProjectName: "stale project",
+		ImportRules:    rules("Todo", "inbox", "Finished", "inbox"),
+		AssigneeFilter: &off,
+		StatusMap: []binding.StatusRow{
+			{State: "backlog", ColumnName: "Todo"},
+			{State: "done", ColumnName: "Finished"},
 		},
 		IntervalSeconds: 120,
 	}); err != nil {
@@ -191,7 +198,7 @@ func (h *harness) reconciler() *Reconciler {
 	}
 	r, err := New(Deps{
 		Store: h.store, Native: nb, Tokens: opener,
-		NewClient: func(op token.Opener) client.API {
+		NewClient: func(op token.Opener) client.ProjectAPI {
 			h.built++
 			c := client.New(op, client.Options{
 				Env:     func(k string) string { return map[string]string{client.EnvAPIURL: h.srv.URL()}[k] },
@@ -218,7 +225,7 @@ func (h *harness) claim() binding.Binding {
 		h.t.Fatalf("get: %v", err)
 	}
 	h.owners++
-	b, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, h.clock.Now(), "replica-"+string(rune('a'+h.owners)))
+	b, ok, err := h.store.Claim(ctx, teamKey, cur.LastSyncedAt, h.clock.Now(), "replica-"+string(rune('a'+h.owners)), binding.LeaseTTL)
 	if err != nil || !ok {
 		h.t.Fatalf("claim: claimed=%v err=%v", ok, err)
 	}
@@ -249,7 +256,7 @@ func (h *harness) get() binding.Binding {
 func (h *harness) seed(res binding.Result) {
 	h.t.Helper()
 	claimed := h.claim()
-	ref := binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID, BoardID: claimed.BoardID}
+	ref := binding.PassRef{Owner: claimed.SyncLeaseOwner, ProjectID: claimed.ProjectID}
 	if res.LastPass.Outcome == "" {
 		res.LastPass.Outcome = binding.OutcomeError
 	}

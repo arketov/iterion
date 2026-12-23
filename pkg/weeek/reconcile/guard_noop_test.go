@@ -181,6 +181,7 @@ func TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker(t *te
 	// ones: no new card, no write, the blockers of the parent as the first pass
 	// left them.
 	h := newStatusHarness(t, mapRows())
+	h.importColumn(colTodo, native.StateBacklog)
 	cb := &countingBoard{BoardStore: h.board}
 	h.native = cb
 	for id := int64(6001); id <= 6005; id++ {
@@ -232,5 +233,75 @@ func TestGuardO3_AHundredPassesAfterTheImportCreateNoCardAndTouchNoBlocker(t *te
 	h.w.AddTask(weeektest.TaskSpec{ID: 6009, Title: "Task 6009", Places: []weeektest.Place{{Board: bid, Column: colTodo}}})
 	if rep = h.run(r); rep.Stats.Created != 1 || len(h.linked()) != 6 {
 		t.Fatalf("a new task made %d cards, %d linked", rep.Stats.Created, len(h.linked()))
+	}
+}
+
+// О3 with the tags and the comments: a hundred passes over a state that was
+// synchronised once make no write to WEEEK and none to the native board, and
+// count nothing moved, forced, conflicting, carried to a label or to a comment.
+// The first pass over the same state does all of these, so the zeros are not
+// counters that never move. ФТ-6.3, ФТ-11.4, ФТ-15.3, НФТ-2.1.
+func TestGuardO3_AHundredPassesOverTagsAndCommentsAtRestWriteNothing(t *testing.T) {
+	h := newCommentHarness(t, true, true, 5001, 5002)
+	h.w.AddTag(weeektest.TagSpec{ID: tagBug, Title: "bug"})
+	h.mapTags(rowBug)
+	h.w.OperatorAddTag(5001, tagBug)
+	h.say(5001, "operator", "Card says")
+	h.weeekSay(5002, "Weeek says")
+	h.operatorMove(5002, native.StateDone)
+	r := h.reconciler()
+
+	rep := h.run(r)
+	requireStatus(t, rep, StatusOK)
+	if rep.Stats.MovedToWeeek != 1 || rep.Stats.Labels.ToCard != 1 || rep.Stats.Comments.ToCard != 1 || rep.Stats.Comments.ToWeeek != 1 {
+		t.Fatalf("the first pass: %+v", rep.Stats)
+	}
+	h.wantWrites(0, "5002/board-column", "5002/complete", "5001/comments")
+
+	before, writes := h.fingerprint(), len(h.writeLog())
+	for i := 0; i < 100; i++ {
+		rep = h.run(r)
+		requireStatus(t, rep, StatusOK)
+		st := rep.Stats
+		c, l := st.Comments, st.Labels
+		if st.Created+st.Moved()+st.ForcedDone+st.Conflicts+l.ToCard+l.ToWeeek+l.Conflicts+c.ToCard+c.ToWeeek+c.Copied != 0 {
+			t.Fatalf("pass %d counted a change: %+v", i+2, st)
+		}
+		if got := h.fingerprint(); got != before {
+			t.Fatalf("pass %d changed the native board:\nbefore %s\nafter  %s", i+2, before, got)
+		}
+		if n := len(h.writeLog()); n != writes {
+			t.Fatalf("pass %d wrote to WEEEK: %q", i+2, h.writeLog()[writes:])
+		}
+	}
+}
+
+// Guard О9, the passes: the cache of the names of the members reaches neither
+// the log nor the native board; a name is on a card only as the author of a
+// comment that member wrote. ФТ-17.1.
+func TestGuardO9_TheCacheOfTheNamesReachesNeitherTheLogNorAnotherPlaceOfTheBoard(t *testing.T) {
+	const unused = "Member Who Wrote Nothing"
+	h := newCommentHarness(t, true, true, 5001)
+	h.settings(func(s *binding.Settings) {
+		s.MemberNames = []binding.Member{{ID: memberA, Name: "Member A"}, {ID: memberB, Name: unused}}
+	})
+	h.weeekSay(5001, "Weeek says")
+	requireStatus(t, h.run(h.reconciler()), StatusOK)
+
+	// Negative control: the name of the author of the comment is on the card,
+	// so the search below sees a name that is there.
+	board := h.fingerprint()
+	if !strings.Contains(board, "Member A") {
+		t.Fatalf("the author of the comment is not on the card: %s", board)
+	}
+	for what, text := range map[string]string{"the log": h.logs.all(), "the native board": board} {
+		for _, bad := range []string{unused, "member_names"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s carries %q", what, bad)
+			}
+		}
+	}
+	if strings.Contains(h.logs.all(), "Member A") {
+		t.Error("the log carries the name of a member")
 	}
 }

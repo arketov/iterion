@@ -41,30 +41,50 @@ type WeeekTokenRequest struct {
 	Token string `json:"token" openapi:"required"`
 }
 
-// WeeekSettings is the body of R6 and R7: the whole settings of the binding.
-// R7 replaces them, it does not merge: a missing field takes its default. The
-// names of the project, the board and the columns are not sent: the server
-// writes them from the reads it makes while it checks.
+// WeeekSettings is the body of R6 and R7: the whole settings of the binding,
+// under the keys of its record. R7 replaces them, it does not merge: a missing
+// field, or a null one, takes its default. The names of the project, the
+// members and the tags are not sent: the server writes them from the reads it
+// makes while it saves.
 type WeeekSettings struct {
-	// ProjectID and BoardID are WEEEK identifiers, integers from 1 to
-	// 9007199254740991.
+	// ProjectID is a WEEEK identifier, an integer from 1 to 9007199254740991.
 	ProjectID *int64 `json:"project_id" openapi:"required"`
-	BoardID   *int64 `json:"board_id" openapi:"required"`
-	// Mapping is the map "native state ↔ WEEEK column"; absent or null is an
-	// empty map.
-	Mapping []WeeekMapRowInput `json:"mapping,omitempty"`
-	// EntryState is the native state of a card created from a task; absent,
-	// null or empty is `inbox`.
-	EntryState string `json:"entry_state,omitempty"`
+	// ImportRules say which tasks enter the native board, and in which state.
+	ImportRules []ops.WeeekImportRule `json:"import_rules,omitempty"`
+	// AssigneeFilter keeps the import to the tasks of the chosen participants;
+	// absent is true.
+	AssigneeFilter *bool `json:"assignee_filter,omitempty"`
+	// AssigneeMembers are the chosen participants. Absent in R6: the owner of
+	// the token is taken. An empty list stays empty; in R7 an absent list is an
+	// empty one.
+	AssigneeMembers *[]WeeekAssigneeInput `json:"assignee_members,omitempty"`
+	// StatusMap is the map "native state ↔ name of a WEEEK column".
+	StatusMap []ops.WeeekStatusRow `json:"status_map,omitempty"`
+	// TagMap is the map "WEEEK tag ↔ native label".
+	TagMap []WeeekTagRowInput `json:"tag_map,omitempty"`
+	// MarkCompletedOnDone marks the task completed when its card is done;
+	// absent is false.
+	MarkCompletedOnDone bool `json:"mark_completed_on_done,omitempty"`
+	// CloseOnCompleted closes the card of a completed task; absent is true.
+	CloseOnCompleted  *bool `json:"close_on_completed,omitempty"`
+	CommentsFromWeeek bool  `json:"comments_from_weeek,omitempty"`
+	CommentsToWeeek   bool  `json:"comments_to_weeek,omitempty"`
+	// CommentPrefix is the template of the prefix of a comment sent to WEEEK.
+	CommentPrefix string `json:"comment_prefix,omitempty"`
 	// IntervalSeconds is the polling interval, 60 or more; absent or null is
 	// 120. An explicit 0 is refused as interval_too_short.
 	IntervalSeconds *int `json:"interval_seconds,omitempty"`
 }
 
-// WeeekMapRowInput is a row of the map in a request.
-type WeeekMapRowInput struct {
-	State    string `json:"state"`
-	ColumnID int64  `json:"column_id"`
+// WeeekAssigneeInput is a chosen participant in a request.
+type WeeekAssigneeInput struct {
+	ID string `json:"id"`
+}
+
+// WeeekTagRowInput is a row of the tag map in a request.
+type WeeekTagRowInput struct {
+	TagID int64  `json:"tag_id"`
+	Label string `json:"label"`
 }
 
 // WeeekProjects is the answer of R3.
@@ -78,29 +98,65 @@ type WeeekProject struct {
 	Name string `json:"name"`
 }
 
-// WeeekBoards is the answer of R4.
-type WeeekBoards struct {
-	Boards []WeeekBoard `json:"boards"`
-}
-
-// WeeekBoard is a board of a project.
-type WeeekBoard struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	ProjectID int64  `json:"project_id"`
-	IsPrivate bool   `json:"is_private"`
-}
-
-// WeeekColumns is the answer of R5.
+// WeeekColumns is the answer of R5: the names of the columns over all boards of
+// a project.
 type WeeekColumns struct {
 	Columns []WeeekColumn `json:"columns"`
+	// Complete is true when every board of the project was read.
+	Complete bool `json:"complete"`
+	// UnreadBoards are there only when Complete is false.
+	UnreadBoards []WeeekUnreadBoard `json:"unread_boards,omitempty"`
 }
 
-// WeeekColumn is a column of a board.
+// WeeekColumn is one name of a column.
 type WeeekColumn struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	BoardID int64  `json:"board_id"`
+	Name string `json:"name"`
+	// Boards are the boards with a column of this name.
+	Boards []WeeekColumnBoard `json:"boards"`
+	// Duplicate says a board has two columns or more of this name: a task is
+	// not moved into such a column, the import works.
+	Duplicate bool `json:"duplicate"`
+}
+
+// WeeekColumnBoard is a board that has columns of a name, with their number.
+type WeeekColumnBoard struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// WeeekUnreadBoard is a board whose columns were not read; ErrorCode is the
+// code of the catalog the call would answer with for this error alone.
+type WeeekUnreadBoard struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	ErrorCode string `json:"error_code"`
+}
+
+// WeeekMembers is the answer of R11.
+type WeeekMembers struct {
+	Members []WeeekMember `json:"members"`
+}
+
+// WeeekMember is a participant of the workspace.
+type WeeekMember struct {
+	ID string `json:"id"`
+	// Name is the first and the last name; empty when the participant has
+	// neither.
+	Name string `json:"name"`
+	// Owner marks the participant the saved token belongs to.
+	Owner bool `json:"owner"`
+}
+
+// WeeekTags is the answer of R12.
+type WeeekTags struct {
+	Tags []WeeekTag `json:"tags"`
+}
+
+// WeeekTag is a tag of the workspace.
+type WeeekTag struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
 }
 
 // WeeekViolation is one broken rule of the settings.
@@ -177,25 +233,30 @@ var (
 		Errors:      merge(rungManager, weeekReadErrors, map[int]string{404: "weeek_not_found"}),
 		ErrorBody:   WeeekErrorBody{},
 	}
-	docBoards = RouteDoc{
-		Response:    WeeekBoards{},
-		Description: "The boards of a project, read from WEEEK on every call with the saved token. Manager of the team.",
+	docColumns = RouteDoc{
+		Response:    WeeekColumns{},
+		Description: "The names of the columns over all boards of a project, read from WEEEK on every call with the saved token. A board that is not read is listed in `unread_boards` and `complete` is false. Manager of the team.",
 		Query:       []QueryParam{{Name: "project_id", Description: "The WEEEK project, an integer from 1 to 9007199254740991. Required.", Type: "integer"}},
 		Errors:      merge(rungManager, weeekReadErrors, map[int]string{400: "invalid_request", 404: "weeek_not_found"}),
 		ErrorBody:   WeeekErrorBody{},
 	}
-	docColumns = RouteDoc{
-		Response:    WeeekColumns{},
-		Description: "The columns of a board, read from WEEEK on every call with the saved token. Manager of the team.",
-		Query:       []QueryParam{{Name: "board_id", Description: "The WEEEK board, an integer from 1 to 9007199254740991. Required.", Type: "integer"}},
-		Errors:      merge(rungManager, weeekReadErrors, map[int]string{400: "invalid_request", 404: "weeek_not_found"}),
+	docMembers = RouteDoc{
+		Response:    WeeekMembers{},
+		Description: "The participants of the WEEEK workspace, the owner of the saved token marked, read from WEEEK on every call. Manager of the team.",
+		Errors:      merge(rungManager, weeekReadErrors, map[int]string{404: "weeek_not_found"}),
+		ErrorBody:   WeeekErrorBody{},
+	}
+	docTags = RouteDoc{
+		Response:    WeeekTags{},
+		Description: "The tags of the WEEEK workspace, read from WEEEK on every call with the saved token. Manager of the team.",
+		Errors:      merge(rungManager, weeekReadErrors, map[int]string{404: "weeek_not_found"}),
 		ErrorBody:   WeeekErrorBody{},
 	}
 	docCreate = RouteDoc{
 		Request:        WeeekSettings{},
 		Response:       ops.WeeekState{},
 		ResponseStatus: http.StatusCreated,
-		Description:    "Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A second binding for the team is binding_exists. Manager of the team.",
+		Description:    "Create the binding, disabled. The settings are checked in two layers (the record on its own, then WEEEK and the native board for the part that is new); every violation comes back in one list. A body without `assignee_members` takes the owner of the token; an empty list stays empty. A second binding for the team is binding_exists. Manager of the team.",
 		Errors: merge(rungManager, storeErrors, weeekReadErrors, map[int]string{
 			400: "invalid_request, validation_failed (violations)",
 			404: "weeek_not_found",
@@ -207,7 +268,7 @@ var (
 	docUpdate = RouteDoc{
 		Request:     WeeekSettings{},
 		Response:    ops.WeeekState{},
-		Description: "Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project or the board ends the history of the old board. The last of two concurrent replacements wins. Manager of the team.",
+		Description: "Replace the settings whole (a missing field takes its default). The enabled flag, the suspension and the results stay, except that a change of the project ends the history of the old project. The last of two concurrent replacements wins. Manager of the team.",
 		Errors: merge(rungManager, storeErrors, weeekReadErrors, map[int]string{
 			400: "invalid_request, validation_failed (violations)",
 			404: "binding_not_found, weeek_not_found",

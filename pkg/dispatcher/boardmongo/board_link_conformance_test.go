@@ -1,6 +1,7 @@
 package boardmongo_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -553,6 +555,23 @@ func TestMongoStore_StateFromReasonConformance(t *testing.T) {
 	runStateFromReasonSuite(t, boardmongo.New(db, "tenant-reason"))
 }
 
+// findDocM reads one raw document with every nested document decoded as
+// bson.M: the driver's default for a nested document is bson.D.
+func findDocM(ctx context.Context, t *testing.T, coll *mongo.Collection, filter bson.M) bson.M {
+	t.Helper()
+	raw, err := coll.FindOne(ctx, filter).Raw()
+	if err != nil {
+		t.Fatalf("raw read: %v", err)
+	}
+	dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(raw)))
+	dec.DefaultDocumentM()
+	var doc bson.M
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("decode raw document: %v", err)
+	}
+	return doc
+}
+
 // The link rides in the card's document under the keys the spec names (the
 // driver's default: lowercased field names), identifiers are stored as int64,
 // and a key written into the card's subdocument by something else — a newer
@@ -573,11 +592,7 @@ func TestMongoStore_BoardLinkDocumentShapeAndUnknownKeys(t *testing.T) {
 	coll := db.Collection(boardmongo.IssuesCollection)
 	readDoc := func() bson.M {
 		t.Helper()
-		var doc bson.M
-		if err := coll.FindOne(ctx, bson.M{"_id": card.ID, "tenant_id": "tenant-doc"}).Decode(&doc); err != nil {
-			t.Fatalf("raw read: %v", err)
-		}
-		return doc["issue"].(bson.M)
+		return findDocM(ctx, t, coll, bson.M{"_id": card.ID, "tenant_id": "tenant-doc"})["issue"].(bson.M)
 	}
 	issue := readDoc()
 	bl, ok := issue["boardlink"].(bson.M)
@@ -638,5 +653,485 @@ func TestMongoStore_BoardLinkDocumentShapeAndUnknownKeys(t *testing.T) {
 	}
 	if s := strings.TrimSpace(issue["boardlink"].(bson.M)["state"].(string)); s != native.StateReview {
 		t.Fatalf("link state = %q, want review", s)
+	}
+}
+
+// --- the label base and the comment pairs of a link ---
+
+// listsLinkOf is linkOf with a label base, one comment pair and one carry of
+// each direction still in flight.
+func listsLinkOf(state string) *native.BoardLink {
+	l := linkOf(state)
+	l.LabelBase = []native.BoardLinkLabel{{Label: "bug", ExternalKey: "11"}, {Label: "ui", ExternalKey: "12"}}
+	l.CommentPairs = []native.BoardLinkComment{
+		{CardCommentID: "c-1", ExternalID: "901", Fingerprint: "f1"},
+		{CardCommentID: "c-2", Fingerprint: "f2"},
+		{ExternalID: "903", Fingerprint: "f3"},
+	}
+	return l
+}
+
+func assertLists(t *testing.T, s native.BoardStore, id, step string, want *native.BoardLink) {
+	t.Helper()
+	got := mustGetIssue(t, s, id).BoardLink
+	if got == nil || !slices.Equal(got.LabelBase, want.LabelBase) || !slices.Equal(got.CommentPairs, want.CommentPairs) {
+		t.Fatalf("%s: stored link = %+v, want the base %v and the entries %v", step, got, want.LabelBase, want.CommentPairs)
+	}
+}
+
+func spoilLists(l *native.BoardLink) {
+	l.LabelBase[0].Label = "mutated"
+	l.CommentPairs[0].ExternalID = "mutated"
+}
+
+func runBoardLinkListsSuite(t *testing.T, store native.BoardStore) {
+	t.Helper()
+	want := listsLinkOf(native.StateReady)
+
+	// A link written at creation reads back, and neither the caller's value
+	// nor a returned card aliases the stored lists.
+	in := want.Clone()
+	created, err := store.Create(native.Issue{Title: "with lists", State: native.StateReady, BoardLink: in})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	spoilLists(in)
+	spoilLists(created.BoardLink)
+	assertLists(t, store, created.ID, "after mutating the created and the passed links", want)
+	got := mustGetIssue(t, store, created.ID)
+	spoilLists(got.BoardLink)
+	assertLists(t, store, created.ID, "after mutating a returned card", want)
+	listed := mustList(t, store)
+	spoilLists(listed[0].BoardLink)
+	assertLists(t, store, created.ID, "after mutating a listed card", want)
+
+	// An update copies too.
+	plain, err := store.Create(native.Issue{Title: "plain", State: native.StateReady})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	patch := want.Clone()
+	updated, err := store.Update(plain.ID, native.Patch{BoardLink: patch})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	spoilLists(patch)
+	spoilLists(updated.BoardLink)
+	assertLists(t, store, plain.ID, "after mutating the patch and the updated card", want)
+
+	// Refusals write nothing, on Create and on Update alike.
+	before := len(mustList(t, store))
+	events := countCardEvents(t, store, native.EvtIssueUpdated, plain.ID)
+	for name, mutate := range map[string]func(l *native.BoardLink){
+		"empty label":              func(l *native.BoardLink) { l.LabelBase[0].Label = "" },
+		"label with edge spaces":   func(l *native.BoardLink) { l.LabelBase[0].Label = " bug " },
+		"empty external key":       func(l *native.BoardLink) { l.LabelBase[0].ExternalKey = "" },
+		"repeated pair":            func(l *native.BoardLink) { l.LabelBase = append(l.LabelBase, l.LabelBase[0]) },
+		"entry with no id":         func(l *native.BoardLink) { l.CommentPairs[0] = native.BoardLinkComment{Fingerprint: "f"} },
+		"empty fingerprint":        func(l *native.BoardLink) { l.CommentPairs[0].Fingerprint = "" },
+		"repeated card comment id": func(l *native.BoardLink) { l.CommentPairs[1].CardCommentID = "c-1" },
+		"repeated external id":     func(l *native.BoardLink) { l.CommentPairs[2].ExternalID = "901" },
+	} {
+		bad := listsLinkOf(native.StateReady)
+		mutate(bad)
+		if _, err := store.Create(native.Issue{Title: "bad " + name, BoardLink: bad}); err == nil || !strings.Contains(err.Error(), "board_link") {
+			t.Errorf("Create with %s: err = %v, want a board_link refusal", name, err)
+		}
+		title := "must not land"
+		if _, err := store.Update(plain.ID, native.Patch{Title: &title, BoardLink: bad}); err == nil || !strings.Contains(err.Error(), "board_link") {
+			t.Errorf("Update with %s: err = %v, want a board_link refusal", name, err)
+		}
+	}
+	if after := len(mustList(t, store)); after != before {
+		t.Fatalf("a refused Create left %d card(s) behind", after-before)
+	}
+	if cur := mustGetIssue(t, store, plain.ID); cur.Title != "plain" {
+		t.Fatalf("a refused Update wrote the rest of the patch: title %q", cur.Title)
+	}
+	assertLists(t, store, plain.ID, "after the refusals", want)
+	if n := countCardEvents(t, store, native.EvtIssueUpdated, plain.ID); n != events {
+		t.Fatalf("refused writes emitted %d update event(s)", n-events)
+	}
+
+	// An equal link, reordered or not, is no write.
+	stamp := mustGetIssue(t, store, plain.ID).UpdatedAt
+	reordered := want.Clone()
+	slices.Reverse(reordered.LabelBase)
+	slices.Reverse(reordered.CommentPairs)
+	for _, l := range []*native.BoardLink{want.Clone(), reordered} {
+		if _, err := store.Update(plain.ID, native.Patch{BoardLink: l}); err != nil {
+			t.Fatalf("Update with an equal link: %v", err)
+		}
+	}
+	if n := countCardEvents(t, store, native.EvtIssueUpdated, plain.ID); n != events {
+		t.Fatalf("an equal link emitted %d event(s)", n-events)
+	}
+	if cur := mustGetIssue(t, store, plain.ID); !cur.UpdatedAt.Equal(stamp) {
+		t.Fatalf("an equal link moved UpdatedAt: %v -> %v", stamp, cur.UpdatedAt)
+	}
+	assertLists(t, store, plain.ID, "after equal writes (the card is not rewritten)", want)
+
+	// Every real change is exactly one event naming board_link. The changes
+	// accumulate on one link, the own board included: a new board_id is a
+	// change like any other, and the store does not forbid a new kind or task.
+	next := want.Clone()
+	for _, step := range []struct {
+		name   string
+		mutate func(l *native.BoardLink)
+	}{
+		{"a label pair added", func(l *native.BoardLink) {
+			l.LabelBase = append(l.LabelBase, native.BoardLinkLabel{Label: "new", ExternalKey: "13"})
+		}},
+		{"a carry completed by its second half", func(l *native.BoardLink) { l.CommentPairs[1].ExternalID = "902" }},
+		{"the base changed", func(l *native.BoardLink) { l.LabelBase = l.LabelBase[1:] }},
+		{"a fingerprint changed", func(l *native.BoardLink) { l.CommentPairs[0].Fingerprint = "f9" }},
+		{"the own board changed", func(l *native.BoardLink) { l.BoardID = 909 }},
+		{"the previous board with another set of entries", func(l *native.BoardLink) {
+			l.BoardID = want.BoardID
+			l.CommentPairs = l.CommentPairs[:1]
+		}},
+		{"kind and task changed", func(l *native.BoardLink) { l.Kind, l.TaskID = "other-board", 5002 }},
+		{"both lists dropped", func(l *native.BoardLink) { l.LabelBase, l.CommentPairs = nil, nil }},
+	} {
+		step.mutate(next)
+		n := countCardEvents(t, store, native.EvtIssueUpdated, plain.ID)
+		if _, err := store.Update(plain.ID, native.Patch{BoardLink: next.Clone()}); err != nil {
+			t.Fatalf("%s: Update: %v", step.name, err)
+		}
+		if d := countCardEvents(t, store, native.EvtIssueUpdated, plain.ID) - n; d != 1 {
+			t.Fatalf("%s: %d update events, want 1", step.name, d)
+		}
+		if ch := lastUpdatedChanged(t, store, plain.ID); len(ch) != 1 || ch[0] != "board_link" {
+			t.Fatalf("%s: changed = %v, want [board_link]", step.name, ch)
+		}
+		if cur := mustGetIssue(t, store, plain.ID); !cur.BoardLink.Equal(next) {
+			t.Fatalf("%s: stored %+v, want %+v", step.name, cur.BoardLink, next)
+		}
+	}
+
+	runBoardLinkListsSurviveWrites(t, store, created.ID, want)
+
+	// The lists die with the card.
+	if err := store.Delete(created.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := store.Get(created.ID); !errors.Is(err, tracker.ErrNotFound) {
+		t.Fatalf("a deleted card still reads: %v", err)
+	}
+	reborn, err := store.Create(native.Issue{ID: created.ID, Title: "same id again", State: native.StateReady})
+	if err != nil {
+		t.Fatalf("Create with the deleted id: %v", err)
+	}
+	if cur := mustGetIssue(t, store, reborn.ID); cur.BoardLink != nil {
+		t.Fatalf("a deleted card's link came back: %+v", cur.BoardLink)
+	}
+}
+
+// runBoardLinkListsSurviveWrites walks every write path that does not name
+// the link over one card: the link must come out as it went in.
+func runBoardLinkListsSurviveWrites(t *testing.T, store native.BoardStore, id string, want *native.BoardLink) {
+	t.Helper()
+	check := func(step string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		assertLists(t, store, id, step, want)
+		if cur := mustGetIssue(t, store, id); !cur.BoardLink.Equal(want) {
+			t.Fatalf("%s changed the link: %+v", step, cur.BoardLink)
+		}
+	}
+	title, body, assignee, bot, priority := "renamed", "body", "someone", "feature-dev", 3
+	labels := []string{"a", "b"}
+	args := map[string]string{"k": "v"}
+	_, err := store.Update(id, native.Patch{Title: &title, Body: &body, Assignee: &assignee, Priority: &priority, Bot: &bot, BotArgs: &args})
+	check("Update(other fields)", err)
+	_, err = store.Update(id, native.Patch{Labels: &labels, External: &native.ExternalRef{Provider: "github", Repo: "o/r", Number: 1}})
+	check("Update(labels, external)", err)
+	_, _, err = store.AdjustLabels(id, []string{"c"}, []string{"a"})
+	check("AdjustLabels", err)
+	_, _, err = store.AddComment(id, "op", "hello")
+	check("AddComment", err)
+	_, err = store.AddEpisodeComment(id, "iterion", "ended", "run:r1:end:1")
+	check("AddEpisodeComment", err)
+
+	admin, ok := store.(interface {
+		RenameLabel(from, to string) (int, error)
+		MergeLabels(from, to string) (int, error)
+		DeleteLabel(label string) (int, error)
+	})
+	if !ok {
+		t.Fatalf("%T has no label admin writes", store)
+	}
+	_, err = admin.RenameLabel("b", "b2")
+	check("RenameLabel", err)
+	_, err = admin.MergeLabels("b2", "c")
+	check("MergeLabels", err)
+	_, err = admin.DeleteLabel("c")
+	check("DeleteLabel", err)
+
+	_, err = store.SetState(id, native.StateInProgress)
+	check("SetState", err)
+	_, _, err = store.SetStateFrom(id, native.StateInProgress, native.StateReview)
+	check("SetStateFrom", err)
+	_, _, err = store.SetStateFromReason(id, native.StateReview, native.StateReady, tracker.ReasonRunFinished)
+	check("SetStateFromReason", err)
+	check("SetLastRun", store.SetLastRun(id, "run-1", ""))
+	check("SetRunOutcome", store.SetRunOutcome(id, "run-1", "failed", "boom", "", time.Now().UTC()))
+	check("SetAwaitingInput", store.SetAwaitingInput(id, true))
+	check("SetGaveUp", store.SetGaveUp(id, &native.GiveUp{RunID: "run-1", State: native.StateReady, Attempts: 1}))
+	failures, ok := store.(native.LaunchFailureRecorder)
+	if !ok {
+		t.Fatalf("%T records no launch failures", store)
+	}
+	check("RecordLaunchFailure", failures.RecordLaunchFailure(id, native.LaunchFailure{At: time.Now().UTC(), Error: "hook failed"}))
+
+	tok, err := store.Claim(id, "worker")
+	check("Claim", err)
+	check("RenewClaim", store.RenewClaim(id, tok))
+	_, err = store.SetStateOwned(id, native.StateInProgress, tok)
+	check("SetStateOwned", err)
+	_, _, err = store.SetStateOwnedFrom(id, native.StateInProgress, native.StateReview, tok)
+	check("SetStateOwnedFrom", err)
+	check("SetLastRunOwned", store.SetLastRunOwned(id, "run-2", "", tok))
+	check("SetAwaitingInputOwned", store.SetAwaitingInputOwned(id, false, tok))
+	check("SetGaveUpOwned", store.SetGaveUpOwned(id, nil, tok))
+	check("SetLaunchRefusalOwned", store.SetLaunchRefusalOwned(id, &native.LaunchRefusal{Attempts: 1, LastAt: time.Now().UTC()}, tok))
+	tok, _, err = store.ReclaimExpired(id, tok, "reaper", time.Now().Add(24*time.Hour))
+	check("ReclaimExpired", err)
+	check("ReleaseOwned", store.ReleaseOwned(id, tok))
+	_, err = store.Claim(id, "worker-2")
+	check("Claim again", err)
+	check("Release", store.Release(id, "worker-2"))
+	_, err = store.SetState(id, native.StateDone)
+	check("SetState(done)", err)
+	_, err = store.Reopen(id, native.StateReady)
+	check("Reopen", err)
+}
+
+// A card created with labels and comments keeps them as passed, carries its
+// link in the same record and emits the creation event only: the one write an
+// integration's card creation relies on.
+func runCreateKeepsSuite(t *testing.T, store native.BoardStore) {
+	t.Helper()
+	labels := []string{"zeta", "alpha", "mid"}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 123_000_000, time.UTC)
+	comments := []native.Comment{
+		{ID: "c-2", Author: "ext · Ann", Body: "first", CreatedAt: at.Add(time.Hour)},
+		{ID: "c-1", Body: "$second\nline", CreatedAt: at},
+	}
+	link := linkOf(native.StateReady)
+	created, err := store.Create(native.Issue{
+		Title: "carried", State: native.StateReady,
+		Labels: slices.Clone(labels), Comments: slices.Clone(comments), BoardLink: link,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	same := func(a, b native.Comment) bool {
+		return a.ID == b.ID && a.Author == b.Author && a.Body == b.Body && a.CreatedAt.Equal(b.CreatedAt)
+	}
+	for name, iss := range map[string]*native.Issue{"returned": created, "stored": mustGetIssue(t, store, created.ID)} {
+		if !slices.Equal(iss.Labels, labels) {
+			t.Errorf("%s card: labels = %v, want %v in that order", name, iss.Labels, labels)
+		}
+		if !slices.EqualFunc(iss.Comments, comments, same) {
+			t.Errorf("%s card: comments = %+v, want %+v", name, iss.Comments, comments)
+		}
+		if !iss.BoardLink.Equal(link) {
+			t.Errorf("%s card: link = %+v, want %+v", name, iss.BoardLink, link)
+		}
+	}
+	var types []native.EventType
+	if err := store.ScanEvents(func(e *native.Event) bool {
+		if e.IssueID == created.ID {
+			types = append(types, e.Type)
+		}
+		return true
+	}); err != nil {
+		t.Fatalf("ScanEvents: %v", err)
+	}
+	if len(types) != 1 || types[0] != native.EvtIssueCreated {
+		t.Fatalf("events of the creation = %v, want only %s", types, native.EvtIssueCreated)
+	}
+}
+
+func TestNativeStore_BoardLinkListsConformance(t *testing.T) {
+	runBoardLinkListsSuite(t, newNativeFSStore(t))
+}
+
+func TestMongoStore_BoardLinkListsConformance(t *testing.T) {
+	_, db := newMongoBoardDB(t)
+	runBoardLinkListsSuite(t, boardmongo.New(db, "tenant-link-lists"))
+}
+
+func TestNativeStore_CreateKeepsLabelsAndCommentsConformance(t *testing.T) {
+	runCreateKeepsSuite(t, newNativeFSStore(t))
+}
+
+func TestMongoStore_CreateKeepsLabelsAndCommentsConformance(t *testing.T) {
+	_, db := newMongoBoardDB(t)
+	runCreateKeepsSuite(t, boardmongo.New(db, "tenant-create-keeps"))
+}
+
+// The file form of the lists: the key names, no key for an empty list, a link
+// written before the lists existed reading with both empty, and a card
+// without a link reading as one.
+func TestNativeStore_BoardLinkListsFileShape(t *testing.T) {
+	dir := t.TempDir()
+	s, err := native.NewStore(dir)
+	if err != nil {
+		t.Fatalf("native.NewStore: %v", err)
+	}
+	card, err := s.Create(native.Issue{Title: "linked", State: native.StateReady, BoardLink: linkOf(native.StateReady)})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	unlinked, err := s.Create(native.Issue{Title: "unlinked", State: native.StateReady})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	path := filepath.Join(dir, "issues", strings.ReplaceAll(card.ID, ":", "__")+".json")
+	readLink := func() map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read card: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("card is not JSON: %v", err)
+		}
+		return doc["board_link"].(map[string]any)
+	}
+	assertNoListKeys := func(step string) {
+		t.Helper()
+		bl := readLink()
+		for _, k := range []string{"label_base", "comment_pairs"} {
+			if _, ok := bl[k]; ok {
+				t.Fatalf("%s: board_link has a key %q for an empty list: %v", step, k, bl)
+			}
+		}
+	}
+
+	// A link without the lists is what a card written before them holds.
+	assertNoListKeys("created without the lists")
+	reopened, err := native.NewStore(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	got, err := reopened.Get(card.ID)
+	if err != nil || len(got.BoardLink.LabelBase) != 0 || len(got.BoardLink.CommentPairs) != 0 {
+		t.Fatalf("a link without the lists: %+v err=%v, want both empty", got.BoardLink, err)
+	}
+	if got, err := reopened.Get(unlinked.ID); err != nil || got.BoardLink != nil {
+		t.Fatalf("a card without a link: %+v err=%v", got, err)
+	}
+
+	if _, err := reopened.Update(card.ID, native.Patch{BoardLink: listsLinkOf(native.StateReady)}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	bl := readLink()
+	base, _ := bl["label_base"].([]any)
+	entries, _ := bl["comment_pairs"].([]any)
+	if len(base) != 2 || len(entries) != 3 {
+		t.Fatalf("board_link = %v, want 2 base pairs and 3 entries", bl)
+	}
+	if p := base[0].(map[string]any); p["label"] != "bug" || p["external_key"] != "11" {
+		t.Fatalf("label_base[0] = %v", p)
+	}
+	if e := entries[0].(map[string]any); e["card_comment_id"] != "c-1" || e["external_id"] != "901" || e["fingerprint"] != "f1" {
+		t.Fatalf("comment_pairs[0] = %v", e)
+	}
+
+	// Another process reads the same lists, and an update of another field
+	// by it keeps them.
+	other, err := native.NewStore(dir)
+	if err != nil {
+		t.Fatalf("second store: %v", err)
+	}
+	title := "renamed"
+	if _, err := other.Update(card.ID, native.Patch{Title: &title}); err != nil {
+		t.Fatalf("Update title: %v", err)
+	}
+	assertLists(t, other, card.ID, "after a second store's update", listsLinkOf(native.StateReady))
+
+	emptied := linkOf(native.StateReady)
+	emptied.LabelBase, emptied.CommentPairs = []native.BoardLinkLabel{}, []native.BoardLinkComment{}
+	if _, err := other.Update(card.ID, native.Patch{BoardLink: emptied}); err != nil {
+		t.Fatalf("Update emptied: %v", err)
+	}
+	assertNoListKeys("emptied")
+}
+
+// The Mongo form of the lists: the lowercased keys, identifiers and keys as
+// strings beside the int64 board and task, no key for an empty list, and a
+// key written into the card by something else surviving the writes.
+func TestMongoStore_BoardLinkListsDocumentShape(t *testing.T) {
+	ctx, db := newMongoBoardDB(t)
+	store := boardmongo.New(db, "tenant-lists-doc")
+	card, err := store.Create(native.Issue{Title: "doc shape", State: native.StateReady, BoardLink: listsLinkOf(native.StateReady)})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	coll := db.Collection(boardmongo.IssuesCollection)
+	filter := bson.M{"_id": card.ID, "tenant_id": "tenant-lists-doc"}
+	readLink := func() (issue, link bson.M) {
+		t.Helper()
+		issue = findDocM(ctx, t, coll, filter)["issue"].(bson.M)
+		return issue, issue["boardlink"].(bson.M)
+	}
+	_, bl := readLink()
+	for _, k := range []string{"boardid", "taskid"} {
+		if _, ok := bl[k].(int64); !ok {
+			t.Errorf("issue.boardlink.%s = %#v, want int64", k, bl[k])
+		}
+	}
+	base, _ := bl["labelbase"].(bson.A)
+	entries, _ := bl["commentpairs"].(bson.A)
+	if len(base) != 2 || len(entries) != 3 {
+		t.Fatalf("issue.boardlink = %v, want 2 base pairs and 3 entries", bl)
+	}
+	if p := base[0].(bson.M); p["label"] != "bug" || p["externalkey"] != "11" {
+		t.Fatalf("labelbase[0] = %v", p)
+	}
+	if e := entries[0].(bson.M); e["cardcommentid"] != "c-1" || e["externalid"] != "901" || e["fingerprint"] != "f1" {
+		t.Fatalf("commentpairs[0] = %v", e)
+	}
+	if e := entries[1].(bson.M); e["externalid"] != nil {
+		t.Fatalf("a carry in flight must have no externalid: %v", e)
+	}
+
+	if _, err := coll.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"issue.fieldfromthefuture": "keep", "issue.boardlink.futurelinkfield": "keep"}}); err != nil {
+		t.Fatalf("seed unknown keys: %v", err)
+	}
+	title := "renamed"
+	if _, err := store.Update(card.ID, native.Patch{Title: &title}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	issue, bl := readLink()
+	if issue["fieldfromthefuture"] != "keep" || bl["futurelinkfield"] != "keep" {
+		t.Fatalf("a write of another field erased an unknown key: %v", issue)
+	}
+	assertLists(t, store, card.ID, "after an update of another field", listsLinkOf(native.StateReady))
+
+	// The link is written whole: emptied lists leave no key behind.
+	emptied := linkOf(native.StateReady)
+	emptied.LabelBase, emptied.CommentPairs = []native.BoardLinkLabel{}, []native.BoardLinkComment{}
+	if _, err := store.Update(card.ID, native.Patch{BoardLink: emptied}); err != nil {
+		t.Fatalf("Update emptied: %v", err)
+	}
+	issue, bl = readLink()
+	for _, k := range []string{"labelbase", "commentpairs"} {
+		if _, ok := bl[k]; ok {
+			t.Fatalf("issue.boardlink.%s present for an empty list: %v", k, bl)
+		}
+	}
+	if issue["fieldfromthefuture"] != "keep" {
+		t.Fatalf("a link write erased an unknown issue key")
+	}
+	got, err := store.Get(card.ID)
+	if err != nil || len(got.BoardLink.LabelBase) != 0 || len(got.BoardLink.CommentPairs) != 0 {
+		t.Fatalf("a link without the lists: %+v err=%v, want both empty", got.BoardLink, err)
 	}
 }

@@ -332,7 +332,7 @@ func TestServer_JournalSeqHasNoGapsAndKindsFollowTheClientsCounters(t *testing.T
 			t.Fatalf("entry %d has Seq %d", i, e.Seq)
 		}
 	}
-	if got, want := w.Counts(), (client.Counters{Structure: 2, Task: 1, Write: 2}); got != want {
+	if got, want := w.Counts(), (client.Counters{Structure: 1, Task: 1, Write: 2, Screen: 1}); got != want {
 		t.Fatalf("counts = %+v, want %+v", got, want)
 	}
 }
