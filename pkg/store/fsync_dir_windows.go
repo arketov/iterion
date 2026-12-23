@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -15,11 +14,15 @@ import (
 //
 // os.Open returns a read-only handle, and FlushFileBuffers refuses one with
 // ERROR_ACCESS_DENIED. Every atomic write then failed after its rename had
-// already published the file. FlushFileBuffers needs FILE_WRITE_DATA (for a
-// directory, the right to add a file — which the write that just renamed into
-// it already exercised), and FILE_FLAG_BACKUP_SEMANTICS opens a directory
-// without any privilege. GENERIC_WRITE would also ask for attribute and
-// subdirectory rights a create-only ACL withholds. A file system that cannot
+// already published the file. FlushFileBuffers needs FILE_WRITE_DATA or
+// FILE_APPEND_DATA; on a directory these are the rights to add a file and to
+// add a subdirectory. fsyncDir asks for FILE_WRITE_DATA, which an atomic file
+// write has just exercised in that directory, and FILE_FLAG_BACKUP_SEMANTICS
+// opens a directory without any privilege. GENERIC_WRITE would also ask for
+// attribute and subdirectory rights a create-only ACL withholds. A caller
+// that only renamed a subdirectory into dir exercised the other right: a
+// directory whose ACL grants add-subdirectory alone (a system drive's root
+// for a standard user) refuses this open. A file system that cannot
 // flush a directory (ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED) makes it a
 // best-effort no-op, as EINVAL/ENOTSUP do on the other platforms.
 func fsyncDir(dir string) error {
@@ -47,33 +50,7 @@ func fsyncDir(dir string) error {
 // extendedLengthPath gives CreateFile the \\?\ form of a path too long for
 // MAX_PATH, as the os package does for its own calls: without it a host
 // that has not enabled long paths would refuse to sync a directory the os
-// package has just written into. Like os, it measures the absolute path
-// (a short relative name under a deep working directory is long too) and
-// leaves a path that already carries a \\?\, \??\ or \\.\ prefix alone.
+// package has just written into. windowsLongPath holds the rule.
 func extendedLengthPath(p string) string {
-	const maxDirPath = 248 // MAX_PATH less room for an 8.3 file name, as os uses
-	if hasExtendedPrefix(p) {
-		return p
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil || len(abs) < maxDirPath {
-		return p
-	}
-	if strings.HasPrefix(abs, `\\`) {
-		return `\\?\UNC\` + abs[2:]
-	}
-	return `\\?\` + abs
-}
-
-// hasExtendedPrefix reports a path os would pass through unprefixed:
-// \??\, or \\?\ and \\.\ written with either separator.
-func hasExtendedPrefix(p string) bool {
-	if len(p) < 4 {
-		return false
-	}
-	if p[:4] == `\??\` {
-		return true
-	}
-	sep := func(c byte) bool { return c == '\\' || c == '/' }
-	return sep(p[0]) && sep(p[1]) && (p[2] == '?' || p[2] == '.') && sep(p[3])
+	return windowsLongPath(p, filepath.Abs)
 }

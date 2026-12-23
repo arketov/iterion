@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/dispatcher/native"
@@ -625,6 +626,23 @@ func TestPipelineBoardColumnBucketing(t *testing.T) {
 	}
 }
 
+// A running root held by no handle of this process (a detached runner, a
+// cloud run, another process's run) must not carry Pausable: the board offers
+// Pause only on it, and POST /api/runs/{id}/pause would answer 409.
+func TestPipelineBoardRunningRunWithoutLocalHandleIsNotPausable(t *testing.T) {
+	env := newPipelineBoardTestEnv(t)
+	env.seedRun(t, "r-foreign", "review", store.RunStatusRunning, func(run *store.Run) {
+		run.FilePath = env.botPath
+	})
+	card := findPipelineCard(t, env.projection(t).Cards, "run:r-foreign")
+	if card.Status != store.RunStatusRunning {
+		t.Fatalf("status = %q, want running", card.Status)
+	}
+	if card.Pausable {
+		t.Errorf("Pausable = true for a run no handle of this process holds")
+	}
+}
+
 // Progress = distinct node_started / total nodes; finished clamps to 100%;
 // DONE surfaces the final_answer artifact.
 func TestPipelineBoardProgressAndOutput(t *testing.T) {
@@ -668,6 +686,27 @@ func TestPipelineBoardProgressAndOutput(t *testing.T) {
 	}
 	if out.Output != "Shipped v2 cleanly." {
 		t.Errorf("output = %q, want the final_answer", out.Output)
+	}
+}
+
+// The DONE card's output is cut at pipelineOutputMaxLen bytes on a rune
+// boundary: a multi-byte rune straddling the cut is dropped whole, never
+// served as half its bytes.
+func TestPipelineBoardOutputCutKeepsRunesWhole(t *testing.T) {
+	env := newPipelineBoardTestEnv(t)
+	head := strings.Repeat("o", pipelineOutputMaxLen-1)
+	env.seedRun(t, "run-long", "review", store.RunStatusFinished, func(run *store.Run) {
+		run.FilePath = env.botPath
+		run.ArtifactIndex = map[string]int{"summary": 1}
+	})
+	env.seedArtifact(t, "run-long", "summary", map[string]any{"final_answer": head + "€ and the rest of the answer"})
+
+	out := findPipelineCard(t, env.projection(t).Cards, "run:run-long")
+	if !utf8.ValidString(out.Output) {
+		t.Fatalf("the card output is not valid UTF-8: it ends %q", out.Output[max(0, len(out.Output)-8):])
+	}
+	if want := head + "…"; out.Output != want {
+		t.Fatalf("output ends %q, want it to end %q", out.Output[max(0, len(out.Output)-8):], "ooo…")
 	}
 }
 
@@ -1443,6 +1482,19 @@ func TestTitleFromContentInputs_ShortsEpisode(t *testing.T) {
 	})
 	want := "Boudicca · ÉP 1/5 — Le Fouet et le Serment"
 	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// The last-resort prose title is cut at 80 bytes on a rune boundary: a
+// multi-byte rune straddling the cut is dropped whole.
+func TestTitleFromContentInputs_ProseCutKeepsRunesWhole(t *testing.T) {
+	head := strings.Repeat("s", 79)
+	got := titleFromContentInputs(map[string]any{"summary": head + "é la suite du résumé"})
+	if !utf8.ValidString(got) {
+		t.Fatalf("the title is not valid UTF-8: %q", got)
+	}
+	if want := head + "…"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

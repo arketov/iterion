@@ -35,8 +35,8 @@ func TestTheInheritedHomeFailsClosedWhenNothingOperatorsNamesIt(t *testing.T) {
 			planted := t.TempDir()
 			t.Setenv("ITERION_HOME", filepath.Join(planted, "home"))
 			t.Setenv(homeEnvName(), filepath.Join(planted, "user"))
-			t.Setenv("TMPDIR", filepath.Join(planted, "tmp"))
-			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE")
+			t.Setenv(tempDirEnvName(), filepath.Join(planted, "tmp"))
+			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE", "TMP")
 			mode.resolve(t)
 
 			if got := InheritedIterionDataDir(); got != "" {
@@ -71,11 +71,19 @@ func TestTheSharedFallbackIsNoHomeTheOperatorChose(t *testing.T) {
 				t.Setenv(envtrust.EnvPlantedNames, "")
 				t.Setenv("ITERION_HOME", "")
 				t.Setenv(homeEnvName(), "")
-				t.Setenv("TMPDIR", tc.tmp)
+				t.Setenv(tempDirEnvName(), tc.tmp)
 				mode.resolve(t)
 
 				if got := InheritedIterionDataDir(); got != "" {
 					t.Errorf("with no home dir the operator chose no home; got %q, which the plugin registry would trust", got)
+				}
+				// The writers' fallback is the temp dir this case set — the
+				// variable the platform's os.TempDir reads, or the case tests
+				// nothing it names.
+				if mode.name == "as in production" && tc.tmp != "" {
+					if got, want := GlobalIterionDataDir(), filepath.Join(tc.tmp, "iterion-data"); got != want {
+						t.Errorf("with no home dir the writers fall back under the temp dir: GlobalIterionDataDir() = %q, want %q", got, want)
+					}
 				}
 			})
 		}
@@ -143,8 +151,8 @@ func TestTheTwoHomeResolutionsAgreeWhenOnlyTMPDIRWasPlanted(t *testing.T) {
 			base := t.TempDir()
 			t.Setenv("ITERION_HOME", "")
 			t.Setenv(homeEnvName(), filepath.Join(base, "user"))
-			t.Setenv("TMPDIR", filepath.Join(base, "planted-tmp"))
-			envtrust.MarkPlanted("TMPDIR")
+			t.Setenv(tempDirEnvName(), filepath.Join(base, "planted-tmp"))
+			envtrust.MarkPlanted(tempDirEnvName())
 			mode.resolve(t)
 
 			if global, inherited := GlobalIterionDataDir(), InheritedIterionDataDir(); global != inherited {

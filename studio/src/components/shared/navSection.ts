@@ -14,6 +14,7 @@ export type Section =
   | "pipelines"
   | "dispatcher"
   | "triggers"
+  | "sources"
   | "marketplace"
   | "plugins"
   | "secrets"
@@ -40,8 +41,13 @@ const SEGMENT_TO_SECTION: Record<string, Section> = {
   pipelines: "pipelines",
   dispatcher: "dispatcher",
   triggers: "triggers",
+  // Its own row: sharing "triggers" lit Automations and Sources together and
+  // gave both rows the same React key. /sources/plug stays under Sources.
+  sources: "sources",
   marketplace: "marketplace",
   plugins: "plugins",
+  skills: "skills",
+  secrets: "secrets",
   "config-editor": "configEditor",
   orgs: "org",
   teams: "team",

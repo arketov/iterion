@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/arketov/iterion/pkg/store/blob"
 	"github.com/aws/smithy-go"
+	"github.com/arketov/iterion/pkg/store/blob"
 )
 
 // TestRunFiles_ScratchToS3Bridge uses the real Mongo format guard. A bare

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"os/signal"
@@ -34,7 +35,8 @@ func attachDaemonEnabled() bool {
 // (~/.iterion/daemons/<key>.json) and the legacy global desktop.json
 // (~/.iterion/desktop.json — kept for the iterion-control MCP), then
 // blocks until SIGTERM / SIGINT, or on Windows until the GUI sets its
-// stop event (stopDaemonProcess).
+// stop event (stopDaemonProcess). It then leaves the registry and drains
+// its server before it exits.
 //
 // Multi-project: each daemon hosts ONE project. The GUI auto-spawns a
 // daemon per project the operator opens, and attaches by reading the
@@ -55,8 +57,12 @@ func runHeadless() {
 	}
 
 	lock, err := acquireDaemonLockForProject(projectDir)
+	if errors.Is(err, errLockHeld) {
+		log.Printf("daemon: another daemon is already running for project %s: %v", projectDir, err)
+		os.Exit(daemonExitProjectHeld)
+	}
 	if err != nil {
-		log.Fatalf("daemon: another daemon is already running for project %s: %v", projectDir, err)
+		log.Fatalf("daemon: project lock for %s: %v", projectDir, err)
 	}
 	defer func() { _ = lock.Release() }()
 
@@ -65,15 +71,16 @@ func runHeadless() {
 
 	addrCh := make(chan string, 1)
 	errCh := make(chan error, 1)
+	studioDone := make(chan struct{})
 	go func() {
+		defer close(studioDone)
 		printer := cli.NewPrinter(cli.OutputJSON)
 		opts := cli.StudioOptions{
-			Port:                   -1,
-			Bind:                   "127.0.0.1",
-			Dir:                    projectDir,
-			StoreDir:               projectStoreDir,
-			MaxConcurrentPipelines: cli.DefaultMaxConcurrentPipelines,
-			NoBrowser:              true,
+			Port:      -1,
+			Bind:      "127.0.0.1",
+			Dir:       projectDir,
+			StoreDir:  projectStoreDir,
+			NoBrowser: true,
 			OnReady: func(addr string) {
 				select {
 				case addrCh <- addr:
@@ -102,32 +109,53 @@ func runHeadless() {
 	}
 
 	url := "http://" + addr + "/"
-	// The stop channel exists before the daemon is discoverable, so a GUI
+	// Stop requests are armed before the daemon is discoverable, so a GUI
 	// that finds it can always stop it.
-	stopCh := daemonStopRequests()
+	stop := daemonStopSignals()
 	if err := writeDaemonInfo(projectDir, url); err != nil {
 		log.Fatalf("daemon: %v — the GUI could not find this daemon, so it exits instead of holding the project", err)
 	}
 	writeDesktopURLFile(url) // legacy global discovery file for MCP
-	// Registered after the lock's defer, so it runs while this daemon still
-	// holds the project lock.
-	defer func() {
-		if err := removeDaemonInfo(projectDir); err != nil {
-			log.Printf("daemon: %v (the GUI prunes the entry once this pid is gone)", err)
-		}
-	}()
-	defer removeDesktopURLFile()
 	log.Printf("daemon: serving on %s (pid=%d, project=%s)", url, os.Getpid(), projectDir)
 
+	log.Printf("daemon: %s, shutting down", <-stop)
+	// Undiscoverable first, so no GUI attaches to a daemon that is
+	// draining; the project lock stays held until the drain ends.
+	if err := removeDaemonInfo(projectDir); err != nil {
+		log.Printf("daemon: %v (the GUI prunes the entry once this pid is gone)", err)
+	}
+	removeDesktopURLFile()
+	cancel()
+	// RunStudio drains in-flight runs (they turn failed_resumable) within
+	// its own budget, ITERION_SHUTDOWN_DELAY + ITERION_SHUTDOWN_TEARDOWN:
+	// returning earlier would end the process mid-drain.
+	<-studioDone
+}
+
+// daemonStopSignals merges a daemon's stop requests — SIGTERM or SIGINT,
+// and the GUI's stop event where the platform has one
+// (daemonStopRequests) — into one channel that reports which arrived.
+// Both are armed when it returns.
+func daemonStopSignals() <-chan string {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	select {
-	case sig := <-sigCh:
-		log.Printf("daemon: received %s, shutting down", sig)
-	case <-stopCh:
-		log.Printf("daemon: stop requested by the GUI, shutting down")
-	}
+	stopCh := daemonStopRequests()
+	out := make(chan string, 1)
+	go func() {
+		select {
+		case sig := <-sigCh:
+			out <- "received " + sig.String()
+		case <-stopCh:
+			out <- "stop requested by the GUI"
+		}
+	}()
+	return out
 }
+
+// daemonExitProjectHeld is the daemon's exit code when another process
+// holds its project's lock: a daemon for the project exists, though it may
+// not be serving yet, so the GUI that spawned this one keeps waiting for it.
+const daemonExitProjectHeld = 3
 
 // resolveDaemonProject picks the project directory the daemon will host.
 // Precedence:

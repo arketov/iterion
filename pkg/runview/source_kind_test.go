@@ -53,7 +53,7 @@ func TestSummarizeRunCarriesAnIndependentSource(t *testing.T) {
 			ConversationID: "tab",
 		},
 	}
-	summary := summarizeRun(r, false)
+	summary := summarizeRun(r, false, false)
 	if summary.Source == nil || summary.Source.ClientID != "browser" || summary.Source.ConversationID != "tab" {
 		t.Fatalf("summary source = %+v", summary.Source)
 	}

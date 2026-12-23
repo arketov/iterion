@@ -52,17 +52,35 @@ func (s *Store) CreateChildRun(ctx context.Context, id, workflowName, parentRunI
 // not-found, never a leak. Refuses documents written by a future
 // schema version (plan §D.5).
 func (s *Store) LoadRun(ctx context.Context, id string) (*store.Run, error) {
-	r, err := s.loadRunValueRecord(ctx, id, options.FindOne().SetProjection(bson.M{codemodeScratchField: 0}))
+	return s.loadRunFrom(ctx, s.runs, id)
+}
+
+// loadRunFrom is LoadRun on a clone of the runs collection — the ledger's
+// judgments read the primary (primaryRuns) whatever the URI prefers.
+func (s *Store) loadRunFrom(ctx context.Context, runs *mongo.Collection, id string) (*store.Run, error) {
+	r, err := s.loadRunValueRecordFrom(ctx, runs, id, options.FindOne().SetProjection(bson.M{codemodeScratchField: 0}))
 	if err != nil {
 		return nil, err
 	}
-	if r.DeletedAt != nil {
-		return nil, fmt.Errorf("store/mongo: run %s: %w", id, store.ErrRunDeleted)
-	}
-	if r.SchemaVersion > SchemaVersion {
-		return nil, fmt.Errorf("store/mongo: run %s schema version %d unknown, upgrade required: %w", id, r.SchemaVersion, store.ErrRunMetadataUndecodable)
+	if err := runRecordRefusal(id, &r); err != nil {
+		return nil, err
 	}
 	return &r, nil
+}
+
+// runRecordRefusal is LoadRun's verdict on the deletion mark and the schema
+// version it decoded from a run record: a deleted run, then a record of a
+// schema version this binary does not know. Every read that serves a record
+// as LoadRun does answers through it: the listing reads (listingRecord) and
+// the header observation of a protocol-0 record (runRecordMetadata.loaded).
+func runRecordRefusal(id string, r *store.Run) error {
+	if r.DeletedAt != nil {
+		return fmt.Errorf("store/mongo: run %s: %w", id, store.ErrRunDeleted)
+	}
+	if r.SchemaVersion > SchemaVersion {
+		return fmt.Errorf("store/mongo: run %s schema version %d unknown, upgrade required: %w", id, r.SchemaVersion, store.ErrRunMetadataUndecodable)
+	}
+	return nil
 }
 
 var _ store.RunListingStore = (*Store)(nil)
@@ -73,16 +91,25 @@ var _ store.RunListingStore = (*Store)(nil)
 // it. Same tenant filter and the same deleted / schema-version refusals as
 // LoadRun: a projection must not become a second, laxer door.
 func (s *Store) LoadRunForListing(ctx context.Context, id string) (*store.Run, error) {
-	r, err := s.loadRunValueRecord(ctx, id,
-		options.FindOne().SetProjection(bson.M{"workflow_source": 0, "workflow_sources": 0, codemodeScratchField: 0}))
+	r, err := s.loadRunValueRecord(ctx, id, options.FindOne().SetProjection(listingProjection()))
 	if err != nil {
 		return nil, err
 	}
-	if r.DeletedAt != nil {
-		return nil, fmt.Errorf("store/mongo: run %s: %w", id, store.ErrRunDeleted)
-	}
-	if r.SchemaVersion > SchemaVersion {
-		return nil, fmt.Errorf("store/mongo: run %s schema version %d unknown, upgrade required: %w", id, r.SchemaVersion, store.ErrRunMetadataUndecodable)
+	return listingRecord(id, r)
+}
+
+// listingProjection leaves out of a listing read the fields no listing reads:
+// the recorded workflow source and the codemode scratch.
+func listingProjection() bson.M {
+	return bson.M{"workflow_source": 0, "workflow_sources": 0, codemodeScratchField: 0}
+}
+
+// listingRecord applies LoadRun's deleted / schema-version refusals to a
+// decoded listing record and marks it projected. Shared by the per-id and the
+// window listing, so neither is a laxer door than LoadRun.
+func listingRecord(id string, r store.Run) (*store.Run, error) {
+	if err := runRecordRefusal(id, &r); err != nil {
+		return nil, err
 	}
 	r.SourceOmitted = true
 	return &r, nil
@@ -98,11 +125,17 @@ func (s *Store) LoadRunForListing(ctx context.Context, id string) (*store.Run, e
 // Order: retain the original format, write its pending tombstone, sweep only
 // its namespaces, then remove child metadata and mark cleanup complete under
 // that same tombstone. Pending tombstones cannot be pruned or recreated.
+//
+// An unbound delete of a protocol-1 run is refused (the writer fence), unless
+// its tombstone already decided the deletion and this build stores protocol
+// 1: the delete then finishes it bound to the tombstone's own header
+// (readDecidedDeletion), so a tombstone reaped meanwhile answers what a
+// delete bound to it answers.
 func (s *Store) DeleteRun(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("store/mongo: DeleteRun requires a run id")
 	}
-	original, _, err := s.readRunFormatMetadata(ctx, id)
+	ctx, original, _, err := s.readDecidedDeletion(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -264,17 +297,64 @@ func (s *Store) PruneDeletionMarkers(ctx context.Context, cutoff time.Time) (int
 	return s.pruneValueDeletionMarkers(ctx, cutoff)
 }
 
-// runDeleted reports whether the run document carries the deletion
-// tombstone. Used by the append-shaped writers (events, messages,
-// interactions, attachments) whose inserts have no run-doc filter to
-// piggyback the predicate on.
+// runDeleted reports whether LoadRun's decode reads the run record's
+// deletion mark as a deletion (readRunMarks). A record that cannot be read is
+// not reported deleted: the write that follows refuses it.
 func (s *Store) runDeleted(ctx context.Context, id string) bool {
-	var doc struct {
-		DeletedAt *time.Time `bson:"deleted_at"`
+	marks, err := readRunMarks(ctx, s.runs, id)
+	return err == nil && marks.deletedAt != nil
+}
+
+// runMarks is what readRunMarks read of a run record.
+type runMarks struct {
+	// shown is the record's schema version and deletion mark entries as the
+	// server shows them (runDeletionClause).
+	shown runRecordMetadata
+	// deletedAt is LoadRun's reading of its deletion mark, and served
+	// whether LoadRun serves the record for it: a mark it reads as none, of
+	// a record whose format header it reads.
+	deletedAt *time.Time
+	served    bool
+}
+
+// readRunMarks reads the deletion mark of the record id as LoadRun's decode
+// reads it (runRecordMetadata.deletedAt). Only the record's schema version,
+// deletion mark and format header entries cross the wire, and the record's
+// own entries when a key repeats (readStoredRunRecordMetadata). A mark or a
+// format header the decode refuses is a record LoadRun does not serve, not a
+// failed read.
+func readRunMarks(ctx context.Context, runs *mongo.Collection, id string) (runMarks, error) {
+	cursor, err := runs.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: withTenantFilter(ctx, bson.M{"_id": id})}},
+		{{Key: "$project", Value: bson.M{"metadata": runRecordMetadataExpr(), "value_format_headers": valueFormatHeaderEntries()}}},
+	})
+	if err != nil {
+		return runMarks{}, err
 	}
-	err := s.runs.FindOne(ctx, withTenantFilter(ctx, bson.M{"_id": id}),
-		options.FindOne().SetProjection(bson.M{"deleted_at": 1})).Decode(&doc)
-	return err == nil && doc.DeletedAt != nil
+	defer func() { _ = cursor.Close(ctx) }()
+	if !cursor.Next(ctx) {
+		return runMarks{}, cursor.Err()
+	}
+	raw := append(bson.Raw(nil), cursor.Current...)
+	var marks runMarks
+	if marks.shown, err = runRecordMetadataEntries(raw.Lookup("metadata")); err != nil {
+		return runMarks{}, err
+	}
+	stored := marks.shown
+	if marks.shown.repeated() {
+		if stored, err = readStoredRunRecordMetadata(ctx, runs, id, marks.shown); err != nil {
+			return runMarks{}, err
+		}
+	}
+	format, err := projectedValueFormat(ctx, raw)
+	if err != nil {
+		return marks, nil
+	}
+	if marks.deletedAt, err = stored.deletedAt(ctx, format); err != nil {
+		return marks, nil
+	}
+	marks.served = marks.deletedAt == nil
+	return marks, nil
 }
 
 // guardNotDeleted is the shared typed refusal for tombstoned runs.
@@ -283,13 +363,6 @@ func (s *Store) guardNotDeleted(ctx context.Context, id string) error {
 		return fmt.Errorf("store/mongo: run %s: %w", id, store.ErrRunDeleted)
 	}
 	return nil
-}
-
-// notDeleted adds the tombstone-exclusion predicate to a runs-collection
-// filter, so UpdateOne-shaped writers can never land on a skeleton doc.
-func notDeleted(filter bson.M) bson.M {
-	filter["deleted_at"] = bson.M{"$exists": false}
-	return filter
 }
 
 // SaveRun replaces the run document atomically. Tenant-scoped
@@ -326,7 +399,24 @@ func writeOnceString(field, incoming string) bson.M {
 	}}
 }
 
+// writeOnceDocument is writeOnceString for an embedded document: the stored
+// one wins whenever present; otherwise incoming is written, or the field
+// stays absent when incoming is nil.
+func writeOnceDocument[T any](field string, incoming *T) bson.M {
+	if incoming == nil {
+		return bson.M{"$ifNull": bson.A{field, "$$REMOVE"}}
+	}
+	return bson.M{"$ifNull": bson.A{field, bson.M{"$literal": incoming}}}
+}
+
 func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
+	return s.saveRun(ctx, r, nil)
+}
+
+// saveRun is SaveRun, and with a park SaveParkedLaunchRun: the same
+// replacement with the park's retry armed and its continuation in a second
+// stage of the one update.
+func (s *Store) saveRun(ctx context.Context, r *store.Run, park *store.CapacityPark) error {
 	if _, err := store.CheckRunFormatReplacement(ctx, r, r); err != nil {
 		return err
 	}
@@ -341,6 +431,9 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	}
 	if r.Status != store.RunStatusRunning {
 		r.AwaitAnswersWaits = nil
+	}
+	if r.Status != store.RunStatusPausedWaitingHuman {
+		r.WarmHold = nil
 	}
 	if err := s.guardNotDeleted(ctx, r.ID); err != nil {
 		return err
@@ -358,15 +451,32 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	// this read and the replacement one optimistic transaction.
 	var previous bson.M
 	var formatPreimage *store.Run
-	previousRaw, ferr := s.runs.FindOne(ctx, notDeleted(withTenantFilter(ctx, bson.M{"_id": r.ID})),
+	// The pre-image's deletion mark is read as LoadRun's decode reads it, and
+	// the replacement is filtered by the deletion clause that read decided
+	// (runDeletionClause): a deleted pre-image refuses the save.
+	var deletion bson.M
+	previousRaw, ferr := s.runs.FindOne(ctx, withTenantFilter(ctx, bson.M{"_id": r.ID}),
 		options.FindOne().SetProjection(bson.M{codemodeScratchField: 0})).Raw()
 	if ferr != nil && !errors.Is(ferr, mongo.ErrNoDocuments) {
 		return fmt.Errorf("store/mongo: read run %s before replacement: %w", r.ID, ferr)
 	}
 	if ferr == nil {
-		if _, err := store.RunValueFormatFromBSON(ctx, previousRaw); err != nil {
+		previousFormat, err := store.RunValueFormatFromBSON(ctx, previousRaw)
+		if err != nil {
 			return err
 		}
+		marks, err := storedRunRecordMetadata(previousRaw)
+		if err != nil {
+			return store.RunMetadataUndecodable(r.ID, err)
+		}
+		deletedAt, err := marks.deletedAt(ctx, previousFormat)
+		if err != nil {
+			return store.RunMetadataUndecodable(r.ID, err)
+		}
+		if deletedAt != nil {
+			return fmt.Errorf("store/mongo: run %s: %w", r.ID, store.ErrRunDeleted)
+		}
+		deletion = runDeletionClause(marks.shown())
 		header, err := store.RunDataHeaderFromBSON(ctx, previousRaw)
 		if err != nil {
 			return err
@@ -383,15 +493,32 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		if err := bson.Unmarshal(previousRaw, &previous); err != nil {
 			return err
 		}
+		// LoadRun's decode reads every ASCII case of v and deleted_at as the
+		// field this save writes: another spelling is no unknown field to
+		// preserve, it would decide the replaced record's schema version or
+		// deletion mark in its place.
+		for key := range previous {
+			if runRecordMetadataKey(key) {
+				delete(previous, key)
+			}
+		}
 		var cur struct {
 			BirthID        string            `bson:"birth_id"`
 			FormatVersion  int               `bson:"format_version"`
 			MergeStatus    store.MergeStatus `bson:"merge_status"`
 			MergeClaimedAt time.Time         `bson:"merge_claimed_at"`
 			SchemaVersion  int               `bson:"v"`
+			RetryState     struct {
+				Attempts int `bson:"attempts"`
+			} `bson:"retry_state"`
 		}
 		if err := bson.Unmarshal(previousRaw, &cur); err != nil {
 			return err
+		}
+		// The budget is read on the pre-image the final write is fenced to
+		// (its version), so the check and the write are one decision.
+		if park != nil && park.Charge && cur.RetryState.Attempts >= park.MaxAttempts {
+			return fmt.Errorf("store/mongo: park run %s: %d of %d attempts spent: %w", r.ID, cur.RetryState.Attempts, park.MaxAttempts, store.ErrCapacityParkBudgetSpent)
 		}
 		formatPreimage = &store.Run{ID: r.ID, FormatVersion: cur.FormatVersion, BirthID: cur.BirthID, DataProtocol: header.Protocol}
 		if r.BirthID != "" && r.BirthID != cur.BirthID {
@@ -464,6 +591,8 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	}
 	delete(doc, "outcome_seq")
 	delete(doc, "continuation_state")
+	delete(doc, "continuation_until")
+	delete(doc, frozenProgramField)
 	delete(doc, "failure_code")
 	delete(doc, "pre_engine_refusal")
 	delete(doc, resumePauseHandoffField)
@@ -479,6 +608,14 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	delete(doc, "trust")
 	delete(doc, "repo_sha_expected")
 	delete(doc, "fork_author_subject")
+	delete(doc, "git_push")
+	delete(doc, "clone_forge_provider")
+	if park != nil {
+		// The retry state is the armings' (retryArmingSet), never the
+		// saver's: the persisted one is kept and the park's arming lands on
+		// it.
+		delete(doc, retryStateField)
+	}
 	doc["version"] = r.CASVersion + 1
 	terminalInc := 0
 	switch r.Status {
@@ -489,12 +626,29 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	// brand-new document written directly in a terminal status would
 	// count an episode on Mongo and none on FS.
 	statusChanged := bson.M{"$ne": bson.A{bson.M{"$ifNull": bson.A{"$status", r.Status}}, r.Status}}
+	// A birth is the insert-only upsert below: no stored row, version 0. It
+	// is not a transition (statusChanged stays false on it, so no episode is
+	// counted and no continuation survives), but it owns what the run is
+	// born with, as the FS twin's create branch does: the document's own
+	// failure code and a fresh execution epoch. Every other computed field
+	// already resolves on the empty pre-image to what that branch writes.
+	birth := formatPreimage == nil && r.CASVersion == 0
+	if birth {
+		// A whole-document save that finds no run births one (SaveRun,
+		// SaveParkedLaunchRun): the birth policy is read here, before the
+		// insert-only upsert, never when the store was constructed.
+		if err := store.RequireLegacyBirth(ctx, s); err != nil {
+			return err
+		}
+	}
+	bornOrChanged := bson.M{"$or": bson.A{birth, statusChanged}}
 	seqBase := bson.M{"$ifNull": bson.A{"$outcome_seq", 0}}
 	// The document's own (normalized) failure code lands on a status
 	// CHANGE — a transition through SaveRun owns its cause (the
-	// publisher rollback re-stamps the prior one this way). On a
-	// same-status save the persisted value wins: a stale copy must not
-	// erase what a park wrote meanwhile.
+	// publisher rollback re-stamps the prior one this way) — and on a
+	// birth: a launch parked on CRED_SLOT_WAIT, a run `iterion migrate
+	// to-cloud` copies. On a same-status save the persisted value wins:
+	// a stale copy must not erase what a park wrote meanwhile.
 	var docCode any = "$$REMOVE"
 	if r.FailureCode != "" {
 		docCode = bson.M{"$literal": string(r.FailureCode)}
@@ -523,13 +677,20 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		"tool_approval_claim":      bson.M{"$cond": bson.A{bson.M{"$and": bson.A{bson.M{"$eq": bson.A{"$status", store.RunStatusRunning}}, r.Status == store.RunStatusRunning}}, bson.M{"$ifNull": bson.A{"$tool_approval_claim", "$$REMOVE"}}, "$$REMOVE"}},
 		"pre_engine_refusal":       bson.M{"$cond": bson.A{keepRefusal, "$pre_engine_refusal", "$$REMOVE"}},
 		"error":                    bson.M{"$cond": bson.A{keepRefusal, "$pre_engine_refusal.message", docError}},
-		"execution_epoch": executionEpochExpr(bson.M{"$or": bson.A{statusChanged,
+		"execution_epoch": executionEpochExpr(bson.M{"$or": bson.A{bornOrChanged,
 			bson.M{"$and": bson.A{bson.M{"$eq": bson.A{"$status", string(store.RunStatusQueued)}}, r.Status == store.RunStatusQueued,
 				bson.M{"$ne": bson.A{bson.M{"$ifNull": bson.A{"$queued_at", nil}}, bson.M{"$literal": r.QueuedAt}}}}},
 		}}),
 		"outcome_seq":        bson.M{"$cond": bson.A{statusChanged, bson.M{"$add": bson.A{seqBase, terminalInc}}, seqBase}},
 		"continuation_state": bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$continuation_state", "$$REMOVE"}}}},
-		"failure_code":       bson.M{"$cond": bson.A{statusChanged, docCode, bson.M{"$ifNull": bson.A{"$failure_code", "$$REMOVE"}}}},
+		// The transit instant is the continuation's: kept and cleared with it.
+		"continuation_until": bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$continuation_until", "$$REMOVE"}}}},
+		"failure_code":       bson.M{"$cond": bson.A{bornOrChanged, docCode, bson.M{"$ifNull": bson.A{"$failure_code", "$$REMOVE"}}}},
+		// The frozen program is a park's (ParkRunOnCapacity,
+		// SetRunFrozenProgram), bound to the attempt it parked: a saver's copy
+		// never writes it, and the stored one survives the save whatever the
+		// copy carries.
+		frozenProgramField: bson.M{"$ifNull": bson.A{"$" + frozenProgramField, "$$REMOVE"}},
 		// The launch-frozen contract is IMMUTABLE: once persisted it
 		// wins over whatever the saver carries (a stale full-document
 		// save, or a binary too old to know the field, must not drop
@@ -552,6 +713,10 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		// later re-entry — a resume, a retry, the runner's second charge —
 		// reads the subject back from this document.
 		"fork_author_subject": writeOnceString("$fork_author_subject", r.ForkAuthorSubject),
+		// The launch's push allowance and lane forge provider: every resume
+		// re-seals them as stored (the FS twin's write-once in SaveRun).
+		"git_push":             writeOnceDocument("$git_push", r.GitPush),
+		"clone_forge_provider": writeOnceString("$clone_forge_provider", r.CloneForgeProvider),
 		"routing_policy": bson.M{"$cond": bson.A{
 			bson.M{"$ne": bson.A{bson.M{"$ifNull": bson.A{"$routing_policy", nil}}, nil}},
 			"$routing_policy",
@@ -566,6 +731,9 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 		// Only the persisted marker has authority across metadata saves.
 		computed[resumePauseHandoffField] = bson.M{"$ifNull": bson.A{"$" + resumePauseHandoffField, "$$REMOVE"}}
 	}
+	if park != nil {
+		computed[retryStateField] = bson.M{"$ifNull": bson.A{"$" + retryStateField, "$$REMOVE"}}
+	}
 	// $literal shields the document from aggregation-expression
 	// evaluation: without it, any string VALUE starting with "$" is
 	// parsed as a field path (silently dropped or substituted by
@@ -577,7 +745,16 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	pipeline := mongo.Pipeline{
 		{{Key: "$replaceWith", Value: bson.M{"$mergeObjects": bson.A{computed, bson.M{"$literal": doc}}}}},
 	}
-	filter := notDeleted(withTenantFilter(ctx, bson.M{"_id": r.ID}))
+	if park != nil {
+		// The park's arming reads the replaced document — its stamp is this
+		// launch's — in the same write. The park states its code itself: the
+		// computed failure_code above keeps a create's code only on a status
+		// change, and a parked launch is born failed_resumable.
+		armed := retryArmingSet(park.RetryAfter, time.Time{}, park.Reason, string(park.Code), park.Charge, r.UpdatedAt)
+		armed["failure_code"] = bson.M{"$literal": string(park.Code)}
+		pipeline = append(pipeline, bson.D{{Key: "$set", Value: armed}})
+	}
+	filter := withRunDeletionClause(withTenantFilter(ctx, bson.M{"_id": r.ID}), deletion)
 	f, err := store.NormalizeValueFormat(r.FormatVersion)
 	if err != nil {
 		return err
@@ -588,7 +765,6 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	} else {
 		filter["version"] = r.CASVersion
 	}
-	birth := formatPreimage == nil && r.CASVersion == 0
 	// The same preimage/version CAS owns birth identity preservation. Do not
 	// backfill a historical absence, or accept an incoming caller identity.
 	birthID := ""
@@ -606,8 +782,10 @@ func (s *Store) SaveRun(ctx context.Context, r *store.Run) error {
 	}
 	if birth {
 		// The equality seeds the upsert's _id; the contradictory existence clause
-		// makes this branch insert-only. A raced-in incumbent yields DuplicateKey.
-		filter = notDeleted(withTenantFilter(ctx, bson.M{"_id": r.ID, "$and": bson.A{bson.M{"_id": bson.M{"$exists": false}}}}))
+		// makes this branch insert-only, so it carries no deletion clause (the
+		// server refuses an $expr in an upsert's query). A raced-in incumbent
+		// yields DuplicateKey.
+		filter = withTenantFilter(ctx, bson.M{"_id": r.ID, "$and": bson.A{bson.M{"_id": bson.M{"$exists": false}}}})
 	}
 	result, err := s.runs.UpdateOne(ctx, filter, pipeline, options.UpdateOne().SetUpsert(birth))
 	if err != nil {
@@ -763,40 +941,27 @@ func (s *Store) watchedIssues(ctx context.Context, runID string) ([]string, erro
 	return doc.Watched, nil
 }
 
-// ListRuns returns every run id sorted by created_at ascending. The
-// caller filters in higher layers (runview.Service.List). Tenant
-// scope is enforced when ctx carries a tenant_id.
+// ListRuns returns every run id sorted by created_at ascending. Tenant scope
+// is enforced when ctx carries a tenant_id.
 //
-// It is a COLLECTION SCAN with an in-memory sort: the tombstone predicate
-// matches no index and nothing orders the whole collection by created_at.
-// At ten thousand runs of ~140 KB that is seven seconds of mongod CPU per
-// call, which is why no periodic worker may call it (store.RunStore.ListRuns,
-// #2636) — a sweep asks an indexed question instead (listRunIDsBy).
+// Its cost follows the collection, not the answer: the tombstone predicate
+// matches no index, so the read walks every run document — unscoped, through
+// created_id_desc backwards, which hands the order back without an in-memory
+// sort. That is why no periodic worker may call it (store.RunStore.ListRuns,
+// #2636) — a sweep asks an indexed question instead (listRunIDsBy) — and why
+// the run listings ask ObserveRunWindow, which answers a page with one
+// bounded read.
 func (s *Store) ListRuns(ctx context.Context) ([]string, error) {
 	cur, err := s.runs.Find(
 		ctx,
-		notDeleted(withTenantFilter(ctx, bson.M{})),
-		options.Find().SetProjection(bson.M{"_id": 1}).SetSort(bson.D{{Key: "created_at", Value: 1}}),
+		notDeletedCandidates(withTenantFilter(ctx, bson.M{})),
+		options.Find().SetProjection(withRunMarks(bson.M{"_id": 1})).SetSort(bson.D{{Key: "created_at", Value: 1}}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store/mongo: list runs: %w", err)
 	}
 	defer cur.Close(ctx)
-
-	ids := []string{}
-	for cur.Next(ctx) {
-		var doc struct {
-			ID string `bson:"_id"`
-		}
-		if err := cur.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("store/mongo: decode run id: %w", err)
-		}
-		ids = append(ids, doc.ID)
-	}
-	if err := cur.Err(); err != nil {
-		return nil, fmt.Errorf("store/mongo: cursor: %w", err)
-	}
-	return ids, nil
+	return servedRunIDs(ctx, s.runs, cur)
 }
 
 // ListRunsBySourceIssue returns the ids of runs whose source.issue_id
@@ -890,26 +1055,12 @@ func (s *Store) ListRunIDsForPurge(ctx context.Context) ([]string, error) {
 // findRunIDs runs a Find over the runs collection with the given
 // (tenant-wrapped, tombstones excluded) filter and returns the ids.
 func (s *Store) findRunIDs(ctx context.Context, filter bson.M, opts *options.FindOptionsBuilder, what string) ([]string, error) {
-	cur, err := s.runs.Find(ctx, notDeleted(withTenantFilter(ctx, filter)), opts)
+	cur, err := s.runs.Find(ctx, notDeletedCandidates(withTenantFilter(ctx, filter)), opts.SetProjection(withRunMarks(bson.M{"_id": 1})))
 	if err != nil {
 		return nil, fmt.Errorf("store/mongo: %s: %w", what, err)
 	}
 	defer cur.Close(ctx)
-
-	ids := []string{}
-	for cur.Next(ctx) {
-		var doc struct {
-			ID string `bson:"_id"`
-		}
-		if err := cur.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("store/mongo: decode run id: %w", err)
-		}
-		ids = append(ids, doc.ID)
-	}
-	if err := cur.Err(); err != nil {
-		return nil, fmt.Errorf("store/mongo: cursor: %w", err)
-	}
-	return ids, nil
+	return servedRunIDs(ctx, s.runs, cur)
 }
 
 // StaleRunRef identifies one run the orphan sweeper should examine:
@@ -1069,6 +1220,13 @@ func (s *Store) SetRunCredStamp(ctx context.Context, id string, stamp store.RunC
 	} else {
 		unset["capacity_subjects"] = ""
 	}
+	// The marker of the two lists written above (store.Run.CapacityStampedFor),
+	// computed where Apply computes it.
+	if marker := stamp.CapacityStampedFor(); marker != "" {
+		set["capacity_stamped_for"] = marker
+	} else {
+		unset["capacity_stamped_for"] = ""
+	}
 	if stamp.SkippedReopensAt != nil {
 		set["skipped_cred_reopens_at"] = stamp.SkippedReopensAt.UTC()
 	} else {
@@ -1186,65 +1344,6 @@ func (s *Store) SetRunnerVersion(ctx context.Context, id, version string) error 
 	return nil
 }
 
-// ObservedRunnerBuilds returns the distinct iterion builds that have EXECUTED
-// a run since `since`, newest first — the fleet's build, read from what the
-// fleet itself stamped (Run.RunnerVersion) rather than from a channel an
-// operator has to keep true.
-//
-// It exists because the server and the runners are two deployments that move
-// independently: the server follows a moving tag, each runner is pinned by
-// digest. Nothing else on the server can answer "what engine will actually
-// evaluate this bot" — its own appinfo answers for the wrong half.
-//
-// CROSS-TENANT by construction, and deliberately NOT routed through
-// withTenantFilter: the fleet is one fleet, so the answer must not depend on
-// the scope the caller happens to sit in. The platform-bot push handler
-// re-scopes its request to the `platform:` sentinel tenant, under which no run
-// has ever existed — a tenant-scoped read there returns nothing, and the push
-// guard reads nothing as "could not check" and lets every push through. That
-// silent blindness is the failure class this method was added to close.
-//
-// It is not a tenancy hole: what leaves is a set of BUILD STRINGS, deployment
-// configuration the server already publishes on /healthz — no run id, no
-// tenant, no payload.
-//
-// Bounded by `limit` and index-backed by `updated_desc`; the returned set is a
-// SAMPLE of the fleet, never a proof that no older pod exists.
-func (s *Store) ObservedRunnerBuilds(ctx context.Context, since time.Time, limit int) ([]string, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	filter := bson.M{
-		"runner_version": bson.M{"$exists": true, "$ne": ""},
-		"updated_at":     bson.M{"$gte": since},
-	}
-	cur, err := s.runs.Find(ctx, filter,
-		options.Find().
-			SetProjection(bson.M{"_id": 0, "runner_version": 1}).
-			SetSort(bson.M{"updated_at": -1}).
-			SetLimit(int64(limit)))
-	if err != nil {
-		return nil, fmt.Errorf("store/mongo: list observed runner builds: %w", err)
-	}
-	defer cur.Close(ctx)
-	var rows []struct {
-		RunnerVersion string `bson:"runner_version"`
-	}
-	if err := cur.All(ctx, &rows); err != nil {
-		return nil, fmt.Errorf("store/mongo: decode observed runner builds: %w", err)
-	}
-	seen := make(map[string]bool, len(rows))
-	out := make([]string, 0, 4)
-	for _, r := range rows {
-		if r.RunnerVersion == "" || seen[r.RunnerVersion] {
-			continue
-		}
-		seen[r.RunnerVersion] = true
-		out = append(out, r.RunnerVersion)
-	}
-	return out, nil
-}
-
 // SetRunBudgetSnapshot persists the effective caps (see store.RunStore).
 // Granular $set (with $unset for nil), like SetRunBudgetOverrides, so the
 // status transition a resume just applied stays intact.
@@ -1266,47 +1365,109 @@ func (s *Store) SetRunBudgetSnapshot(ctx context.Context, id string, b *store.Ru
 	return nil
 }
 
-// CountAliveRunsWithCredFingerprint counts queued/running runs stamped with
-// fingerprint — a credential's, or a capacity subject — model-idle or not
-// (see store.RunStore): the query form of store.Run.SpendsCredential.
-// Deliberately NO tenant filter — a platform key and a shared gateway serve
-// every tenant on one ceiling.
+// CountAliveRunsWithCredFingerprint counts the runs that hold fingerprint —
+// a credential's, or a capacity subject — now: queued, running or in their
+// redelivery transit, model-idle or not (see store.RunStore): the query form
+// of store.Run.SpendsCredential. Deliberately NO tenant filter — a platform
+// key and a shared gateway serve every tenant on one ceiling.
 func (s *Store) CountAliveRunsWithCredFingerprint(ctx context.Context, fingerprint, excludeRunID string) (int, error) {
 	if fingerprint == "" {
 		return 0, nil
 	}
-	n, err := s.runs.CountDocuments(ctx, spendsCredentialFilter(fingerprint, excludeRunID))
+	now := time.Now()
+	n, err := s.runs.CountDocuments(ctx, spendsCredentialFilter(fingerprint, excludeRunID, now))
 	if err != nil {
 		return 0, fmt.Errorf("store/mongo: count runs by cred fingerprint: %w", err)
 	}
-	return int(n), nil
+	// The count leaves out every record whose deletion mark the server cannot
+	// read as LoadRun does; those LoadRun serves are counted here.
+	cur, err := s.runs.Find(ctx, spendsCredentialFilterWith(fingerprint, excludeRunID, now, nil, unreadableDeletion), options.Find().SetProjection(withRunMarks(bson.M{"_id": 1})))
+	if err != nil {
+		return 0, fmt.Errorf("store/mongo: count runs by cred fingerprint: %w", err)
+	}
+	defer cur.Close(ctx)
+	served, err := servedRunIDs(ctx, s.runs, cur)
+	if err != nil {
+		return 0, fmt.Errorf("store/mongo: count runs by cred fingerprint: %w", err)
+	}
+	return int(n) + len(served), nil
 }
 
-// spendsCredentialFilter selects the runs that spend the credential with this
-// fingerprint, or the capacity subject of that name, excludeRunID aside: the
-// query form of store.Run.SpendsCredential, read by the alive-run count and,
-// narrowed (credSlotAdoptableFilter), by the slot ledger's adoption. The two
-// arms of the $or are the predicate's two stamps; the namespaces are
-// disjoint, so a value matches one arm at most. No tenant filter — a
-// platform key and a shared gateway serve every tenant on one cap.
-func spendsCredentialFilter(fingerprint, excludeRunID string) bson.M {
+// holdsCapacityBranches is the query form of store.Run.HoldsCapacity at now,
+// one branch per arm: a status that holds (store.RunStatus.HoldsCredentialSlot,
+// derived from store.AllRunStatuses, never spelled here), and the redelivery
+// transit whose instant is still ahead (store.Run.InCapacityTransit). Read by
+// every filter that mirrors the holder predicate (spendsCredentialFilter,
+// ListAliveRunsForCapacity), so they move together. The transit branch names
+// the partial filter of the capacity_transit index, which serves it.
+func holdsCapacityBranches(now time.Time) []bson.M {
 	holding := make([]string, 0, 2)
 	for _, st := range store.AllRunStatuses {
 		if st.HoldsCredentialSlot() {
 			holding = append(holding, string(st))
 		}
 	}
-	filter := notDeleted(bson.M{
-		"$or": bson.A{
-			bson.M{"cred_fingerprints": fingerprint},
-			bson.M{"capacity_subjects": fingerprint},
+	return []bson.M{
+		{"status": bson.M{"$in": holding}},
+		{
+			"status":             string(store.RunStatusFailedResumable),
+			"continuation_state": string(store.ContinuationRedeliveryPending),
+			"continuation_until": bson.M{"$gt": now.UTC()},
 		},
-		"status": bson.M{"$in": holding},
-	})
-	if excludeRunID != "" {
-		filter["_id"] = bson.M{"$ne": excludeRunID}
 	}
-	return filter
+}
+
+// rootedHolderFilter is the top-level $or of every holder branch crossed with
+// every alternative clause, each branch carrying the common clauses itself:
+// a rooted $or, which the planner serves branch by branch, each from its own
+// index — nested under a conjunction, the transit branch falls back to the
+// status index or a scan.
+func rootedHolderFilter(alternatives []bson.M, now time.Time, common bson.M) bson.M {
+	var branches bson.A
+	for _, alt := range alternatives {
+		for _, holder := range holdsCapacityBranches(now) {
+			branch := bson.M{}
+			for k, v := range common {
+				branch[k] = v
+			}
+			for k, v := range alt {
+				branch[k] = v
+			}
+			for k, v := range holder {
+				branch[k] = v
+			}
+			branches = append(branches, branch)
+		}
+	}
+	return bson.M{"$or": branches}
+}
+
+// spendsCredentialFilter selects the runs that spend the credential with this
+// fingerprint, or the capacity subject of that name, at now, excludeRunID
+// aside: the query form of store.Run.SpendsCredential, read by the alive-run
+// count and, narrowed (credSlotAdoptableFilter), by the slot ledger's
+// adoption. Four branches: the predicate's two stamps (the namespaces are
+// disjoint, so a value matches one at most) by its two holder arms. No tenant
+// filter — a platform key and a shared gateway serve every tenant on one cap.
+func spendsCredentialFilter(fingerprint, excludeRunID string, now time.Time) bson.M {
+	return spendsCredentialFilterWith(fingerprint, excludeRunID, now, nil, notDeleted)
+}
+
+// spendsCredentialFilterWith is spendsCredentialFilter with extra clauses
+// every branch carries, and the deletion clause deletion puts in them
+// (notDeleted, notDeletedCandidates, unreadableDeletion).
+func spendsCredentialFilterWith(fingerprint, excludeRunID string, now time.Time, extra bson.M, deletion func(bson.M) bson.M) bson.M {
+	common := deletion(bson.M{})
+	if excludeRunID != "" {
+		common["_id"] = bson.M{"$ne": excludeRunID}
+	}
+	for k, v := range extra {
+		common[k] = v
+	}
+	return rootedHolderFilter([]bson.M{
+		{"cred_fingerprints": fingerprint},
+		{"capacity_subjects": fingerprint},
+	}, now, common)
 }
 
 func (s *Store) PatchRunSteering(ctx context.Context, id string, loopOverrides map[string]int, budgetRaises *store.RunBudgetRaises) error {
@@ -1383,7 +1544,9 @@ func (s *Store) RecordNodeServed(ctx context.Context, id, nodeID string, served 
 //   - continuation_state is preserved on a same-status rewrite unless
 //     the writer states one (an untyped rewrite of an already-parked
 //     run must not erase a live retry_armed), and cleared on a genuine
-//     state change without a statement.
+//     state change without a statement. continuation_until follows it:
+//     written with a stated redelivery_pending that carries one, removed
+//     by any other statement.
 //
 // Free-text values ride under $literal — in a pipeline stage a string
 // value is an EXPRESSION, and an operator-supplied error message
@@ -1409,6 +1572,8 @@ func statusTransitionSet(status store.RunStatus, runErr string, meta store.RunOu
 		set["pre_engine_refusal"] = bson.M{"$cond": bson.A{bson.M{"$or": clearRefusal}, "$$REMOVE", bson.M{"$ifNull": bson.A{"$pre_engine_refusal", "$$REMOVE"}}}}
 	}
 	set["execution_epoch"] = executionEpochExpr(bson.M{"$or": bson.A{statusChanged, status == store.RunStatusQueued}})
+	// A transition ends a warm hold (ADR-183); a same-status rewrite keeps it.
+	set["warm_hold"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$warm_hold", "$$REMOVE"}}}}
 	if status == store.RunStatusRunning {
 		set["tool_approval_claim"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$tool_approval_claim", "$$REMOVE"}}}}
 		set["await_answers_waits"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$await_answers_waits", "$$REMOVE"}}}}
@@ -1452,15 +1617,24 @@ func statusTransitionSet(status store.RunStatus, runErr string, meta store.RunOu
 		set["end_reason"] = "$$REMOVE"
 	}
 	// The pause pointer is a consumable (store.CarriesPausePointer):
-	// strip it off the SURVIVING checkpoint via $unsetField, guarded on
-	// the checkpoint being a document (a dotted write on a null parent
-	// would materialize an empty object; an absent field evaluates to
-	// missing and stays absent).
+	// strip it off the SURVIVING checkpoint, guarded on the checkpoint
+	// being a document (a dotted write on a null parent would
+	// materialize an empty object; an absent field evaluates to missing
+	// and stays absent). interaction_id goes, and interaction_questions
+	// takes the shape the record's value format gives a checkpoint with
+	// no questions: absent from a legacy record (omitempty), the codec's
+	// empty payload in an exact one (exactConsumedInteractionQuestions),
+	// as checkpointValueDocuments and the FS twin write it.
 	if !status.CarriesPausePointer() {
+		withoutID := bson.M{"$unsetField": bson.M{"field": "interaction_id", "input": "$checkpoint"}}
 		set["checkpoint"] = bson.M{"$cond": bson.A{
 			bson.M{"$eq": bson.A{bson.M{"$type": "$checkpoint"}, "object"}},
-			bson.M{"$unsetField": bson.M{"field": "interaction_questions",
-				"input": bson.M{"$unsetField": bson.M{"field": "interaction_id", "input": "$checkpoint"}}}},
+			bson.M{"$cond": bson.A{
+				valueFormatExpr(store.ExactValueFormat),
+				bson.M{"$setField": bson.M{"field": "interaction_questions", "input": withoutID,
+					"value": bson.M{"$literal": exactConsumedInteractionQuestions}}},
+				bson.M{"$unsetField": bson.M{"field": "interaction_questions", "input": withoutID}},
+			}},
 			"$checkpoint",
 		}}
 	}
@@ -1492,11 +1666,18 @@ func statusTransitionSet(status store.RunStatus, runErr string, meta store.RunOu
 		set["outcome_seq"] = bson.M{"$cond": bson.A{statusChanged,
 			bson.M{"$add": bson.A{seqBase, 1}}, seqBase}}
 	}
-	if meta.Continuation != "" {
+	switch {
+	case meta.Continuation == store.ContinuationRedeliveryPending && !meta.ContinuationUntil.IsZero():
 		set["continuation_state"] = bson.M{"$literal": string(meta.Continuation)}
-	} else {
+		set["continuation_until"] = store.TransitInstant(meta.ContinuationUntil)
+	case meta.Continuation != "":
+		set["continuation_state"] = bson.M{"$literal": string(meta.Continuation)}
+		set["continuation_until"] = "$$REMOVE"
+	default:
 		set["continuation_state"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE",
 			bson.M{"$ifNull": bson.A{"$continuation_state", "$$REMOVE"}}}}
+		set["continuation_until"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE",
+			bson.M{"$ifNull": bson.A{"$continuation_until", "$$REMOVE"}}}}
 	}
 	// A `final` continuation says nobody on the platform owns the run's
 	// future; an armed retry says the sweeper does. The two cannot both
@@ -1787,8 +1968,7 @@ func (s *Store) ClaimMerge(ctx context.Context, id string, staleBefore time.Time
 	var cur struct {
 		MergeStatus store.MergeStatus `bson:"merge_status"`
 	}
-	err = s.runs.FindOne(ctx, notDeleted(withTenantFilter(ctx, bson.M{"_id": id})),
-		options.FindOne().SetProjection(bson.M{"merge_status": 1})).Decode(&cur)
+	err = s.findNotDeleted(ctx, id, bson.M{"merge_status": 1}).Decode(&cur)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return false, "", time.Time{}, fmt.Errorf("store/mongo: claim merge: run %s not found", id)
@@ -1841,8 +2021,7 @@ func (s *Store) UpdateRunMergeIf(ctx context.Context, id string, upd store.RunMe
 	// Distinguish "state drifted" (a CAS outcome the caller handles)
 	// from "run missing" (an error — a silently absorbed write would
 	// masquerade as a lost race).
-	exists := s.runs.FindOne(ctx, notDeleted(withTenantFilter(ctx, bson.M{"_id": id})),
-		options.FindOne().SetProjection(bson.M{"_id": 1}))
+	exists := s.findNotDeleted(ctx, id, bson.M{"_id": 1})
 	if err := exists.Err(); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return false, fmt.Errorf("store/mongo: update merge if: run %s not found", id)
@@ -1889,6 +2068,7 @@ type queuedFlipPriorDoc struct {
 	EndReason         store.RunEndReason         `bson:"end_reason"`
 	OutcomeSeq        int64                      `bson:"outcome_seq"`
 	ContinuationState store.ContinuationState    `bson:"continuation_state"`
+	ContinuationUntil *time.Time                 `bson:"continuation_until"`
 	FinishedAt        *time.Time                 `bson:"finished_at"`
 	WorkflowSource    string                     `bson:"workflow_source"`
 	WorkflowSources   []store.WorkflowSourceFile `bson:"workflow_sources"`
@@ -1935,7 +2115,7 @@ func (s *Store) flipToQueued(ctx context.Context, id string, from store.RunStatu
 	opts := options.FindOneAndUpdate().
 		SetReturnDocument(options.Before).
 		SetProjection(bson.M{"status": 1, "queued_at": 1, "error": 1, "failure_code": 1, "end_reason": 1,
-			"outcome_seq": 1, "continuation_state": 1, "finished_at": 1,
+			"outcome_seq": 1, "continuation_state": 1, "continuation_until": 1, "finished_at": 1,
 			"workflow_source": 1, "workflow_sources": 1, "workflow_hash": 1})
 	var before queuedFlipPriorDoc
 	metadataResult, err := s.findOneAndUpdateRunMetadata(ctx, id, filter, versionRunUpdate(statusTransitionPipeline(set)), opts)
@@ -1968,7 +2148,7 @@ func (s *Store) RevertQueuedFlip(ctx context.Context, id string, flip store.Queu
 		runErr = prior.Error
 	}
 	set := bson.M{"status": prior.Status, "updated_at": time.Now().UTC(), "execution_epoch": store.NewExecutionEpoch()}
-	unset := bson.M{"await_answers_waits": "", "cred_admission_pending": ""}
+	unset := bson.M{"await_answers_waits": "", "cred_admission_pending": "", "warm_hold": ""}
 	if !prior.Status.CarriesResumePauseHandoff() {
 		unset[resumePauseHandoffField] = ""
 	}
@@ -1986,6 +2166,7 @@ func (s *Store) RevertQueuedFlip(ctx context.Context, id string, flip store.Queu
 	field("end_reason", prior.EndReason, prior.EndReason == "")
 	field("outcome_seq", prior.OutcomeSeq, prior.OutcomeSeq == 0)
 	field("continuation_state", prior.ContinuationState, prior.ContinuationState == "")
+	field("continuation_until", prior.ContinuationUntil, prior.ContinuationUntil == nil)
 	field("finished_at", prior.FinishedAt, prior.FinishedAt == nil)
 	field("workflow_source", prior.WorkflowSource, prior.WorkflowSource == "")
 	field("workflow_sources", prior.WorkflowSources, len(prior.WorkflowSources) == 0)
@@ -2079,7 +2260,7 @@ func (s *Store) SaveCheckpoint(ctx context.Context, id string, cp *store.Checkpo
 		if !p.Status.CarriesPausePointer() {
 			value = consumed
 		}
-		return mongoutil.UpdateOneChecked(sc, s.runs, notDeleted(withTenantFilter(sc, bson.M{"_id": id})), versionRunUpdate(bson.M{"$set": bson.M{"checkpoint": value, "updated_at": time.Now().UTC()}}), store.ErrRunNotFound, "store/mongo: save checkpoint")
+		return mongoutil.UpdateOneChecked(sc, s.runs, notDeletedAfterRead(sc, withTenantFilter(sc, bson.M{"_id": id})), versionRunUpdate(bson.M{"$set": bson.M{"checkpoint": value, "updated_at": time.Now().UTC()}}), store.ErrRunNotFound, "store/mongo: save checkpoint")
 	})
 }
 
@@ -2102,7 +2283,7 @@ func (s *Store) PauseRun(ctx context.Context, id string, cp *store.Checkpoint) e
 		set := bson.M{"status": string(store.RunStatusPausedWaitingHuman), "checkpoint": bson.M{"$literal": whole}, "updated_at": now,
 			"version":         bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$version", 0}}, 1}},
 			"execution_epoch": executionEpochExpr(bson.M{"$ne": bson.A{"$status", string(store.RunStatusPausedWaitingHuman)}}),
-			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "await_answers_waits": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
+			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "continuation_until": "$$REMOVE", "await_answers_waits": "$$REMOVE", "warm_hold": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
 		// A fresh exact pause re-arms the approval cycle: its own claim/spend
 		// identity is the durable continuation of the cycle it replaces, so a
 		// marker an earlier ambiguous dispatch left (the force-resume path)
@@ -2114,7 +2295,7 @@ func (s *Store) PauseRun(ctx context.Context, id string, cp *store.Checkpoint) e
 			set["unresolved_tool_approval"] = "$$REMOVE"
 		}
 		update := statusTransitionPipeline(set)
-		return mongoutil.UpdateOneChecked(ctx, s.runs, notDeleted(withTenantFilter(ctx, bson.M{"_id": id})), update,
+		return mongoutil.UpdateOneChecked(ctx, s.runs, notDeletedAfterRead(ctx, withTenantFilter(ctx, bson.M{"_id": id})), update,
 			fmt.Errorf("store/mongo: run %s not found", id), fmt.Sprintf("store/mongo: pause %s", id))
 	})
 }
@@ -2149,7 +2330,7 @@ func (s *Store) failRunCheckpointed(ctx context.Context, id string, status store
 		} else {
 			set["checkpoint"] = nil
 		}
-		filter := notDeleted(withTenantFilter(ctx, bson.M{"_id": id}))
+		filter := notDeletedAfterRead(ctx, withTenantFilter(ctx, bson.M{"_id": id}))
 		if code != store.FailureAmbiguousEffect {
 			filter["status"] = bson.M{"$ne": store.RunStatusCancelled}
 		}

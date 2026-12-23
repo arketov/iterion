@@ -7,6 +7,7 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/runtime"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/store/storetest"
 	"testing"
 	"time"
 )
@@ -40,9 +41,7 @@ type r53EventOnly struct{ model.EventEmitter }
 func r53ViewSpec(t *testing.T, strict bool) (ExecutorSpec, *r53ViewStore) {
 	t.Helper()
 	if strict {
-		if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-			t.Skip("incarnation admission remains disabled")
-		}
+		storetest.RequireIncarnation(t)
 	}
 	s, e := store.New(t.TempDir())
 	if e != nil {

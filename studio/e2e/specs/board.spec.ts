@@ -41,8 +41,9 @@ test("moving a card in the UI persists to the native store", async ({
   // Selecting the card reveals the bulk-move toolbar; moving it there is
   // the deterministic equivalent of the drag-and-drop gesture (same
   // mutation, same endpoint).
-  // Click the card's short id — a plain text region, so the click reaches
-  // the card's selection handler. The title inside it opens the modal.
+  // Click the card's short id — a plain text region of the card: it selects
+  // the card and opens the task panel beside the board (a click on the card
+  // outside its own controls does both).
   await page
     .locator("[data-issue-card]")
     .filter({ hasText: "Fixture card in inbox" })

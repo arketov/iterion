@@ -49,6 +49,7 @@ func (r *raceLoserDeliveries) Insert(ctx context.Context, d webhooks.Delivery) e
 // A duplicate that names no run is a relaunch still launching, or one that
 // died on the way: each is escalated when — and only when — it is a death.
 func TestGateRelaunchClaims(t *testing.T) {
+	t.Parallel()
 	const (
 		team   = "t1"
 		repo   = "acme/widgets"
@@ -89,7 +90,7 @@ func TestGateRelaunchClaims(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.forgeIntegrations = ints
-		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{botID}}); err != nil {
+		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{botID}}); err != nil {
 			t.Fatal(err)
 		}
 		gc := &listingGateClient{fakeGateClient: fakeGateClient{headSHA: head}}
@@ -821,7 +822,7 @@ func TestDeferralAndRelaunchInteractions(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.forgeIntegrations = ints
-		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{botID}}); err != nil {
+		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{botID}}); err != nil {
 			t.Fatal(err)
 		}
 		gc := &flakyGateClient{listingGateClient: &listingGateClient{fakeGateClient: fakeGateClient{headSHA: head}}}

@@ -172,7 +172,11 @@ func TestRunOutcomeSpineSweepLeavesTheGraceWindowToTheEventPath(t *testing.T) {
 // skipped (and offered again by the next pass, 60 s later); judged on the
 // document, it would be stamped.
 //
-// Mutation: drop the `!store.RunStatus(ref.Status).IsTerminal()` guard from
+// A paused row is still offered — to the board card ALONE (offerBoardOnly) —
+// so with no board wired nothing is loaded either; with one, the pause is
+// read by the board step and the schedule record is never stamped from it.
+//
+// Mutation: offer a paused listing row with offerEverywhere in
 // runOutcomeSweepPass → the row is loaded, found terminal and stamped → red.
 func TestRunOutcomeSpineSweepJudgesTheListingBeforeLoadingTheRun(t *testing.T) {
 	f := newSpineFixture(t)
@@ -350,8 +354,8 @@ func TestRunOutcomeSpineStampsTheTriggerSubscription(t *testing.T) {
 // was the reaper's claim poller, so a card whose run died read as
 // dispatched.
 //
-// Mutation: drop the board sink from runOutcomeSinks → LastRunStatus stays
-// empty → red.
+// Mutation: drop the board episode step call (step.RecordRun) from
+// stampRunOutcome → LastRunStatus stays empty → red.
 func TestRunOutcomeSpineStampsTheBoardCard(t *testing.T) {
 	f := newSpineFixture(t)
 	board, err := native.NewStore(t.TempDir())

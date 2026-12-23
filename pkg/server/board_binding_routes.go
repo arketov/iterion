@@ -28,7 +28,15 @@ func (s *Server) registerBoardBindingRoutes() {
 		return
 	}
 	s.mux.Handle("GET /api/teams/{id}/board-binding", s.requireAuth(http.HandlerFunc(s.handleGetBoardBinding)))
-	s.mux.Handle("PUT /api/teams/{id}/board-binding", s.requireAuth(http.HandlerFunc(s.handlePutBoardBinding)))
+	// The PUT chooses which stored forge connection the sync worker writes
+	// through, and to which board, on every pass after the request: a choice
+	// of where a stored credential is presented that outlives the credential
+	// writing it, so it asks the derivation chokepoint what a webhook's
+	// update asks (auth.MintTeamToken) — a personal access token binds no
+	// board (403), the access token of a revoked session neither (401). The
+	// DELETE stays open: a team holds one binding, and removing it presents
+	// no credential anywhere.
+	s.mux.Handle("PUT /api/teams/{id}/board-binding", s.requireAuth(s.gateDerivation(auth.MintTeamToken, http.HandlerFunc(s.handlePutBoardBinding))))
 	s.mux.Handle("DELETE /api/teams/{id}/board-binding", s.requireAuth(http.HandlerFunc(s.handleDeleteBoardBinding)))
 }
 
@@ -168,7 +176,7 @@ func (s *Server) bindTeamBoard(ctx context.Context, teamID string, req boardBind
 // the operator's own typo: GitHub answers a project the token cannot see with
 // NOT_FOUND, which `GetProject` maps to forge.ErrProjectNotFound, so without
 // this probe the most likely first-run failure of the whole feature reads as
-// "project not found: SocialGouv/203" and sends the operator to re-check a
+// "project not found: iterion-cloud/1" and sends the operator to re-check a
 // board number that was right all along. The grant is org-scoped: only an org
 // owner can approve it, so the message has to say WHICH one.
 //
@@ -220,7 +228,7 @@ func (s *Server) installationGrantsFor(ctx context.Context, conn forge.Connectio
 		// would present stale permissions as the live ones.
 		return nil, err
 	}
-	inst, err := forgegithub.InstallationInfo(ctx, s.forgeHTTPClient(),
+	inst, err := forgegithub.InstallationInfo(ctx, s.forgeConnectionEgressClient(conn),
 		forgegithub.APIBaseFor(conn.BaseURL()), cfg, conn.InstallationID, time.Now().UTC())
 	if err != nil {
 		return nil, err

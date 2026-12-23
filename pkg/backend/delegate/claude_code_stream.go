@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/backend/delegate/claudesdk"
 	"github.com/arketov/iterion/pkg/backend/secretguard"
 	"github.com/arketov/iterion/pkg/backend/thinktokens"
 	"github.com/arketov/iterion/pkg/backend/tooldisplay"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
 	"github.com/arketov/iterion/pkg/usagecap"
 
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -232,6 +234,29 @@ type sessionMeta struct {
 	// result reaching the agent: it is lost with the process. A later resume
 	// of this transcript is told so (see SessionLedger).
 	terminatedBackground []string
+
+	// rateLimitRefusal is the last rate_limit_event reading whose status was
+	// rejected and that no later event of the same window withdrew. Execute
+	// needs it to tell a session cut by a usage window from an ordinary empty
+	// result: the CLI may end such a session with exit 0 and no text at all.
+	rateLimitRefusal *usagecap.Reading
+}
+
+// noteRateLimit records a rejected rate_limit_event and drops it when a later
+// event of the same window says the window is open again (a rejected window
+// the CLI keeps working through on overage reports allowed afterwards).
+func (m *sessionMeta) noteRateLimit(ev *claudesdk.RateLimitEvent) {
+	if ev == nil {
+		return
+	}
+	r := readingOfRateLimitEvent(ev)
+	if r.Status == usagecap.StatusRejected {
+		m.rateLimitRefusal = &r
+		return
+	}
+	if m.rateLimitRefusal != nil && m.rateLimitRefusal.Window == r.Window {
+		m.rateLimitRefusal = nil
+	}
 }
 
 // accumulateAssistantUsage records one streamed assistant message's
@@ -476,6 +501,18 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 	currentTimeout := coldTimeout
 	idle := time.NewTimer(currentTimeout)
 	defer idle.Stop()
+	// The host's sleep total when the watchdogs last looked: on Windows a Go
+	// timer also counts sleep, so a watchdog that fires right after a wake
+	// re-arms instead of killing a session that was merely suspended.
+	sleepMark := activeclock.Suspended()
+	sleptSinceMark := func() bool {
+		s := activeclock.Suspended()
+		if s-sleepMark >= 30*time.Second {
+			sleepMark = s
+			return true
+		}
+		return false
+	}
 
 	// Deadlock guard (see defaultOrchStallTimeout): blockingCalls holds the
 	// main agent's TaskOutput/Monitor calls still waiting for their result
@@ -771,6 +808,7 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 				// subscription is left. Not progress: it arrives on a
 				// timer of the CLI's own, and letting it reset the
 				// forward-progress watchdog would mask a spinning session.
+				meta.noteRateLimit(m)
 				if err := b.handleRateLimitEvent(m, task, cancelStream); err != nil {
 					return bg.final(), meta, err
 				}
@@ -850,6 +888,12 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 			if currentTimeout <= 0 {
 				continue
 			}
+			if sleptSinceMark() {
+				b.Logger.Info("[%s#%d/claude-code] 💤 the host slept — the silence watchdog restarts its %s window", task.NodeID, task.Iteration, currentTimeout)
+				idle.Reset(currentTimeout)
+				resetProgress()
+				continue
+			}
 			if recovering {
 				// The interrupt did not close the turn: the CLI is wedged
 				// past what the control protocol can reach. Abort for retry.
@@ -901,6 +945,11 @@ func (b *ClaudeCodeBackend) runSessionWithBackgroundTimer(ctx context.Context, p
 			return bg.final(), meta, fmt.Errorf("claude session idle for %s (%s phase) — aborting (set %s to extend, or 0 to disable)", currentTimeout, phase, envHint)
 		case <-progressC:
 			if genericSuspended {
+				continue
+			}
+			if sleptSinceMark() {
+				b.Logger.Info("[%s#%d/claude-code] 💤 the host slept — the no-progress watchdog restarts its %s window", task.NodeID, task.Iteration, noProgress)
+				progressTimer.Reset(noProgress)
 				continue
 			}
 			// The session kept talking (idle timer never fired) but made no
@@ -1033,6 +1082,23 @@ func (b *ClaudeCodeBackend) handleSystemMessage(m *claudesdk.SystemMessage, task
 	}
 }
 
+// readingOfRateLimitEvent is the usagecap.Reading the CLI's rate_limit_event
+// states. m must not be nil.
+func readingOfRateLimitEvent(m *claudesdk.RateLimitEvent) usagecap.Reading {
+	r := usagecap.Reading{
+		Window:     usagecap.Window(m.Info.RateLimitType),
+		Status:     m.Info.Status,
+		ObservedAt: time.Now().UTC(),
+	}
+	if m.Info.Utilization != nil {
+		r.Utilization = *m.Info.Utilization
+	}
+	if m.Info.ResetsAt != nil {
+		r.ResetsAt = time.Unix(*m.Info.ResetsAt, 0).UTC()
+	}
+	return r
+}
+
 // handleRateLimitEvent turns the CLI's rate_limit_event into a
 // usagecap.Reading and hands it to the executor's hook, which owns the
 // policy. A hook that answers with an error is stopping the session on a
@@ -1046,17 +1112,7 @@ func (b *ClaudeCodeBackend) handleRateLimitEvent(m *claudesdk.RateLimitEvent, ta
 	if m == nil || task.Hooks.OnUsageWindow == nil {
 		return nil
 	}
-	r := usagecap.Reading{
-		Window:     usagecap.Window(m.Info.RateLimitType),
-		Status:     m.Info.Status,
-		ObservedAt: time.Now().UTC(),
-	}
-	if m.Info.Utilization != nil {
-		r.Utilization = *m.Info.Utilization
-	}
-	if m.Info.ResetsAt != nil {
-		r.ResetsAt = time.Unix(*m.Info.ResetsAt, 0).UTC()
-	}
+	r := readingOfRateLimitEvent(m)
 	// Debug, not info: the CLI emits one of these whenever the numbers
 	// move, and the operator-facing line is the executor's — it is the
 	// only layer that knows whether this reading crossed anything.
@@ -1621,7 +1677,8 @@ func RateLimitedFromRefusal(provider, detail string, now time.Time) *ErrRateLimi
 // relents on a clock nobody announced. Read from the refusal's own words
 // (ErrRateLimited.Detail, or the rendering of a refusal whose type did not
 // survive) through the definitions classifyRateLimit files those refusals
-// under, so the two cannot disagree.
+// under, so the two cannot disagree. A provider's typed budget refusal
+// (api.RefusalBudget, SpendCeilingRefusal) is a spend ceiling by its type.
 func IsAccountRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -1633,6 +1690,9 @@ func IsAccountRefusal(err error) bool {
 			return false
 		}
 		text = rl.Detail
+	}
+	if api.RefusalOf(err) == api.RefusalBudget {
+		return true
 	}
 	lower := strings.ToLower(text)
 	return isAccountRefusalText(lower) || isSpendLimitText(lower)
@@ -1651,15 +1711,18 @@ func isAccountRefusalText(lower string) bool {
 }
 
 // isSpendLimitText reports whether already-lowercased text carries the
-// account spend-ceiling shape. One definition, shared by the classifier
-// and the flattened-error fallback for the same reason as its siblings.
+// account spend-ceiling shape: the signals above, or a provider budget
+// refusal in the words the provider classifier reads (api.ClassifyRefusal —
+// a gateway budget whose type a %v hop flattened). One definition, shared by
+// the classifier and the flattened-error fallback for the same reason as its
+// siblings.
 func isSpendLimitText(lower string) bool {
 	for _, sig := range spendLimitSignals {
 		if strings.Contains(lower, sig) {
 			return true
 		}
 	}
-	return false
+	return api.ClassifyRefusal(0, lower, "") == api.RefusalBudget
 }
 
 // isUsageWindowText reports whether already-lowercased text carries one of the

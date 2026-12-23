@@ -34,18 +34,17 @@ export function BoardKeyboardHelp({ onClose }: { onClose: () => void }) {
     >
       <ul className="space-y-1.5 text-fg-default text-sm">
         <ShortcutRow keys="c / n" desc="New issue" />
-        <ShortcutRow keys="click" desc="Select issue" />
-        <ShortcutRow keys="title / double-click" desc="Open issue" />
+        <ShortcutRow keys="click" desc="Open issue in the side panel" />
         <ShortcutRow keys="Ctrl/⌘+click" desc="Toggle card in selection" />
         <ShortcutRow keys="Shift+click" desc="Extend selection range" />
         <ShortcutRow keys="Ctrl/⌘+A" desc="Select all visible cards" />
         <ShortcutRow keys="x" desc="Toggle selected card" />
         <ShortcutRow keys="drag selection" desc="Move all selected cards" />
-        <ShortcutRow keys="↑ ↓" desc="Navigate cards in column" />
+        <ShortcutRow keys="↑ ↓" desc="Navigate cards in column (the panel follows)" />
         <ShortcutRow keys="← →" desc="Move card to previous/next column" />
-        <ShortcutRow keys="Enter / e" desc="Open selected issue" />
+        <ShortcutRow keys="Enter / e" desc="Open selected issue in the panel" />
         <ShortcutRow keys="Del / Bksp" desc="Delete selected issue" />
-        <ShortcutRow keys="Esc" desc="Clear selection or close" />
+        <ShortcutRow keys="Esc" desc="Close the panel, then clear selection" />
       </ul>
     </Dialog>
   );

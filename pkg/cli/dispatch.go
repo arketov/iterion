@@ -96,6 +96,9 @@ func RunDispatch(p *Printer, opts DispatchOptions) error {
 		return fmt.Errorf("native store: %w", err)
 	}
 	nativeStore.SetLogger(logger)
+	// Point 9: one pass over the run records at start, before the dispatcher can
+	// launch anything, so an episode a stopped writer missed is written now.
+	reconcileEpisodesAtStart(context.Background(), storeDir, nativeStore, logger)
 
 	wsRoot := cfg.Workspace.Root
 	if wsRoot == "" {

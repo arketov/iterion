@@ -61,6 +61,10 @@ func CleanLabels(in []string) []string {
 // caller took earlier — a one-shot trigger label consumed between a
 // bot's read and its write stays consumed.
 func (s *Store) AdjustLabels(id string, add, remove []string) (updated *Issue, changed bool, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("AdjustLabels", &err)

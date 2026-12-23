@@ -36,6 +36,16 @@ type BoardStore interface {
 	// Terminal:true state (operator surfaces only — see the guard in
 	// state_guard.go).
 	SetStateFrom(id, from, to string) (*Issue, bool, error)
+	// SetStateFromReason is SetStateFrom carrying an explicit DESCRIPTIVE
+	// provenance string (Issue.StateReason and the event reason; empty is
+	// exactly SetStateFrom). It is the move an automated writer that mirrors
+	// an external board needs: the source-state check (changed=false when the
+	// card drifted — nothing written, no event), the terminal-exit guard
+	// (declaring a terminal source is refused whatever the card reads), the
+	// reason, and the done cascade (blockers satisfied, dependents promoted)
+	// in ONE write. The store never interprets the reason; it is not a
+	// machine reason unless tracker.IsMachineReason says so.
+	SetStateFromReason(id, from, to, reason string) (*Issue, bool, error)
 	Reopen(id, toState string) (*Issue, error)
 	Delete(id string) error
 	// AdjustLabels is the RELATIVE label write (add_labels /
@@ -112,7 +122,10 @@ type BoardStore interface {
 	// (the cloud). A no-op — nil error, no event — unless LastRunID still
 	// names runID: the card reports its CURRENT run, and a late terminal
 	// from a run it has been re-dispatched past is not the card's state.
-	// Empty errMsg/errCode CLEAR a previous failure.
+	// Empty errMsg/errCode CLEAR a previous failure. An outcome whose at is
+	// OLDER than the recorded last_run_at is not applied (a late write never
+	// moves the card's result backwards), and a repeat of the recorded
+	// outcome writes nothing.
 	SetRunOutcome(id, runID, status, errMsg, errCode string, at time.Time) error
 	// SetAwaitingInput denormalizes onto the issue whether its most recent
 	// run parked awaiting human/operator input, so the board grid can badge
@@ -126,9 +139,26 @@ type BoardStore interface {
 	// AddComment appends a note to the issue's discussion thread and
 	// returns the updated issue plus the created comment.
 	AddComment(id, author, body string) (*Issue, *Comment, error)
+	// AddEpisodeComment is "append if the key is absent": ONE atomic store
+	// operation that appends a comment carrying the episode key to the
+	// thread unless a comment of the issue already has that key. added is
+	// false (nil error, no write, no event) when the key is already there;
+	// tracker.ErrNotFound when the issue is gone. When added, the write is
+	// AddComment's — new uuid, created_at from the writing process's clock,
+	// updated_at bumped, an issue_comment_added event — plus the key. The
+	// auto-comment step (pkg/dispatcher/episode) is the only caller.
+	AddEpisodeComment(id, author, body, episode string) (added bool, err error)
 
+	// Resolve maps a full id, a bare uuid or a prefix to the full id:
+	// tracker.ErrNotFound for none, an error wrapping ErrAmbiguousPrefix for
+	// several.
 	Resolve(prefix string) (string, error)
 	ScanEvents(visit func(*Event) bool) error
+	// ListIssueEvents returns the journal events of ONE issue (issue_id equal
+	// to the full id) in journal order, oldest first: file order locally,
+	// ascending seq in the cloud. Never nil on success; takes no write lock.
+	// The id is the full "native:<uuid>" — the caller resolves a prefix.
+	ListIssueEvents(id string) ([]Event, error)
 	// AggregateLabels reads the board's label vocabulary. Like Board it
 	// carries an error: an empty slice means "this board uses no labels",
 	// and a read that failed must not borrow that answer — the studio

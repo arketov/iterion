@@ -66,6 +66,41 @@ func manageSubbotChild(mgr *Manager, parent context.Context, childRunID string) 
 	return ctx, opts, release, nil
 }
 
+// UnresolvedSubbotChild is the error a local SubbotRunner — the studio's
+// in-process runner, the CLI's and the dispatcher's — returns when a child's
+// source does not resolve. It stays untyped, so the retry layers re-drive it:
+// a `bot://` source resolves out of a bots.lock and a .botz tree that
+// `iterion bots update` and `iterion bots sync` rewrite in place, file by
+// file, and a tree half-copied at one attempt is whole at the next. The
+// cloud runner resolves out of the run's frozen snapshot and types its
+// refusal through runtime.SubbotChildRefusal.
+func UnresolvedSubbotChild(source string, err error) error {
+	return fmt.Errorf("resolve child %q: %w", source, err)
+}
+
+// RefuseSubbotChildBusinessStores refuses a subbot child whose business-store
+// declarations do not merge over the ones its parent's execution context
+// carries — a store without an id or a kind, a duplicate, a conflict with the
+// parent's — as the structural refusal it is (runtime.SubbotChildRefusal):
+// the same declarations merge the same way on every retry. It is the merge
+// ResolveExecutionContext makes on the same inputs, taken before the child's
+// context is resolved, so the refusal is typed rather than read among the
+// store reads that resolution also makes. Nil when the declarations merge.
+func RefuseSubbotChildBusinessStores(source string, parentContext *store.ExecutionContext, childWf *ir.Workflow) error {
+	var inherited []store.ContextRef
+	if parentContext != nil {
+		inherited = parentContext.BusinessStores
+	}
+	declared := make([]store.ContextRef, 0, len(childWf.BusinessStores))
+	for _, ref := range childWf.BusinessStores {
+		declared = append(declared, store.ContextRef{ID: ref.ID, Kind: ref.Kind, Namespace: ref.Namespace, Required: ref.Required})
+	}
+	if _, err := store.MergeBusinessStores(inherited, declared); err != nil {
+		return runtime.SubbotChildRefusal(fmt.Sprintf("subbot %q: invalid business-store declaration", source), err)
+	}
+	return nil
+}
+
 // subbotRunnerFor builds the runtime.SubbotRunner wired into every in-process
 // engine the service spawns (Launch AND Resume paths). Before this, a bot
 // declaring `subbot` nodes could only run through the CLI: the studio's
@@ -107,7 +142,7 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 	return func(ctx context.Context, req runtime.SubbotRequest) (result map[string]any, returnErr error) {
 		depth, _ := ctx.Value(subbotDepthKey{}).(int)
 		if depth >= maxSubbotDepth {
-			return nil, fmt.Errorf("subbot recursion too deep (>%d) at %q — possible cycle", maxSubbotDepth, req.Source)
+			return nil, runtime.SubbotChildRefusal(fmt.Sprintf("subbot recursion too deep (>%d) at %q — possible cycle", maxSubbotDepth, req.Source), nil)
 		}
 		// A child keeps the parent's original intention; a reload is not its source.
 		if err := store.RequireRunValueFormat(ctx, req.ParentRunID); err != nil {
@@ -132,14 +167,19 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		sourceResolver := subbotsource.NewResolver(subbotsource.ResolverOptions{ParentlessBaseDir: s.workDir, WorkDir: s.workDir, Trust: parentRun.Trust})
 		resolvedSource, err := sourceResolver.Resolve(ctx, parentPath, req.Source)
 		if err != nil {
-			return nil, fmt.Errorf("resolve child %q: %w", req.Source, err)
+			// The refusal reaches the run console as the parent's failure:
+			// the files under the parent's directory (the consumer bundle's)
+			// read relative to the parent, the work dir's others (its
+			// bots.lock, its .botz/ tree) relative to the work dir, the
+			// errno kept.
+			return nil, UnresolvedSubbotChild(req.Source, cutBotSourceRefusal(parentPath, s.workDir, err))
 		}
 		if out, aerr, handled := ReattachSubbotChild(ctx, s.store, req, runLogger); handled {
 			return out, aerr
 		}
 		// Only a fresh child needs a birth capability; existing-child reads
 		// remain available to an exact parent with its original binding.
-		if _, err := CheckSubbotBirthInvocation(ctx, req.ParentRunID); err != nil {
+		if _, err := CheckSubbotBirthInvocation(ctx, s.store, req.ParentRunID); err != nil {
 			return nil, err
 		}
 
@@ -160,9 +200,11 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		if req.WorkDir != "" {
 			childWorkDir = req.WorkDir
 		}
-		childWf, hash, childBundle, err := CompileSubbotWorkflow(childPath, resolvedSource.Bundle, childWorkDir, parentRun.Trust)
+		// The refusal reaches the run console as the parent's failure: cut
+		// like a launch's, its errno kept for SubbotChildRefusal.
+		childWf, hash, childBundle, err := compileSubbotChild(childPath, resolvedSource.Bundle, childWorkDir, parentRun.Trust)
 		if err != nil {
-			return nil, fmt.Errorf("compile child %q: %w", req.Source, err)
+			return nil, runtime.SubbotChildRefusal(fmt.Sprintf("compile child %q", req.Source), err)
 		}
 		// A landing intent the child cannot act on never fires — its own
 		// `worktree: none` declaration, a parent sandbox it would adopt (the
@@ -171,6 +213,9 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		// place): refused here, before any child run is recorded — the class
 		// C329 closes at the parent's compile, one level down.
 		if err := runtime.RefuseUnlandableSubbotLanding(req, childWf.Worktree, s.store.Root()); err != nil {
+			return nil, runtime.SubbotChildRefusal(fmt.Sprintf("subbot %q", req.Source), err)
+		}
+		if err := RefuseSubbotChildBusinessStores(req.Source, parentRun.ExecutionContext, childWf); err != nil {
 			return nil, err
 		}
 		childBotID, childBot := SubbotChildBotIdentity(childPath, childBundle)
@@ -184,7 +229,10 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		}
 		childRows, err := FoldForSubbotChild(childWf, root.policy, root.launchRows, childBot, "", runLogger)
 		if err != nil {
-			return nil, fmt.Errorf("subbot %q (bot %q): %w", req.Source, childBotID, err)
+			// The fold reads the root's frozen policy and launch rows, the
+			// child's program and this process's environment: a retry in the
+			// same process folds the same rows and meets the same screen.
+			return nil, runtime.SubbotChildRefusal(fmt.Sprintf("subbot %q (bot %q)", req.Source, childBotID), err)
 		}
 		childRunID, err := store.GenerateRunID()
 		if err != nil {
@@ -209,6 +257,72 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 			return nil, contextErr
 		}
 		childContext.LaunchSurface = "runview-subbot"
+
+		// A subbot is a run of its own, with its own guard: BuildExecutor
+		// installs that guard on the handle it is given, so the child owes
+		// a fork — on the parent's handle the child's matcher would replace
+		// the parent's, which holds other values (iterion#2822).
+		childLogger := runLogger.WithOwnRedactor()
+
+		// Capture what the child emits — the terminal-node output (the last
+		// node before Done) a contractless subbot returns, plus the per-node
+		// outputs a contract's projection reads (#1280) — composing with the
+		// service's watch-stamping hook (WithOnNodeFinished is single-slot,
+		// so engineOptions' default would otherwise be lost). The callback
+		// fires concurrently when the child fans out parallel branches, so
+		// the capture is mutex-guarded.
+		var capture SubbotOutputCapture
+		// The node's landing intent arms the child's OWN finalization: when
+		// the child's workflow completes, its worktree merges (AutoMerge) —
+		// the same intent the runs API records on a launch. The child's run
+		// doc carries it (engine_run's SaveRun block), so a cloud landing and
+		// a resume replay read the same record the launch wrote.
+		childFin := finalizationOpts{
+			autoMerge:     req.AutoMerge,
+			mergeInto:     req.MergeInto,
+			mergeStrategy: store.MergeStrategy(req.MergeStrategy),
+		}
+		opts := s.engineOptions(childLogger, hash, childPath, "", childFin, launchExtras{}, childBundle)
+		opts = append(opts, runtime.WithWorkDir(childWorkDir))
+		// The child's document stamps the rows it runs with, as a launch's
+		// does: the studio shows them and a resume of the child replays them
+		// (resumeExecutorSpec).
+		if len(childRows) > 0 {
+			opts = append(opts, runtime.WithModelOverrides(RunModelOverrides(childRows)))
+		}
+		// …and what the root froze: a resume of the child on its own replays
+		// the root's providers allowlist (resumeExecutorSpec), and the
+		// child's own children fold the root's snapshot and launch rows when
+		// the resumed child is the top of their tree.
+		opts = append(opts, runtime.WithLLMRoutePolicy(root.policy), runtime.WithLaunchModelOverrides(root.launchRows))
+		opts = append(opts,
+			runtime.WithParentRunID(req.ParentRunID),
+			runtime.WithParentNodeID(req.NodeID),
+			// The node's `isolated:` assertion: the child keeps a worktree of
+			// its own instead of working in the tree this request lends it.
+			runtime.WithIsolatedChild(req.Isolated),
+			runtime.WithBundle(childBundle),
+			runtime.WithExecutionContext(childContext),
+			// The child executes in the parent's sandbox when the parent has
+			// one — the same tree, on every driver.
+			runtime.WithSharedSandbox(req.ParentSandbox),
+			// Recursive wiring so a child that itself declares subbot nodes can
+			// run them (grandchild sources resolve relative to the CHILD's dir);
+			// the ctx-carried depth keeps the recursion bounded.
+			runtime.WithSubbotRunner(s.subbotRunnerUnder(root, childPath, childLogger)),
+			runtime.WithOnNodeFinished(func(ctx context.Context, runID, nodeID string, out map[string]any) {
+				capture.Record(nodeID, out)
+				s.stampWatchedFromOutput(ctx, runID, nodeID, out)
+			}),
+		)
+		// The child is born from the launch preimage of the engine built
+		// below with these options (ADR-181 D3), its binding its parent's
+		// (D4): an Exact parent's child starts on a birth its stamp finds
+		// equal, a legacy child stamps and saves as it always has.
+		childLaunch, err := runtime.LaunchPreimageOf(ctx, childWf, s.store, store.Run{ID: childRunID, ParentRunID: req.ParentRunID, Inputs: req.Vars, Status: store.RunStatusRunning}, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("subbot %q: launch preimage of child run %s: %w", req.Source, childRunID, err)
+		}
 		// Record the child on the parent BEFORE running it, so a restart while
 		// parked below re-attaches instead of spawning fresh.
 		lease, err := AcquireSubbotLease(ctx, s.store, req.ParentRunID, childRunID, SubbotLeaseOptions{})
@@ -222,7 +336,7 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		}
 		releaseChild := func() { _ = lease.Release(); deregisterChild() }
 		defer releaseChild()
-		childInvocation, err := lease.PrepareInvocation(preparationCtx, s.store, store.RunCreateSpec{ID: childRunID, WorkflowName: childWf.Name, Inputs: req.Vars, Status: store.RunStatusRunning})
+		childInvocation, err := lease.PrepareInvocation(preparationCtx, s.store, childLaunch)
 		if err != nil {
 			if childInvocation.Context != nil {
 				err = runtime.RetirePreparedRun(childInvocation.Context, s.store, childInvocation, err)
@@ -256,12 +370,6 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 		if cerr != nil {
 			return nil, cerr
 		}
-
-		// A subbot is a run of its own, with its own guard: BuildExecutor
-		// installs that guard on the handle it is given, so the child owes
-		// a fork — on the parent's handle the child's matcher would replace
-		// the parent's, which holds other values (iterion#2822).
-		childLogger := runLogger.WithOwnRedactor()
 
 		childExec, err := BuildExecutor(ExecutorSpec{
 			Ctx:      managedCtx,
@@ -328,57 +436,6 @@ func (s *Service) subbotRunnerUnder(tree *subbotRoot, parentPath string, runLogg
 
 		childExec.SetRunExtraEnv(s.runEnv)
 
-		// Capture what the child emits — the terminal-node output (the last
-		// node before Done) a contractless subbot returns, plus the per-node
-		// outputs a contract's projection reads (#1280) — composing with the
-		// service's watch-stamping hook (WithOnNodeFinished is single-slot,
-		// so engineOptions' default would otherwise be lost). The callback
-		// fires concurrently when the child fans out parallel branches, so
-		// the capture is mutex-guarded.
-		var capture SubbotOutputCapture
-		// The node's landing intent arms the child's OWN finalization: when
-		// the child's workflow completes, its worktree merges (AutoMerge) —
-		// the same intent the runs API records on a launch. The child's run
-		// doc carries it (engine_run's SaveRun block), so a cloud landing and
-		// a resume replay read the same record the launch wrote.
-		childFin := finalizationOpts{
-			autoMerge:     req.AutoMerge,
-			mergeInto:     req.MergeInto,
-			mergeStrategy: store.MergeStrategy(req.MergeStrategy),
-		}
-		opts := s.engineOptions(childLogger, hash, childPath, "", childFin, launchExtras{}, childBundle)
-		opts = append(opts, runtime.WithWorkDir(childWorkDir))
-		// The child's document stamps the rows it runs with, as a launch's
-		// does: the studio shows them and a resume of the child replays them
-		// (resumeExecutorSpec).
-		if len(childRows) > 0 {
-			opts = append(opts, runtime.WithModelOverrides(RunModelOverrides(childRows)))
-		}
-		// …and what the root froze: a resume of the child on its own replays
-		// the root's providers allowlist (resumeExecutorSpec), and the
-		// child's own children fold the root's snapshot and launch rows when
-		// the resumed child is the top of their tree.
-		opts = append(opts, runtime.WithLLMRoutePolicy(root.policy), runtime.WithLaunchModelOverrides(root.launchRows))
-		opts = append(opts,
-			runtime.WithParentRunID(req.ParentRunID),
-			runtime.WithParentNodeID(req.NodeID),
-			// The node's `isolated:` assertion: the child keeps a worktree of
-			// its own instead of working in the tree this request lends it.
-			runtime.WithIsolatedChild(req.Isolated),
-			runtime.WithBundle(childBundle),
-			runtime.WithExecutionContext(childContext),
-			// The child executes in the parent's sandbox when the parent has
-			// one — the same tree, on every driver.
-			runtime.WithSharedSandbox(req.ParentSandbox),
-			// Recursive wiring so a child that itself declares subbot nodes can
-			// run them (grandchild sources resolve relative to the CHILD's dir);
-			// the ctx-carried depth keeps the recursion bounded.
-			runtime.WithSubbotRunner(s.subbotRunnerUnder(root, childPath, childLogger)),
-			runtime.WithOnNodeFinished(func(ctx context.Context, runID, nodeID string, out map[string]any) {
-				capture.Record(nodeID, out)
-				s.stampWatchedFromOutput(ctx, runID, nodeID, out)
-			}),
-		)
 		// The operator-pause signal (if the manager registered the child) so
 		// Pause(childRunID) checkpoints the child at its next safe boundary.
 		opts = append(opts, pauseOpts...)

@@ -11,16 +11,23 @@ import "@xyflow/react/dist/style.css";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Router } from "wouter";
+import { consumeStudioChallenge, forgetSignIn } from "./auth/signInAttempt";
 import App from "./App";
+import NativeRemovalAlert from "./components/shared/NativeRemovalAlert";
 import WorkspaceShell from "./workspace/WorkspaceShell";
 import "./app.css";
 import { installChunkReload } from "./lib/chunkReload";
 import { initializeTheme } from "./store/theme";
-import { initializeBackendDetect } from "./store/backendDetect";
 import { initializeServerInfo } from "./store/serverInfo";
 import { isBrowserWorkspace, isWailsHosted } from "./lib/desktopBridge";
 import { isScopedPane, scopePrefix } from "./lib/scope";
 import { installViewIdle } from "./lib/viewIdle";
+
+consumeStudioChallenge();
+window.addEventListener("pagehide", forgetSignIn);
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) window.location.reload();
+});
 
 // Desktop workspace shell vs. studio app. The DESKTOP main frame (a Wails
 // origin with NO scope) renders the WorkspaceShell — the tab/split chrome that
@@ -44,7 +51,6 @@ installViewIdle();
 // backend/server probes (they'd hit the legacy /api primary); each pane runs
 // its own probes scoped to its connection.
 if (!isWorkspaceShell) {
-  initializeBackendDetect();
   initializeServerInfo();
 }
 
@@ -70,6 +76,7 @@ const queryClient = new QueryClient({
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
+      {isWailsHosted() && !isScopedPane() && <NativeRemovalAlert />}
       {isWorkspaceShell ? (
         <WorkspaceShell />
       ) : (

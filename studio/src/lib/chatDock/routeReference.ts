@@ -426,6 +426,7 @@ const ROUTE_RULES: readonly RouteRule[] = [
 
   { path: "/board/labels", build: viewRef("board-labels", "Board labels") },
   { path: "/board/fields", build: viewRef("board-fields", "Board fields") },
+  { path: "/board/weeek", build: viewRef("board-weeek", "WEEEK sync") },
   { path: "/board", build: viewRef("board", "Board") },
 
   { path: "/bots/new", build: viewRef("bot-builder", "Bot builder") },
@@ -465,7 +466,6 @@ const ROUTE_RULES: readonly RouteRule[] = [
 
   { path: "/skills", build: viewRef("skills", "Skills") },
   { path: "/integrations/connect", build: viewRef("integrations", "Connect repository") },
-  { path: "/integrations/bind", build: viewRef("integrations", "Bind bot") },
   { path: "/integrations", build: viewRef("integrations", "Integrations") },
   { path: "/insights", build: viewRef("insights", "Insights") },
   { path: "/dispatcher", build: viewRef("dispatcher", "Dispatcher") },
@@ -624,6 +624,7 @@ const VIEW_LABELS: Record<string, string> = {
   board: "Board",
   "board-labels": "Board labels",
   "board-fields": "Board fields",
+  "board-weeek": "WEEEK sync",
   runs: "Runs",
   bots: "Bots",
   "bot-builder": "Bot builder",

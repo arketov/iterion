@@ -182,6 +182,9 @@ func (s *Server) handlePipelineBoardTaskCreate(w http.ResponseWriter, r *http.Re
 			if existing != nil {
 				issue, uerr := s.upsertPipelineTask(boardStore, board, existing, req, bot.Name, botArgs, blockers, parentID)
 				if uerr != nil {
+					if s.refuseStoreBusy(w, r, uerr) {
+						return
+					}
 					if strings.Contains(uerr.Error(), "cycle") {
 						s.httpErrorFor(w, r, http.StatusBadRequest, "pipeline board task: %v", uerr)
 						return
@@ -192,7 +195,7 @@ func (s *Server) handlePipelineBoardTaskCreate(w http.ResponseWriter, r *http.Re
 				w.Header().Set("Content-Type", "application/json")
 				s.reflectAllowedOrigin(w, r)
 				// 200 = updated existing; create stays 201.
-				_ = json.NewEncoder(w).Encode(issue)
+				_ = json.NewEncoder(w).Encode(native.IssueForRead(issue))
 				return
 			}
 		}
@@ -272,6 +275,9 @@ func (s *Server) handlePipelineBoardTaskCreate(w http.ResponseWriter, r *http.Re
 		issue, err = boardStore.Create(newIssue)
 	}
 	if err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pipeline board task: create: %v", err)
 		return
 	}
@@ -438,6 +444,9 @@ func (s *Server) handlePipelineBoardTaskUpdate(w http.ResponseWriter, r *http.Re
 	}
 	issue, err := boardStore.Update(id, patch)
 	if err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		if strings.Contains(err.Error(), "cycle") {
 			s.httpErrorFor(w, r, http.StatusBadRequest, "pipeline board update: %v", err)
 			return
@@ -518,6 +527,9 @@ func (s *Server) handlePipelineBoardTaskReady(w http.ResponseWriter, r *http.Req
 	}
 	issue, err := native.SetStateOrReopen(boardStore, id, target)
 	if err != nil {
+		if s.refuseStoreBusy(w, r, err) {
+			return
+		}
 		s.httpErrorFor(w, r, http.StatusInternalServerError, "pipeline board ready: set state: %v", err)
 		return
 	}

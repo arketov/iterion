@@ -5,15 +5,19 @@
 import { Button } from "@/components/ui/Button";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 
+import { t } from "../weeek/texts";
+
 export function BoardHeaderActions({
   onManageLabels,
   onManageFields,
+  onWeeekSync,
   onAddColumn,
   onRefresh,
   onNewIssue,
 }: {
   onManageLabels: () => void;
   onManageFields: () => void;
+  onWeeekSync: () => void;
   onAddColumn: () => void;
   onRefresh: () => void;
   onNewIssue: () => void;
@@ -38,6 +42,7 @@ export function BoardHeaderActions({
       >
         <DropdownMenuItem onSelect={onManageLabels}>Labels…</DropdownMenuItem>
         <DropdownMenuItem onSelect={onManageFields}>Fields…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onWeeekSync}>{t("board.menu")}</DropdownMenuItem>
         <DropdownMenuItem onSelect={onAddColumn}>Add column…</DropdownMenuItem>
       </DropdownMenu>
       <Button variant="primary" size="sm" onClick={onNewIssue}>

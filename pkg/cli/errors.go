@@ -37,6 +37,10 @@ var ErrReported = errors.New("already reported")
 type AttentionError struct {
 	Code    string
 	Summary string
+	// Quiet says the command has already printed what it read and the exit
+	// status 3 is the whole of the signal: the entry point prints nothing more,
+	// so a --json document stays the only document on the standard output.
+	Quiet bool
 }
 
 func (e *AttentionError) Error() string {
@@ -54,6 +58,13 @@ func (e *AttentionError) Error() string {
 
 func NewAttentionError(code, summary string) error {
 	return &AttentionError{Code: code, Summary: summary}
+}
+
+// NewQuietAttentionError is an AttentionError whose exit status is not
+// accompanied by a message: for a command whose output already says it (a
+// `show --check` prints the state, then exits 3).
+func NewQuietAttentionError(code, summary string) error {
+	return &AttentionError{Code: code, Summary: summary, Quiet: true}
 }
 
 // UserInputError wraps err with ErrUserInput so the CLI exits with

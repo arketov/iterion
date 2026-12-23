@@ -112,6 +112,11 @@ type pipelineProjectionBuilder struct {
 	chatBot  func(teamID, botID, filePath string) bool
 	chatBots map[string]bool
 
+	// pausable answers "can this process deliver an operator pause to the
+	// run?" (runview.Service.Pausable). Nil = nobody can, so a card never
+	// offers Pause it could not honour.
+	pausable func(runID string) bool
+
 	cardLimitReached  bool
 	depthLimitReached bool
 	cycleDetected     bool
@@ -144,6 +149,7 @@ func (s *Server) buildPipelineBoard(ctx context.Context, boardStore native.Board
 	}
 	if runs != nil {
 		builder.rs = runs.RunStore()
+		builder.pausable = runs.Pausable
 	}
 	board, err := boardStore.Board()
 	if err != nil {
@@ -737,7 +743,7 @@ func (b *pipelineProjectionBuilder) addRootCard(root *store.Run, issue *native.I
 		WorkflowName:      root.WorkflowName,
 		BotID:             pipelineRunBotID(root),
 		Status:            root.Status,
-		Error:             root.Error,
+		Error:             store.WithoutCredentialIdentities(root.Error),
 		Failed:            pipelineRunFailed(root.Status),
 		ReservesSlot:      reserves,
 		ExecutedNodes:     rootExec,
@@ -750,6 +756,7 @@ func (b *pipelineProjectionBuilder) addRootCard(root *store.Run, issue *native.I
 		CreatedAt:         root.CreatedAt,
 		UpdatedAt:         root.UpdatedAt,
 	}
+	card.Pausable = root.Status == store.RunStatusRunning && b.pausable != nil && b.pausable(root.ID)
 	if root.Status == store.RunStatusQueued {
 		card.QueuePosition = b.queuePositions[root.ID]
 		card.EntryInput = store.RedactLaunchVars(cloneAnyMap(root.Inputs))

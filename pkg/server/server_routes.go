@@ -30,7 +30,7 @@ func (s *Server) routes() {
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, "+expectedBirthHeader)
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, "+expectedActorHeader+", "+expectedLineageHeader+", "+expectedBirthHeader)
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -197,6 +197,7 @@ func (s *Server) routes() {
 	if s.authSvc != nil {
 		s.registerRoutingPolicyRoutes()
 		s.registerPriceFeedRoutes()
+		s.registerRunPolicyRoutes()
 	}
 	// Key pools (ADR-164): the named pools, their entries and the
 	// per-scope attachments. Registered inside the auth gate like the
@@ -211,6 +212,9 @@ func (s *Server) routes() {
 	}
 	if s.authSvc != nil {
 		s.registerCredentialPreviewRoutes()
+		// The bot setup read model (#3973): a view over the stores above,
+		// each step degrading to n/a when its store is not wired.
+		s.registerBotSetupRoutes()
 	}
 	// Per-credential usage views (#641): what the org bucket cannot answer.
 	if s.credUsage != nil && s.authSvc != nil {
@@ -289,6 +293,8 @@ func (s *Server) routes() {
 	if s.forgeOrchestrator != nil && s.authSvc != nil {
 		s.registerForgeRoutes()
 		s.registerForgeProvisioningRoutes()
+		// The forge routing switch and the subscription sync (ADR-172).
+		s.registerForgeRoutingRoutes()
 		// Org ex-ante approval queue over provisioning (handlers are
 		// nil-safe when no approval store is wired).
 		s.registerForgeApprovalRoutes()
@@ -302,6 +308,10 @@ func (s *Server) routes() {
 		// Team ⇄ forge PROJECT board binding (ADR-097).
 		s.registerBoardBindingRoutes()
 	}
+
+	// The REST of the WEEEK board binding: one call, in both modes (the cloud
+	// block above is not its gate) and only with a binding store.
+	s.registerWeeekRoutes()
 
 	// Connector connections (ADR-098, #2759): tenant-scoped CRUD over
 	// pkg/connection. Needs the store (Mongo twin in cloud), the catalog the
@@ -375,6 +385,11 @@ func (s *Server) routes() {
 	// (api-keys need the BYOK store, oauth the forfait store).
 	s.registerAdminLLMRoutes()
 
+	// Shared-gateway status (super-admin, ADR-167 T2): per gateway host, the
+	// alive runs and trees holding its capacity subject, and the trees on it
+	// whose subjects do not name it.
+	s.registerGatewayAliveRunsRoutes()
+
 	// Platform forge OAuth apps (super-admin): one registration of a forge
 	// instance's application serves every team's connect flow.
 	s.registerAdminForgeRoutes()
@@ -386,6 +401,10 @@ func (s *Server) routes() {
 	// Usage-window readings (super-admin): clear one credential's stored
 	// readings after a provider reset the ledger cannot see.
 	s.registerAdminUsageReadingsRoutes()
+
+	// The fleet registry (super-admin): every live server and runner, and
+	// the engine floor a bot push is held against.
+	s.registerAdminFleetRoutes()
 
 	// Platform bot overrides (super-admin): the DB-backed form of the baked
 	// bot catalog, so iterating on a native bot needs no image rollout.
@@ -445,6 +464,39 @@ func (s *Server) routes() {
 		// forgeDispatchWorkflowPath): the REST inventory reads literal
 		// registrations only.
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dispatch-workflow", s.handleForgeDispatchWorkflow)
+		// The security-alert read and dismissal of the same grant, honoured
+		// only for a grant carrying the matching capability (the
+		// security_alerts scope). Spelled literally (= forgeSecurityAlertsPath,
+		// forgeDismissAlertsPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/security-alerts", s.handleForgeSecurityAlerts)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dismiss-alerts", s.handleForgeDismissAlerts)
+		// The review launch of the same grant, honoured only for a grant
+		// carrying publishCapReviewLaunch (forge.review_bots). Spelled
+		// literally (= forgeLaunchReviewPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/launch-review", s.handleForgeLaunchReview)
+		// The run reads of the same grant, each honoured only for a grant
+		// carrying its read capability (forge_run_reads.go). Spelled
+		// literally (= forgeReadIssuesPath, forgePRThreadPath,
+		// forgeGateHistoryPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/read-issues", s.handleForgeReadIssues)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/pr-thread", s.handleForgePRThread)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/gate-history", s.handleForgeGateHistory)
+		// The run writes of the same grant, each honoured only for a grant
+		// carrying its write capability (forge_run_writes.go). Spelled
+		// literally (= forgeIssueCommentPath, forgePRThreadReplyPath,
+		// forgeIssueUpsertPath, forgePullOpenPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/issue-comment", s.handleForgeIssueComment)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/pr-thread-reply", s.handleForgePRThreadReply)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/issue-upsert", s.handleForgeIssueUpsert)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/pull-open", s.handleForgePullOpen)
+		// The merge gestures of the same grant, each honoured only for a
+		// grant carrying its gesture capability (forge_run_merge.go).
+		// Spelled literally (= forgeMergeNowPath, forgeMergeEnqueuePath,
+		// forgeMergeDequeuePath, forgeMergeDisarmPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/merge-now", s.handleForgeMergeNow)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/merge-enqueue", s.handleForgeMergeEnqueue)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/merge-dequeue", s.handleForgeMergeDequeue)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/merge-disarm", s.handleForgeMergeDisarm)
 	}
 	// Event-driven trigger subscription CRUD backing the Triggers /
 	// Automations view. No-op without a TriggerStore.
@@ -487,7 +539,7 @@ func (s *Server) routes() {
 
 	// Serve static frontend files with SPA fallback so client-side routes
 	// (e.g. /runs/abc) render index.html instead of 404.
-	staticSub, err := fs.Sub(StaticFS, "static")
+	staticSub, err := fs.Sub(s.studioAssets, "static")
 	if err != nil {
 		// A library must not kill the process: the API surface
 		// registered above stays serving, and the failure is reported

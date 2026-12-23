@@ -80,6 +80,14 @@ iterion remote forge connections webhook-base <conn-id> \
 iterion remote forge connections webhook-base <conn-id> --url ""   # clear
 ```
 
+Pinning a base takes a **live session** (the studio, or a CLI holding a
+session credential): the reconcile below re-registers every hook of the
+connection — its durable `iwh_` secret included, which a GitLab hook sends
+in clear to its URL — at the pinned base, so the pin asks what minting that
+secret asked, and a personal access token is refused (`403`). Clearing the
+pin hands the hooks back to the deployment's public URL and stays open to
+one.
+
 **From the studio**, the same pin lives on the connection card:
 **Integrations → Repositories** (`/integrations`) → the connection's
 **`Webhook delivery`** row, which says where this connection's hooks point:
@@ -109,9 +117,16 @@ the PATCH, on purpose: a wrong base does not fail when it is set — it fails
 as hooks that register successfully and never arrive.
 
 Re-provisioning a repo is the gesture that applies it, and it is a
-**reconcile** — and it mints nothing, so a stored personal access token may
-run it where the repo's first enable is refused
-([cloud-cli](cloud-cli.md#tenant-scope-teams--orgs)):
+**reconcile** — it mints nothing, so a stored personal access token may run
+it where the repo's first enable is refused
+([cloud-cli](cloud-cli.md#tenant-scope-teams--orgs)) — **as long as the hook
+stays on its origin**. A reconcile that moves an existing hook to another
+scheme or host (a base pinned on the connection, a deployment whose public
+URL changed, an integration with no recorded hook URL) re-issues the hook's
+durable `iwh_` secret at that origin, so it asks what minting the secret
+asked: it takes a live session, and a personal access token's reconcile is
+refused (`403`) with the hook left where it was. Run the move once from the
+studio; later reconciles keep the new origin and stay open to a token:
 `POST /api/teams/{id}/forge/repo-bots` with the repo's current
 `bot_ids` and nothing else (`launch_vars`, `overlap`,
 `auto_fix_on_gate_failure` and `hold_labels` all mean "leave the stored one
@@ -384,7 +399,7 @@ failures; [pkg/server/webhooks_github.go](../pkg/server/webhooks_github.go)):
   `bot_ids` during the window drops the parked launch (with a
   `filtered` delivery naming why), because the sweep re-enters none of
   the admission the inbound request passed; and a parked launch the
-  admission gate refuses (org concurrency, launch rate) or that fails
+  admission gate refuses (team concurrency, team launch rate) or that fails
   outright is **re-armed with backoff**, not dropped — the forge was
   answered `202 deferred` and will never redeliver, so the retry has to
   live here. That chain is bounded (8 attempts, ~45 min); past it, or
@@ -499,7 +514,7 @@ no-fork guarantees hold regardless.
 ### <a name="fork-review-lane"></a>The fork review lane — what ships today
 
 A fork pull request is still refused on every ordinary lane, unconditionally,
-and no setting lifts that. The lane [#874](https://github.com/SocialGouv/iterion/issues/874)
+and no setting lifts that. The lane [#874](https://github.com/iterion-cloud/iterion/issues/874)
 specifies has LANDED (ADR-162): the enforcement half — the controls that make
 serving a fork survivable — plus the **admission half**: a maintainer's
 `/command` gesture on the fork pull request opts one commit of one PUBLIC
@@ -1330,10 +1345,12 @@ hardcoded reviewer and the guard was lost entirely.
 
 A webhook that an auto-provisioned integration has migrated therefore
 carries a **per-bot routing table** (`BotRules`, one entry per
-co-enabled bot). An inbound delivery then **fans out to every bot whose
-own rule claims the event and admits the author** — each with its own
-author filter, label filter, and launch vars, its own idempotency key,
-and a FRESH vars map (so two bots never share one publish grant)
+co-enabled bot). An inbound pull-request delivery then **fans out to
+every bot whose own rule claims the event and admits the author** — each
+with its own author filter and launch vars, its own idempotency key, and
+a FRESH vars map (so two bots never share one publish grant). The table
+carries no label filter the issue lane reads: per-bot labels are the
+subscription routing below
 ([pkg/webhooks/types.go:BotRule](../pkg/webhooks/types.go),
 [pkg/server/webhooks_common.go:resolveForgeEventBots](../pkg/server/webhooks_common.go)).
 
@@ -1364,6 +1381,58 @@ unchanged bot set backfills the table without minting a token or calling
 the forge. One contract change follows from the fan-out: a delivery no
 enabled bot claims is now **filtered (200)** rather than 403 — a 4xx on
 a forge hook is what makes GitHub disable it.
+
+### Per-bot labels on the issue lane — routing by subscription (ADR-172)
+
+On the legacy issue lane a label starts ONE bot, elected per webhook
+(`default_bot_id`, else the implementer, else the reviewer): two label
+bots on one repository start neither. An integration can instead route
+its issue lane **by subscription**
+([ADR-172](adr/172-a-forge-delivery-is-routed-by-the-subscriptions-its-integration-projects.md)):
+every bot of the integration that claims `issue_labeled` gets one
+subscription row, projected from its manifest and the integration's
+per-bot `bot_triggers`, and a label starts **every bot whose row claims
+it**, each in its own invocation's mode and with its own `context_vars`.
+
+- **Declare the labels** in the bot's manifest, on its `kind: forge`
+  invocation: `forge: { event: issue_labeled, actions: [labeled], labels:
+  [securite] }` (`*`, a literal, or a leading-`*` suffix such as
+  `*-chaos`; no prefix wildcard). The key needs the iterion release that
+  ships it (`requires.iterion`). Without manifest labels, an operator sets
+  them per bot on the integration: `PATCH
+  /api/teams/{id}/forge/repo-bots/{integration_id}` with `{"bot_triggers":
+  {"nestor": {"labels": ["securite"]}}}`. The block answers `400` for a bot
+  the integration does not hold, a blank label, or a `launch_vars` key that
+  is the server's (`__iterion_*`, a minted publish var, `ITERION_*`); a
+  manifest var of that kind is dropped from the row and named in the sync
+  report. On an org that requires approval, a change that hands a label to
+  a bot that did not start on it — a residual pin dropped, a bot narrowed
+  beside the residual winner — parks like any widening.
+- **Project, then flip.** `POST …/repo-bots/{integration_id}/subscriptions/sync`
+  projects the rows and answers the report (enabled and disabled rows per
+  bot, their labels and reasons). `PUT …/repo-bots/{integration_id}/routing`
+  with `{"lane": "issues", "mode": "spine"}` flips the lane; it refuses
+  (409) a lane with no enabled row, a bot whose rows overlap, or
+  hand-pinned `launch_vars` on the webhook config (move them to the
+  integration's `launch_vars`). On an org that requires provisioning
+  approval, a flip to spine is an org admin's — unless the org scoped its
+  gate to `shared_credentials` and the team funds its own runs.
+  `{"lane": "issues", "mode": "legacy"}` rolls back, at any time, and
+  nobody's claims are lost either way. The server default
+  (`ITERION_FORGE_ROUTING_DEFAULT`) accepts `legacy` alone: spine is
+  reached through this flip, per integration.
+- **The answers.** A label no row claims answers `200 filtered`, naming
+  each bot and what it wanted; a bot out of scope or disabled is a
+  per-bot filtered row while the others launch — never a 4xx. Rows whose
+  manifests changed since the last projection answer `503
+  subscriptions_stale` until the sync runs again (on GitHub, redeliver
+  the event after it). A flipped integration with no row answers `503`
+  too: it is never routed legacy behind your back.
+- The repository's `label_allowlist` and `hold_labels` still gate first,
+  for every bot: a bot's labels narrow it, never widen past them.
+- Not flipped, an integration answers byte for byte as before. The
+  pull-request and comment lanes stay on the routing table above until
+  their own phases.
 
 ## Idempotency
 
@@ -1496,7 +1565,7 @@ flowchart TD
     EN -- "no" --> E410["410 webhook disabled"]
     EN -- "yes" --> RATE{"per-webhook token bucket, default rate 1.0 and burst 10"}
     RATE -- "empty" --> E429R["429 with Retry-After - NO delivery row, only the throttled metric"]
-    RATE -- "a token taken" --> QUO{"monthly call CAS in webhook_quotas - the org key, then a per-webhook key when capped"}
+    RATE -- "a token taken" --> QUO{"monthly call CAS in webhook_quotas - the team key, then a per-webhook key when capped"}
     QUO -- "cap breached" --> E429Q["429 monthly call quota exceeded - NO delivery row either"]
     QUO -- "the counter is unreadable" --> E500["500 quota check failed"]
     QUO -- "admitted" --> TEAM{"GetTeam on cfg.TenantID"}
@@ -1586,12 +1655,22 @@ middleware before the provider handler runs
 | Resolve `Config` by URL id | not found / provider mismatch | 401 `invalid webhook` |
 | Verify token (token-mode only) | bad token | 401 `invalid webhook token` |
 | Config not disabled | `enabled=false` | 410 `webhook disabled` |
+| Provisioning epoch live (a provisioned config) | the integration names another webhook, or is gone | 410 `webhook epoch retired or pending` |
+| The same epoch read | the integration store fails | 503 `webhook activation unavailable` |
 | Per-webhook token-bucket rate (default `rate=1.0, burst=10`) | bucket empty | 429 with `Retry-After` |
-| Per-org monthly call quota (default **10 000**; `monthly_call_limit` adds a per-webhook cap) | quota exhausted | 429 `monthly call quota exceeded` |
+| Per-team monthly call quota (**10 000**, a constant with no override, counted under the team's `org\|<team id>` key; `monthly_call_limit` adds a tighter per-webhook cap) | quota exhausted | 429 `monthly call quota exceeded` |
 | The same quota read | the counter is unreadable | 500 `quota check failed` |
 | Org status `active`, from one team lookup | suspended / read-only | 403 `org suspended` |
 | The same team lookup | the team no longer exists | 403 `tenant no longer exists` |
 | The same team lookup | the identity store fails — fail-closed | 503 `tenant lookup unavailable` |
+
+The liveness rows (disabled, epoch) are `webhookLiveness`, and every path
+that launches through the config after ingress asks it again at launch
+time: the debounce sweep of a parked synchronize, the delivery retry, the
+gate's auto-fix and relaunch, and the review launch
+([forge-review-launch.md](forge-review-launch.md)). A 410 ends the launch
+(the parked row is dropped, the retry is exhausted, the gate lanes launch
+nothing). A 503 is transient: the parked row and the retry stay due.
 
 Then the provider handler verifies the body (HMAC for github/forgejo,
 optional HMAC for generic), parses, applies the event/project/bot
@@ -1647,7 +1726,7 @@ team admin (`canManageTeam`) for mutations; team membership
 | `GET` | `/api/teams/{id}/webhooks` | team member | List webhooks for the team |
 | `POST` | `/api/teams/{id}/webhooks` | team admin | Create + mint token (returned once) |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}` | team member | Read a single webhook |
-| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Update name/enabled/scope/rate/quota/vars/key_overrides and the config keys below |
+| `PATCH` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin, live session | Update name/enabled/scope/rate/quota/vars/key_overrides and the config keys below — refused to a personal access token (`403`), like the create and the rotate |
 | `DELETE` | `/api/teams/{id}/webhooks/{webhook_id}` | team admin | Remove (deliveries kept for audit) |
 | `POST` | `/api/teams/{id}/webhooks/{webhook_id}/rotate` | team admin | Rotate token + re-seal HMAC secret |
 | `GET` | `/api/teams/{id}/webhooks/{webhook_id}/deliveries` | team member | List recent deliveries (default 100) |
@@ -1724,7 +1803,7 @@ accepted with the key dropped, never refused
 | `operator_launch_vars` | — | Vars layered **over** the handler-derived base and a bot's own rule vars (precedence: base < bot rule vars < these). A carded run (board or ticket lane) reads both layers live at launch too — `launch_vars` under the card's `bot_args`, these over them, their names trusted for the routing gate — and a `bot_arg` carrying one of these names is ignored and signalled (#2665). Kept separate from `launch_vars` so co-enabling two bots that declare the same key does not make them share whichever value won. Written by the integration rather than this API: `launch_vars` on `POST /api/teams/{id}/forge/repo-bots` or `PATCH …/repo-bots/{integration_id}` lands here (the per-repo `gate_enabled` / `gate_context` pins, for example), and a re-provision carries it. |
 | `secret_overrides` | — | Pins a stored secret per workflow-secret name, so several webhooks for the same bot can post under different forge tokens / bot identities. The secret twin of `key_overrides`. |
 | `retry_usage_window`, `retry_max_attempts`, `retry_max_wait`, `retry_jitter` | *(bot manifest, then machine default)* | The launch-surface layer of the [retry policy](scheduling.md#retry--a-provider-quota-window-is-waited-out-not-re-attempted) for a run that dies on an exhausted provider usage window. A stored value overrides the layers below and survives a re-provision, but no webhook route sets one — the webhook request struct declares none of the four — so a webhook-launched run takes its bot manifest's policy and the machine default, clamped by the platform ceiling (`ITERION_CLOUD_RETRY_MAX_ATTEMPTS`, `ITERION_CLOUD_RETRY_MAX_WAIT`). |
-| `forge_base_url` | *(derived)* | Explicit forge base URL for a self-hosted instance. |
+| `forge_base_url` | *(derived)* | The forge base URL this webhook's deliveries address (https at write). A delivery resolves it only when its own payload host matches it, and launches only on a clone URL of its exact origin; it never widens which forge a credential may reach — a connection's managed secret reaches its connection's forge only, any other `forge_token` the provider's SaaS host or a host the operator lists for that provider in `ITERION_WEBHOOK_FORGE_HOSTS` (`<provider>:<host[:port]>`) ([security envelopes](forge-integrations.md#security-envelopes)). |
 
 `authorized_repliers` / `min_replier_role` gate who may talk back to a
 bot in a note thread — see

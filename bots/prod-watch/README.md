@@ -14,7 +14,7 @@ it.
 The whole design (analysis agent reading the code at the deployed ref,
 leak policy with a circuit-breaker, Telegram, forge issues, daily digest,
 session mode for the active usage windows) lives in the epic
-[#1695](https://github.com/SocialGouv/iterion/issues/1695); each slice is a
+[#1695](https://github.com/iterion-cloud/iterion/issues/1695); each slice is a
 sub-issue.
 
 ## Shape
@@ -79,11 +79,16 @@ iterion run bots/prod-watch/main.bot --var mode=session --var state_commit=true 
 Secrets: `webhooks` (JSON map name → incoming-webhook URL, shared with
 feed-watch and vuln-watch), `grafana_token` (a Grafana service-account
 token with datasource query rights), `sentry_token` (a Sentry auth token
-with `project:read` + `event:read`), `forge_token` (push of the state dir
-on cloud runners). All mounted as read-only files; only deterministic nodes
-read them.
+with `project:read` + `event:read`). All mounted as read-only files; only
+deterministic nodes read them. No forge secret is declared: the server
+resolves and seals the run's clone credential, never mounted.
 
-That push carries `DELIVERY_OWNED_PATHS` — the state dir and nothing else:
+With `state_commit=true` the state lives on the bot's own branch,
+`refs/heads/iterion/state/prod-watch` (manifest `forge.push: state_ref`):
+`plan` brings it into the workspace's state dir, `commit_state` commits the
+files it writes onto it and pushes through the run's git gateway, never
+touching the workspace's own branch, index or HEAD. That push carries
+`DELIVERY_OWNED_PATHS` — the state dir and nothing else:
 `commit_state` stages and refuses from that one tuple, so a
 `.github/workflows/**` path can never be in the diff and the bot owes no
 delivery-permission preflight

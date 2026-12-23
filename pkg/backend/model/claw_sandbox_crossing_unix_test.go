@@ -2,6 +2,9 @@
 
 package model
 
+// The descriptor-cap test places an RLIMIT_NOFILE, which only a Unix
+// system has: the rest of claw_sandbox_crossing_test.go builds everywhere.
+
 import (
 	"context"
 	"runtime"

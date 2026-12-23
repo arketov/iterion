@@ -37,7 +37,7 @@ with its connection: `connection_id`, `provider`, `repo_full_name`,
 |---|---|
 | Home | Get-started progression + Repositories panel; the Runs panel follows the scope |
 | Runs | list filtered by `project_path` (chips stay usable as a local override; the sidebar re-anchors on scope change) |
-| Board | cards filtered on `external.repo`; "Include unlinked" toggle; new cards pre-linked to the active repo (IssueModal Repository picker; forge-synced cards read-only) |
+| Board | cards filtered on `external.repo`; "Include unlinked" toggle; new cards pre-linked to the active repo (Repository picker in the New issue dialog and in the task panel; forge-synced cards read-only) |
 | Pipelines | cards filtered on `card.external.repo` (issue linkage, or the run's `project_path` for direct launches); "Include unscoped" toggle; AddTaskDialog links new tasks via the same Repository picker |
 | What's next | the session launches against the active repo (`repo_url`+`connection_id` → runner clone), the session key includes the repo (switching repos switches conversations), and the header warns on a scope mismatch |
 | Automations | `listTriggers({repo})`; NewTriggerDialog pre-fills the active repo |
@@ -82,7 +82,9 @@ credential source).
 OAuth/App-install redirects via `?connected=` / `?installed=` appended
 by the server callbacks): provider → GitHub App manifest creation
 (org + visible "allow repo creation" grant checkbox) or install →
-repository pick + bot enable (the shared EnableRepoPanel). A GitHub App
+repository pick + bot enable (the shared `RepoBotsSettings`, the same
+per-repository settings the add-to-repo drawer of a bot or repo page
+shows). A GitHub App
 installation whose scope misses the wanted repo no longer dead-ends:
 the panel surfaces the installation's live scope with the exact GitHub
 settings URL to widen it (`GET .../connections/{id}/health`). A

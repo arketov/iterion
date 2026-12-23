@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arketov/iterion/internal/fswatch"
 	"github.com/fsnotify/fsnotify"
+	"github.com/arketov/iterion/internal/fswatch"
 
 	iterlog "github.com/arketov/iterion/pkg/log"
 )

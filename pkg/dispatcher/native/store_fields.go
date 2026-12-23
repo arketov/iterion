@@ -46,6 +46,10 @@ func (s *Store) applyFieldRewriteLocked(
 // AddField appends a new custom-field definition. Rejects empty/duplicate
 // names; the candidate board is validated (enum needs values, known type).
 func (s *Store) AddField(f Field) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("AddField", &err)
@@ -73,6 +77,10 @@ type FieldPatch struct {
 // UpdateField edits a field definition in place (no rename, no value
 // migration). The amended board is validated before commit.
 func (s *Store) UpdateField(name string, p FieldPatch) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("UpdateField", &err)
@@ -100,9 +108,16 @@ func (s *Store) UpdateField(name string, p FieldPatch) (err error) {
 // RenameField renames a field definition and cascades the key across
 // every issue's Fields map. Refuses renaming onto an existing field.
 func (s *Store) RenameField(from, to string) (touched int, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("RenameField", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	if from == "" || to == "" {
 		return 0, errors.New("native store: field name cannot be empty")
 	}
@@ -148,9 +163,16 @@ func (s *Store) RenameField(from, to string) (touched int, err error) {
 // DeleteField removes a field definition and strips its key from every
 // issue (so no issue keeps a value the schema no longer validates).
 func (s *Store) DeleteField(name string) (touched int, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("DeleteField", &err)
+	if err = s.refreshIndexLocked(); err != nil {
+		return
+	}
 	idx := s.board.fieldIndex(name)
 	if idx < 0 {
 		return 0, fmt.Errorf("native store: unknown field %q", name)
@@ -212,6 +234,10 @@ func reorderByName[T any](items []T, order []string, name func(T) string, kind s
 // ReorderFields rewrites the field order. `order` must be a permutation
 // of the current field names. Never touches issues.
 func (s *Store) ReorderFields(order []string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ReorderFields", &err)
@@ -232,6 +258,10 @@ func (s *Store) ReorderFields(order []string) (err error) {
 // SaveView upserts a named view (replaces by name if it exists, else
 // appends). Rejects an empty name.
 func (s *Store) SaveView(v View) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("SaveView", &err)
@@ -255,6 +285,10 @@ func (s *Store) SaveView(v View) (err error) {
 
 // DeleteView removes a named view. Unknown names error.
 func (s *Store) DeleteView(name string) (err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("DeleteView", &err)

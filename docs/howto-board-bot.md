@@ -155,6 +155,8 @@ become `task`), and name the bot one of two ways:
   assignee that is **not** a bot of the project — a person's name, a typo — does
   not run anything: the card shows **no bot — won't start**.
 
+On an existing card the same choices live in its task panel: the Assignee field and the *Bot* block on the Details tab.
+
 Then move the card to `ready`. At the next poll (up to 30 s) the dispatcher
 claims it, moves it to `in_progress`, and a live chip shows the run on the card.
 The run console opens from the card and records the ticket it came from. When

@@ -35,8 +35,9 @@ type runHandle struct {
 	// via WithPauseSignal. RequestPause closes it; the engine observes
 	// the close at the next safe boundary, saves a checkpoint, flips
 	// the status to paused_operator and returns ErrRunPausedOperator.
-	// Nil for detached runners (Phase 1 keeps cross-process pause out
-	// of scope — cloud-mode operator pause is a follow-up using NATS).
+	// Nil for detached runners: there is no cross-process pause channel,
+	// so a run is pausable from this process only when it has an
+	// in-process handle (see Manager.Pausable).
 	pauseCh chan struct{}
 	// pauseRequested guards against double-close on pauseCh when
 	// multiple RequestPause calls race (e.g. the user double-clicks
@@ -185,7 +186,7 @@ func (m *Manager) PauseSignal(runID string) (<-chan struct{}, error) {
 // to paused_operator with a preserved checkpoint and can be resumed
 // like a cancelled run. Idempotent (double-call is a no-op);
 // ErrRunNotActive when no handle exists or the handle is a detached
-// runner (which doesn't carry a pause channel in Phase 1).
+// runner (which carries no pause channel — see Pausable).
 func (m *Manager) RequestPause(runID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -202,6 +203,16 @@ func (m *Manager) RequestPause(runID string) error {
 	h.pauseRequested = true
 	close(h.pauseCh)
 	return nil
+}
+
+// Pausable reports whether RequestPause can reach runID from this process:
+// the run has an in-process handle carrying a pause channel. A detached
+// runner is Active but not Pausable — its engine lives in another process.
+func (m *Manager) Pausable(runID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.handles[runID]
+	return ok && h.pauseCh != nil
 }
 
 // RegisterDetached installs a handle for a runner running as a

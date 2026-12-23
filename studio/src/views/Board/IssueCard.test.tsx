@@ -160,7 +160,7 @@ describe("IssueCard activation paths", () => {
     expect(title.textContent).toBe("needs a decision");
   });
 
-  it("opens from the title by pointer, and selects from the card — never the reverse", () => {
+  it("a plain click anywhere on the card — the title included — selects it AND opens the panel", () => {
     const onClick = vi.fn();
     const onOpen = vi.fn();
     const { container } = render(
@@ -178,20 +178,48 @@ describe("IssueCard activation paths", () => {
       />,
     );
     const card = container.querySelector("[data-issue-card]") as HTMLElement;
-    // No key on the card does anything a click on it would not do: the
-    // card's Enter used to open the modal while its click selected.
+    // No key on the card does anything a click on it would not do.
     fireEvent.keyDown(card, { key: "Enter" });
     fireEvent.keyDown(card, { key: " " });
     expect(onOpen).not.toHaveBeenCalled();
     expect(onClick).not.toHaveBeenCalled();
     fireEvent.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
-    expect(onOpen).not.toHaveBeenCalled();
-    // The modal's path is the title control — a native button, so the
-    // platform's own Enter/Space reach it (RGAA 7.3).
-    fireEvent.click(screen.getByRole("button", { name: "needs a decision" }));
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onClick).toHaveBeenCalledTimes(1);
+    // The title is a native button, so the platform's own Enter/Space reach it
+    // as a click (RGAA 7.3): the same select + open.
+    fireEvent.click(screen.getByRole("button", { name: "needs a decision" }));
+    expect(onClick).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    // A double click opens too.
+    fireEvent.doubleClick(card);
+    expect(onOpen).toHaveBeenCalledTimes(3);
+  });
+
+  it("a click on one of the card's own buttons does its own thing and does not open the panel", () => {
+    const onOpen = vi.fn();
+    const onOpenRun = vi.fn();
+    const onLabelClick = vi.fn();
+    render(
+      <IssueCard
+        iss={{ ...baseIssue, state: "review", labels: ["infra"], last_run_id: "run-1" }}
+        selected={false}
+        activeLabels={new Set()}
+        onClick={() => {}}
+        onOpen={onOpen}
+        onDragStart={() => {}}
+        onLabelClick={onLabelClick}
+        onCancelRun={() => {}}
+        onOpenRun={onOpenRun}
+        onShowRetryDetails={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /last run/ }));
+    expect(onOpenRun).toHaveBeenCalledWith("run-1");
+    fireEvent.click(screen.getByRole("button", { name: "infra" }));
+    expect(onLabelClick).toHaveBeenCalledWith("infra");
+    fireEvent.doubleClick(screen.getByRole("button", { name: "infra" }));
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("falls through to multi-select on a modified click of the title", () => {

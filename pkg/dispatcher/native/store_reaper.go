@@ -41,6 +41,10 @@ func (s *Store) ListExpiredClaimCandidates(cutoff time.Time, limit int) ([]track
 // bumps the epoch (the dead owner's late writes die at the fence) and
 // stamps a fresh lease for the recovery owner.
 func (s *Store) ReclaimExpired(id string, prev tracker.ClaimToken, marker string, cutoff time.Time) (tok tracker.ClaimToken, state string, err error) {
+	if err = s.lockWrite(); err != nil {
+		return
+	}
+	defer s.unlockWrite()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.recoverMutator("ReclaimExpired", &err)

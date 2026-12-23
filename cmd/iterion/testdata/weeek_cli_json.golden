@@ -1,0 +1,389 @@
+== show, nothing yet
+{
+  "token_set": false,
+  "binding": null
+}
+== token set --from-env
+{
+  "token_set": true,
+  "binding": null
+}
+== projects
+{
+  "projects": [
+    {
+      "id": 101,
+      "name": "Разработка"
+    }
+  ]
+}
+== columns --project 101
+{
+  "columns": [
+    {
+      "name": "Backlog",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    },
+    {
+      "name": "Done",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        },
+        {
+          "id": 203,
+          "name": "Архив",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    },
+    {
+      "name": "Old",
+      "boards": [
+        {
+          "id": 203,
+          "name": "Архив",
+          "count": 2
+        }
+      ],
+      "duplicate": true
+    },
+    {
+      "name": "Todo",
+      "boards": [
+        {
+          "id": 202,
+          "name": "Спринт",
+          "count": 1
+        }
+      ],
+      "duplicate": false
+    }
+  ],
+  "complete": true
+}
+== members
+{
+  "members": [
+    {
+      "id": "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13",
+      "name": "Иван Петров",
+      "owner": true
+    },
+    {
+      "id": "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70",
+      "name": "Мария Сидорова",
+      "owner": false
+    }
+  ]
+}
+== tags
+{
+  "tags": [
+    {
+      "id": 31,
+      "title": "bug"
+    },
+    {
+      "id": 32,
+      "title": "design"
+    }
+  ]
+}
+== bind
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Todo",
+        "state": "inbox"
+      },
+      {
+        "column_name": "Backlog",
+        "state": "backlog"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "3f0a9c1e-5b7d-4c2a-8e61-9d4b7a2c0f13",
+        "name": "Иван Петров"
+      }
+    ],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [
+      {
+        "tag_id": 31,
+        "tag_title": "bug",
+        "label": "bug"
+      }
+    ],
+    "mark_completed_on_done": false,
+    "close_on_completed": true,
+    "comments_from_weeek": true,
+    "comments_to_weeek": true,
+    "comments_from_weeek_since": "<time>",
+    "comments_to_weeek_since": "<time>",
+    "comment_prefix": "[iterion · {{bot}}] ",
+    "interval_seconds": 300,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== update, several blocks
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Backlog",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": false,
+    "assignee_members": [],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [
+      {
+        "tag_id": 31,
+        "tag_title": "bug",
+        "label": "bug"
+      }
+    ],
+    "mark_completed_on_done": true,
+    "close_on_completed": false,
+    "comments_from_weeek": true,
+    "comments_to_weeek": false,
+    "comments_from_weeek_since": "<time>",
+    "comment_prefix": "[iterion · {{bot}}] ",
+    "interval_seconds": 120,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== update, the lists
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Backlog",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70",
+        "name": "Мария Сидорова"
+      }
+    ],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [],
+    "mark_completed_on_done": true,
+    "close_on_completed": false,
+    "comments_from_weeek": true,
+    "comments_to_weeek": false,
+    "comments_from_weeek_since": "<time>",
+    "interval_seconds": 120,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== enable
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Backlog",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70",
+        "name": "Мария Сидорова"
+      }
+    ],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [],
+    "mark_completed_on_done": true,
+    "close_on_completed": false,
+    "comments_from_weeek": true,
+    "comments_to_weeek": false,
+    "comments_from_weeek_since": "<time>",
+    "interval_seconds": 120,
+    "enabled": true,
+    "health": "waiting",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== show
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Backlog",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70",
+        "name": "Мария Сидорова"
+      }
+    ],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [],
+    "mark_completed_on_done": true,
+    "close_on_completed": false,
+    "comments_from_weeek": true,
+    "comments_to_weeek": false,
+    "comments_from_weeek_since": "<time>",
+    "interval_seconds": 120,
+    "enabled": true,
+    "health": "waiting",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== disable
+{
+  "token_set": true,
+  "binding": {
+    "project_id": 101,
+    "project_name": "Разработка",
+    "import_rules": [
+      {
+        "column_name": "Backlog",
+        "state": "inbox"
+      }
+    ],
+    "assignee_filter": true,
+    "assignee_members": [
+      {
+        "id": "7b21d4aa-0c3e-45f1-9a02-6e8d1f5c4b70",
+        "name": "Мария Сидорова"
+      }
+    ],
+    "status_map": [
+      {
+        "state": "ready",
+        "column_name": "Todo"
+      },
+      {
+        "state": "done",
+        "column_name": "Done"
+      }
+    ],
+    "tag_map": [],
+    "mark_completed_on_done": true,
+    "close_on_completed": false,
+    "comments_from_weeek": true,
+    "comments_to_weeek": false,
+    "comments_from_weeek_since": "<time>",
+    "interval_seconds": 120,
+    "enabled": false,
+    "health": "disabled",
+    "failure_streak": 0,
+    "cards_with_conflict": 0,
+    "created_at": "<time>",
+    "updated_at": "<time>"
+  }
+}
+== unbind --yes
+{
+  "deleted": true
+}
+== show, after the unbind
+{
+  "token_set": false,
+  "binding": null
+}

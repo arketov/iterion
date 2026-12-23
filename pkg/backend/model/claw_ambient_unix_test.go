@@ -2,6 +2,9 @@
 
 package model
 
+// The FIFO case of the ambient block needs mkfifo, which only a Unix system
+// has: the rest of claw_ambient_test.go builds everywhere.
+
 import (
 	"os"
 	"path/filepath"

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	apikit "github.com/arketov/iterion/pkg/claw/pkg/apikit"
 	codexsdk "github.com/ethpandaops/codex-agent-sdk-go"
+	apikit "github.com/arketov/iterion/pkg/claw/pkg/apikit"
 
 	"github.com/arketov/iterion/pkg/backend/modelroute"
 	"github.com/arketov/iterion/pkg/dsl/ir"

@@ -53,7 +53,12 @@ export function canLaunchNow(card: PipelineBoardCard): boolean {
 }
 
 export function canPauseRun(card: PipelineBoardCard): boolean {
-  return card.column_id === "in_progress" && !!card.run_id && card.status === "running";
+  return (
+    card.column_id === "in_progress" &&
+    !!card.run_id &&
+    card.status === "running" &&
+    card.pausable === true
+  );
 }
 
 export function canResumeRun(card: PipelineBoardCard): boolean {

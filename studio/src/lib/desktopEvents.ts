@@ -38,6 +38,11 @@ export const DesktopEvent = {
   // document.visibilityState "visible" while minimised, so the shell relays
   // this to the panes to pause the canvas animations (lib/viewIdle.ts).
   WindowMinimised: "window:minimised",
+  // A native renewal can remove access with primary-only durability.
+  // No identity or operation data crosses the event boundary.
+  CloudRemovalWarning: "cloud:removal-warning",
+  CloudRemovalCheck: "cloud:removal-check",
+  CloudRemovalSeen: "cloud:removal-seen",
 } as const;
 
 export type DesktopEventName = (typeof DesktopEvent)[keyof typeof DesktopEvent];

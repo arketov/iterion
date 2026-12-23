@@ -64,7 +64,11 @@ func (s *Server) handleConnectForge(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "unsupported provider %q (gitlab|github|forgejo)", req.Provider)
 		return
 	}
-	baseURL := canonicalForgeBaseURL(req.ForgeBaseURL, provider)
+	baseURL, err := forge.ParseForgeBaseURL(provider, req.ForgeBaseURL)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "%v", err)
+		return
+	}
 
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if strings.TrimSpace(req.BotIdentity) != "" && mode != "oauth" && mode != "" {
@@ -129,9 +133,17 @@ func (s *Server) connectForgeGitHubApp(w http.ResponseWriter, r *http.Request, t
 }
 
 func (s *Server) connectForgePAT(w http.ResponseWriter, r *http.Request, teamID, userID string, provider forge.Provider, baseURL string, req forgeConnectReq) {
+	if err := githubPersonalConnectRefusal(provider, "pat"); err != nil {
+		httpError(w, http.StatusBadRequest, "%v", err)
+		return
+	}
 	token := strings.TrimSpace(req.PAT)
 	if token == "" {
 		httpError(w, http.StatusBadRequest, "pat required for mode=pat")
+		return
+	}
+	if err := pastedTokenPrefixRefusal(provider, token); err != nil {
+		httpError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
 	admin, err := s.forgeAdminForToken(provider, baseURL, token)
@@ -160,6 +172,9 @@ func (s *Server) connectForgePAT(w http.ResponseWriter, r *http.Request, teamID,
 		}
 		return
 	}
+	if !s.vetPastedForgeToken(w, r, provider, admin, token) {
+		return
+	}
 	connID := uuid.NewString()
 	sealed, err := connection.SealForgePAT(s.sealer, connID, token)
 	if err != nil {
@@ -178,7 +193,9 @@ func (s *Server) connectForgePAT(w http.ResponseWriter, r *http.Request, teamID,
 		httpError(w, http.StatusInternalServerError, "persist connection: %v", err)
 		return
 	}
-	s.auditTenant(r, teamID, "forge.connection.created", "forge_connection", connID, map[string]any{"provider": provider, "kind": "pat"})
+	patMeta := map[string]any{"provider": provider, "kind": "pat"}
+	forgeConnectionPinAudit(conn).put(patMeta, nil)
+	s.auditTenant(r, teamID, "forge.connection.created", "forge_connection", connID, patMeta)
 	if ident.Kind == forge.AccountKindBot && !s.cfg.DisableForgeBrandAvatar {
 		// A bot with no existing avatar gets the iterion-bot face when wired.
 		// Uploaded/external images survive reconnects; inspection and upload
@@ -225,12 +242,16 @@ func (s *Server) connectForgeOAuth(w http.ResponseWriter, r *http.Request, teamI
 		httpError(w, http.StatusBadRequest, "%v", err)
 		return
 	}
+	if err := githubPersonalConnectRefusal(provider, "oauth"); err != nil {
+		httpError(w, http.StatusBadRequest, "%v", err)
+		return
+	}
 	record, ok := s.forgeOAuthAppRecordFor(r.Context(), teamID, provider, baseURL)
 	if !ok {
 		httpError(w, http.StatusBadRequest, "no OAuth app is registered for %s on this instance — register one in Integrations → OAuth apps, or paste a personal access token (mode=pat)", provider)
 		return
 	}
-	app, ok := s.forgeOAuthClientFromRecord(record)
+	app, ok := s.forgeOAuthClientFromRecord(r.Context(), record)
 	if !ok {
 		httpError(w, http.StatusInternalServerError, "the OAuth app registered for %s on this instance cannot be opened — re-register it", provider)
 		return
@@ -322,7 +343,7 @@ func (s *Server) handleReauthorizeForgeConnection(w http.ResponseWriter, r *http
 			return
 		}
 	}
-	app, ok := s.forgeOAuthClientFromRecord(record)
+	app, ok := s.forgeOAuthClientFromRecord(r.Context(), record)
 	if !ok {
 		httpError(w, http.StatusInternalServerError, "the OAuth app this connection was made through cannot be opened — re-register it")
 		return
@@ -406,7 +427,7 @@ func (s *Server) completeForgeReauthorize(w http.ResponseWriter, r *http.Request
 	// now. A failure leaves the row fixed and the secret stale: the operator
 	// retries the gesture, which is idempotent.
 	if conn.ManagedSecretID != "" {
-		if err := forge.RewriteManagedSecret(ctx, s.genericSecrets, s.sealer, conn.ManagedSecretID, tok.AccessToken, nil); err != nil {
+		if err := forge.RewriteManagedSecret(ctx, s.genericSecrets, s.sealer, conn.ManagedSecretID, tok.AccessToken, nil, forge.ForgeTokenEgressHosts(&conn)); err != nil {
 			httpError(w, http.StatusInternalServerError, "the connection is re-authorised but its managed secret could not be rewritten: %v — retry the re-authorise", err)
 			return
 		}
@@ -461,6 +482,15 @@ func (s *Server) handleForgeOAuthCallback(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	// A pending flow that creates a connection is judged again here, before
+	// its code is redeemed: the refusal holds for a flow started before it.
+	// A re-authorisation keeps an existing connection's row, not a new one.
+	if pending.ConnectionID == "" {
+		if err := githubPersonalConnectRefusal(pending.Provider, "oauth"); err != nil {
+			httpError(w, http.StatusBadRequest, "%v", err)
+			return
+		}
+	}
 	// The app the flow STARTED with, pinned in the signed state, and only
 	// that one: the code about to be exchanged was issued against its
 	// client, so another app's secret cannot redeem it. A flow started
@@ -484,7 +514,7 @@ func (s *Server) handleForgeOAuthCallback(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	app, ok := s.forgeOAuthClientFromRecord(record)
+	app, ok := s.forgeOAuthClientFromRecord(r.Context(), record)
 	if !ok {
 		httpError(w, http.StatusInternalServerError, "the OAuth app this flow started with cannot be opened — re-register it and reconnect")
 		return
@@ -541,10 +571,12 @@ func (s *Server) handleForgeOAuthCallback(w http.ResponseWriter, r *http.Request
 		httpError(w, http.StatusInternalServerError, "persist connection: %v", err)
 		return
 	}
-	s.auditTenant(r, pending.TenantID, "forge.connection.created", "forge_connection", connID, map[string]any{
+	oauthMeta := map[string]any{
 		"provider": pending.Provider, "kind": "oauth_app", "oauth_app_id": record.ID,
-		"bot_identity": pending.BotIdentity, "webhook_base_url": conn.WebhookBaseURL,
-	})
+		"bot_identity": pending.BotIdentity,
+	}
+	forgeConnectionPinAudit(conn).put(oauthMeta, nil)
+	s.auditTenant(r, pending.TenantID, "forge.connection.created", "forge_connection", connID, oauthMeta)
 	target := pending.NextURL
 	if target == "" {
 		target = deeplink.Path("/teams/" + pending.TenantID)
@@ -608,6 +640,10 @@ func (s *Server) handleForgeGitHubAppCallback(w http.ResponseWriter, r *http.Req
 		return
 	}
 	base := forge.DefaultBaseURL(forge.ProviderGitHub)
+	// Every App-signed call of this callback (ownership check, installation
+	// read, first mint) reaches github.com only, like the connection it
+	// creates.
+	appHTTP := s.forgeConnectionEgressClient(forge.Connection{ID: "pending github-app install", Provider: forge.ProviderGitHub, ForgeBaseURL: base})
 
 	// Installation-ownership check (IDOR guard). installation_id is an
 	// enumerable integer taken verbatim from the callback URL; the signed
@@ -623,7 +659,7 @@ func (s *Server) handleForgeGitHubAppCallback(w http.ResponseWriter, r *http.Req
 	if shared {
 		if cfg.UserAuthConfigured() {
 			code := r.URL.Query().Get("code")
-			if verr := forgegithub.VerifyInstallationOwnership(r.Context(), s.forgeHTTPClient(), base, cfg, code, installationID); verr != nil {
+			if verr := forgegithub.VerifyInstallationOwnership(r.Context(), appHTTP, base, cfg, code, installationID); verr != nil {
 				if errors.Is(verr, forgegithub.ErrInstallationNotOwned) {
 					httpError(w, http.StatusForbidden, "installation is not owned by the authorizing user")
 					return
@@ -658,7 +694,7 @@ func (s *Server) handleForgeGitHubAppCallback(w http.ResponseWriter, r *http.Req
 	// Best-effort: an unknown grant set falls back to the historical baseline.
 	var granted map[string]string
 	var installAccount string
-	if inst, ierr := forgegithub.InstallationInfo(r.Context(), s.forgeHTTPClient(),
+	if inst, ierr := forgegithub.InstallationInfo(r.Context(), appHTTP,
 		forgegithub.APIBaseFor(base), cfg, installationID, now); ierr == nil {
 		granted = inst.Permissions
 		installAccount = inst.Login
@@ -692,7 +728,7 @@ func (s *Server) handleForgeGitHubAppCallback(w http.ResponseWriter, r *http.Req
 	if watchOnly {
 		runtimePerms = forgegithub.SecurityReadInstallationPermissions()
 	}
-	tok, exp, err := forgegithub.MintInstallationToken(r.Context(), s.forgeHTTPClient(), forgegithub.APIBaseFor(base), cfg, installationID, now,
+	tok, exp, err := forgegithub.MintInstallationToken(r.Context(), appHTTP, forgegithub.APIBaseFor(base), cfg, installationID, now,
 		&forgegithub.InstallationTokenOptions{Permissions: runtimePerms})
 	if err != nil {
 		httpError(w, http.StatusBadGateway, "could not mint installation token: %v", err)
@@ -725,7 +761,9 @@ func (s *Server) handleForgeGitHubAppCallback(w http.ResponseWriter, r *http.Req
 		httpError(w, http.StatusInternalServerError, "persist connection: %v", err)
 		return
 	}
-	s.auditTenant(r, pending.TenantID, "forge.connection.created", "forge_connection", connID, map[string]any{"provider": "github", "kind": "github_app"})
+	appMeta := map[string]any{"provider": "github", "kind": "github_app"}
+	forgeConnectionPinAudit(conn).put(appMeta, nil)
+	s.auditTenant(r, pending.TenantID, "forge.connection.created", "forge_connection", connID, appMeta)
 	target := pending.NextURL
 	if target == "" {
 		target = deeplink.Path("/teams/" + pending.TenantID)

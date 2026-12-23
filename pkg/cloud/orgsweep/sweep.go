@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/arketov/iterion/pkg/credpool"
+	"github.com/arketov/iterion/pkg/runpolicy"
 	"os"
 	"regexp"
 	"strconv"
@@ -44,6 +45,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"github.com/arketov/iterion/pkg/auth/mfa"
 	"github.com/arketov/iterion/pkg/identity"
 	"github.com/arketov/iterion/pkg/lease"
 	"github.com/arketov/iterion/pkg/log"
@@ -134,14 +136,19 @@ var orgScopedCollections = []string{
 // the reason here is how the next reader knows the loops above are not where
 // to look.
 var purgedByBespokeFilter = map[string]string{
-	"run_data_v1_seq":         "tenant encoded in _id.tenant_id, including retired/orphan births",
-	"oauth_credentials":       "keyed by an owner in its own namespace (secrets.OrgOwnerKey / OrgTierOwnerKey), not by a tenant id",
-	"llm_routing_policies":    "composite _id (\"team:<id>\" / \"org:<id>\"), ADR-121 delivery 2",
-	"price_feeds":             "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
-	"price_feed_state":        "composite _id (\"platform/<feed>\" / \"<scope>:<id>/<feed>\"), purged by the org: and team: scope prefixes, ADR-163 — the platform feeds' states stay",
-	"pool_attachments":        "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-164 — the platform doc is NOT an org row and stays",
-	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\"), purged by the id-prefix alternation",
-	"schedule_launch_intents": "the tenant rides the embedded schedule document (schedule.tenant_id), not a top-level field",
+	mfa.PoliciesCollection:     "MFA policies keyed by org:<id> and team:<id>, leaving platform",
+	mfa.RevisionsCollection:    "MFA history keyed by sequence, with the scope key in change._id",
+	mfa.PolicyFencesCollection: "MFA scope fences by exact key, leaving global coordination rows",
+	mfa.TimelinesCollection:    "remove only this org's deadlines, holds and notices from each surviving account",
+	"run_data_v1_seq":          "tenant encoded in _id.tenant_id, including retired/orphan births",
+	"oauth_credentials":        "keyed by an owner in its own namespace (secrets.OrgOwnerKey / OrgTierOwnerKey), not by a tenant id",
+	"llm_routing_policies":     "composite _id (\"team:<id>\" / \"org:<id>\"), ADR-121 delivery 2",
+	"price_feeds":              "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
+	"price_feed_state":         "composite _id (\"platform/<feed>\" / \"<scope>:<id>/<feed>\"), purged by the org: and team: scope prefixes, ADR-163 — the platform feeds' states stay",
+	"pool_attachments":         "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-164 — the platform doc is NOT an org row and stays",
+	"run_policies":             "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-183 — the platform doc is NOT an org row and stays",
+	"org_usage":                "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\", \"team|<id>|<team>|<month>\"), purged by the id-prefix alternation",
+	"schedule_launch_intents":  "the tenant rides the embedded schedule document (schedule.tenant_id), not a top-level field",
 }
 
 // purgedByCascade name the identity records the auth-service cascade removes
@@ -168,19 +175,31 @@ var notPurged = map[string]string{
 	"users":      "the user rows: a user outlives the org and may be re-invited; account erasure is its own explicit gesture",
 	"oidc_links": "a user's SSO identity links, kept with the user row they belong to",
 	// Credentials of a USER, who outlives the org (they may hold others).
-	"sessions":            "a user's refresh sessions: the user outlives the org",
-	"session_revocations": "revocation markers of a user's sessions, TTL-reaped",
-	"password_resets":     "a user's reset tokens, TTL-reaped",
-	"oidc_states":         "in-flight OIDC states, TTL-reaped, carry no tenant",
-	"ws_tickets":          "single-use WebSocket tickets, TTL-reaped",
-	"desktop_sso_tickets": "single-use desktop SSO tickets, TTL-reaped",
-	"oauth_pending":       "in-flight OAuth authorizations, TTL-reaped; the sealed result lands in oauth_credentials, which IS purged",
+	"sessions":             "a user's refresh sessions: the user outlives the org",
+	"credential_acts":      "short-lived account mutation records, removed on account erasure",
+	"mfa_factors":          "account authenticators, removed on account erasure",
+	"mfa_recovery_batches": "account recovery digests, removed on account erasure",
+	"mfa_enrollments":      "pending account enrolments, consumed or expired",
+	"mfa_challenges":       "pending account proofs, consumed or expired",
+	"mfa_provider_trust":   "provider history survives removal of a provider",
+	"mfa_role_snapshots":   "first records claim snapshot across all accounts",
+	"session_revocations":  "revocation markers of a user's sessions, TTL-reaped",
+	"password_resets":      "a user's reset tokens, TTL-reaped",
+	"email_changes":        "a user's pending address change, TTL-reaped; the account's erasure deletes it",
+	"oidc_states":          "in-flight OIDC states, TTL-reaped, carry no tenant",
+	"ws_tickets":           "single-use WebSocket tickets, TTL-reaped",
+	"desktop_sso_tickets":  "single-use desktop SSO tickets, TTL-reaped",
+	"oauth_pending":        "in-flight OAuth authorizations, TTL-reaped; the sealed result lands in oauth_credentials, which IS purged",
 	// Deployment-wide records with no tenant dimension.
 	"leases":             "deployment-wide coordination leases keyed by resource name, expiry-reaped",
 	"usage_windows":      "per-credential provider readings keyed by the credential, not the tenant; the credential itself is purged",
 	"cred_slots":         "the hard run-admission ledger, one row per credential fingerprint or shared capacity subject (gw:<host>, ADR-167), shared across tenants; a deleted org's runs leave its holders as the reconcile pulls a holder whose run document is gone",
+	"ir_copies":          "the platform-wide IR copy ledger keyed by content id (ADR-186), carries no tenant; a deleted org's runs lose their IR objects with the run (DeleteRunIR), and the reaper forgets their records once due",
 	"platform_settings":  "the deployment's own settings record",
 	"sent_notifications": "idempotency claims keyed by notification key, TTL-reaped, carry no tenant",
+	"schema_migrations":  "the platform-wide data-migration ledger, one row per migration step (pkg/migrate), carries no tenant",
+	"secrets_key_checks": "the live servers' key-ring check values, one row per server process, TTL-reaped; carries no tenant (pkg/secrets/keyagreement)",
+	"secrets_key_pins":   "the key id pins, one row per secrets key id, never deleted; carries no tenant (pkg/secrets/keyagreement)",
 	// Uploads a launch form staged and no run claimed yet: the staging sweep
 	// of every replica removes the bytes THEN the record within the TTL. A
 	// tenant-filtered purge of the records would orphan the bytes under
@@ -192,17 +211,18 @@ var notPurged = map[string]string{
 // invitations, the org). Satisfied by auth.Service.DeleteOrgCascade.
 type Cascade func(ctx context.Context, orgID string) error
 
-// RunStore is the slice of the run store the purge needs: enumerate the live
-// runs of the tenant the context carries, load one to judge it deletable
+// RunStore is what the purge needs of the run store: enumerate the live runs
+// of the tenant the context carries, read one to judge it deletable
 // (store.RunDeletable), and delete one with every blob it owns (the six S3
 // key spaces keyed by run id — artifacts, attachments, tools, IR and its
-// bundle snapshots, sessions, run files — then its Mongo side tables).
-// Satisfied by the cloud store (pkg/store/mongo); every call is made under
-// store.WithTenant.
+// bundle snapshots, sessions, run files — then its Mongo side tables). The
+// read door (store.ObserveRunFrom) reads a run through the store itself
+// (store.RunStore: it observes the header before the load), so the purge's
+// listing is all the slice adds. Satisfied by the cloud store
+// (pkg/store/mongo); every call is made under store.WithTenant.
 type RunStore interface {
 	ListRunIDsForPurge(ctx context.Context) ([]string, error)
-	LoadRun(ctx context.Context, id string) (*store.Run, error)
-	DeleteRun(ctx context.Context, id string) error
+	store.RunStore
 }
 
 // RunBatchEnv names the operator dial behind Purger.RunBatch.
@@ -434,6 +454,18 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 				bson.Regex{Pattern: "^" + regexp.QuoteMeta("bot:"+tm.ID+"/")},
 			}}})
 	}
+	// The run-policy levels (ADR-183): the pool attachments' composite-id
+	// shape — the org doc, each team's doc, each team's bot docs by prefix.
+	// The PLATFORM doc is the deployment's own and stays.
+	deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+		bson.M{"_id": runpolicy.OrgScopeID(orgID)})
+	for _, tm := range teams {
+		deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+			bson.M{"_id": bson.M{"$in": bson.A{
+				runpolicy.TeamScopeID(tm.ID),
+				bson.Regex{Pattern: "^" + regexp.QuoteMeta(runpolicy.BotScopeID(tm.ID, ""))},
+			}}})
+	}
 	// A launch intent carries its tenant INSIDE the schedule it embeds
 	// (cloudsched.LaunchIntent.Schedule), so neither loop above reaches it —
 	// and an intent is a pending LAUNCH: left behind, it names a schedule of
@@ -452,11 +484,12 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	for _, coll := range orgScopedCollections {
 		deleted += deleteRows(ctx, coll, orgFilter)
 	}
-	// org_usage holds TWO composite _id kinds, both second-segmented on the
-	// metering id: "org|<orgID>|<month>" (the org's own budget) and
+	// org_usage holds THREE composite _id kinds, all second-segmented on
+	// the org id: "org|<orgID>|<month>" (the org's own budget),
 	// "forkauthor|<orgID>|<provider>|<authorID>|<month>" (one outside
-	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject).
-	// Both KINDS are purged for an org id. What is NOT reached either way is
+	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject)
+	// and "team|<orgID>|<teamID>|<month>" (one team's ceiling counter —
+	// orgusage.TeamSubject). Every KIND is purged for an org id. What is NOT reached either way is
 	// a row whose second segment is a TEAM id — gateMonthlyCaps falls back to
 	// the team when the org cannot be resolved, PurgeOrg is only ever called
 	// with an org id, and org_usage is not in teamScopedCollections. That
@@ -464,9 +497,22 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	// TTL; it is named here rather than left for the next reader to discover.
 	// A new kind added to this collection has to be added to the alternation.
 	deleted += deleteRows(ctx, "org_usage",
-		bson.M{"_id": bson.M{"$regex": "^(org|forkauthor)\\|" + regexp.QuoteMeta(orgID) + "\\|"}})
+		bson.M{"_id": bson.M{"$regex": orgUsagePurgePattern(orgID)}})
 	if sweepErr != nil {
 		return deleted, sweepErr
+	}
+	if err := ctx.Err(); err != nil {
+		return deleted, err
+	}
+	// Keep every team id available until the entire policy purge succeeds.
+	// A partial failure (including a timeline update after deleting the
+	// policy rows) can then replay the same exact scope keys next sweep.
+	keys := []string{mfa.ScopeForOrg(orgID).PolicyKey()}
+	for _, team := range teams {
+		keys = append(keys, mfa.ScopeForTeam(orgID, team.ID).PolicyKey())
+	}
+	if err := mfa.NewMongoStore(p.DB).PurgePolicies(ctx, keys); err != nil {
+		return deleted, fmt.Errorf("orgsweep: purge MFA policies for org %s: %w", orgID, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return deleted, err
@@ -552,12 +598,16 @@ func (p *Purger) purgeRuns(ctx context.Context, org identity.Org, teams []identi
 
 // deleteRun deletes one run of the tenant tctx carries, through the one
 // lifecycle guard every delete authority crosses (store.RunDeletable): a run
-// that is not terminal is refused with ErrRunNotDeletable. A run gone since
-// the listing is no failure: it reports gone=false, nil.
+// that is not terminal is refused with ErrRunNotDeletable. The run is read
+// through the read door (store.ObserveRunFrom) and deleted under the binding
+// that read observed: the delete removes the run that was judged deletable,
+// and refuses a successor born under the same ID. A run the store reports
+// gone, on either side of the judgment (ErrRunNotFound, ErrRunDeleted), is no
+// failure: the step reports gone=false, nil.
 func (p *Purger) deleteRun(tctx context.Context, id string) (gone bool, err error) {
-	r, err := p.Runs.LoadRun(tctx, id)
+	bound, r, err := store.ObserveRunFrom(tctx, p.Runs, id)
 	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
+		if errors.Is(err, store.ErrRunNotFound) || errors.Is(err, store.ErrRunDeleted) {
 			return false, nil
 		}
 		return false, fmt.Errorf("load: %w", err)
@@ -565,7 +615,10 @@ func (p *Purger) deleteRun(tctx context.Context, id string) (gone bool, err erro
 	if err := store.RunDeletable(r); err != nil {
 		return false, err
 	}
-	if err := p.Runs.DeleteRun(tctx, id); err != nil {
+	if err := p.Runs.DeleteRun(bound, id); err != nil {
+		if errors.Is(err, store.ErrRunNotFound) || errors.Is(err, store.ErrRunDeleted) {
+			return false, nil
+		}
 		return false, err
 	}
 	return true, nil
@@ -708,4 +761,10 @@ func nextRun(now time.Time, hourUTC int) time.Time {
 		next = next.Add(24 * time.Hour)
 	}
 	return next
+}
+
+// orgUsagePurgePattern is the org_usage _id filter of one org's purge:
+// every subject kind whose second segment is the org id.
+func orgUsagePurgePattern(orgID string) string {
+	return "^(org|forkauthor|team)\\|" + regexp.QuoteMeta(orgID) + "\\|"
 }

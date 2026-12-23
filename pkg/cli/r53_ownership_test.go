@@ -2,8 +2,10 @@ package cli_test
 
 import (
 	"context"
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,9 +26,7 @@ func (e *r53ExternalExecutor) Close() error {
 }
 func r53ResumeOwnership(t *testing.T, external bool) {
 	if !external {
-		if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-			t.Skip("incarnation admission remains disabled")
-		}
+		storetest.RequireIncarnation(t)
 	}
 	hermeticSandbox(t)
 	ctx := context.Background()
@@ -82,7 +82,7 @@ func r53ResumeOwnership(t *testing.T, external bool) {
 		return n
 	}
 	before := count()
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	opts := cli.ResumeOptions{RunID: r.ID, StoreDir: sd}
 	custom := &r53ExternalExecutor{}
 	if external {

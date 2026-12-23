@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { GripVertical, MoreVertical } from "lucide-react";
 
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -52,8 +52,10 @@ interface ColumnProps {
   // are still draggable, but the user gets a clear "nothing will pick
   // these up" signal.
   dimmed?: boolean;
-  // Column-management callbacks (operator-only). Absent for the synthetic
+  // Header-menu callbacks (operator-only). Absent for the synthetic
   // "__unmapped__" column, which renders no header menu / drag handle.
+  // onCreateCard opens the New issue dialog on this column.
+  onCreateCard?: (name: string) => void;
   onEditColumn?: (name: string) => void;
   onDeleteColumn?: (name: string) => void;
   // onMoveColumn nudges a column one slot left/right (keyboard-free reorder).
@@ -86,12 +88,16 @@ export function Column({
   onRestartFresh,
   onOpenRun,
   dimmed,
+  onCreateCard,
   onEditColumn,
   onDeleteColumn,
   onMoveColumn,
   onReorderColumn,
 }: ColumnProps) {
   const [dragOver, setDragOver] = useState(false);
+  // Set by the menu item that opens a dialog: the dialog focuses its own field,
+  // and the closing menu must not pull the focus back behind it.
+  const focusHandedOver = useRef(false);
   const manageable = name !== "__unmapped__";
   const selCount = issues.reduce((n, i) => n + (selectedIds.has(i.id) ? 1 : 0), 0);
   const allSelected = issues.length > 0 && selCount === issues.length;
@@ -198,7 +204,7 @@ export function Column({
               <span className="sr-only">terminal column</span>
             </>
           )}
-          {manageable && (onEditColumn || onDeleteColumn || onMoveColumn) && (
+          {manageable && (onEditColumn || onDeleteColumn || onMoveColumn || onCreateCard) && (
             <Popover
               align="end"
               trigger={
@@ -216,8 +222,26 @@ export function Column({
                 </IconButton>
               }
               contentClassName="p-1 min-w-40 text-xs"
+              onCloseAutoFocus={(e) => {
+                if (focusHandedOver.current) e.preventDefault();
+                focusHandedOver.current = false;
+              }}
             >
               <div className="flex flex-col">
+                {onCreateCard && (
+                  <PopoverClose asChild>
+                    <button
+                      type="button"
+                      className="text-left px-2 py-1.5 rounded hover:bg-surface-2 text-fg-default"
+                      onClick={() => {
+                        focusHandedOver.current = true;
+                        onCreateCard(name);
+                      }}
+                    >
+                      New issue here…
+                    </button>
+                  </PopoverClose>
+                )}
                 {onEditColumn && (
                   <PopoverClose asChild>
                     <button

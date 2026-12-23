@@ -836,6 +836,8 @@ func (s *Service) RestoreWorkspaceSnapshot(ctx context.Context, runID, snapshotI
 		if !claimed {
 			return nil, fmt.Errorf("%w: status changed under us — reload and retry", ErrRewindNotRewindable)
 		}
+		// Point 3: parked at cancelled with no process behind it.
+		s.recordEpisode(run.ID)
 		return s.restoreBanked(run, snapshotID)
 	}
 	return nil, fmt.Errorf("%w: %s — stop the run before restoring its workspace", ErrRewindNotRewindable, run.Status)

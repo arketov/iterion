@@ -1382,7 +1382,18 @@ func (d *boardDispatcher) reapOne(ctx context.Context, cand boardmongo.ExpiredCa
 	case dispatcher.StuckComplete:
 		filed = d.fileReapedCard(ctx, cand, card, d.doneState, tok, tracker.ReasonRunFinished)
 	case dispatcher.StuckFail:
-		filed = d.fileReapedCard(ctx, cand, card, d.blockedState, tok, tracker.ReasonRunFailed)
+		// A terminal failure carries the run's descriptive verdict: the
+		// living owner would have filed it blocked, so its chain fires. A
+		// failed_resumable run (settled on a fleet verdict) is filed by the
+		// machine alone — the living owner files nothing for it (the
+		// continuable arm) and the fork-adoption sweep files it under the
+		// watchdog reason — so "" (the reaper marker derives watchdog): no
+		// downstream chain fires on this filing.
+		reason := tracker.ReasonRunFailed
+		if run.Status == store.RunStatusFailedResumable {
+			reason = ""
+		}
+		filed = d.fileReapedCard(ctx, cand, card, d.blockedState, tok, reason)
 	case dispatcher.StuckGiveUp:
 		filed = d.giveUpReapedCard(ctx, cand, card, tok, dec.Reason)
 	case dispatcher.StuckRepark, dispatcher.StuckReleaseOnly:
@@ -1661,6 +1672,14 @@ const (
 	boardKeyOverridesKey    = "__iterion_key_overrides"
 	boardSecretOverridesKey = "__iterion_secret_overrides"
 	boardWebhookIDKey       = "__iterion_webhook_id"
+	// boardOwnVarsKey marks a card whose BotArgs carry the invocation's own
+	// context vars (a spine card, ADR-172 §6): its launch skips the
+	// integration's cfg.LaunchVars — on a spine-routed config the manifest
+	// union, a cross-bot leak — and keeps the live operator layer. The
+	// marker is reserved (native.ReservedLaunchArgs), so no client board
+	// write can set it, and lifted at launch (liftBoardLaunchContext), so it
+	// never reaches the run as a launch var.
+	boardOwnVarsKey = "__iterion_own_vars"
 	// boardProjectPathKey carries the forge slug the card's repo belongs to
 	// (the webhook payload's own project path, stamped by ensureBoardCard).
 	// It is the run's ProjectPath — the identity pkg/credusage meters and
@@ -1683,6 +1702,10 @@ type boardLaunchContext struct {
 	KeyOverrides    map[string]string
 	SecretOverrides map[string]string
 	WebhookID       string
+	// OwnVars is the lifted boardOwnVarsKey marker: the card carries the
+	// invocation's own context vars, so its launch skips the integration's
+	// cfg.LaunchVars and keeps the live operator layer (ADR-172 §6).
+	OwnVars bool
 }
 
 // cardLaunchPolicyLayers reads the LAUNCH-POLICY layers of the integration a
@@ -1749,6 +1772,16 @@ func retryLayerPolicy(cfg webhooks.Config) *retrypolicy.Policy {
 	return &p
 }
 
+// boardCloneForgeProvider is the forge provider a carded run's clone
+// credential is bound under: the card's integration's, "" when the card
+// names none.
+func boardCloneForgeProvider(integration *webhooks.Config) string {
+	if integration == nil {
+		return ""
+	}
+	return webhookCloneForgeProvider(integration.Provider)
+}
+
 // boardCardRepoIdentity derives the repository identity a carded run is
 // metered and bounded by (#2371, D33): the slug the launch's spend counts
 // against and the per-repo quota reads. integration is the card's own
@@ -1775,17 +1808,13 @@ func boardCardRepoIdentity(integration *webhooks.Config, lc boardLaunchContext) 
 		return ""
 	}
 	if lc.RepoURL != "" {
-		base := strings.TrimSuffix(forge.CanonicalBaseURL(forge.Provider(integration.Provider), integration.ForgeBaseURL), "/")
-		if strings.HasPrefix(lc.RepoURL, base+"/") {
-			// The same canonicalisation whatever the URL's spelling: a
-			// "…/widgets.git/" tail that kept its own trim would split the
-			// quota key and launch the over-quota repository under a key
-			// no ceiling aims at. Fixed point + any-case suffix, and the
-			// slug's own case folds at the reads (see CanonicalRepoSlug) —
-			// the same contract the REST lane stamps under.
-			return forge.CanonicalRepoSlug(strings.TrimPrefix(lc.RepoURL, base+"/"))
-		}
-		return forge.ProjectPathFromCloneURL(lc.RepoURL)
+		// The same canonicalisation whatever the URL's spelling: a
+		// "…/widgets.git/" tail that kept its own trim would split the quota
+		// key and launch the over-quota repository under a key no ceiling
+		// aims at. Fixed point + any-case suffix, and the slug's own case
+		// folds at the reads (see CanonicalRepoSlug) — the derivation the
+		// REST and scheduled lanes stamp under.
+		return forge.ProjectPathOnBase(forge.CanonicalBaseURL(forge.Provider(integration.Provider), integration.ForgeBaseURL), lc.RepoURL)
 	}
 	return stamp
 }
@@ -1801,6 +1830,7 @@ func liftBoardLaunchContext(botArgs map[string]string) (boardLaunchContext, erro
 		RepoRef:     botArgs[boardRepoRefKey],
 		ProjectPath: botArgs[boardProjectPathKey],
 		WebhookID:   botArgs[boardWebhookIDKey],
+		OwnVars:     botArgs[boardOwnVarsKey] == "1",
 	}
 	if blob := botArgs[boardKeyOverridesKey]; blob != "" {
 		if err := json.Unmarshal([]byte(blob), &lc.KeyOverrides); err != nil {
@@ -1815,7 +1845,7 @@ func liftBoardLaunchContext(botArgs map[string]string) (boardLaunchContext, erro
 	lc.Vars = make(map[string]string, len(botArgs))
 	for k, v := range botArgs {
 		switch k {
-		case boardRepoURLKey, boardRepoRefKey, boardProjectPathKey, boardKeyOverridesKey, boardSecretOverridesKey, boardWebhookIDKey:
+		case boardRepoURLKey, boardRepoRefKey, boardProjectPathKey, boardKeyOverridesKey, boardSecretOverridesKey, boardWebhookIDKey, boardOwnVarsKey:
 			continue
 		}
 		lc.Vars[k] = v
@@ -2010,10 +2040,11 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 	}
 	// The integration's var layers reach the carded run as they reach the
 	// direct lane (#2665 item 1): operator layer over the card's bot_args
-	// over launch_vars, the operator's names trusted for the routing gate.
+	// over launch_vars — unless the card carries its own invocation vars
+	// (lc.OwnVars, the spine's marker), and cfg.LaunchVars is then skipped.
 	var trustedVars []string
 	if integration != nil {
-		lc.Vars, trustedVars = applyCardIntegrationVarLayers(lc.Vars, *integration, func(format string, args ...any) {
+		lc.Vars, trustedVars = applyCardIntegrationVarLayers(lc.Vars, *integration, lc.OwnVars, func(format string, args ...any) {
 			if s.logger != nil {
 				s.logger.Warn("board dispatcher: card "+iss.ID+": "+format, args...)
 			}
@@ -2040,8 +2071,13 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 	if err == nil {
 		lc.Vars, minted, err = s.applyPRLaunchContext(ctx, tenant, "", iss.Bot, lc.Vars, nil)
 	}
+	// A card naming no pull request gets the repo read grant of its
+	// repository on the integration it names, for a bot declaring a run read.
+	if err == nil && minted == "" && integration != nil {
+		lc.Vars, minted, err = s.injectRepoGrant(ctx, tenant, "", iss.Bot, hostOfURL(integration.ForgeBaseURL), boardCardRepoIdentity(integration, lc), lc.Vars, nil, store.RunTrustDefault)
+	}
 	if err != nil {
-		if errors.Is(err, errPRLaunchForkGuard) || errors.Is(err, errForgePublishGrantTenant) {
+		if errors.Is(err, errPRLaunchForkGuard) || errors.Is(err, errForgePublishGrantTenant) || errors.Is(err, errGateContextNotPinned) {
 			return fmt.Errorf("card %s: %w", iss.ID, err)
 		}
 		return &launchRefusal{cardID: iss.ID, cause: err}
@@ -2065,6 +2101,8 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 		RefuseUndecidedRoutingFields: true,
 		RepoURL:                      lc.RepoURL,
 		RepoRef:                      lc.RepoRef,
+		// The forge of the integration the card names, when it names one.
+		CloneForgeProvider: boardCloneForgeProvider(integration),
 		// ProjectPath is what the runner's spend meter reads back off the
 		// run document (repoForSpend): stamping it here is what CHARGES the
 		// board run to its repository, and the gate subject below is what
@@ -2111,7 +2149,7 @@ func (s *Server) processBoardCard(ctx context.Context, tenant string, iss native
 		s.revokeUnlaunchedGrant(minted)
 		return &launchRefusal{cardID: iss.ID, cause: deny.err()}
 	}
-	res, err := s.launchRun(ctx, systemLaunch(boardDispatcherActor), spec)
+	res, err := s.launchRun(ctx, systemLaunch(boardDispatcherActor).pushing(gitPushLaneBoard, lb.Manifest), spec)
 	if err != nil {
 		// The fact travels on the error (RunPersistedError, or a queue
 		// publish that landed and then reported failure — the publisher

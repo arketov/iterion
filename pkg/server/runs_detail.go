@@ -73,7 +73,12 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		attachRunViewer(r, snap)
-		s.writeJSONFor(w, r, snap)
+		view, err := s.runSnapshotView(r, snap)
+		if err != nil {
+			s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+			return
+		}
+		s.writeJSONFor(w, r, view)
 		return
 	}
 	// A request whose expected birth runOriginGate admitted reads under that
@@ -108,7 +113,12 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	}
 	attachRunViewer(r, snap)
 	s.enrichRunLOC(r.Context(), &snap.Run)
-	s.writeJSONFor(w, r, snap)
+	view, err := s.runSnapshotView(r, snap)
+	if err != nil {
+		s.httpErrorFor(w, r, http.StatusInternalServerError, "%v", err)
+		return
+	}
+	s.writeJSONFor(w, r, view)
 }
 
 // handleListRunChildren returns the shard/child subtree of a run — every
@@ -162,7 +172,11 @@ func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
 		if events == nil {
 			events = []*store.Event{}
 		}
-		s.writeJSONFor(w, r, map[string]any{"events": events})
+		load := func() (*store.Run, error) {
+			_, run, err := store.ObserveRun(r.Context(), xs, id)
+			return run, err
+		}
+		s.writeJSONFor(w, r, map[string]any{"events": s.runEventsView(r, id, load, events)})
 		return
 	}
 	// Bound to the admitted origin like handleGetRun: a successor's events
@@ -183,7 +197,11 @@ func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []*store.Event{}
 	}
-	s.writeJSONFor(w, r, map[string]any{"events": events})
+	load := func() (*store.Run, error) {
+		_, run, err := store.ObserveRun(ctx, s.runs.RunStore(), id)
+		return run, err
+	}
+	s.writeJSONFor(w, r, map[string]any{"events": s.runEventsView(r, id, load, events)})
 }
 
 // handleGetRunDiagnostic serves the common, versioned operator projection.
@@ -210,7 +228,11 @@ func (s *Server) handleGetRunDiagnostic(w http.ResponseWriter, r *http.Request) 
 			s.httpErrorFor(w, r, status, "load diagnostic from cross-store: %v", err)
 			return
 		}
-		s.writeJSONFor(w, r, diagnostic)
+		load := func() (*store.Run, error) {
+			_, run, err := store.ObserveRun(r.Context(), xs, id)
+			return run, err
+		}
+		s.writeJSONFor(w, r, s.runDiagnosticView(r, id, load, diagnostic))
 		return
 	}
 	diagnostic, err := runview.BuildDiagnostic(r.Context(), s.runs.RunStore(), id)
@@ -224,7 +246,11 @@ func (s *Server) handleGetRunDiagnostic(w http.ResponseWriter, r *http.Request) 
 		s.httpErrorFor(w, r, status, "load diagnostic: %v", err)
 		return
 	}
-	s.writeJSONFor(w, r, diagnostic)
+	load := func() (*store.Run, error) {
+		_, run, err := store.ObserveRun(r.Context(), s.runs.RunStore(), id)
+		return run, err
+	}
+	s.writeJSONFor(w, r, s.runDiagnosticView(r, id, load, diagnostic))
 }
 
 func (s *Server) handleGetRunWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -275,6 +301,12 @@ func (s *Server) runWorkflowError(w http.ResponseWriter, r *http.Request, err er
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		s.writeJSONFor(w, r, missing)
+		return
+	}
+	if errors.Is(err, store.ErrRunDeleted) {
+		// 410, as the run's snapshot answers: the run existed and its
+		// deletion has begun.
+		s.httpErrorFor(w, r, http.StatusGone, "run was deleted")
 		return
 	}
 	if errors.Is(err, store.ErrRunNotFound) {

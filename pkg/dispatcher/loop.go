@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/activeclock"
 	"github.com/arketov/iterion/pkg/botregistry"
 	"github.com/arketov/iterion/pkg/clock"
 	"github.com/arketov/iterion/pkg/dispatcher/tracker"
@@ -212,7 +213,9 @@ func (c *Dispatcher) reconcileStalled(ctx context.Context, cfg *Config) {
 		// LastEventAt and the synchronously-updated atomic heartbeat.
 		// The atomic prevents false stall when cmdEvents are queued
 		// in c.cmds behind a slow tick (was a 2026-05-21 dogfood bug).
-		if now.Sub(r.lastEventTime()) <= timeout {
+		// A silence that spans a host sleep counts from the wake: a laptop
+		// that slept overnight is not a stalled run (activeclock).
+		if activeclock.SilenceSince(r.lastEventTime(), now) <= timeout {
 			continue
 		}
 		rows = append(rows, stalledRow{id, r})
@@ -443,7 +446,7 @@ func (c *Dispatcher) dispatch(ctx context.Context, iss tracker.Issue) {
 	// bot/assignee always wins — the router only touches fully-unassigned issues.
 	// The router therefore OUTRANKS require_assignee: it names a bot before
 	// refuseWithoutBot runs, so with the router on an unassigned card is never
-	// refused for want of an assignee (docs/adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+	// refused for want of an assignee (docs/adr/179-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
 	if cfg.TicketRouter.Enabled && iss.Bot == "" && iss.Assignee == "" {
 		bot, ok := c.routeUnassignedIssue(ctx, cfg, iss)
 		if !ok {
@@ -1488,7 +1491,7 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 				// The workspace stays seed-pending: the next attempt recreates
 				// it and runs after_create again (CreateForDispatch).
 				entry.neverStarted.Store(true)
-				c.postFinished(entry.IssueID, fmt.Errorf("after_create hook: %w", err))
+				c.finishAttempt(entry, fmt.Errorf("after_create hook: %w", err))
 				return
 			}
 		}
@@ -1497,13 +1500,13 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 		// directory it worked in as an unseeded leftover.
 		if err := c.workspaces.ClearSeedPending(entry.IssueID, entry.WorkspaceGeneration); err != nil {
 			entry.neverStarted.Store(true)
-			c.postFinished(entry.IssueID, fmt.Errorf("after_create: record the workspace as seeded: %w", err))
+			c.finishAttempt(entry, fmt.Errorf("after_create: record the workspace as seeded: %w", err))
 			return
 		}
 	}
 	if err := hooks.BeforeRun.Run(ctx, c.logger, "before_run", entry.WorkspacePath, env); err != nil {
 		entry.neverStarted.Store(true)
-		c.postFinished(entry.IssueID, fmt.Errorf("before_run hook: %w", err))
+		c.finishAttempt(entry, fmt.Errorf("before_run hook: %w", err))
 		return
 	}
 
@@ -1517,6 +1520,12 @@ func (c *Dispatcher) runWorker(ctx context.Context, entry *runningEntry, created
 	c.stampLastRun(entry.IssueID, entry)
 
 	dispatchErr := c.currentRunner().Dispatch(ctx, spec)
+
+	// Point 4: the engine has returned and written the run's status. The
+	// episode is recorded on the card now, on this worker goroutine, before the
+	// actor hears the attempt ended and decides the card's fate (the comment
+	// lands before the column change), and before any hook below delays it.
+	c.recordEpisode(entry.RunID)
 
 	// after_run is best-effort: log failures but don't override the
 	// dispatch result.

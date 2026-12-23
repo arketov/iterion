@@ -3,8 +3,10 @@ package cli_test
 import (
 	"context"
 	"fmt"
+	"github.com/arketov/iterion/internal/clitest"
 	"github.com/arketov/iterion/pkg/cli"
 	"github.com/arketov/iterion/pkg/store"
+	"github.com/arketov/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +20,7 @@ func TestReviewR53CLIPersistsOriginalLog(t *testing.T) {
 				t.Run(fmt.Sprintf("p%d/f%d/resume%v", protocol, format, resume), func(t *testing.T) {
 					hermeticSandbox(t)
 					if protocol == 1 {
-						if e := store.RequireRunDataStorage(protocol); e != nil {
-							t.Skip("admission OFF")
-						}
+						storetest.RequireIncarnation(t)
 					}
 					ctx := store.WithIdentity(context.Background(), "log-team", "log-owner")
 					d := t.TempDir()
@@ -69,7 +69,7 @@ workflow main:
 					if _, e = os.Stat(logPath); !os.IsNotExist(e) {
 						t.Fatal("fixture has preexisting log", e)
 					}
-					p, _ := newTestPrinter(cli.OutputHuman)
+					p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 					if resume {
 						r.Status = store.RunStatusPausedOperator
 						r.Checkpoint = &store.Checkpoint{NodeID: "r53_log_marker"}

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	codexsdk "github.com/ethpandaops/codex-agent-sdk-go"
 	"github.com/arketov/iterion/pkg/backend/delegate/pisdk"
 	"github.com/arketov/iterion/pkg/backend/secretguard"
 	iterlog "github.com/arketov/iterion/pkg/log"
-	codexsdk "github.com/ethpandaops/codex-agent-sdk-go"
 )
 
 // The delegate backends quote third-party and model text into the run's log

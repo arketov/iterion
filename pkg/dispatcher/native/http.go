@@ -23,6 +23,13 @@ type BoardAPI struct {
 	// mode it extracts the team from the path/identity and returns
 	// CloudBoardFor(team); the membership gate lives in the mount wrapper.
 	Resolve func(r *http.Request) (BoardStore, error)
+
+	// CommentAuthor, when set, names the author of a comment posted through
+	// POST /issues/{id}/comments from the request's identity, and the
+	// "author" field of the body is not read. Cloud mode sets it (email, else
+	// user id, else "operator"); local mode leaves it nil — the body's author,
+	// "operator" when empty (contracts/comments-api.md).
+	CommentAuthor func(r *http.Request) string
 }
 
 // BoardAdmin is the optional board-CONFIG-mutation capability: editing
@@ -59,9 +66,16 @@ type commentDispatcherSource interface {
 
 var errBoardAdminUnavailable = errors.New("board configuration editing is not available on this server yet")
 
+// RouteMux is what the board registrars mount on: *http.ServeMux, or a host
+// registrar that also records each pattern it mounts (the studio server's
+// recording mux, whose REST inventory lists this sub-tree).
+type RouteMux interface {
+	Handle(pattern string, handler http.Handler)
+}
+
 // RegisterRoutes mounts the native tracker's REST surface on mux under
 // prefix against a single constant store. Pass "" to mount at the mux root.
-func (s *Store) RegisterRoutes(mux *http.ServeMux, prefix string) {
+func (s *Store) RegisterRoutes(mux RouteMux, prefix string) {
 	s.RegisterRoutesWithMiddleware(mux, prefix, nil)
 }
 
@@ -69,7 +83,7 @@ func (s *Store) RegisterRoutes(mux *http.ServeMux, prefix string) {
 // through a caller-supplied wrapper (typically the studio server's
 // requireAuth). It delegates to a BoardAPI whose resolver always returns s,
 // so the self-hosted single-board behaviour is unchanged.
-func (s *Store) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+func (s *Store) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	(&BoardAPI{Resolve: func(*http.Request) (BoardStore, error) { return s, nil }}).
 		RegisterRoutesWithMiddleware(mux, prefix, wrap)
 }
@@ -82,11 +96,12 @@ func (s *Store) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, 
 // Every route whose handler can persist a card's BotArgs filters the class
 // at the write (DropServerMintedLaunchVars / KeepStoredLaunchContext) — a
 // client door that forgets re-opens the launch context to the client. The
-// registrations stay literal on purpose: the route witnesses in pkg/server
-// (cli_route_reachability_test.go, docs_rest_reference_test.go,
-// board_write_rung_test.go) parse THIS source, and a registration they
-// cannot read is one they cannot guard.
-func (h *BoardAPI) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+// registrations stay literal on purpose: the route witnesses
+// (internal/sweep/serversurface/cli_route_reachability_test.go,
+// internal/sweep/serversurface/docs_rest_reference_test.go and
+// pkg/server/board_write_rung_test.go, through internal/routescan) parse THIS
+// source, and a registration they cannot read is one they cannot guard.
+func (h *BoardAPI) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	p := strings.TrimSuffix(prefix, "/")
 	if wrap == nil {
 		wrap = func(hh http.Handler) http.Handler { return hh }
@@ -260,6 +275,18 @@ type transitionReq struct {
 // the resolved store, and returns the full ID. On miss/ambiguity writes the
 // appropriate HTTP error and returns "" + false.
 func resolvePathID(s BoardStore, w http.ResponseWriter, r *http.Request) (string, bool) {
+	return resolvePathIDWith(s, w, r, false)
+}
+
+// resolvePathIDBackend500 is resolvePathID for the comment route, whose contract
+// answers a failed lookup of the id on the cloud board (Mongo) 500 instead of
+// the 400 every other route gives an unclassified Resolve error
+// (contracts/comments-api.md, "Ошибки").
+func resolvePathIDBackend500(s BoardStore, w http.ResponseWriter, r *http.Request) (string, bool) {
+	return resolvePathIDWith(s, w, r, true)
+}
+
+func resolvePathIDWith(s BoardStore, w http.ResponseWriter, r *http.Request, backend500 bool) (string, bool) {
 	raw := r.PathValue("id")
 	if raw == "" {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
@@ -269,6 +296,10 @@ func resolvePathID(s BoardStore, w http.ResponseWriter, r *http.Request) (string
 	if err != nil {
 		if errors.Is(err, tracker.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, errors.New("issue not found"))
+			return "", false
+		}
+		if backend500 && errors.Is(err, ErrBackendFailure) {
+			writeErr(w, http.StatusInternalServerError, err)
 			return "", false
 		}
 		writeErr(w, http.StatusBadRequest, err)
@@ -292,6 +323,50 @@ func (h *BoardAPI) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, iss)
+}
+
+// IssueEventsResponse is the GET /issues/{id}/events payload: every journal
+// event of one issue, oldest first. Events is never null.
+type IssueEventsResponse struct {
+	Events []Event `json:"events"`
+}
+
+// ServeIssueEvents answers GET /issues/{id}/events against an already-resolved
+// store: the whole journal of one issue in one response
+// (contracts/issue-events-api.md). BoardAPI does not register it — the studio
+// server mounts it on its recorded mux (pkg/server, registerPipelineBoardRoutes)
+// so the route lands in the published OpenAPI spec, and the embedded HTTP of
+// `iterion dispatch` does not promise it. It only reads — no write lock is
+// awaited — and answers 400 for an ambiguous prefix, 404 for a missing or
+// deleted issue (one text, "issue not found"), 500 (no text) for a failed read.
+func ServeIssueEvents(w http.ResponseWriter, r *http.Request, s BoardStore) {
+	raw := r.PathValue("id")
+	if raw == "" {
+		writeErr(w, http.StatusNotFound, errors.New("not found"))
+		return
+	}
+	id, err := s.Resolve(raw)
+	switch {
+	case err == nil:
+	case errors.Is(err, tracker.ErrNotFound):
+		writeErr(w, http.StatusNotFound, errors.New("issue not found"))
+		return
+	case errors.Is(err, ErrAmbiguousPrefix):
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	events, err := s.ListIssueEvents(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if events == nil {
+		events = []Event{}
+	}
+	writeJSON(w, http.StatusOK, IssueEventsResponse{Events: events})
 }
 
 func (h *BoardAPI) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +479,7 @@ func (h *BoardAPI) handleAddComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := resolvePathID(s, w, r)
+	id, ok := resolvePathIDBackend500(s, w, r)
 	if !ok {
 		return
 	}
@@ -414,12 +489,19 @@ func (h *BoardAPI) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	author := in.Author
+	if h.CommentAuthor != nil {
+		author = h.CommentAuthor(r)
+	}
 	if author == "" {
 		author = "operator"
 	}
 	updated, _, err := s.AddComment(id, author, in.Body)
 	if err != nil {
-		writeErr(w, statusForErr(err), err)
+		status := statusForErr(err)
+		if errors.Is(err, ErrBackendFailure) {
+			status = http.StatusInternalServerError
+		}
+		writeErr(w, status, err)
 		return
 	}
 	bot := in.Bot
@@ -948,6 +1030,28 @@ func writeBoard(w http.ResponseWriter, s BoardStore) {
 	writeJSON(w, http.StatusOK, b)
 }
 
+// writeErr answers err with status — except a write that ran out of wait for
+// the store's lock, which is 503 native_store_busy whatever status the route
+// chose for its own errors (contracts/file-store-busy.md): a 5xx body carries no
+// message, so the text goes to the log and the code is what tells the client.
 func writeErr(w http.ResponseWriter, status int, err error) {
+	if WriteStoreBusy(w, err) {
+		return
+	}
 	httpx.WriteError(w, status, "", err.Error())
+}
+
+// WriteStoreBusy answers 503 native_store_busy when err is, or wraps, a write
+// that ran out of wait for the store's lock, and reports whether it did. The
+// body is the project's 5xx form — no error text, a request_id, X-Request-ID,
+// no Retry-After and no retryable — and the text goes to the server log
+// (httpx.WriteError). Every route that writes the file store asks it before
+// mapping an error of its own, so no route turns the refusal into a 400, 409,
+// 502 or 500 (contracts/file-store-busy.md).
+func WriteStoreBusy(w http.ResponseWriter, err error) bool {
+	if !IsStoreBusy(err) {
+		return false
+	}
+	httpx.WriteError(w, http.StatusServiceUnavailable, CodeStoreBusy, err.Error())
+	return true
 }
