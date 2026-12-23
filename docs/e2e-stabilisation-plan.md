@@ -70,8 +70,12 @@ rather than only in that design's own ledger. Its four `uncovered` rows are
 the criteria the tree does not back — the scenario matrix, the
 unchanged-fingerprint stop, the store-identity comparison and the pilot
 comparison — each owned by a slice named in
-[ADR-152](adr/152-the-reliability-invariants-have-owning-layers.md). They are
-also the matrix's ONLY `uncovered` rows.
+[ADR-152](adr/152-the-reliability-invariants-have-owning-layers.md). The
+matrix's five other `uncovered` rows are the answerer feature's, specified and
+not built ([its test plan](features/llm-or-human-answerer/spec/test-plan.md)):
+`dsl.answerer-controls`, `runtime.answerer-journal`,
+`runtime.answerer-ask-channel`, `persistence.answerer-record` and
+`backends.answerer-agent`.
 
 **This table is not typed, it is pinned.**
 `TestTheStabilisationPlanTableIsDerivedFromTheCommittedMatrix`
@@ -83,8 +87,8 @@ gained and the plan never heard about, a surface the plan kept after a rename
 version of this table was typed from a 2026-09-19 reading and was still being
 quoted five weeks and seventy rows later, with three whole surfaces
 (`server-api`, `studio-ui`, `tools-mcp`, 60 rows between them) missing from
-it. Eight surfaces (`cli`, `cloud`, `server-api`, `dispatcher`, `triggers`,
-`persistence`, `webhooks`, `forge`) are 100 % `covered-deterministic`; they are
+it. Seven surfaces (`cli`, `cloud`, `server-api`, `dispatcher`, `triggers`,
+`webhooks`, `forge`) are 100 % `covered-deterministic`; they are
 not the target of this plan.
 
 ## What the gate had never read
@@ -136,7 +140,8 @@ re-measuring it.
 
 ### 1. DSL / compiler — #2792 (epic #1401)
 
-- **Already free**: 49 / 51 rows. No live row, no gap.
+- **Already free**: 49 / 52 rows. No live row; the one gap is
+  `dsl.answerer-controls`, specified and not built.
 - **Must become free**: possibly one of the two `unit-only` rows (`dsl.expr`,
   `dsl.parser-fuzz`) — each claims its operator-visible effect is carried by
   another row (`dsl.node-compute`, `dsl.diagnostics`). The reading is whether
@@ -156,7 +161,8 @@ re-measuring it.
 
 ### 2. Runtime — #2793 (epic #1403)
 
-- **Already free**: 57 / 58 rows.
+- **Already free**: 59 / 62 rows. The two `uncovered` ones are the answerer
+  feature's.
 - **Must become free**: the free half of `runtime.supervisor` — watch →
   inject with the steer decision stubbed.
 - **Stays paid**: *a real model produced a sensible steer*. A stub cannot
@@ -168,7 +174,8 @@ re-measuring it.
 
 ### 3. Backends — #2794 (epic #1404)
 
-- **Already free**: 15 / 19 rows.
+- **Already free**: 15 / 20 rows. The one `uncovered` row is
+  `backends.answerer-agent`.
 - **The finding**: the three live rows are not the same kind of thing.
   `backends.opencode`'s live half is a conformance bench against the **real
   CLI** (`task test:clilive`) — no credential, no model turn, no money;
@@ -195,8 +202,8 @@ re-measuring it.
   supply-shield, supply-shield-cve** read `covered-deterministic` on a
   structural seam, **smoke** (`bots.smoke-board-capabilities`) reads
   `excluded` as a capability fixture nobody ships. No `bots` row is
-  `uncovered` any more; the matrix's only `uncovered` rows are the four
-  `reliability` ones measured above.
+  `uncovered` any more; the matrix's `uncovered` rows are the four
+  `reliability` ones and the answerer feature's five, both named above.
 - **Stays paid**: `bots.live-covered-catalog` — nine bots whose value IS the
   work product.
 - **Ledger**: one of sixteen bot targets has a verdict —
@@ -311,8 +318,8 @@ Recorded, not re-opened:
 
 ## Prior art — and the honest version of it
 
-`cli`, `cloud`, `server-api`, `dispatcher`, `triggers`, `persistence`,
-`webhooks` and `forge` are 100 % `covered-deterministic` today, walked row by
+`cli`, `cloud`, `server-api`, `dispatcher`, `triggers`, `webhooks` and
+`forge` are 100 % `covered-deterministic` today, walked row by
 row over months. The earlier version of this plan credited
 `TestE2ECoverageMatrixGate` for that discipline. The credit was misplaced: the
 gate ran on fixtures, never on this repository's matrix, and eleven committed

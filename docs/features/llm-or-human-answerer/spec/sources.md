@@ -479,6 +479,7 @@ title: Источники ТЗ — ответчик llm_or_human
 - Слои доказательства: детерминированный (`task check`) и живой (`-tags live`, стоит денег, без задания CI) — `docs/agents/testing/testing.md`, раздел «The proof discipline».
 - Новая живая цель регистрируется в `Taskfile.yml`, журнале прогонов, его двойнике в реестре и матрице покрытия — `docs/live-e2e-coverage.md`.
 - Тяжёлый слой CI (`race-shard`, `mongo-conformance`, `cloud-e2e`) идёт на `main`, ночью и на PR с меткой `ci:full` — `docs/merge-policy.md`, раздел «Light runs, heavy main».
+- Задание `mongo-conformance` гоняет `pkg/store/mongo/...` и перечисленные в нём наборы; тесты движка (`pkg/runtime`) на Mongo в нём не идут — `.github/workflows/tests.yml`.
 - Матрица покрытия и счётчики плана стабилизации сверяются тестом — `docs/e2e-coverage-matrix.md`, `docs/e2e-stabilisation-plan.md`, `internal/sweep/e2ematrix`.
 - Каталог ботов компилируется охраной `internal/sweep/catalogcorpus`; проверки ссылок и прозы документации — `internal/docsguard`.
 - Описания живых целей на `claw` с Haiku называют стоимость прогона около 0,02–0,05 USD — `Taskfile.yml`.
