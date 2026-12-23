@@ -727,10 +727,47 @@ therefore a source change the gate refuses without `--force`; a run of a bot
 that uses `{{include}}`, launched before the include closure entered the hash,
 compares differently once and resumes with `--force` that one time.
 
-`--file` defaults to the persisted `FilePath`. Bundle runs also persist their
-bundle path; resume reopens a `.botz` or bundle directory so prompts, skills,
-attachments, recipes, and the selected preset are restored. If the original
-archive moved, pass its new path explicitly.
+`--file` defaults to the persisted `FilePath`, found in this order:
+
+1. **The saved path as it is**, when anything exists at it (a directory or `.`
+   included), or when the check fails for another reason than "not found"
+   (no permission, a disk error). The copy under the run store is not read
+   then, and a path that is not a workflow file fails to compile with the
+   same message as before. A relative path is read from the current
+   directory, as it always was.
+2. **The copy under the run store**, when the saved path is relative. A run
+   launched by name (not a [`--recipe`](recipes.md) overlay) saved a
+   name such as `feature-dev/main.bot`, and an earlier release cached the
+   file at `<store>/embedded-recipes/feature-dev/main.bot`. `<store>` is the
+   run store the run was loaded from. The studio server reads the same
+   folder by the same rules: an absolute path, `..` and a directory are
+   never served from it.
+3. **An error**, naming the run, the saved path and the
+   `<store>/embedded-recipes` folder it looked in, and ending with
+   `pass --file <path to the workflow>`.
+
+An explicit `--file` skips all three steps. Resume never writes to
+`embedded-recipes/`, and no other folder is searched for the file: not the
+copies the earlier command line left under the operating system's user cache
+folder or the temp folder. The copy goes through the same source check
+as any other file: a copy that gives the run's hash resumes without `--force`
+and leaves the run's hash as it was, while a copy that does not is refused
+until `--force` accepts it. In both cases the run keeps its id and its saved
+path.
+
+Bundle runs also persist their bundle path; resume reopens a `.botz` or bundle
+directory so prompts, skills, attachments, recipes, and the selected preset are
+restored. If the original archive moved, pass its new path explicitly. For a
+bundle run a copy found in step 2 replaces the entry path (a bundle that
+reopens still picks its entry as before), and when there is no copy resume goes
+on to reopen the bundle: the step 3 error is not raised.
+
+A run started by the command line of an earlier release saved the **absolute**
+path of the copy that release had written under your user cache folder (or the
+temp folder). While that file is there, step 1 uses it. Once the cache has been
+cleared the saved path is absolute, so steps 2 and 3 do not apply: resume
+reports the missing file as it always did, and the run resumes only with
+`--file`.
 
 Resume also rebuilds the execution environment: sandbox, run work directory,
 plugin contributions/hooks, library skills, subbot runner, and worktree

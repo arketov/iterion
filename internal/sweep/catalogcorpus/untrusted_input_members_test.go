@@ -132,8 +132,8 @@ func TestTheUntrustedInputBoundaryClassIsTheFrozenOne(t *testing.T) {
 	}
 	// Both directions, line by line. Skipping a frozen line because the NODE
 	// still has some other live line hides a reason that stopped applying —
-	// and 19 of the 149 members carry two or more. The count below cannot
-	// see it either: the prompt stays in the class, so 149 is still 149.
+	// and 19 of the 148 members carry two or more. The count below cannot
+	// see it either: the prompt stays in the class, so 148 is still 148.
 	for _, line := range frozen {
 		if liveLines[line] {
 			continue

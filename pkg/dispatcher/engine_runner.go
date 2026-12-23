@@ -225,6 +225,24 @@ func (r *EngineRunner) DeclaredVars(string) map[string]struct{} {
 	return out
 }
 
+// ManifestDispatchVars returns the dispatch_vars declared by the manifest of the
+// bundle this runner opened when it was built — a `.botz` archive, a bundle
+// directory or a promoted main.bot — so the vars belong to the workflow the
+// runner runs. Empty for a loose .bot, a bundle without a manifest and a
+// manifest without dispatch_vars. It reads no disk, the set does not change
+// after construction, and the caller must not modify the map.
+//
+// The shape differs from RoutingRunner.BotDispatchVars on purpose. A config
+// with one workflow: gets a bare EngineRunner as the dispatcher's runner; if it
+// satisfied that interface, the default workflow's manifest would bind every
+// card, whichever bot the card names.
+func (r *EngineRunner) ManifestDispatchVars() map[string]string {
+	if r.bundle == nil || r.bundle.Manifest == nil {
+		return nil
+	}
+	return r.bundle.Manifest.DispatchVars
+}
+
 // Close releases any resources tied to the workflow source — in
 // particular, removes the extraction directory of a `.botz` archive.
 // Safe to call multiple times AND concurrently: the cleanup runs exactly
