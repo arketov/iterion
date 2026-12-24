@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import BootLoading from "@/components/shared/BootLoading";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -128,7 +128,9 @@ export default function WorkspaceShell() {
   // binding settles (even if the pane is gone by then), null when none is.
   const fileDialogRequestRef = useRef<string | null>(null);
   const connectionsRef = useRef<Project[]>([]);
-  useEffect(() => {
+  // A layout effect: the list and a new pane can land in one commit, and the
+  // pane's request must not be judged against the list from before it.
+  useLayoutEffect(() => {
     connectionsRef.current = connections;
   }, [connections]);
   useEffect(() => {
@@ -479,7 +481,9 @@ export default function WorkspaceShell() {
         // The dialog is over, even if the pane that asked is not there any
         // more: only now is the next request let in.
         fileDialogRequestRef.current = null;
-        send(reply); // a closed window just drops it
+        // The pane was closed meanwhile: the result is dropped without a reply.
+        if (iframeRefs.current[projectId]?.contentWindow !== sender) return;
+        send(reply);
       })();
     };
     // A pane whose cloud session expired asks the shell (its parent) to prompt

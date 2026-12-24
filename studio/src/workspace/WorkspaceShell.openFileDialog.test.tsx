@@ -141,6 +141,27 @@ describe("the shell's native open-file dialog channel", () => {
     expect(a.replies()).toHaveLength(2);
   });
 
+  it("accepts a request that arrives the moment the pane is on the page", async () => {
+    pendingDialog();
+    let pane: Pane | undefined;
+    const observer = new MutationObserver(() => {
+      if (pane || !screen.queryByTitle("alpha")) return;
+      pane = paneOf("alpha");
+      // Dispatched by hand, not through send(): act() would flush the shell's
+      // pending effects first and hide the window this test is about.
+      const event = new MessageEvent("message", { data: request(), origin: window.location.origin });
+      Object.defineProperty(event, "source", { value: pane.win });
+      window.dispatchEvent(event);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    await boot();
+    observer.disconnect();
+
+    expect(pane?.replies()).toEqual([expect.objectContaining({ requestId: "r1", status: "accepted" })]);
+    expect(desktop.pickWorkflowFile).toHaveBeenCalledTimes(1);
+  });
+
   it("TO-4.2 sends done with an empty path when the binding returns an empty string", async () => {
     await boot();
     desktop.pickWorkflowFile.mockResolvedValue("");
@@ -191,8 +212,10 @@ describe("the shell's native open-file dialog channel", () => {
         "a frame nested inside the pane",
         () => {
           const outer = screen.getByTitle("alpha") as HTMLIFrameElement;
-          const inner = outer.contentDocument!.createElement("iframe");
-          outer.contentDocument!.body.appendChild(inner);
+          const doc = outer.contentDocument!;
+          const inner = doc.createElement("iframe");
+          // jsdom gives a frame that has a `src` an empty document: no body.
+          (doc.body ?? doc.documentElement ?? doc).appendChild(inner);
           return inner.contentWindow;
         },
       ],
@@ -202,6 +225,7 @@ describe("the shell's native open-file dialog channel", () => {
       const a = paneOf("alpha");
       const b = paneOf("beta");
       const sender = makeSender() as Window;
+      expect(sender).toBeTruthy();
       const senderPost = vi.spyOn(sender, "postMessage").mockImplementation(() => undefined);
 
       send(request(), sender);
