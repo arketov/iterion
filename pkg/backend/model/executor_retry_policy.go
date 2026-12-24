@@ -195,6 +195,10 @@ type ErrNeedsInteraction struct {
 	Questions map[string]any // question_key → question text
 	SessionID string         // delegate session ID for re-invocation
 	Backend   string         // delegate backend name (empty for claw direct)
+	// Model is the model the asking call ran with, after the override cascade
+	// and the fallback chain: the answerer's model when the node writes no
+	// interaction_model.
+	Model string
 
 	// SessionFingerprint is the provider fingerprint that produced
 	// SessionID — the same value a successful output carries as

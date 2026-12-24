@@ -1009,6 +1009,7 @@ func (e *ClawExecutor) executeBackend(ctx context.Context, node ir.Node, input m
 				// backend — resuming against the requested one would
 				// hand a claw conversation to claude_code.
 				Backend:          servingBackendName,
+				Model:            servingTask.Model,
 				Conversation:     result.PendingConversation,
 				PermissionInput:  result.PendingPermissionInput,
 				PendingToolUseID: result.PendingToolUseID,

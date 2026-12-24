@@ -108,6 +108,7 @@ func (e *ClawExecutor) executeHumanLLMWithSpend(ctx context.Context, node *ir.Hu
 
 	// Observability hooks.
 	applyHooks(node.ID, LoopIterationFromContext(ctx), e.hooks, &genOpts)
+	reportAnswerCalls(ctx, modelSpec, &genOpts)
 
 	// Determine the schema to use. A non-nil override takes precedence
 	// over the registered-schemas lookup; this is how the interaction
