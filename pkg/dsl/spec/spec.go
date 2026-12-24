@@ -322,6 +322,14 @@ var (
 		Doc: "Reasoning effort; none disables reasoning on the models that carry it (GPT-6 Sol/Luna) — elsewhere the behaviour is per-route: claw and claude_code clamp it to the lowest real level (low), pi spells it off, codex's CLI refuses it on a model without it, opencode passes it through; ultracode is xhigh plus multi-agent orchestration, reliable on Opus 4.8 and the Claude 5 family (Opus 5, Fable 5.1) only (C089 warns elsewhere); a quoted string is env-substituted at runtime"}
 	pSandbox = Property{Name: "sandbox", Form: BlockOrIdent, Body: "sandbox", Values: []string{"none", "auto"},
 		Doc: "Sandbox for this scope: a bare mode (none, auto) or an indented block — the inline form, which needs image: or build: (C044)"}
+
+	// The answerer's controls, on agent, judge and human; the workflow states
+	// its defaults in its own entries below.
+	pInteractionCtx = enum("interaction_context", "Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's", "none", "digest", "agent")
+	pInteractionDep = prop("interaction_max_depth", Int, "Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's")
+	pInteractionUSD = prop("interaction_max_cost_usd", Number, "Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's")
+	pInteractionTO  = word(prop("interaction_timeout", String, "Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as \"180s\" (the default; \"0\" lifts the ceiling); the node's value overrides the workflow's"))
+	pOnAskMissing   = enum("on_ask_channel_missing", "What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's", "fail", "warn")
 )
 
 // llmOnly marks a router property C023 refuses outside mode: llm.
@@ -352,6 +360,7 @@ var llmProperties = []Property{
 	prop("full_access", Bool, "Grants the backend its full tool access"),
 	prop("images", StringList, "Image paths sent with the prompt"),
 	pInteraction, pInteractionP, pInteractionM,
+	pInteractionCtx, pInteractionDep, pInteractionUSD, pInteractionTO, pOnAskMissing,
 	pAwait,
 	pCompress, pAutoMemory, pAmbientContext, pCodemode, pPermission,
 	prop("allow", StringList, "Permission rules always allowed on this node, Tool(pattern) syntax; a non-empty list REPLACES the workflow's allow: (C154 refuses an unreadable rule, C111 warns when nothing gated reads the list, C351 when a claw route serves the node no tool — a rule approves a call to a tool the node holds, it grants none)"),
@@ -485,6 +494,7 @@ var Kinds = append([]Kind{
 			prop("instructions", PromptRef, "Prompt shown to the operator as the question: a declared prompt's name, or the text itself as a string"),
 			pSystem, pModel,
 			pInteraction, pInteractionP, pInteractionM,
+			pInteractionCtx, pInteractionDep, pInteractionUSD, pInteractionTO, pOnAskMissing,
 			prop("min_answers", Int, "Answers required before the node resumes"),
 			pAwait,
 			word(prop("review_url", String, "review: the PR/MR the gate reviews (a {{…}} reference is accepted)")),
@@ -607,6 +617,11 @@ var Kinds = append([]Kind{
 			prop("capabilities", ToolList, "Run-wide board capabilities; a node's own `capabilities:` replaces them — `capabilities: []` on the node holds none"),
 			prop("skills", SkillList, "Run-wide skill-library skills"),
 			enum("interaction", "Default interaction mode for the run's nodes that set none", "none", "human", "llm", "llm_or_human", "review", "async", "human_or_host"),
+			enum("interaction_context", "Default interaction_context for the run's nodes that do not set one", "none", "digest", "agent"),
+			prop("interaction_max_depth", Int, "Default ceiling on the chain of auto-answers for the run's nodes that do not set one: N admits N+1 in a row (0 lifts the ceiling)"),
+			prop("interaction_max_cost_usd", Number, "Default ceiling in USD on one answer at interaction_context: agent for the run's nodes that do not set one (0 lifts the ceiling)"),
+			word(prop("interaction_timeout", String, "Default ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration, for the run's nodes that do not set one (\"0\" lifts the ceiling)")),
+			enum("on_ask_channel_missing", "Default for the run's agent and judge nodes that do not set one: fail ends the node with a typed error when ask_user is unavailable and its text names it, warn lets it run", "fail", "warn"),
 		}},
 	{Name: "business_stores", Role: BlockRole, Opener: "business_stores", Hosts: []string{"workflow"}, Doc: "Declared business stores; no inference from accessed files. A bare block declares none.",
 		Entries: &Entries{Key: StringOrIdent, KeyName: "id", Body: "business_store", SequenceKey: "id", Doc: "One store per entry; the same id may name stores in different namespaces"}},

@@ -489,6 +489,7 @@ type jsonAgentDecl struct {
 	Deny              []string             `json:"deny,omitempty"`
 	Needs             []string             `json:"needs,omitempty"`
 	Comments          []*jsonComment       `json:"comments,omitempty"`
+	jsonAnswerer
 }
 
 type jsonJudgeDecl struct {
@@ -541,6 +542,7 @@ type jsonJudgeDecl struct {
 	Deny              []string             `json:"deny,omitempty"`
 	Needs             []string             `json:"needs,omitempty"`
 	Comments          []*jsonComment       `json:"comments,omitempty"`
+	jsonAnswerer
 }
 
 type jsonRouterDecl struct {
@@ -589,6 +591,7 @@ type jsonHumanDecl struct {
 	MergeInto         string         `json:"merge_into,omitempty"`
 	MaxTurns          int            `json:"max_turns,omitempty"`
 	Comments          []*jsonComment `json:"comments,omitempty"`
+	jsonAnswerer
 }
 
 type jsonToolNodeDecl struct {
@@ -1061,6 +1064,7 @@ type jsonWorkflowDecl struct {
 	Sandbox             *jsonSandboxBlock    `json:"sandbox,omitempty"`
 	Edges               []*jsonEdge          `json:"edges,omitempty"`
 	Comments            []*jsonComment       `json:"comments,omitempty"`
+	jsonAnswerer
 }
 
 type jsonBudgetBlock struct {
@@ -1709,6 +1713,7 @@ func agentToJSON(a *AgentDecl) *jsonAgentDecl {
 		Interaction:       interactionModeToStr[a.Interaction],
 		InteractionPrompt: a.InteractionPrompt,
 		InteractionModel:  a.InteractionModel,
+		jsonAnswerer:      answererToJSON(a.AnswererControls),
 		Await:             awaitModeToStr[a.Await],
 		Compaction:        compactionToJSON(a.Compaction),
 		Memory:            memoryToJSON(a.Memory),
@@ -1759,6 +1764,7 @@ func judgeToJSON(j *JudgeDecl) *jsonJudgeDecl {
 		Interaction:       interactionModeToStr[j.Interaction],
 		InteractionPrompt: j.InteractionPrompt,
 		InteractionModel:  j.InteractionModel,
+		jsonAnswerer:      answererToJSON(j.AnswererControls),
 		Await:             awaitModeToStr[j.Await],
 		Compaction:        compactionToJSON(j.Compaction),
 		Memory:            memoryToJSON(j.Memory),
@@ -1789,6 +1795,7 @@ func humanToJSON(h *HumanDecl) *jsonHumanDecl {
 		Interaction:       interactionModeToStr[h.Interaction],
 		InteractionPrompt: h.InteractionPrompt,
 		InteractionModel:  h.InteractionModel,
+		jsonAnswerer:      answererToJSON(h.AnswererControls),
 		MinAnswers:        h.MinAnswers,
 		Model:             h.Model,
 		System:            h.System,
@@ -1834,6 +1841,7 @@ func workflowToJSON(w *WorkflowDecl) *jsonWorkflowDecl {
 	if w.Attachments != nil {
 		jw.Attachments = attachmentsBlockToJSON(w.Attachments)
 	}
+	jw.jsonAnswerer = answererToJSON(w.AnswererControls)
 	if w.Interaction != nil {
 		jw.Interaction = interactionModeToStr[*w.Interaction]
 	}
@@ -2516,6 +2524,10 @@ func agentFromJSON(ja *jsonAgentDecl) (*AgentDecl, error) {
 	if ja.Interaction != "" && !ok {
 		return nil, fmt.Errorf("astjson: unknown interaction mode %q", ja.Interaction)
 	}
+	answerer, err := answererFromJSON(ja.jsonAnswerer)
+	if err != nil {
+		return nil, err
+	}
 	return &AgentDecl{
 		Name: ja.Name,
 		LLMDecl: LLMDecl{
@@ -2548,6 +2560,7 @@ func agentFromJSON(ja *jsonAgentDecl) (*AgentDecl, error) {
 			Interaction:       interaction,
 			InteractionPrompt: ja.InteractionPrompt,
 			InteractionModel:  ja.InteractionModel,
+			AnswererControls:  answerer,
 			Await:             aw,
 			Compaction:        compactionFromJSON(ja.Compaction),
 			Memory:            memoryFromJSON(ja.Memory),
@@ -2579,6 +2592,10 @@ func judgeFromJSON(jj *jsonJudgeDecl) (*JudgeDecl, error) {
 	interaction, ok := strToInteractionMode[jj.Interaction]
 	if jj.Interaction != "" && !ok {
 		return nil, fmt.Errorf("astjson: unknown interaction mode %q", jj.Interaction)
+	}
+	answerer, err := answererFromJSON(jj.jsonAnswerer)
+	if err != nil {
+		return nil, err
 	}
 	return &JudgeDecl{
 		Name: jj.Name,
@@ -2612,6 +2629,7 @@ func judgeFromJSON(jj *jsonJudgeDecl) (*JudgeDecl, error) {
 			Interaction:       interaction,
 			InteractionPrompt: jj.InteractionPrompt,
 			InteractionModel:  jj.InteractionModel,
+			AnswererControls:  answerer,
 			Await:             aw,
 			Compaction:        compactionFromJSON(jj.Compaction),
 			Memory:            memoryFromJSON(jj.Memory),
@@ -2648,6 +2666,10 @@ func humanFromJSONWithInteraction(jh *jsonHumanDecl, interaction InteractionMode
 	if jh.Await != "" && !ok {
 		return nil, fmt.Errorf("astjson: unknown await mode %q", jh.Await)
 	}
+	answerer, err := answererFromJSON(jh.jsonAnswerer)
+	if err != nil {
+		return nil, err
+	}
 	return &HumanDecl{
 		Name:              jh.Name,
 		Description:       jh.Description,
@@ -2659,6 +2681,7 @@ func humanFromJSONWithInteraction(jh *jsonHumanDecl, interaction InteractionMode
 		Interaction:       interaction,
 		InteractionPrompt: jh.InteractionPrompt,
 		InteractionModel:  jh.InteractionModel,
+		AnswererControls:  answerer,
 		MinAnswers:        jh.MinAnswers,
 		Model:             jh.Model,
 		System:            jh.System,
@@ -2722,6 +2745,10 @@ func workflowFromJSON(jw *jsonWorkflowDecl) (*WorkflowDecl, error) {
 			return nil, fmt.Errorf("astjson: unknown interaction mode %q", jw.Interaction)
 		}
 		w.Interaction = &interaction
+	}
+	w.AnswererControls, err = answererFromJSON(jw.jsonAnswerer)
+	if err != nil {
+		return nil, err
 	}
 	if jw.Budget != nil {
 		w.Budget = &BudgetBlock{

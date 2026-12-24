@@ -52,6 +52,8 @@ func TestJSONWireEnumsMatchTheRegistry(t *testing.T) {
 		{"session", emitWords(sessionModeToStr)},
 		{"await", emitWords(awaitModeToStr)},
 		{"interaction", emitWords(interactionModeToStr)},
+		{"interaction_context", emitWords(interactionContextToStr)},
+		{"on_ask_channel_missing", emitWords(askChannelPolicyToStr)},
 	} {
 		if want := registryWords(tc.property); !slices.Equal(tc.emit, want) {
 			t.Errorf("%s: wire emits %v but the registry accepts %v — the studio unions derive from the registry, so the maps of jsonenc.go must emit exactly its words (and await's \"none\" must stay accepted-only, never emitted)",

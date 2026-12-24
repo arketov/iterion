@@ -300,9 +300,17 @@ import (
 // store_bytes and the explicit resume quota patch (CM-11/12). Old runners
 // cannot enforce the run bank's quotas.
 // Roll runners first; v27–v34 messages without these fields remain readable.
-// v=36 is ExactSchemaVersion: defined and consumed under the iterion_exact
+// v=36: the compiled IR carries the answerer's controls
+// (interaction_context, interaction_max_depth, interaction_max_cost_usd,
+// interaction_timeout, on_ask_channel_missing), on nodes and on the workflow.
+// NO new RunMessage field — they ride IRCompiled / IRRef, as codemode: does
+// (v31). Breaking by the additive-field rule: a stale runner drops the keys
+// and runs an answerer with less context than declared, ceilings that never
+// apply and a refusal that never fires, in a run that still succeeds. Runners
+// roll first — their precondition holds, MinSchemaVersion stays 27.
+// v=37 is ExactSchemaVersion: defined and consumed under the iterion_exact
 // tag only (MaxSchemaVersion), never emitted before the switch.
-const SchemaVersion = 35
+const SchemaVersion = 36
 
 // ExactSchemaVersion is the wire version of a message that names its run's
 // data header (RunMessage.RunData: value format, data protocol, birth) and
@@ -313,7 +321,7 @@ const SchemaVersion = 35
 // version it does not speak. No producer emits it: SchemaVersion stays below
 // it until the switch (ADR-181 P11b, inside P17), and PublishRun refuses a
 // version above SchemaVersion.
-const ExactSchemaVersion = 36
+const ExactSchemaVersion = 37
 
 const codemodeStoreSchemaVersion = 35
 
@@ -1029,7 +1037,7 @@ func (m *RunMessage) Validate() error {
 	if m.RunID == "" {
 		return fmt.Errorf("queue: RunID required")
 	}
-	// The header is the message's own statement of its run's birth: a v36
+	// The header is the message's own statement of its run's birth: a v37
 	// message without one, with one that does not state its value format, or
 	// with one the store refuses to bind, is a corrupt publication, and an
 	// older version has no header to carry. The format is stated: the zero

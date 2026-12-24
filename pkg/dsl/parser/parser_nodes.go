@@ -104,6 +104,8 @@ func (p *parser) parseLLMProp(d *ast.LLMDecl, propTok Token, kind string) {
 			d.SessionSlot = p.expectIdent()
 		case "fallbacks":
 			d.Fallbacks = p.parseFallbacksBlock(propTok, kind)
+		case "interaction_context", "interaction_max_depth", "interaction_max_cost_usd", "interaction_timeout", "on_ask_channel_missing":
+			p.parseAnswererProperty(propTok.Value, &d.AnswererControls)
 		default:
 			p.unknownProperty(kind, propTok, propTok.Value)
 			p.skipUnknownProperty()
@@ -440,6 +442,8 @@ func (p *parser) parseHumanProp(hd *ast.HumanDecl, propTok Token) {
 		case "max_turns":
 			p.expect(TokenColon)
 			hd.MaxTurns = p.expectInt()
+		case "interaction_context", "interaction_max_depth", "interaction_max_cost_usd", "interaction_timeout", "on_ask_channel_missing":
+			p.parseAnswererProperty(propTok.Value, &hd.AnswererControls)
 		default:
 			p.unknownProperty("human", propTok, propTok.Value)
 			p.skipUnknownProperty()
@@ -471,6 +475,72 @@ func (p *parser) parseInteractionMode() ast.InteractionMode {
 	default:
 		p.addError(DiagInvalidValue, t, "expected interaction mode (none, human, llm, llm_or_human, review, async, human_or_host), got "+strconv.Quote(t.Value))
 		return ast.InteractionNone
+	}
+}
+
+// isAnswererProperty reports whether name is one of the answerer's five
+// controls, for the workflow body where a property is told from an edge by
+// its spelling.
+func isAnswererProperty(name string) bool {
+	switch name {
+	case "interaction_context", "interaction_max_depth", "interaction_max_cost_usd", "interaction_timeout", "on_ask_channel_missing":
+		return true
+	}
+	return false
+}
+
+// parseAnswererProperty reads one of the answerer's five controls, after its
+// name: the colon and the value. The names are plain identifiers, not reserved
+// words, so a node or a schema field of the same name keeps compiling. A value
+// that does not read leaves the property unwritten — the diagnosis refuses the
+// file, and a zero must never stand in for it (a zero lifts a ceiling).
+func (p *parser) parseAnswererProperty(name string, c *ast.AnswererControls) {
+	p.expect(TokenColon)
+	switch name {
+	case "interaction_context":
+		t := p.next()
+		var v ast.InteractionContext
+		switch enumWord(t) {
+		case "none":
+			v = ast.InteractionContextNone
+		case "digest":
+			v = ast.InteractionContextDigest
+		case "agent":
+			v = ast.InteractionContextAgent
+		default:
+			p.addError(DiagInvalidValue, t, "expected interaction_context (none, digest, agent), got "+strconv.Quote(t.Value))
+			return
+		}
+		c.InteractionContext = &v
+	case "on_ask_channel_missing":
+		t := p.next()
+		var v ast.AskChannelPolicy
+		switch enumWord(t) {
+		case "fail":
+			v = ast.AskChannelFail
+		case "warn":
+			v = ast.AskChannelWarn
+		default:
+			p.addError(DiagInvalidValue, t, "expected on_ask_channel_missing (fail, warn), got "+strconv.Quote(t.Value))
+			return
+		}
+		c.OnAskChannelMissing = &v
+	case "interaction_max_depth":
+		readable := p.peek().Type == TokenInt
+		if v := p.expectInt(); readable {
+			c.InteractionMaxDepth = &v
+		}
+	case "interaction_max_cost_usd":
+		readable := p.peek().Type == TokenInt || p.peek().Type == TokenFloat
+		if v := p.expectNumber(); readable {
+			c.InteractionMaxCostUSD = &v
+		}
+	case "interaction_timeout":
+		t := p.peek()
+		readable := t.Type == TokenString || tokenAsIdent(t) != ""
+		if v := p.expectString(); readable {
+			c.InteractionTimeout = &v
+		}
 	}
 }
 

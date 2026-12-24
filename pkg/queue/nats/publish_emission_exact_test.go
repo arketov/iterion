@@ -10,7 +10,7 @@ import (
 
 // TestTheEmissionCeilingAloneRefusesAMessageTheTaggedWindowReads: under the
 // iterion_exact tag the consumer window reads ExactSchemaVersion, so a
-// well-formed v36 message passes its own validation and the emission ceiling
+// well-formed v37 message passes its own validation and the emission ceiling
 // is the one guard between it and the broker. This is the build where a
 // ceiling read from the consumer window (queue.MaxSchemaVersion) and one read
 // from queue.SchemaVersion differ; the iterion_exact lane (task test:exact)

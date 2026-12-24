@@ -206,6 +206,11 @@ llm_prop = "description" ":" str_value NEWLINE
          | "interaction" ":" interaction_mode NEWLINE
          | "interaction_prompt" ":" IDENT NEWLINE
          | "interaction_model" ":" str_value NEWLINE
+         | "interaction_context" ":" interaction_context_mode NEWLINE
+         | "interaction_max_depth" ":" INT_LIT NEWLINE
+         | "interaction_max_cost_usd" ":" NUMBER_LIT NEWLINE
+         | "interaction_timeout" ":" str_value NEWLINE
+         | "on_ask_channel_missing" ":" ask_channel_mode NEWLINE
          | "await" ":" await_mode NEWLINE
          | "compress" ":" compress_mode NEWLINE
          | "auto_memory" ":" auto_memory_mode NEWLINE
@@ -226,6 +231,8 @@ reasoning_effort = "none" | "low" | "medium" | "high" | "xhigh" | "max"
 await_mode = "wait_all" | "best_effort" ;
 interaction_mode = "none" | "human" | "llm" | "llm_or_human" | "review"
                  | "async" | "human_or_host" ;
+interaction_context_mode = "none" | "digest" | "agent" ;
+ask_channel_mode = "fail" | "warn" ;
 compress_mode = "off" | "on" | "ultra" ;
 auto_memory_mode = "off" | "on" ;
 ambient_context_mode = "none" | "workspace" | "operator" | "all" ;
@@ -302,6 +309,11 @@ human_prop = "description" ":" str_value NEWLINE
            | "interaction" ":" interaction_mode NEWLINE
            | "interaction_prompt" ":" IDENT NEWLINE
            | "interaction_model" ":" str_value NEWLINE
+           | "interaction_context" ":" interaction_context_mode NEWLINE
+           | "interaction_max_depth" ":" INT_LIT NEWLINE
+           | "interaction_max_cost_usd" ":" NUMBER_LIT NEWLINE
+           | "interaction_timeout" ":" str_value NEWLINE
+           | "on_ask_channel_missing" ":" ask_channel_mode NEWLINE
            | "model" ":" str_value NEWLINE
            | "system" ":" prompt_ref NEWLINE
            | "min_answers" ":" INT_LIT NEWLINE
@@ -445,6 +457,11 @@ workflow_member = vars_decl | attachments_decl | mcp_config_block | business_sto
                 | "skills" ":" skill_ref_list NEWLINE
                 | budget_block | resources_block | compaction_block
                 | "interaction" ":" interaction_mode NEWLINE
+                | "interaction_context" ":" interaction_context_mode NEWLINE
+                | "interaction_max_depth" ":" INT_LIT NEWLINE
+                | "interaction_max_cost_usd" ":" NUMBER_LIT NEWLINE
+                | "interaction_timeout" ":" str_value NEWLINE
+                | "on_ask_channel_missing" ":" ask_channel_mode NEWLINE
                 | "worktree" ":" worktree_mode NEWLINE
                 | "compress" ":" compress_mode NEWLINE
                 | "auto_memory" ":" auto_memory_mode NEWLINE

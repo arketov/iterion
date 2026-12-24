@@ -271,6 +271,11 @@ A node: `agent <name>:` at the top level or inside a `group`.
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | How the node asks the operator (ADR-081); human_or_host lets the host application answer in the operator's place, whichever comes first (docs/assistant-dock.md, C212) |
 | `interaction_prompt` | ident | Prompt the llm interaction mode answers with in the operator's place |
 | `interaction_model` | string | Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_context` | one of `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
+| `interaction_max_depth` | int | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_max_cost_usd` | number | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_timeout` | string | Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as "180s" (the default; "0" lifts the ceiling); the node's value overrides the workflow's |
+| `on_ask_channel_missing` | one of `fail`, `warn` | What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's |
 | `await` | one of `wait_all`, `best_effort` | Convergence rule when several incoming branches reach the node |
 | `compress` | ident — `on`, `ultra`, `off` | Command-output compression: on, ultra or off (C102) |
 | `auto_memory` | ident — `on`, `off` | The backend's own auto-memory: on or off (C131/C132) |
@@ -324,6 +329,11 @@ A node: `judge <name>:` at the top level or inside a `group`.
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | How the node asks the operator (ADR-081); human_or_host lets the host application answer in the operator's place, whichever comes first (docs/assistant-dock.md, C212) |
 | `interaction_prompt` | ident | Prompt the llm interaction mode answers with in the operator's place |
 | `interaction_model` | string | Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_context` | one of `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
+| `interaction_max_depth` | int | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_max_cost_usd` | number | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_timeout` | string | Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as "180s" (the default; "0" lifts the ceiling); the node's value overrides the workflow's |
+| `on_ask_channel_missing` | one of `fail`, `warn` | What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's |
 | `await` | one of `wait_all`, `best_effort` | Convergence rule when several incoming branches reach the node |
 | `compress` | ident — `on`, `ultra`, `off` | Command-output compression: on, ultra or off (C102) |
 | `auto_memory` | ident — `on`, `off` | The backend's own auto-memory: on or off (C131/C132) |
@@ -383,6 +393,11 @@ A node: `human <name>:` at the top level or inside a `group`.
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | How the node asks the operator (ADR-081); human_or_host lets the host application answer in the operator's place, whichever comes first (docs/assistant-dock.md, C212) |
 | `interaction_prompt` | ident | Prompt the llm interaction mode answers with in the operator's place |
 | `interaction_model` | string | Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_context` | one of `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
+| `interaction_max_depth` | int | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_max_cost_usd` | number | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_timeout` | string | Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as "180s" (the default; "0" lifts the ceiling); the node's value overrides the workflow's |
+| `on_ask_channel_missing` | one of `fail`, `warn` | What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's |
 | `min_answers` | int | Answers required before the node resumes |
 | `await` | one of `wait_all`, `best_effort` | Convergence rule when several incoming branches reach the node |
 | `review_url` | string | review: the PR/MR the gate reviews (a {{…}} reference is accepted) |
@@ -575,6 +590,11 @@ A top-level declaration: `workflow <name>:`.
 | `capabilities` | tool list | Run-wide board capabilities; a node's own `capabilities:` replaces them — `capabilities: []` on the node holds none |
 | `skills` | skill list | Run-wide skill-library skills |
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | Default interaction mode for the run's nodes that set none |
+| `interaction_context` | one of `none`, `digest`, `agent` | Default interaction_context for the run's nodes that do not set one |
+| `interaction_max_depth` | int | Default ceiling on the chain of auto-answers for the run's nodes that do not set one: N admits N+1 in a row (0 lifts the ceiling) |
+| `interaction_max_cost_usd` | number | Default ceiling in USD on one answer at interaction_context: agent for the run's nodes that do not set one (0 lifts the ceiling) |
+| `interaction_timeout` | string | Default ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration, for the run's nodes that do not set one ("0" lifts the ceiling) |
+| `on_ask_channel_missing` | one of `fail`, `warn` | Default for the run's agent and judge nodes that do not set one: fail ends the node with a typed error when ask_user is unavailable and its text names it, warn lets it run |
 
 ### business_stores
 

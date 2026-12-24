@@ -107,7 +107,15 @@ func TestEveryASTFieldHasAJSONCounterpart(t *testing.T) {
 		at, jt := reflect.TypeOf(p.ast), reflect.TypeOf(p.json)
 		jsonFields := map[string]bool{}
 		for i := 0; i < jt.NumField(); i++ {
-			jsonFields[jt.Field(i).Name] = true
+			f := jt.Field(i)
+			jsonFields[f.Name] = true
+			// A mirror's embedded struct (jsonAnswerer) writes its fields
+			// flat on the wire, as the AST's embedded one is flattened below.
+			if f.Anonymous && f.Type.Kind() == reflect.Struct {
+				for _, nested := range exportedFields(f.Type) {
+					jsonFields[nested.Name] = true
+				}
+			}
 		}
 		for _, f := range exportedFields(at) {
 			want := f.Name

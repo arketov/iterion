@@ -185,7 +185,7 @@ const (
 	// family cannot grow contiguously from C112.
 	DiagGatedCLIBackendSandbox DiagCode = "C136" // a gated route needs a host-side run: external-hook backend (grok/kimi) with any gate, or claw whose ask-capable policy can reach a container-executed tool (the approval channel serves launcher-placed asks only), and the workflow does not opt out of the sandbox (warning)
 	DiagIndexOnScalar          DiagCode = "C120" // subscript `[...]` applied to a statically-scalar value (warning) — C113-C119 taken by the fan_out_each/groups epic
-	DiagInvalidNodeTimeout     DiagCode = "C122" // LLM node `timeout:` is not a valid Go duration (error) — C121 taken, C199 is skill-ref on main
+	DiagInvalidNodeTimeout     DiagCode = "C122" // LLM node `timeout:` is not a valid Go duration, or an `interaction_timeout:` not a non-negative one (error) — C121 taken, C199 is skill-ref on main
 	DiagFileFieldNotHuman      DiagCode = "C129" // `file` schema field on the output of a node that never pauses for an operator (error — no LLM can produce a binary)
 	DiagReservedAnswerKey      DiagCode = "C130" // human output schema declares an engine-reserved answer key (error — the engine overwrites it on resume)
 	// Var enum constraints (`name: string [enum: "a", "b"] = "a"`).
@@ -610,4 +610,10 @@ const (
 	// "usable" and fails only at the first paid call. A warning: a model newer
 	// than the snapshot, or a custom endpoint, is a false positive.
 	DiagUnknownModel DiagCode = "C361" // a literal anthropic/* or openai/* model that neither the live model table nor the embedded snapshot lists (warning)
+
+	// The answerer's diagnostics (C362, C363): a prompt that names a tool its
+	// node is never given, and a control of the answerer written where nothing
+	// reads it. Both warnings: the file is coherent, and does less than it says.
+	DiagAskUserWithoutInteraction DiagCode = "C362" // an agent/judge prompt names ask_user while the node's effective interaction is none (warning)
+	DiagAnswererControlUnread     DiagCode = "C363" // an interaction_context / interaction_max_* / interaction_timeout / on_ask_channel_missing that no node reads where it is written (warning)
 )

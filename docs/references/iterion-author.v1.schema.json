@@ -999,6 +999,26 @@
             "human_or_host"
           ]
         },
+        "interaction_context": {
+          "description": "Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's",
+          "enum": [
+            "none",
+            "digest",
+            "agent"
+          ]
+        },
+        "interaction_max_cost_usd": {
+          "$comment": "a finite non-negative number; `.inf` and `.nan` pass JSON Schema's bound and are the converter's to refuse",
+          "description": "Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "number"
+        },
+        "interaction_max_depth": {
+          "$comment": "an integer literal (`3`, never `3.0`): the .bot refuses a float, JSON Schema cannot tell the two apart — the converter checks the YAML tag",
+          "description": "Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "integer"
+        },
         "interaction_model": {
           "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
@@ -1007,6 +1027,11 @@
         "interaction_prompt": {
           "description": "Prompt the llm interaction mode answers with in the operator's place",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "interaction_timeout": {
+          "description": "Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as \"180s\" (the default; \"0\" lifts the ceiling); the node's value overrides the workflow's",
+          "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
         "max_tokens": {
@@ -1043,6 +1068,13 @@
             }
           ],
           "description": "Resource(s) leased from the workflow's resources: block for the node's duration"
+        },
+        "on_ask_channel_missing": {
+          "description": "What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's",
+          "enum": [
+            "fail",
+            "warn"
+          ]
         },
         "output": {
           "description": "Schema the node's structured output must match",
@@ -1357,6 +1389,26 @@
             "human_or_host"
           ]
         },
+        "interaction_context": {
+          "description": "Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's",
+          "enum": [
+            "none",
+            "digest",
+            "agent"
+          ]
+        },
+        "interaction_max_cost_usd": {
+          "$comment": "a finite non-negative number; `.inf` and `.nan` pass JSON Schema's bound and are the converter's to refuse",
+          "description": "Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "number"
+        },
+        "interaction_max_depth": {
+          "$comment": "an integer literal (`3`, never `3.0`): the .bot refuses a float, JSON Schema cannot tell the two apart — the converter checks the YAML tag",
+          "description": "Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "integer"
+        },
         "interaction_model": {
           "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
@@ -1365,6 +1417,11 @@
         "interaction_prompt": {
           "description": "Prompt the llm interaction mode answers with in the operator's place",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "interaction_timeout": {
+          "description": "Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as \"180s\" (the default; \"0\" lifts the ceiling); the node's value overrides the workflow's",
+          "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
         "max_turns": {
@@ -1392,6 +1449,13 @@
           "description": "Model id the backend serves, e.g. \"anthropic/claude-opus-5\"; empty takes the backend's default; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
+        },
+        "on_ask_channel_missing": {
+          "description": "What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's",
+          "enum": [
+            "fail",
+            "warn"
+          ]
         },
         "output": {
           "description": "Schema the node's structured output must match",
@@ -1556,6 +1620,26 @@
             "human_or_host"
           ]
         },
+        "interaction_context": {
+          "description": "Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's",
+          "enum": [
+            "none",
+            "digest",
+            "agent"
+          ]
+        },
+        "interaction_max_cost_usd": {
+          "$comment": "a finite non-negative number; `.inf` and `.nan` pass JSON Schema's bound and are the converter's to refuse",
+          "description": "Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "number"
+        },
+        "interaction_max_depth": {
+          "$comment": "an integer literal (`3`, never `3.0`): the .bot refuses a float, JSON Schema cannot tell the two apart — the converter checks the YAML tag",
+          "description": "Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's",
+          "minimum": 0,
+          "type": "integer"
+        },
         "interaction_model": {
           "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
@@ -1564,6 +1648,11 @@
         "interaction_prompt": {
           "description": "Prompt the llm interaction mode answers with in the operator's place",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "interaction_timeout": {
+          "description": "Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as \"180s\" (the default; \"0\" lifts the ceiling); the node's value overrides the workflow's",
+          "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
         "judge": {
@@ -1605,6 +1694,13 @@
             }
           ],
           "description": "Resource(s) leased from the workflow's resources: block for the node's duration"
+        },
+        "on_ask_channel_missing": {
+          "description": "What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's",
+          "enum": [
+            "fail",
+            "warn"
+          ]
         },
         "output": {
           "description": "Schema the node's structured output must match",
@@ -2668,6 +2764,31 @@
             "human_or_host"
           ]
         },
+        "interaction_context": {
+          "description": "Default interaction_context for the run's nodes that do not set one",
+          "enum": [
+            "none",
+            "digest",
+            "agent"
+          ]
+        },
+        "interaction_max_cost_usd": {
+          "$comment": "a finite non-negative number; `.inf` and `.nan` pass JSON Schema's bound and are the converter's to refuse",
+          "description": "Default ceiling in USD on one answer at interaction_context: agent for the run's nodes that do not set one (0 lifts the ceiling)",
+          "minimum": 0,
+          "type": "number"
+        },
+        "interaction_max_depth": {
+          "$comment": "an integer literal (`3`, never `3.0`): the .bot refuses a float, JSON Schema cannot tell the two apart — the converter checks the YAML tag",
+          "description": "Default ceiling on the chain of auto-answers for the run's nodes that do not set one: N admits N+1 in a row (0 lifts the ceiling)",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "interaction_timeout": {
+          "description": "Default ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration, for the run's nodes that do not set one (\"0\" lifts the ceiling)",
+          "pattern": "^[^\\n\\r\\x85]*$",
+          "type": "string"
+        },
         "loop_budget_guard": {
           "description": "Decline a loop's back-edge the budget cannot fund: on (default) or off (C133)",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -2681,6 +2802,13 @@
           "description": "The workflow's name",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "type": "string"
+        },
+        "on_ask_channel_missing": {
+          "description": "Default for the run's agent and judge nodes that do not set one: fail ends the node with a typed error when ask_user is unavailable and its text names it, warn lets it run",
+          "enum": [
+            "fail",
+            "warn"
+          ]
         },
         "permission": {
           "description": "Tool-permission gate: off, ask or deny (C110–C112)",

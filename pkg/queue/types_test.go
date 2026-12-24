@@ -354,8 +354,10 @@ func TestSchemaVersionConstant(t *testing.T) {
 	// dropped bounds raise only lands tighter, but the off direction alone
 	// decides the bump. MinSchemaVersion still 27.
 	// v35 adds store_entries and store_bytes to compiled workflow and launch bounds.
-	if SchemaVersion != 35 {
-		t.Errorf("SchemaVersion = %d, want 35 (bump intentionally)", SchemaVersion)
+	// v36: the compiled IR carries the answerer's controls; the exact-value
+	// reservation moves to 37.
+	if SchemaVersion != 36 {
+		t.Errorf("SchemaVersion = %d, want 36 (bump intentionally)", SchemaVersion)
 	}
 	if MinSchemaVersion != 27 {
 		t.Errorf("MinSchemaVersion = %d, want 27", MinSchemaVersion)
