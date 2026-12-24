@@ -531,11 +531,10 @@ func resolveWithin(base, relPath string) (withinResolution, error) {
 	if err != nil {
 		return withinResolution{}, fmt.Errorf("workdir abs: %w", err)
 	}
-	baseReal, err := filepath.EvalSymlinks(baseAbs)
+	baseReal, err := evalRealPath(baseAbs)
 	if err != nil {
 		return withinResolution{}, fmt.Errorf("workdir resolve: %w", err)
 	}
-	baseReal = finishRealPath(baseReal)
 
 	// Compute the requested absolute path (without symlink resolution yet).
 	// Idempotent on absolute inputs: handleResumeRun passes the
@@ -646,19 +645,15 @@ func pathContains(base, target string) bool {
 }
 
 // evalSymlinksLongestPrefix walks abs from the root, finding the longest
-// existing prefix and resolving it via filepath.EvalSymlinks; it then
+// existing prefix and resolving it via evalRealPath; it then
 // re-attaches any remaining (not-yet-existing) trailing components. If any
-// existing component on the path is a symlink, EvalSymlinks resolves it —
+// existing component on the path is a symlink (or a junction), it is resolved —
 // callers that want to refuse all symlinks in the chain (e.g. Save) should
 // gate via a separate check. Returns the canonicalised absolute path.
 func evalSymlinksLongestPrefix(abs string) (string, error) {
 	// If the full path exists, resolve it directly.
 	if _, err := os.Lstat(abs); err == nil {
-		real, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return "", err
-		}
-		return finishRealPath(real), nil
+		return evalRealPath(abs)
 	}
 	// Walk up until we find an existing ancestor.
 	dir, leaf := filepath.Split(abs)
@@ -671,6 +666,22 @@ func evalSymlinksLongestPrefix(abs string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(parent, leaf), nil
+}
+
+// evalRealPath is the real path of an existing file or directory:
+// filepath.EvalSymlinks completed by finishRealPath. On Windows EvalSymlinks
+// refuses to walk THROUGH a directory junction (it answers that the path cannot
+// be found), so when it fails the system is asked about the path as it is; the
+// error stands when the system cannot say either.
+func evalRealPath(p string) (string, error) {
+	real, err := filepath.EvalSymlinks(p)
+	if err == nil {
+		return finishRealPath(real), nil
+	}
+	if final := finishRealPath(p); final != p {
+		return final, nil
+	}
+	return "", err
 }
 
 // --- File management handlers ---

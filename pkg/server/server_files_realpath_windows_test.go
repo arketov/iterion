@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,5 +87,24 @@ func TestFinishRealPath_MissingAndExtendedPathsStayAsTheyCame(t *testing.T) {
 	ext := `\\?\` + f.abs("Sub/Flow.bot")
 	if got := finishRealPath(ext); got != ext {
 		t.Errorf("extended: %q, want %q", got, ext)
+	}
+}
+
+// A junction in the middle of a path is followed by the containment check too,
+// for a root lying under one and for a file that does not exist yet (a Save):
+// the verdict is by the folder the junction stands for, not a resolve failure.
+func TestSafePathWithin_FollowsAJunctionInTheMiddleOfThePath(t *testing.T) {
+	f := newOpenAbsFixture(t)
+	toBase := filepath.Join(f.base, "junction-to-base")
+	openAbsJunction(t, toBase, f.base)
+	root := filepath.Join(toBase, filepath.Base(f.root))
+	want := filepath.Join(finishRealPath(f.root), "Sub", "New.bot")
+	if got, err := safePathWithin(root, "Sub/New.bot"); err != nil || got != want {
+		t.Errorf("root under a junction: %q, %v; want %q", got, err, want)
+	}
+
+	openAbsJunction(t, f.abs("JunctionOut"), f.outside)
+	if got, err := safePathWithin(f.root, "JunctionOut/New.bot"); !errors.Is(err, errPathEscapes) {
+		t.Errorf("new file through a junction out of the project: %q, %v; want errPathEscapes", got, err)
 	}
 }

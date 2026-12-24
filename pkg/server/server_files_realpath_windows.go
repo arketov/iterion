@@ -17,8 +17,8 @@ const (
 )
 
 // finishRealPath completes filepath.EvalSymlinks for an existing path. Go
-// leaves a directory junction (a mount-point reparse point) unfollowed, so a
-// project root that is a junction, or a junction inside the project onto a
+// leaves a directory junction (a mount-point reparse point) unfollowed and
+// fails on a path that goes through one, so a project root that is a junction, or a junction inside the project onto a
 // folder outside it, would be judged by its own name rather than by the folder
 // it stands for. The final path the system reports for the open file follows
 // every reparse point and names the entry in the spelling on disk, long names
