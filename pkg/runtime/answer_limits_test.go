@@ -617,6 +617,10 @@ func TestAnswererFailure_HandsOverInLLMOrHumanAndFailsTheNodeInLLM(t *testing.T)
 				if rec.ContextLevel != "none" || rec.AnswererModel != tc.model {
 					t.Errorf("record = %+v", rec)
 				}
+				if lines := r.consoleLines("handed to human"); len(lines) != 1 || !strings.Contains(lines[0], "worker: handed to human (model "+tc.model) ||
+					!strings.Contains(lines[0], "reason "+store.HandoffAnswererFailed+")") {
+					t.Errorf("console = %q", lines)
+				}
 				// The person's answer joins the attempt on the same record.
 				if err := r.Engine().Resume(context.Background(), "run", map[string]any{delegate.AskUserQuestionKey: "postgres"}); err != nil {
 					t.Fatalf("resume: %v", err)
