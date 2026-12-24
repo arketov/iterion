@@ -364,6 +364,7 @@ Workflow members — the properties below and the edges (`src -> dst …`) — m
 | `loop_budget_guard` | ident — `on`, `off` | Decline a loop's back-edge the budget cannot fund: on (default) or off (C133) |
 | `repo_devbox` | ident — `on`, `off` | Load the target repo's devbox.json toolchain: on (default) or off (C134) |
 | `workspace_checkpoint` | ident — `on`, `off` | Mid-run preservation of a copy-based sandbox's workspace as a checkpoint branch pushed to the run's own remote: on (default) or off (C139) |
+| `workspace_tracking` | ident — `on`, `off` | Workspace captures of a run that works in place: on (default) or off (C901) |
 | `permission` | ident — `off`, `ask`, `deny` | Tool-permission gate: off, ask or deny (C110–C112) |
 | `allow` | string list | Permission rules always allowed, Tool(pattern) syntax |
 | `ask` | string list | Permission rules that pause for approval |

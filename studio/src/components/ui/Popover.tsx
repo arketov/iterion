@@ -14,6 +14,11 @@ export interface PopoverProps {
   /** Radix close-autofocus hook — call event.preventDefault() to keep the
    *  focus from returning to the trigger, when the picked item moved it. */
   onCloseAutoFocus?: (event: Event) => void;
+  /** Id of the element that names the content, a dialog — its heading. */
+  contentLabelledBy?: string;
+  /** Radix open-autofocus hook — call event.preventDefault() to focus
+   *  another element than the first one the content holds. */
+  onOpenAutoFocus?: (event: Event) => void;
 }
 
 export function Popover({
@@ -26,6 +31,8 @@ export function Popover({
   contentClassName = "",
   modal = false,
   onCloseAutoFocus,
+  contentLabelledBy,
+  onOpenAutoFocus,
 }: PopoverProps) {
   const hidden = useHiddenSubtree();
   return (
@@ -38,6 +45,8 @@ export function Popover({
           align={align}
           sideOffset={6}
           onCloseAutoFocus={onCloseAutoFocus}
+          onOpenAutoFocus={onOpenAutoFocus}
+          aria-labelledby={contentLabelledBy}
           className={`z-[var(--z-popover)] rounded-md border border-border-default bg-surface-1 text-fg-default shadow-[var(--shadow-popover)] animate-fade-in ${contentClassName}`.trim()}
         >
           {children}

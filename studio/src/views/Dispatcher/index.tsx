@@ -1,7 +1,9 @@
 import { clickableRowProps } from "@/lib/a11y";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 
+import { refreshDispatcherConfig } from "@/components/Dispatcher/useQuickLimit";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
 import DispatcherControlBar from "@/components/shared/DispatcherControlBar";
 import { Button } from "@/components/ui/Button";
@@ -40,6 +42,7 @@ import RunningTable from "./RunningTable";
 
 export default function DispatcherView() {
   const [, setLocation] = useLocation();
+  const queryClient = useQueryClient();
   const [snap, setSnap] = useState<DispatcherSnapshot | null>(null);
   const [status, setStatus] = useState<ManagerStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -312,7 +315,10 @@ export default function DispatcherView() {
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onSaved={() => void reload()}
+        onSaved={() => {
+          void reload();
+          void refreshDispatcherConfig(queryClient);
+        }}
       />
 
       {action.error && <InlineBanner tone="danger">{action.error}</InlineBanner>}

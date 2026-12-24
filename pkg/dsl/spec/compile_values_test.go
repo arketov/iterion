@@ -30,6 +30,7 @@ var compileProbes = map[string]map[string]string{
 		"loop_budget_guard":    "agent a:\n  model: \"m\"\nworkflow w:\n  entry: a\n  loop_budget_guard: %s\n  a -> done\n",
 		"repo_devbox":          "agent a:\n  model: \"m\"\nworkflow w:\n  entry: a\n  repo_devbox: %s\n  a -> done\n",
 		"workspace_checkpoint": "agent a:\n  model: \"m\"\nworkflow w:\n  entry: a\n  workspace_checkpoint: %s\n  a -> done\n",
+		"workspace_tracking":   "agent a:\n  model: \"m\"\nworkflow w:\n  entry: a\n  workspace_tracking: %s\n  a -> done\n",
 		"worktree":             "agent a:\n  model: \"m\"\nworkflow w:\n  entry: a\n  worktree: %s\n  a -> done\n",
 	},
 	"agent": {

@@ -1328,6 +1328,10 @@ func (w *fileWriter) writeWorkflows(workflows []*ast.WorkflowDecl) {
 			writeProp(&w.b, "workspace_checkpoint", wf.WorkspaceCheckpoint)
 		}
 
+		if wf.WorkspaceTracking != "" {
+			writeProp(&w.b, "workspace_tracking", wf.WorkspaceTracking)
+		}
+
 		if wf.Permission != "" {
 			writeProp(&w.b, "permission", wf.Permission)
 		}

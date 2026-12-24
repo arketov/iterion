@@ -132,6 +132,8 @@ const (
 
 	DiagInvalidWorkspaceCheckpoint DiagCode = "C139" // workspace_checkpoint: value not one of on|off (error)
 
+	DiagInvalidWorkspaceTracking DiagCode = "C901" // workspace_tracking: value not one of on|off (error)
+
 	// A shell-bound DSL string carrying a backslash-escaped quote. In a
 	// "…" value legacy escape mode keeps \X verbatim, so \" reaches the
 	// shell as a literal quote character and the argument is malformed

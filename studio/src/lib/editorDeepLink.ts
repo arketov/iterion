@@ -17,3 +17,17 @@ export function editorDeepLinkTargetsDocument(
   if (!active) return false;
   return requestedFile === null || requestedFile === tabFile;
 }
+
+/**
+ * The editor address after the on-screen tab was rebound to the path the open
+ * route named for its file: `file` is replaced, and every other parameter of
+ * the current address (`node`, `from`, …) stays, so a deep link from the run
+ * console keeps its node focus and banner. `search` is the current address's
+ * query string, with or without the leading `?`.
+ */
+export function editorUrlWithFile(search: string, file: string): string {
+  const rest = new URLSearchParams(search);
+  rest.delete("file");
+  const tail = rest.toString();
+  return `/editor?file=${encodeURIComponent(file)}${tail ? `&${tail}` : ""}`;
+}

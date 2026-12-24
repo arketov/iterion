@@ -65,6 +65,7 @@ func (c *compiler) validate(w *Workflow) {
 	c.validateLoopBudgetGuard(w)
 	c.validateRepoDevbox(w)
 	c.validateWorkspaceCheckpoint(w)
+	c.validateWorkspaceTracking(w)
 	c.validateResources(w)
 	c.validatePermission(w)
 	c.validatePermissionRules(w)

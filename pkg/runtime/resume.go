@@ -2180,7 +2180,7 @@ func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]
 	// may hold a registered value), and a durable record keeps the real one.
 	e.pendingAttemptCause = &cause
 	defer func() { e.pendingAttemptCause = nil }()
-	return e.emit(ctx, runID, store.EventRunResumed, "", e.inPlaceResumedData(out))
+	return e.emit(ctx, runID, store.EventRunResumed, "", e.noteWorkspaceTrackingOff(e.inPlaceResumedData(out)))
 }
 
 // resumeCauseKey is the run_resumed data key that carries the resume's

@@ -34,6 +34,7 @@ import { useQuery } from "@tanstack/react-query";
 import { findDraftBotSource } from "@/api/runs/artifacts";
 import { editorDraftKey } from "@/hooks/useDraftBot";
 import { useConfirm } from "@/hooks/useConfirm";
+import { editorUrlWithFile } from "@/lib/editorDeepLink";
 import { applyOpenedFile } from "@/lib/openedFile";
 import { applyParsedSource } from "@/lib/salvage";
 import { replaceDocument } from "@/lib/replaceDocument";
@@ -132,6 +133,9 @@ export default function EditorTabHost({ tabId, file, draft }: Props) {
   const docStore = useMemo(() => getOrCreateDocumentStore(tabId), [tabId]);
   const selStore = useMemo(() => getOrCreateSelectionStore(tabId), [tabId]);
   const addToast = useUIStore((s) => s.addToast);
+  const [, setLocation] = useLocation();
+  const setLocationRef = useRef(setLocation);
+  setLocationRef.current = setLocation;
   // Visibility of this tab. EditorTabsView keeps every hydrated tab
   // mounted with display:none on inactive ones; React Flow mounted in a
   // hidden container can't measure and ends up blank when re-shown, so
@@ -186,6 +190,25 @@ export default function EditorTabHost({ tabId, file, draft }: Props) {
       .then((result) => {
         if (cancelled) return;
         const s = docStore.getState();
+        // The route names a file under the project folder by its path
+        // relative to it, whatever string asked (a run's absolute file path, a
+        // tab saved by an earlier version, an external link). A tab still
+        // named by the asked string follows the answer, once, here on load —
+        // before any edit, without reading the file again; the label follows
+        // from the document's path. The on-screen tab moves the address with
+        // it and keeps its other parameters (`node`, `from`, …); a tab off
+        // screen leaves the address alone. Two tabs of one file stay two.
+        if (result.path && result.path !== file) {
+          const tabs = useTabsStore.getState();
+          if (tabs.tabs.find((t) => t.id === tabId)?.params.file === file) {
+            tabs.bindFile(tabId, result.path);
+            if (tabs.activeEditorTabId === tabId) {
+              setLocationRef.current(editorUrlWithFile(window.location.search, result.path), {
+                replace: true,
+              });
+            }
+          }
+        }
         // Another path (deep link, Save As) may have bound the file
         // while the fetch was in flight — don't clobber it.
         if (s.currentFilePath !== file) {

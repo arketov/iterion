@@ -431,8 +431,10 @@ directory, since a symlink refuses the child's run rather than writing through
 it; and the child marks its node boundaries through
 [workspace versioning](workspace-versioning.md) instead of the per-node git
 refs a worktree run writes, so its first boundary pays one full hash of the
-lent tree (`ITERION_WORKSPACE_TRACK` is that cost's hatch, at the price of what
-`iterion rewind` could restore).
+lent tree. `workspace_tracking: off` in the child's own `.bot` removes that cost,
+as does `ITERION_WORKSPACE_TRACK=off` when the child does not declare the
+property — at the price of what `iterion rewind` could restore. A parent's `off`
+is not inherited ([Turning it off](workspace-versioning.md#turning-it-off)).
 
 A commit the child makes is durable in the tree it was lent, so the next
 attempt of that child does not start from the blank slate a fresh worktree

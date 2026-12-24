@@ -139,6 +139,7 @@ export const iterDslKeywords = [
   "with",
   "workflow",
   "workspace_checkpoint",
+  "workspace_tracking",
   "worktree",
   "write"
 ] as const;
@@ -579,6 +580,7 @@ export const iterDslPropertiesByKind = {
     "tool_policy",
     "vars",
     "workspace_checkpoint",
+    "workspace_tracking",
     "worktree"
   ]
 } as const;
