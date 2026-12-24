@@ -2630,7 +2630,7 @@ func TestInteractionAskUserPersistsSessionStranding(t *testing.T) {
 	}
 }
 
-// TestInteractionDepthGuardFailsRunaway verifies the maxInteractionDepth
+// TestInteractionDepthGuardFailsRunaway verifies the interaction_max_depth
 // guard: a run whose initial dispatch already exceeds the cap is failed
 // with a structured checkpoint rather than recursing further. The guard
 // is the first thing handleNeedsInteraction does, so it fires regardless
@@ -2654,9 +2654,9 @@ func TestInteractionDepthGuardFailsRunaway(t *testing.T) {
 	node := wf.Nodes["worker"]
 	ni := &model.ErrNeedsInteraction{NodeID: "worker", Questions: map[string]any{"q": "?"}}
 
-	err := eng.handleNeedsInteraction(context.Background(), rs, "worker", node, ni, maxInteractionDepth+1)
+	err := eng.handleNeedsInteraction(context.Background(), rs, "worker", node, ni, ir.DefaultInteractionMaxDepth+1)
 	if err == nil {
-		t.Fatal("expected non-nil error when depth exceeds maxInteractionDepth")
+		t.Fatal("expected non-nil error when depth exceeds interaction_max_depth")
 	}
 	if !strings.Contains(err.Error(), "interaction recursion depth") {
 		t.Errorf("error should mention recursion depth, got: %v", err)

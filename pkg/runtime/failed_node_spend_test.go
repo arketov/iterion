@@ -994,8 +994,14 @@ func TestFailedInteractionLLMBooksItsSpend(t *testing.T) {
 			st := tmpStore(t)
 			eng := New(wf, st, exec)
 			runID := "run-interaction-llm-spend"
-			if err := eng.Run(context.Background(), runID, map[string]any{"task": "pick one"}); err == nil {
-				t.Fatal("the run was supposed to fail on the interaction LLM")
+			err := eng.Run(context.Background(), runID, map[string]any{"task": "pick one"})
+			// llm_or_human hands the question to a person, llm fails the node;
+			// the failed auto-answer is booked either way.
+			if mode == ir.InteractionLLMOrHuman && !errors.Is(err, ErrRunPaused) {
+				t.Fatalf("run = %v, want a pause after the interaction LLM failed", err)
+			}
+			if mode == ir.InteractionLLM && (err == nil || errors.Is(err, ErrRunPaused)) {
+				t.Fatalf("run = %v, want a failure on the interaction LLM", err)
 			}
 			// The forced turn and its one unforced re-ask (#2651).
 			if client.calls != 2 {

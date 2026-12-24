@@ -172,7 +172,9 @@ type varsUnderSetter interface {
 // parallel fan-out via bounded branch scheduling.
 type Engine struct {
 	// answererClock times the auto-answer records; nil is the wall clock.
-	answererClock           func() time.Time
+	answererClock func() time.Time
+	// answererTimer enforces interaction_timeout; nil is the process timer.
+	answererTimer           AnswererTimer
 	terminationWriteTimeout time.Duration
 	resourceScope           *runResourceScope
 	workflow                *ir.Workflow
@@ -692,6 +694,10 @@ type runState struct {
 	// announced. One per run, shared by the trunk and every branch, never
 	// persisted: a resume announces again.
 	askChannel *askChannelMarks
+	// pendingHandoff is the answer attempt of the human node being executed
+	// when it left the question to a person, held until the pause is written.
+	pendingHandoff *answerHandoff
+
 	// pendingAnswer is the answer of the human node being executed, held
 	// until its spend is booked and its output validated (commitAnswer).
 	// Private to the trunk or to one branch, never persisted.

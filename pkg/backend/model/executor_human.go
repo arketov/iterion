@@ -274,7 +274,7 @@ func (e *ClawExecutor) ExecuteHumanLLMForInteraction(
 // "(a) which db?" arrives as the answer key `_a__which_db_`. Deleting that
 // discards an answer the LLM did produce: the agent is re-invoked with the
 // question still open, asks it again, and burns interaction depth until
-// maxInteractionDepth fails the run — with no event anywhere saying an answer
+// interaction_max_depth stops the chain — with no event anywhere saying an answer
 // was dropped. `asked` holds exactly the sanitized question keys, so it is the
 // set the strip must leave alone.
 func stripInteractionMetadata(answers, asked map[string]any) {

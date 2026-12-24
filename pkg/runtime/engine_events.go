@@ -196,7 +196,7 @@ func (e *Engine) logEvent(typ store.EventType, nodeID, branchID string, data map
 	case store.EventArtifactWritten:
 		l.Logf(iterlog.LevelInfo, "💾", "Artifact written: %s", nodeID)
 	case store.EventHumanInputRequested:
-		l.Logf(iterlog.LevelInfo, "👤", "Human input requested: %s", nodeID)
+		l.Logf(iterlog.LevelInfo, "👤", "%s", humanInputLine(nodeID, data))
 	case store.EventRunPaused:
 		l.Logf(iterlog.LevelInfo, "⏸️ ", "Run paused (waiting for human input)")
 	case store.EventRunResumed:

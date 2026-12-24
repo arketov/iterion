@@ -45,6 +45,7 @@ type answerAttempt struct {
 	// questions is the masked copy of what was asked, without the reserved
 	// keys.
 	questions   map[string]any
+	settings    ir.AnswererSettings
 	requestedAt time.Time
 	answeredAt  time.Time
 	result      model.AnswerResult
@@ -71,10 +72,9 @@ func (e *Engine) visitCoordinates(rs *runState, nodeID string) (branchID string,
 	return "", e.currentLoopIteration(nodeID, rs.loopCounters), e.currentLoopIterationPath(nodeID, rs.loopCounters)
 }
 
-// answerQuestion gives the question its key and runs the answerer on it.
-// servingModel is the model the asking step ran with; empty on a human node.
-func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer model.Answerer, node ir.Node, questions, taskInput map[string]any, depth int, session model.AnswerSession, servingModel string) (*answerAttempt, error) {
-	a := &answerAttempt{nodeID: node.NodeID(), depth: depth}
+// identifyQuestion places a question in its visit and gives it its key.
+func (e *Engine) identifyQuestion(rs *runState, node ir.Node, questions map[string]any, depth int) (*answerAttempt, error) {
+	a := &answerAttempt{nodeID: node.NodeID(), depth: depth, settings: e.workflow.AnswererSettings(node)}
 	a.branchID, a.iteration, a.iterationPath = e.visitCoordinates(rs, a.nodeID)
 	a.questions = e.scrubForEvent(withoutReservedKeys(questions))
 	key, err := questionKey(rs.runID, a.nodeID, a.iterationPath, a.branchID, depth, a.questions)
@@ -82,8 +82,18 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 		return nil, fmt.Errorf("node %q: identify the question: %w", a.nodeID, err)
 	}
 	a.key = key
+	return a, nil
+}
 
-	settings := e.workflow.AnswererSettings(node)
+// answerQuestion gives the question its key and runs the answerer on it, under
+// the node's cost and time ceilings. servingModel is the model the asking step
+// ran with; empty on a human node.
+func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer model.Answerer, node ir.Node, questions, taskInput map[string]any, depth int, session model.AnswerSession, servingModel string) (*answerAttempt, error) {
+	a, err := e.identifyQuestion(rs, node, questions, depth)
+	if err != nil {
+		return nil, err
+	}
+	settings := a.settings
 	req := model.AnswerRequest{
 		RunID:         rs.runID,
 		Node:          node,
@@ -110,7 +120,7 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	}
 
 	a.requestedAt = e.answererNow()
-	a.result = answerer.Answer(ctx, req)
+	a.result = e.answerWithinCeilings(ctx, answerer, req)
 	a.answeredAt = e.answererNow()
 	return a, nil
 }
@@ -118,16 +128,28 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 // answerHumanNode is a human node's execution through the answerer, in the
 // shape the node's execution returns: the answers and the bill in one map,
 // the bill alone beside an error. An answer is held on rs until the node's
-// caller has booked and validated it (commitAnswer).
+// caller has booked and validated it (commitAnswer); an attempt that leaves
+// the question to a person, until the pause is written (takeHandoff).
 func (e *Engine) answerHumanNode(ctx context.Context, rs *runState, answerer model.Answerer, node *ir.HumanNode, input map[string]any) (map[string]any, error) {
-	rs.pendingAnswer = nil
+	rs.pendingAnswer, rs.pendingHandoff = nil, nil
 	a, err := e.answerQuestion(ctx, rs, answerer, node, input, input, 0, model.AnswerSession{}, "")
 	if err != nil {
 		return nil, err
 	}
 	result := a.result
-	if result.Outcome != model.AnswerAnswered && result.Outcome != model.AnswerNeedsHuman {
-		return result.Spend, answerError(result)
+	if result.Outcome != model.AnswerAnswered {
+		// A run being stopped is neither a failure nor a hand-over.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return result.Spend, ctxErr
+		}
+		escalates := node.Interaction == ir.InteractionLLMOrHuman
+		if escalates {
+			rs.pendingHandoff = handoffOf(a)
+		}
+		if result.Outcome != model.AnswerNeedsHuman {
+			e.reportAnswerStop(rs, a, escalates)
+			return result.Spend, answerStopError(a)
+		}
 	}
 	output := make(map[string]any, len(result.Answers)+len(result.Spend)+1)
 	for k, v := range result.Answers {
@@ -253,8 +275,8 @@ func (e *Engine) failAnswerNotSaved(ctx context.Context, rs *runState, nodeID st
 }
 
 // answerMidStepQuestion is the llm / llm_or_human handling of a question an
-// agent or a judge asked mid-step: answer and run the node again, or pause
-// for a person.
+// agent or a judge asked mid-step: answer and run the node again, or — when no
+// answer came — pause for a person (llm_or_human) or fail the node (llm).
 func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
 	answerer, ok := e.executor.(model.Answerer)
 	if !ok {
@@ -277,16 +299,23 @@ func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID
 	// before re-invoking the delegate or persisting a failure checkpoint.
 	e.recordUnsettledNodeSpend(rs, nodeID, result.Spend)
 
-	switch result.Outcome {
-	case model.AnswerAnswered:
-	case model.AnswerNeedsHuman:
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	default:
+	if result.Outcome != model.AnswerAnswered {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
-		return e.failRunWithCheckpoint(rs, nodeID,
-			fmt.Sprintf("interaction LLM for node %q failed: %v", nodeID, answerError(result)))
+		if result.Outcome == model.AnswerNeedsHuman {
+			return e.pauseForHandoff(rs, nodeID, ni, handoffOf(a))
+		}
+		escalates := nodeInteraction(node) == ir.InteractionLLMOrHuman
+		e.reportAnswerStop(rs, a, escalates)
+		if escalates {
+			return e.pauseForHandoff(rs, nodeID, ni, handoffOf(a))
+		}
+		cause := answerStopError(a).Error()
+		if result.Outcome != model.AnswerLimitExceeded {
+			cause = fmt.Sprintf("interaction LLM for node %q failed: %s", nodeID, e.recordedFailureText(cause))
+		}
+		return e.failRunWithCheckpoint(rs, nodeID, cause)
 	}
 
 	// The reserved keys of the question are the engine's: their answers are

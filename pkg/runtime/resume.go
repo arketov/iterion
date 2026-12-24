@@ -3239,7 +3239,7 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
-		e.logger.Warn("human node %q: llm half failed (%v) — falling back to a human pause", nodeID, err)
+		e.logger.Warn("human node %q: llm half failed (%s) — falling back to a human pause", nodeID, e.recordedFailureText(err.Error()))
 		_ = e.emit(rs.ctx, rs.runID, store.EventNodeRecovery, nodeID, map[string]any{
 			"strategy": "llm_or_human_fallback",
 			"reason":   err.Error(),
@@ -3262,7 +3262,12 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 	delete(output, "needs_human_input")
 
 	if needsHuman {
-		if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
+		// An answerer's hand-over is paused even when its own bill crossed the
+		// budget: the question reaches the person, and the totals on the
+		// checkpoint stop the run at the next check after the answer.
+		if rs.pendingHandoff != nil {
+			e.recordFailedNodeSpend(rs, nodeID, output)
+		} else if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
 			return false, err
 		}
 		if err := e.persistPause(rs, nodeID); err != nil {
@@ -3372,7 +3377,7 @@ func (e *Engine) persistPause(rs *runState, nodeID string) error {
 		artifacts: rs.artifacts,
 		rs:        rs,
 	})
-	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, rs), pauseInfo{})
+	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, rs), pauseInfo{Handoff: rs.takeHandoff(nodeID)})
 }
 
 // humanPauseExtra assembles everything the studio needs on the pause
@@ -3699,15 +3704,6 @@ func coerceStringToFieldType(s string, t ir.FieldType) (any, bool) {
 // Delegate interaction handling
 // ---------------------------------------------------------------------------
 
-// maxInteractionDepth caps the number of consecutive interaction
-// auto-responses for a single node within one run. Each ErrNeedsInteraction
-// → handleNeedsInteraction → reInvokeBackend cycle increments depth; the
-// guard fires before reaching the budget/iteration limits, surfacing a
-// clear error rather than silently grinding on a runaway LLM that keeps
-// re-asking. 5 is generous for legitimate multi-turn dialogues — most
-// real interactions resolve in 1–2 rounds.
-const maxInteractionDepth = 5
-
 // errInteractionHandledInline is an execLoop-internal control-flow sentinel.
 // When a node with interaction: llm / llm_or_human auto-answers, the inline
 // path (handleNeedsInteraction → answerMidStepQuestion → reInvokeBackend) drives
@@ -3727,12 +3723,11 @@ var errInteractionHandledInline = errors.New("interaction handled inline")
 //
 // depth tracks the number of consecutive auto-respond cycles for the
 // current node. External callers pass 0; the recursive callsite in
-// reInvokeBackend forwards depth+1.
+// reInvokeBackend forwards depth+1. The node's interaction_max_depth bounds
+// it, so that a backend that keeps re-asking does not run on to the budget.
 func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	if depth > maxInteractionDepth {
-		return e.failRunWithCheckpoint(rs, nodeID, fmt.Sprintf(
-			"node %q exceeded interaction recursion depth (%d > %d) — backend kept escalating without converging",
-			nodeID, depth, maxInteractionDepth))
+	if ceiling := e.workflow.AnswererSettings(node).MaxDepth; ceiling > 0 && depth > ceiling {
+		return e.refuseBeyondDepth(rs, node, ni, depth, ceiling)
 	}
 	// A tool-permission `ask` pause is inherently a human approval request:
 	// pause regardless of the node's interaction: mode (the gate is its own
@@ -3979,7 +3974,7 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 			return err
 		}
 		// Check for another interaction request (recursive). depth+1
-		// so the maxInteractionDepth guard in handleNeedsInteraction
+		// so the interaction_max_depth ceiling in handleNeedsInteraction
 		// fires before a runaway LLM chains escalations to budget
 		// exhaustion.
 		var needsInput *model.ErrNeedsInteraction
@@ -4166,6 +4161,18 @@ func (e *Engine) pauseForBackendInteraction(rs *runState, nodeID string, ni *mod
 	var claim *store.ToolApprovalClaim
 	if len(claims) != 0 {
 		claim = claims[0]
+	}
+	return e.pauseBackendQuestion(rs, nodeID, ni, claim, nil)
+}
+
+// pauseForHandoff is pauseForBackendInteraction for a question the answerer
+// left to a person: the pause carries the attempt.
+func (e *Engine) pauseForHandoff(rs *runState, nodeID string, ni *model.ErrNeedsInteraction, h *answerHandoff) error {
+	return e.pauseBackendQuestion(rs, nodeID, ni, nil, h)
+}
+
+func (e *Engine) pauseBackendQuestion(rs *runState, nodeID string, ni *model.ErrNeedsInteraction, claim *store.ToolApprovalClaim, h *answerHandoff) error {
+	if claim != nil {
 		if ni.Backend != delegate.BackendClaw || len(ni.Conversation) == 0 {
 			return &RuntimeError{Code: ErrCodeAmbiguousEffect, NodeID: nodeID, Message: "approved invocation has no durable conversation to resume"}
 		}
@@ -4183,6 +4190,7 @@ func (e *Engine) pauseForBackendInteraction(rs *runState, nodeID string, ni *mod
 		BackendPendingToolUseID:   ni.PendingToolUseID,
 		BackendSessionStranded:    ni.SessionStranded,
 		ApprovalClaim:             claim,
+		Handoff:                   h,
 	}
 	if ni.CommandNarrowing != nil {
 		if raw, err := json.Marshal(ni.CommandNarrowing); err == nil {
@@ -4264,6 +4272,10 @@ type pauseInfo struct {
 	// Interaction so the whole thread re-renders on resume. Nil for
 	// ordinary single-shot human pauses.
 	Turns []store.InteractionTurn
+	// Handoff is the answer attempt behind a pause that hands a question to a
+	// person; nil on every other pause, whose record and event stay as they
+	// are.
+	Handoff *answerHandoff
 	// RecoveryPause marks a pause the recovery dispatcher wrote for a node
 	// whose execution failed (RecoveryPauseForHuman). The node still owes
 	// its work, so resume re-executes it instead of taking the answers as
@@ -4425,6 +4437,13 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 		RequestedAt: time.Now().UTC(),
 		Questions:   questions,
 		Turns:       info.Turns,
+	}
+	if info.Handoff != nil {
+		info.Handoff.stamp(interaction)
+		if eventExtra == nil {
+			eventExtra = map[string]any{}
+		}
+		info.Handoff.describe(eventExtra)
 	}
 	if err := e.store.WriteInteraction(rs.ctx, interaction); err != nil {
 		return fmt.Errorf("runtime: write interaction: %w", err)

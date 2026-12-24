@@ -93,6 +93,9 @@ type AnswerCall struct {
 	// Unreported marks a call whose usage the provider did not report in
 	// full: CostUSD is then a lower bound.
 	Unreported bool
+	// AfterReturn marks what became known only once the answer's call had
+	// ended (a stream that died, say): part of the bill, too late to stop.
+	AfterReturn bool
 }
 
 // AnswerOutcome is how an answer ended.
@@ -167,7 +170,7 @@ func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResu
 		rest := result.CostUSD() - reportedUSD
 		unreported := cost.UnreportedCalls(result.Spend) > reportedUnreported
 		if rest > 1e-12 || unreported {
-			req.OnCall(AnswerCall{CostUSD: max(0, rest), Unreported: unreported})
+			req.OnCall(AnswerCall{CostUSD: max(0, rest), Unreported: unreported, AfterReturn: true})
 		}
 	}
 	return result
