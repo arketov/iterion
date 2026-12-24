@@ -52,9 +52,7 @@ func (e *Engine) emitBranchPersisted(ctx context.Context, runID, branchID string
 	// its interaction_id is the key the studio and the interaction records
 	// flip on, and it must survive even when it happens to hold a
 	// registered value (an id is engine data, not what the model wrote).
-	// The auto-answer event likewise: journalAutoAnswer scrubs its questions
-	// and answers, and the rest is the engine's own.
-	if scrubber, ok := e.executor.(SecretScrubber); ok && data != nil && typ != store.EventHumanAnswersRecorded && typ != store.EventInteractionAutoAnswered {
+	if scrubber, ok := e.executor.(SecretScrubber); ok && data != nil && typ != store.EventHumanAnswersRecorded {
 		data = scrubber.ScrubOutput(data)
 	}
 	if typ == store.EventNodeFinished && nodeID != "" {

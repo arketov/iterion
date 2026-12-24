@@ -482,9 +482,33 @@ func TestAutoAnswer_SecretsAreMasked(t *testing.T) {
 	if q, _ := records[0].Questions[delegate.AskUserQuestionKey].(string); !strings.Contains(q, "DB_PASSWORD") {
 		t.Errorf("the known secret's stand-in is missing: %q", q)
 	}
-	// The identifiers are the engine's own and are not masked.
+	// The identifiers pass the same scrubber, and neither looks like a secret.
 	if events[0].Data["question_key"] != records[0].QuestionKey || events[0].Data["interaction_id"] != records[0].ID {
 		t.Errorf("identifiers differ: event %v, record %q", events[0].Data, records[0].ID)
+	}
+}
+
+// No field of the event is exempt from the scrubber, the engine's own strings
+// included: a registered value that lands in one is masked there, and the
+// console line is built from the masked copy.
+func TestAutoAnswer_EventHasNoScrubberExemption(t *testing.T) {
+	r := newAnswerRig(t, agentBot(answeredAgent))
+	guard := secretguard.New([]secretguard.Secret{{Name: "DB_PASSWORD", Value: answererstand.ModelSpec}}, secretguard.DefaultConfig())
+	r.ExecutorOptions = []model.ClawExecutorOption{model.WithSecretGuard(guard)}
+	r.Backend.Script = answererstand.AskOnce(map[string]any{delegate.AskUserQuestionKey: "which branch?"})
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	events := r.events(store.EventInteractionAutoAnswered)
+	if len(events) != 1 {
+		t.Fatalf("events = %d", len(events))
+	}
+	if got, _ := events[0].Data["answerer_model"].(string); !strings.Contains(got, "DB_PASSWORD") {
+		t.Errorf("answerer_model = %q, want the secret's stand-in", got)
+	}
+	lines := r.consoleLines("Auto-answered")
+	if len(lines) != 1 || strings.Contains(lines[0], answererstand.ModelSpec) {
+		t.Errorf("console lines = %q", lines)
 	}
 }
 
