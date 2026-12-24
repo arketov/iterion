@@ -1,0 +1,61 @@
+---
+title: Источники
+---
+
+# Источники
+
+Внешние источники в раунде 1 не использовались: задача не затрагивает внешний API, формат, выбор библиотеки или версию платформы.
+
+## Код студии
+
+- `studio/src/views/PipelineBoard/primaryAction.ts:54-102` — главная кнопка карточки по полосам `opened`, `in_progress`, `needs_attention`, `closed`.
+- `studio/src/views/PipelineBoard/primaryAction.ts:103-187` — пункты меню ⋯; главное действие не повторяется; «Details» и «Open full page» добавляются всегда.
+- `studio/src/views/PipelineBoard/cardCapabilities.ts:55-81` — Pause только при `running` и `pausable`; Stop только без `issue_id`.
+- `studio/src/views/PipelineBoard/cardCapabilities.ts:108-127` — Retry from zero только для `failed` карточки в двух полосах с конечным статусом; Close — для задачи вне `closed`.
+- `studio/src/views/PipelineBoard/PipelineColumns.tsx:250-381` — обработчики и подтверждения Pause, Resume, Stop, Reset, Retry from zero, Delete, Close.
+- `studio/src/views/Board/taskPanel/TaskPanel.tsx:508-599` — шапка (название и колонка), полоса «Answer», строка действий из «Let's go» и «Delete».
+- `studio/src/views/Board/taskPanel/RunState.tsx:20-60` — последний прогон берётся по указателю, иначе по последней записи `runs`.
+- `studio/src/views/Board/taskPanel/RunState.tsx:101-116` — «Did not start»: по записи на каждый отказ, без кнопок.
+- `studio/src/components/shared/LaunchFailureDetails.tsx:12-75` — текст ошибки и stderr свёрнуты под «Show full error»; путь к логу с копированием.
+- `studio/src/views/Board/taskPanel/BotBlock.tsx:56-96` — несохранённое состояние блока держит бота и аргументы целиком, «Save» пишет оба.
+- `studio/src/components/ui/MarkdownPreview.tsx:15-18` — предпросмотр показывает сырой текст.
+- `studio/src/views/Board/IssueCard.tsx:342-352` — «cancel» у идущего прогона на карточке.
+- `studio/src/views/Board/IssueCard.tsx:400-436` — «Continue with the new bot version (force)» и «Start over (reset last run)».
+- `studio/src/views/Board/index.tsx:170-190` — «Start over» вызывает `resetPipelineTask` с `fresh: true`.
+- `studio/src/api/runs/types.ts:453-464` — запись запуска несёт `created_at`, `finished_at`, `pausable`, `checkpoint`.
+- `studio/src/api/runs/types.ts:514` — `active_duration_ms`, время без пауз.
+- `studio/src/api/dispatcher.ts:360-366` — `retryNow`: повтор из очереди сразу, счётчик попыток сохраняется.
+
+## Код сервера
+
+- `pkg/store/run.go:2776-2781` — `cost_usd_total` в checkpoint: накопленные расходы запуска.
+- `pkg/server/pipeline_boards_projection.go:171-178` — на `/pipelines` попадают только задачи с полем `bot`.
+- `pkg/server/pipeline_boards_projection.go:387-411` — при пустом указателе проекция берёт прогон из истории.
+- `pkg/server/pipeline_board_actions.go:255-258` — reset отказывает задаче без `bot` (409).
+- `pkg/server/board_cloud_routes.go:83-99` — изменения доски в облаке требуют роль не ниже участника.
+- `pkg/server/runs_control.go:252-254` — Pause невозможен для прогона, отсоединённого или принадлежащего другому процессу.
+- `pkg/dispatcher/native/store_issues.go:591-595` — повторное открытие задачи очищает историю «не стартовал».
+- `pkg/dispatcher/http.go:70` — маршрут `POST …/retries/{id}/run-now`.
+
+## Документация
+
+- `docs/dispatcher.md:581-653` — отказ хука: части отказа, задача уходит в очередь повторов, stderr обычно называет причину; отказ хранится на задаче до успешного запуска или повторного открытия, не больше 20 записей.
+- `docs/dispatcher.md:734-744` — после `agent.max_attempts` диспетчер переводит задачу в `agent.failed_state`.
+- `docs/native-tracker.md:652-713` — полосы и действия доски `/pipelines`.
+- `docs/native-tracker.md:759-789` — Retry from zero и Close.
+- `docs/features/board-task-sidebar/requirements/functional.md:20-31` — клик, `Enter` и `e` открывают панель (ФТ-2).
+- `docs/features/board-task-sidebar/requirements/functional.md:97-102` — итог последнего запуска в обоих режимах (ФТ-9).
+- `docs/features/board-task-sidebar/requirements/functional.md:111-116` — правка в панели с сохранением по полю (ФТ-11).
+- `docs/features/board-task-sidebar/screens/details-tab.md:231-241` — состав «Last run result» и запасной путь по истории.
+- `docs/features/board-task-sidebar/screens/task-panel.md:39-52` — полоса ожидания ввода и строка действий.
+- `docs/features/board-task-sidebar/screens/task-panel.md:81-83` — панель права не предугадывает.
+
+## Живая доска владельца, 24-12-2026
+
+Только подсчёт по файлам `dispatcher/issues` и `dispatcher/events.jsonl` хранилища проекта, тексты задач не читались.
+
+- Задач 399: с полем `bot` — 313, только с исполнителем — 3, без обоих — 83.
+- С прогоном 304: с `bot` — 301, без `bot` — 3.
+- Указатель пуст при непустой истории — 20, все в `done`; указатель сброшен записями событий от 06–07.11.2026.
+- Указатель есть, `last_run_status` пуст — 285.
+- Отказов хука в журнале — 15 на 11 задачах, не больше 3 на задачу, все `after_create`; `agent.max_attempts` = 3.
