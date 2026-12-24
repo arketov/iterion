@@ -40,7 +40,7 @@ the pages your server answers *to your account*: the same rule as the sidebar
 |---|---|---|
 | — | **Home** | The start page: a *What's Next* entry, tiles for the other pages your server has, your project's `.bot` files and recent runs. |
 | — | **What's Next** | A conversation with the `whats-next` bot ("Nexie"): it surveys the repo and the board, proposes what to do next and can create and dispatch cards. The same session is available from the assistant dock on every page ([assistant dock](assistant-dock.md)). A dot on the entry means it is waiting for your answer. |
-| — | **Editor** | Author a bot: canvas, node inspector, source view and live diagnostics. Its start page lists the project's `.bot` files (built from the same places as the catalog, one row per bundle, capped at 500), **Open…**, **Import copy…** and your recent files. Open tabs fold under the entry. |
+| — | **Editor** | Author a bot: canvas, node inspector, source view and live diagnostics. Its start page lists the project's `.bot` files (built from the same places as the catalog, one row per bundle, capped at 500), **Open…**, **Open from disk…** (desktop app, local project only), **Import copy…** and your recent files. Open tabs fold under the entry. |
 | — | **Runs** | Every run of this project, live and past: status, cost, duration, filters; open one for the run console (live graph, event log, diffs, commits, cost report). A badge counts runs paused for your input. **Insights** (button on this page, `/insights`) shows cost over time and per-workflow run counts, failure rates and durations. |
 | — | **Bots** | The catalog: every bot you can launch, with its origin and *enabled* flag; **New bot** opens the guided builder. |
 | Operate | **Board** | The project's kanban of cards. Cards become runs when a bot is assigned and the card is in a ready column. Where the server runs a dispatcher, its control bar carries a chip for the global dispatch limit and the headers of eligible columns carry one for the column's limit; both change the limit without opening **Settings** ([limit chips](dispatcher.md#the-saved-config)). **Refresh** re-reads every card from disk. Click a card to open its task panel on the right (the address becomes `/board?issue=<id>`); creating a card stays a dialog. The **Manage** menu opens the sub-pages Labels, Fields and **WEEEK sync…** (`/board/weeek`, [native tracker](native-tracker.md)). When a WEEEK binding exists, a status chip sits in the header (neutral *WEEEK sync on* / *off*, warning *needs attention*): it reads the binding state once when the board opens and on **Refresh**, never polls, and stays hidden on any failure. While a binding exists, a card whose WEEEK link carries a refused move shows a *WEEEK: move refused* badge (whichever board of the project its task stands on), and its task panel has a read-only **WEEEK** section on the Details tab. |
@@ -87,9 +87,32 @@ They overlap on purpose, and show different things:
   from Recent when you open it, with a toast saying why. The tab is bound to that path, so
   **Save** writes over the original. If the list was cut at its cap, the picker
   says so (*Showing the first N files of M*).
+- **Open from disk…** shows the operating system's file dialog, starting in the
+  project folder and showing `.bot` files only, and opens the file you pick the
+  way **Open…** does: the tab is bound to the file, so **Save** writes over the
+  original. The tab and the Recent entry carry the file's path *inside the
+  project* (as the file list names it), never the dialog's full path. From
+  **File** the file replaces the document of the current tab, and the studio asks
+  before discarding unsaved changes — after you have picked the file, and only
+  if it will replace them; on the Editor start page it opens in a new tab. A file
+  that is already open in a tab — the current one included — just brings that
+  tab forward: nothing is read again, its unsaved changes stay and nothing asks
+  you anything. While the server answers after you pick, the toolbar shows
+  *Loading…*, and after 60 seconds without an answer the studio gives up with an
+  *Open failed* toast and leaves the document as it was. The server, not
+  the studio, decides what lies inside the project: a file outside it — another
+  project's, or a link that points out of the project — is refused with
+  `outside_project`, and the studio shows a warning that points to **Import
+  copy…** and changes nothing. A name that is not a `.bot` is refused first, with
+  `not_workflow_file`, even outside the project; its warning does not touch
+  Recent. Cancelling the dialog does nothing, and a failed dialog shows an
+  *Open from disk failed* toast. The item exists only in the desktop app on a
+  local connection: a cloud connection and the browser studio do not show it,
+  and it has no keyboard shortcut. **Open…** and **Ctrl+O** are unchanged.
 - **Import copy from disk…** takes a file from *anywhere* on your disk, but only
   its text. The tab is unbound; the first save goes through **Save As** and
-  creates a new project file — it never overwrites.
+  creates a new project file — it never overwrites. It is also what **Open from
+  disk…** points you to for a file outside the project.
 
 Details in [visual editor → Saving a file](visual-editor.md#saving-a-file-from-the-studio).
 

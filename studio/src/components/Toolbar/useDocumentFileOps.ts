@@ -12,7 +12,8 @@
 // JSX, the hidden file input attaches the ref) so the hook stays a
 // pure orchestrator.
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "wouter";
 
 import * as api from "@/api/client";
 import {
@@ -22,6 +23,7 @@ import {
 import { useRecentsStore } from "@/store/recents";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { useUIStore } from "@/store/ui";
+import { selectEditorTabs, useTabsStore } from "@/store/tabs";
 import { useDocumentSaveAs } from "@/components/DocumentSaveAs/useDocumentSaveAs";
 import { createEmptyDocument } from "@/lib/defaults";
 import { downloadBlob } from "@/lib/download";
@@ -56,6 +58,9 @@ export interface UseDocumentFileOpsResult {
   // Handlers.
   handleNew: () => Promise<void>;
   handlePickFile: (kind: "file" | "example", path: string) => Promise<void>;
+  // File → Open from disk…: the native dialog of the desktop shell, then the
+  // server's open; the confirm for unsaved work comes AFTER the server's answer.
+  handleOpenFromDisk: () => Promise<void>;
   handleImport: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   handleValidate: () => Promise<void>;
   handleSave: () => Promise<void>;
@@ -66,7 +71,9 @@ export interface UseDocumentFileOpsResult {
   handleRemoveWorkflow: () => void;
 }
 import { applyOpenedFile } from "@/lib/openedFile";
+import { dialogFileName, NO_PATH_MESSAGE, pickAndOpenFromDisk } from "@/lib/openFromDisk";
 import {
+  editorFileHref,
   importFileIntoStore,
   isMissingFileError,
   isNotWorkflowFileError,
@@ -125,6 +132,17 @@ export function useDocumentFileOps({
   const pushRecent = useRecentsStore((s) => s.pushRecent);
   const removeRecent = useRecentsStore((s) => s.removeRecent);
   const saveAs = useDocumentSaveAs();
+  const [, navigate] = useLocation();
+  const workDir = useServerInfoStore((s) => s.info?.work_dir ?? "");
+  // The dialog outlives a click: a toolbar gone by the time it answers applies
+  // nothing.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [confirmRemoveWorkflow, setConfirmRemoveWorkflow] = useState(false);
@@ -189,6 +207,61 @@ export function useDocumentFileOps({
     },
     [documentStore, confirmDiscard, pushRecent, removeRecent, addToast],
   );
+
+  const handleOpenFromDisk = useCallback(async () => {
+    await pickAndOpenFromDisk({
+      workDir,
+      addToast,
+      isActive: () => mountedRef.current,
+      // Only the server's wait is "loading": while the OS dialog is on screen
+      // the studio draws nothing. The request runs as a replacement (60 s limit,
+      // a newer pick drops an earlier answer quietly) whose question is asked
+      // AFTER the answer: before it the studio does not know whether a file,
+      // an already open tab or a refusal is coming.
+      openRequest: async (selected) => {
+        setLoading(true);
+        try {
+          await replaceDocument(
+            documentStore,
+            dialogFileName(selected),
+            (signal) => api.openFile(selected, { signal }),
+            (result, s) => {
+              applyOpenedFile(result, s);
+              if (result.path) pushRecent(result.path);
+            },
+            {
+              decide: async (result, state) => {
+                const file = result.path;
+                if (!file) {
+                  addToast(NO_PATH_MESSAGE, "error");
+                  return false;
+                }
+                // The file is "open" if ANY editor tab, the active one too,
+                // is named exactly so: the tab is activated, nothing is read
+                // again, no recent is written and its edits stay.
+                const tabs = useTabsStore.getState();
+                const existing = selectEditorTabs(tabs).find((t) => t.params.file === file);
+                if (existing) {
+                  if (existing.id !== tabs.activeEditorTabId) {
+                    tabs.setActive(existing.id);
+                    navigate(editorFileHref(file));
+                  }
+                  return false;
+                }
+                // The work in the document NOW: edits made while the server
+                // answered are part of what is asked about.
+                return state.hasUnsavedWork() ? confirm(DISCARD_CHANGES_PROMPT) : true;
+              },
+            },
+          );
+        } finally {
+          setLoading(false);
+        }
+        // Everything the answer calls for is done (or declined) in there.
+        return null;
+      },
+    });
+  }, [workDir, addToast, documentStore, pushRecent, confirm, navigate]);
 
   const handleImport = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -495,6 +568,7 @@ export function useDocumentFileOps({
     setConfirmRemoveWorkflow,
     handleNew,
     handlePickFile,
+    handleOpenFromDisk,
     handleImport,
     handleValidate,
     handleSave,

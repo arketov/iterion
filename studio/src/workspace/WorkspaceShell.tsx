@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import BootLoading from "@/components/shared/BootLoading";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -10,6 +10,11 @@ import {
   type Project,
 } from "@/lib/desktopBridge";
 import { DesktopEvent } from "@/lib/desktopEvents";
+import {
+  OPEN_FILE_DIALOG_REPLY,
+  OPEN_FILE_DIALOG_REQUEST,
+  OPEN_FILE_DIALOG_VERSION,
+} from "@/lib/desktopFilePicker";
 import { STUDIO_BASE } from "@/lib/scope";
 import {
   clearPaneLocation,
@@ -118,6 +123,16 @@ export default function WorkspaceShell() {
   // Last "window minimised" state from the Go poller, relayed to the panes.
   const minimisedRef = useRef(false);
   const latestWorkspaceSwitchRef = useRef<string | null>(null);
+  // The native open-file dialog: one per window, whichever pane asked. Holds
+  // the requestId of the request being served from "accepted" until the
+  // binding settles (even if the pane is gone by then), null when none is.
+  const fileDialogRequestRef = useRef<string | null>(null);
+  const connectionsRef = useRef<Project[]>([]);
+  // A layout effect: the list and a new pane can land in one commit, and the
+  // pane's request must not be judged against the list from before it.
+  useLayoutEffect(() => {
+    connectionsRef.current = connections;
+  }, [connections]);
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
@@ -406,6 +421,71 @@ export default function WorkspaceShell() {
         }
       }),
     ];
+    // A pane asks for the native open-file dialog (the pane can't call the
+    // binding itself). The checks run in this order; the first that fails
+    // decides: 1-5 drop the message without a word (the sender is not a
+    // confirmed pane, or this is a repeat of the live request), 6-8 answer a
+    // confirmed pane with "rejected". The shell never reads the chosen path.
+    const handleOpenFileDialog = (
+      e: MessageEvent,
+      d: { projectId?: unknown; requestId?: unknown; version?: unknown; initialDir?: unknown },
+    ) => {
+      if (browserWorkspace) return; // 1: no native bindings in a browser workspace
+      // 2: e.origin was matched against this window's origin on entry.
+      const { projectId, requestId } = d;
+      if (typeof projectId !== "string" || !projectId || typeof requestId !== "string" || !requestId) return; // 3
+      const sender = e.source as Window | null;
+      if (!sender || sender !== iframeRefs.current[projectId]?.contentWindow) return; // 4
+      if (fileDialogRequestRef.current === requestId) return; // 5
+      const send = (body: Record<string, unknown>) => {
+        sender.postMessage(
+          {
+            source: "iterion-shell",
+            type: OPEN_FILE_DIALOG_REPLY,
+            version: OPEN_FILE_DIALOG_VERSION,
+            requestId,
+            ...body,
+          },
+          window.location.origin,
+        );
+      };
+      const reject = (code: string, error: string) => send({ status: "rejected", code, error });
+      if (d.version !== OPEN_FILE_DIALOG_VERSION) {
+        reject("unsupported_version", "The desktop shell does not support this request version"); // 6
+        return;
+      }
+      const connection = connectionsRef.current.find((p) => p.id === projectId);
+      if (!connection || (connection.kind && connection.kind !== "local")) {
+        reject("not_local", "Open from disk is available for local projects only"); // 7
+        return;
+      }
+      if (fileDialogRequestRef.current !== null) {
+        reject("busy", "A file dialog is already open"); // 8
+        return;
+      }
+      fileDialogRequestRef.current = requestId;
+      send({ status: "accepted" });
+      const initialDir = typeof d.initialDir === "string" ? d.initialDir : "";
+      void (async () => {
+        let reply: Record<string, unknown>;
+        try {
+          const path = await desktop.pickWorkflowFile(initialDir);
+          reply = { status: "done", path: typeof path === "string" ? path : "" };
+        } catch (err) {
+          // An empty text (errorMessage would say "unknown error") gets the
+          // protocol's own fallback below.
+          const text =
+            err instanceof Error ? err.message : typeof err === "string" ? err : err == null ? "" : errorMessage(err);
+          reply = { status: "failed", code: "dialog_failed", error: text || "open dialog failed" };
+        }
+        // The dialog is over, even if the pane that asked is not there any
+        // more: only now is the next request let in.
+        fileDialogRequestRef.current = null;
+        // The pane was closed meanwhile: the result is dropped without a reply.
+        if (iframeRefs.current[projectId]?.contentWindow !== sender) return;
+        send(reply);
+      })();
+    };
     // A pane whose cloud session expired asks the shell (its parent) to prompt
     // re-login — the pane can't (no window.go), so it postMessages up here.
     const onPaneMessage = (e: MessageEvent) => {
@@ -418,6 +498,8 @@ export default function WorkspaceShell() {
         ticket?: string;
         requestId?: string;
         count?: number;
+        version?: unknown;
+        initialDir?: unknown;
       } | null;
       if (d?.source === "iterion-pane" && d.type === "auth-expired" && d.connId) {
         setReloginConnId(d.connId);
@@ -482,6 +564,10 @@ export default function WorkspaceShell() {
           ...current,
           [d.projectId as string]: d.count as number,
         }));
+      }
+      if (d?.source === "iterion-pane" && d.type === OPEN_FILE_DIALOG_REQUEST) {
+        handleOpenFileDialog(e, d);
+        return;
       }
       if (
         browserWorkspace &&

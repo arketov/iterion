@@ -30,8 +30,11 @@ import { useAuth } from "@/auth/AuthContext";
 import { useBotsStore } from "@/store/bots";
 import { usePromptText } from "@/hooks/usePromptText";
 import { useTabsStore } from "@/store/tabs";
+import { useServerInfoStore } from "@/store/serverInfo";
+import { canOpenFromDisk } from "@/lib/desktopFilePicker";
 import { toastError } from "@/lib/errorHints";
 import {
+  DesktopIcon,
   FileIcon,
   FilePlusIcon,
   DownloadIcon,
@@ -104,6 +107,9 @@ export default function Toolbar() {
   const { confirm, dialog: confirmDialog } = useConfirm();
 
   const openFromProject = () => setFilePickerOpen(true);
+  // "Open from disk…" exists only in a desktop pane on a local server; the
+  // condition is evaluated on every render and stores nothing.
+  const showOpenFromDisk = canOpenFromDisk(useServerInfoStore((s) => s.info?.mode));
   const importFromDisk = () => fileInputRef.current?.click();
 
   const loadExamples = () => {
@@ -129,6 +135,7 @@ export default function Toolbar() {
     setConfirmRemoveWorkflow,
     handleNew,
     handlePickFile,
+    handleOpenFromDisk,
     handleImport,
     handleValidate,
     handleSave,
@@ -243,6 +250,11 @@ export default function Toolbar() {
           <DropdownMenuItem icon={<FileIcon />} shortcut="Ctrl+O" onSelect={openFromProject}>
             Open…
           </DropdownMenuItem>
+          {showOpenFromDisk && (
+            <DropdownMenuItem icon={<DesktopIcon />} onSelect={handleOpenFromDisk}>
+              Open from disk…
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem icon={<UploadIcon />} onSelect={importFromDisk}>
             Import copy from disk…
           </DropdownMenuItem>
