@@ -686,6 +686,10 @@ type runState struct {
 	// keyed by session id, which no two items share — persisted in each
 	// checkpoint and restored on resume.
 	sessionLedger *delegate.MemorySessionLedger
+	// askChannel marks the unavailable ask_user channels this engine run has
+	// announced. One per run, shared by the trunk and every branch, never
+	// persisted: a resume announces again.
+	askChannel *askChannelMarks
 	// lastGraceNode/lastGraceDim dedupe the budget_exit_grace event: the
 	// pre-exec check and the post-resource-wait duration gate can route
 	// the SAME overrun through graceOrFailBudget at one node boundary,
@@ -1151,6 +1155,7 @@ func (e *Engine) newRunState(runID string, inputs map[string]any) *runState {
 		artifactVersions:   make(map[string]int),
 		nodeSessions:       make(map[string]store.NodeSessionSlot),
 		sessionLedger:      delegate.NewSessionLedger(nil),
+		askChannel:         &askChannelMarks{},
 		preMarked:          make(map[string]bool),
 		nodeAttempts:       make(map[string]map[ErrorCode]int),
 		nodeFailureStreaks: make(map[string]store.NodeFailureStreak),

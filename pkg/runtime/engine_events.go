@@ -125,6 +125,11 @@ func (e *Engine) logEvent(typ store.EventType, nodeID, branchID string, data map
 		prefix = branchID + "/" + nodeID
 	}
 
+	if line, ok := eventLines[typ]; ok {
+		l.Logf(line.level, line.icon, "%s", line.text(prefix, data))
+		return
+	}
+
 	switch typ {
 	case store.EventRunStarted:
 		l.Logf(iterlog.LevelInfo, "🚀", "Run started: %s", e.workflow.Name)

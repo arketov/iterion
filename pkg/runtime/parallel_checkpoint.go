@@ -404,6 +404,7 @@ func cloneRunStateForBranch(parent *runState) *runState {
 		artifactVersions:            parent.artifactVersions,
 		nodeSessions:                cloneNodeSessions(parent.nodeSessions),
 		sessionLedger:               parent.sessionLedger,
+		askChannel:                  parent.askChannel,
 		pauseSessionRef:             parent.pauseSessionRef,
 		lastGraceNode:               parent.lastGraceNode,
 		lastGraceDim:                parent.lastGraceDim,

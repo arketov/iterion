@@ -203,6 +203,9 @@ func (e *Engine) executeWithResources(ctx context.Context, rs *runState, node ir
 	if err := admitAttachmentPaths(node, e.workflow, model.TemplateDataFromContext(ctx), e.executor); err != nil {
 		return nil, err
 	}
+	// Every way into a node crosses here — trunk, branch, re-invocation after
+	// an answer, resume — so each execution carries the visit's sink.
+	ctx = e.askChannelContext(ctx, rs, node)
 	ctx, cancel, err := e.executorCorrectionContext(ctx, rs, node)
 	if err != nil {
 		return nil, err

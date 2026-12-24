@@ -1691,6 +1691,10 @@ func (e *ClawExecutor) buildTask(ctx context.Context, node ir.Node, f backendFie
 	e.applyRunsEndpoint(&task, effectiveCaps, sess)
 	e.applyConnectorEndpoint(&task, effectiveCaps, sess)
 	e.applyAskUserEndpoint(&task)
+	// The ask_user endpoint is set: the channel of this route is decided.
+	if err := e.checkAskChannel(ctx, node, f, task, backendName, systemText, input, td); err != nil {
+		return delegate.Task{}, err
+	}
 
 	// Mark the tools the runtime opened for its OWN interaction/capability
 	// plumbing as gate-exempt (registration-linked, so a future internal
