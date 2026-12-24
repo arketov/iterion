@@ -9,6 +9,16 @@ import (
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
+// answererCorpus is the shipped workflows with the declaration fragments out.
+// The fragment table is keyed by slash paths, so the path is compared in that
+// spelling on every host.
+func answererCorpus(t *testing.T) []string {
+	t.Helper()
+	return slices.DeleteFunc(catalogWorkflowFiles(t), func(path string) bool {
+		return catalogtest.ExampleFragments[filepath.ToSlash(path)]
+	})
+}
+
 // askUserWithoutInteractionNodes is the frozen list of shipped nodes whose
 // prompt names ask_user while their interaction is none (C362). `survey` of
 // the evolve bot is one: the list shrinks when a bot is fixed and grows only
@@ -19,7 +29,7 @@ var askUserWithoutInteractionNodes = []string{"evolve/main.bot:survey"}
 // workflows without an error: C362 on exactly the frozen nodes, C363 on none.
 func TestCatalogAnswererDiagnostics(t *testing.T) {
 	var mentions []string
-	for _, path := range catalogWorkflowFiles(t) {
+	for _, path := range answererCorpus(t) {
 		cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 		for _, d := range cr.Diagnostics {
 			if d.Severity == ir.SeverityError {
@@ -50,7 +60,7 @@ func TestCatalogDeclaresNothingUnderAnAnswererName(t *testing.T) {
 		"interaction_timeout":      true,
 		"on_ask_channel_missing":   true,
 	}
-	for _, path := range catalogWorkflowFiles(t) {
+	for _, path := range answererCorpus(t) {
 		w := catalogtest.CompileBotFile(t, path)
 		var names []string
 		for name := range w.Nodes {

@@ -102,7 +102,7 @@ func TestAnswererControlsPrintInAFixedOrder(t *testing.T) {
 		"  interaction_max_cost_usd: 2\n" +
 		"  interaction_timeout: \"90s\"\n" +
 		"  on_ask_channel_missing: fail\n"
-	if got := block("workflow w:"); !strings.Contains(got, workflow) {
+	if got := block("workflow w:") + "\n"; !strings.Contains(got, workflow) {
 		t.Errorf("workflow prints\n%s\nwant the run\n%s", got, workflow)
 	}
 }
