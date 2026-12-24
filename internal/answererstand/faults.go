@@ -31,6 +31,62 @@ func (c *Clock) Now() time.Time {
 	return now
 }
 
+// Timers is a manual timer for the answer's time ceiling: nothing expires
+// until Advance passes it.
+type Timers struct {
+	mu      sync.Mutex
+	elapsed time.Duration
+	started int
+	pending []*timer
+}
+
+type timer struct {
+	due    time.Duration
+	expire func()
+	done   bool
+}
+
+// After is a runtime.AnswererTimer.
+func (ts *Timers) After(d time.Duration, expire func()) func() bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	t := &timer{due: ts.elapsed + d, expire: expire}
+	ts.pending = append(ts.pending, t)
+	ts.started++
+	return func() bool {
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		kept := !t.done
+		t.done = true
+		return kept
+	}
+}
+
+// Advance moves the time by d and expires, on the caller's goroutine, every
+// timer it went past.
+func (ts *Timers) Advance(d time.Duration) {
+	ts.mu.Lock()
+	ts.elapsed += d
+	var due []func()
+	for _, t := range ts.pending {
+		if !t.done && ts.elapsed > t.due {
+			t.done = true
+			due = append(due, t.expire)
+		}
+	}
+	ts.mu.Unlock()
+	for _, expire := range due {
+		expire()
+	}
+}
+
+// Started is the number of timers asked for so far.
+func (ts *Timers) Started() int {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.started
+}
+
 // FailingStore is a run store whose chosen writes fail.
 type FailingStore struct {
 	store.RunStore

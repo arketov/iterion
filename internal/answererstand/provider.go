@@ -24,6 +24,8 @@ type Provider struct {
 	// (from 1). fields maps each property of the requested schema to its JSON
 	// type. An error fails the call before anything is served.
 	Reply func(n int, fields map[string]string) (map[string]any, error)
+	// InputTokens is what each reply bills as input; 10 when zero.
+	InputTokens int
 
 	mu       sync.Mutex
 	requests []api.CreateMessageRequest
@@ -62,8 +64,12 @@ func (p *Provider) StreamResponse(_ context.Context, req api.CreateMessageReques
 	if err != nil {
 		return nil, err
 	}
+	input := p.InputTokens
+	if input == 0 {
+		input = 10
+	}
 	events := []api.StreamEvent{
-		{Type: api.EventMessageStart, InputTokens: 10},
+		{Type: api.EventMessageStart, InputTokens: input},
 		{Type: api.EventContentBlockStart, ContentBlock: api.ContentBlockInfo{Type: "tool_use", ID: "answer", Name: req.Tools[0].Name}},
 		{Type: api.EventContentBlockDelta, Delta: api.Delta{Type: "input_json_delta", PartialJSON: string(raw)}},
 		{Type: api.EventContentBlockStop},

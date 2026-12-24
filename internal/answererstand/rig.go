@@ -81,6 +81,9 @@ type Rig struct {
 	Backend  *Backend
 	// ProviderName is the registry name Provider answers under ("test").
 	ProviderName string
+	// MoreProviders are further registry names Provider answers under, for a
+	// test that needs a priced model.
+	MoreProviders []string
 	// ExecutorOptions and EngineOptions are added to the rig's own.
 	ExecutorOptions []model.ClawExecutorOption
 	EngineOptions   []runtime.EngineOption
@@ -116,9 +119,12 @@ func NewRig(bot, dir string, provider api.APIClient) (*Rig, error) {
 // Executor builds a claw executor over the rig's fakes.
 func (r *Rig) Executor() *model.ClawExecutor {
 	registry := model.NewRegistry()
-	registry.Register(r.ProviderName, func(string) (api.APIClient, error) { return r.Provider, nil })
+	for _, name := range append([]string{r.ProviderName}, r.MoreProviders...) {
+		registry.Register(name, func(string) (api.APIClient, error) { return r.Provider, nil })
+	}
 	delegates := delegate.NewRegistry()
 	delegates.Register(delegate.BackendClaw, r.Backend)
+	delegates.Register(delegate.BackendClaudeCode, r.Backend)
 	opts := []model.ClawExecutorOption{
 		model.WithBackendRegistry(delegates),
 		model.WithToolRegistry(r.tools),

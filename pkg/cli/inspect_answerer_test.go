@@ -160,3 +160,17 @@ func requireAnswererLines(t *testing.T, out string) {
 		t.Errorf("an empty hand-off reason was printed:\n%s", out)
 	}
 }
+
+// The answerer's cost on its events is for reading: a node's total is summed
+// from node_finished alone.
+func TestInspect_DoesNotAddTheAnswerCostToTheNodesCost(t *testing.T) {
+	_, usd := sumTokensCost([]*store.Event{
+		{Type: store.EventInteractionLimitExceeded, Data: map[string]any{"answer_cost_usd": 0.6}},
+		{Type: store.EventHumanInputRequested, Data: map[string]any{"escalated_by_answerer": true, "answer_cost_usd": 0.6}},
+		{Type: store.EventInteractionAutoAnswered, Data: map[string]any{"answer_cost_usd": 0.2}},
+		{Type: store.EventNodeFinished, Data: map[string]any{"_cost_usd": 0.1}},
+	})
+	if usd != 0.1 {
+		t.Errorf("cost = %v, want the node's own 0.1", usd)
+	}
+}
