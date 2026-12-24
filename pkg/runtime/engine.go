@@ -171,6 +171,8 @@ type varsUnderSetter interface {
 // Engine executes workflows. It supports sequential execution and
 // parallel fan-out via bounded branch scheduling.
 type Engine struct {
+	// answererClock times the auto-answer records; nil is the wall clock.
+	answererClock           func() time.Time
 	terminationWriteTimeout time.Duration
 	resourceScope           *runResourceScope
 	workflow                *ir.Workflow
@@ -690,6 +692,10 @@ type runState struct {
 	// announced. One per run, shared by the trunk and every branch, never
 	// persisted: a resume announces again.
 	askChannel *askChannelMarks
+	// pendingAnswer is the answer of the human node being executed, held
+	// until its spend is booked and its output validated (commitAnswer).
+	// Private to the trunk or to one branch, never persisted.
+	pendingAnswer *answerAttempt
 	// lastGraceNode/lastGraceDim dedupe the budget_exit_grace event: the
 	// pre-exec check and the post-resource-wait duration gate can route
 	// the SAME overrun through graceOrFailBudget at one node boundary,

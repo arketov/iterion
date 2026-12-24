@@ -212,7 +212,13 @@ func (e *Engine) executeWithResources(ctx context.Context, rs *runState, node ir
 	}
 	defer cancel()
 	execute := func() (map[string]any, error) {
-		output, err := e.executor.Execute(ctx, node, input)
+		var output map[string]any
+		var err error
+		if human, answerer, ok := e.answeredHuman(node); ok && rs != nil {
+			output, err = e.answerHumanNode(ctx, rs, answerer, human, input)
+		} else {
+			output, err = e.executor.Execute(ctx, node, input)
+		}
 		if _, tool := node.(*ir.ToolNode); tool && err != nil {
 			err = &model.ToolExecutionError{Cause: err}
 		}

@@ -300,11 +300,19 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 		}
 		branchRS.outputs[currentNodeID] = output
 
-		if e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result) {
+		overBudget := e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result)
+		if !overBudget && parallel.isRetired() {
+			result.err = e.wrapContextErr(context.Canceled)
 			return result
 		}
-		if parallel.isRetired() {
-			result.err = e.wrapContextErr(context.Canceled)
+		// A paid answer leaves its trace even when its cost stops the run.
+		journalErr := e.commitAnswer(branchRS, currentNodeID, output)
+		if overBudget {
+			return result
+		}
+		if journalErr != nil {
+			result.err = fmt.Errorf("node %q in branch %s: %w", currentNodeID, branchID, journalErr)
+			e.emitBranchNodeFailed(ctx, runID, branchID, currentNodeID, result.err, result)
 			return result
 		}
 
@@ -907,6 +915,9 @@ func (e *Engine) executeNodeForBranch(ctx context.Context, rs *runState, runID, 
 			err = fmt.Errorf("%w (%v)", e.wrapContextErr(ctxErr), err)
 		}
 		result.err = fmt.Errorf("node %q in branch %s: %w", currentNodeID, branchID, err)
+		if refusal, ok := branchQuestion(currentNodeID, branchID, err); ok && ctx.Err() == nil {
+			result.err, err = refusal, refusal
+		}
 		// The delegate stamps what the attempt burned on the result it
 		// returns beside the error, and this is the last frame that can see
 		// it: the branch ends here (nothing retries it in place) and the

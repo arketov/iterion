@@ -735,6 +735,9 @@ func (e *Engine) execLoopAfterExec(ctx context.Context, rs *runState, currentNod
 		}
 		return "", e.failRunErrWithCheckpoint(rs, currentNodeID, validationErr)
 	}
+	if err := e.commitAnswer(rs, currentNodeID, output); err != nil {
+		return "", e.failAnswerNotSaved(ctx, rs, currentNodeID, err)
+	}
 
 	// Verified Action (ADR-044): a tool node that escalated through the
 	// recovery ladder stamps a private `_verified_action` key. Emit the

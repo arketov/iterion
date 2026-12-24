@@ -3236,8 +3236,8 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		// after either, the checkpoint a resume reads its carry from is
 		// already on disk without this pass.
 		e.recordFailedNodeSpend(rs, nodeID, output)
-		if ctx.Err() != nil {
-			return false, e.failRunErrWithCheckpoint(rs, nodeID, wrapNodeFailure(nodeID, fmt.Sprintf("human node %q auto_or_pause execution failed: %v", nodeID, err), err))
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
 		e.logger.Warn("human node %q: llm half failed (%v) — falling back to a human pause", nodeID, err)
 		_ = e.emit(rs.ctx, rs.runID, store.EventNodeRecovery, nodeID, map[string]any{
@@ -3276,14 +3276,23 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 	// included in the node's accounting.
 	validatedOutput, validationErr := e.correctAndValidateNodeOutput(ctx, rs, nodeID, node, output)
 	output = validatedOutput
-	if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
-		return false, err
+	budgetErr := e.recordAndCheckBudget(rs, nodeID, output)
+	// A paid answer leaves its trace even when its cost stops the run.
+	var journalErr error
+	if validationErr == nil {
+		journalErr = e.commitAnswer(rs, nodeID, output)
+	}
+	if budgetErr != nil {
+		return false, budgetErr
 	}
 	if validationErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(validationErr, ctxErr) {
 			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
 		return false, e.failRunErrWithCheckpoint(rs, nodeID, validationErr)
+	}
+	if journalErr != nil {
+		return false, e.failAnswerNotSaved(ctx, rs, nodeID, journalErr)
 	}
 	rs.outputs[nodeID] = output
 
@@ -3701,7 +3710,7 @@ const maxInteractionDepth = 5
 
 // errInteractionHandledInline is an execLoop-internal control-flow sentinel.
 // When a node with interaction: llm / llm_or_human auto-answers, the inline
-// path (handleNeedsInteraction → handleInteractionLLM → reInvokeBackend) drives
+// path (handleNeedsInteraction → answerMidStepQuestion → reInvokeBackend) drives
 // the REST of the workflow to completion via its own execLoop and returns nil.
 // execLoopRunNode converts that nil into this sentinel so the outer execLoop
 // STOPS rather than falling through to execLoopAfterExec — which would
@@ -3713,8 +3722,8 @@ var errInteractionHandledInline = errors.New("interaction handled inline")
 // handleNeedsInteraction is called when a delegate or LLM signals it needs
 // user input. The behavior depends on the node's InteractionMode:
 //   - InteractionHuman: pause the workflow for human input
-//   - InteractionLLM: auto-respond using the interaction model
-//   - InteractionLLMOrHuman: LLM decides whether to respond or escalate
+//   - InteractionLLM: the answerer answers and the node runs again
+//   - InteractionLLMOrHuman: the answerer answers or hands over to a person
 //
 // depth tracks the number of consecutive auto-respond cycles for the
 // current node. External callers pass 0; the recursive callsite in
@@ -3750,66 +3759,13 @@ func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeI
 		// mid-turn ask_user — where the mode must change nothing at all.
 		return e.pauseForBackendInteraction(rs, nodeID, ni)
 
-	case ir.InteractionLLM:
-		return e.handleInteractionLLM(ctx, rs, nodeID, node, ni, depth)
-
-	case ir.InteractionLLMOrHuman:
-		return e.handleInteractionLLMOrHuman(ctx, rs, nodeID, node, ni, depth)
+	case ir.InteractionLLM, ir.InteractionLLMOrHuman:
+		return e.answerMidStepQuestion(ctx, rs, nodeID, node, ni, depth)
 
 	default:
 		// InteractionNone should not reach here (executor wouldn't return ErrNeedsInteraction).
 		return fmt.Errorf("runtime: node %q received interaction request but has interaction: none", nodeID)
 	}
-}
-
-// handleInteractionLLM invokes the interaction model to auto-respond to the
-// delegate's questions, then re-invokes the backend with the answers.
-func (e *Engine) handleInteractionLLM(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	clawExec, ok := e.executor.(*model.ClawExecutor)
-	if !ok {
-		// Fallback to pause if executor doesn't support interaction LLM.
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	fields := interactionFields(node)
-	answers, spend, _, err := clawExec.ExecuteHumanLLMForInteraction(ctx, nodeID, ni, fields)
-	// This generation ends here on every outcome. Book its independent bill
-	// before re-invoking the delegate or persisting a failure checkpoint.
-	e.recordUnsettledNodeSpend(rs, nodeID, spend)
-	if err != nil {
-		return e.failRunWithCheckpoint(rs, nodeID,
-			fmt.Sprintf("interaction LLM for node %q failed: %v", nodeID, err))
-	}
-
-	// Re-invoke the backend with the LLM-generated answers.
-	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, answers, depth, nil)
-}
-
-// handleInteractionLLMOrHuman invokes the interaction model to decide whether
-// to auto-respond or escalate to a human. If the LLM sets needs_human_input=true,
-// the run is paused for human input.
-func (e *Engine) handleInteractionLLMOrHuman(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	clawExec, ok := e.executor.(*model.ClawExecutor)
-	if !ok {
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	fields := interactionFields(node)
-	answers, spend, needsHuman, err := clawExec.ExecuteHumanLLMForInteraction(ctx, nodeID, ni, fields)
-	// An auto-answer and an escalation both consume a real generation.
-	e.recordUnsettledNodeSpend(rs, nodeID, spend)
-	if err != nil {
-		return e.failRunWithCheckpoint(rs, nodeID,
-			fmt.Sprintf("interaction LLM for node %q failed: %v", nodeID, err))
-	}
-
-	if needsHuman {
-		// LLM decided it needs human input — pause.
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	// LLM auto-responded — re-invoke the backend.
-	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, answers, depth, nil)
 }
 
 // reInvokeBackend re-invokes the delegate backend with the LLM-provided

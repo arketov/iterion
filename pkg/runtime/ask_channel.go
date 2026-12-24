@@ -35,14 +35,7 @@ func (e *Engine) askChannelContext(ctx context.Context, rs *runState, node ir.No
 		return ctx
 	}
 	mark := askChannelMark{nodeID: node.NodeID()}
-	// The visit's coordinates, read as node_started reads them.
-	if rs.branchLocal {
-		mark.branchID = rs.correctionScope
-		mark.iteration, mark.iterationPath = e.branchNodeIteration(mark.nodeID, rs)
-	} else {
-		mark.iteration = e.currentLoopIteration(mark.nodeID, rs.loopCounters)
-		mark.iterationPath = e.currentLoopIterationPath(mark.nodeID, rs.loopCounters)
-	}
+	mark.branchID, mark.iteration, mark.iterationPath = e.visitCoordinates(rs, mark.nodeID)
 	return model.WithAskChannelSink(ctx, func(backend string, channelCase delegate.AskChannelCase) error {
 		visit := mark
 		visit.backend = backend
