@@ -17,6 +17,7 @@ import (
 	"github.com/arketov/iterion/internal/enginefixture"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
+	"github.com/arketov/iterion/pkg/backend/tool"
 	"github.com/arketov/iterion/pkg/claw/pkg/api"
 	"github.com/arketov/iterion/pkg/internal/proc"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -59,6 +60,9 @@ func askChannelBot(system, backend string, node, workflow []string) string {
 }
 
 var askLLM = []string{"interaction: llm"}
+
+// answererModel is the model that answers a node's questions.
+const answererModel = `interaction_model: "test/test-model"`
 
 type askChannelBackend struct {
 	mu     sync.Mutex
@@ -167,7 +171,17 @@ func (r *askChannelRig) engine() *runtime.Engine {
 	for name, b := range r.backends {
 		delegates.Register(name, b)
 	}
+	// claw on an interaction mode grants ask_user from the tool registry.
+	tools := tool.NewRegistry()
+	if err := tool.RegisterAskUser(tools, nil); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := tools.RegisterBuiltin("todo_write", "todo_write", json.RawMessage(`{"type":"object"}`),
+		func(context.Context, json.RawMessage) (string, error) { return "ok", nil }); err != nil {
+		r.t.Fatal(err)
+	}
 	ex := model.NewClawExecutor(registry, wf, model.WithBackendRegistry(delegates), model.WithLogger(r.logger),
+		model.WithToolRegistry(tools),
 		model.WithRetryPolicy(model.RetryPolicy{MaxAttempts: 1}))
 	var executor runtime.NodeExecutor = ex
 	if r.sandboxed {
@@ -290,7 +304,7 @@ func TestAskChannelUnavailable_WorkflowLevelModePutsTheNodeInScope(t *testing.T)
 // Every re-execution of one visit — a recovery retry, a re-invocation after
 // each of two auto-answers — keeps the one announcement.
 func TestAskChannelUnavailable_OnePerVisitAcrossRetriesAndAutoAnswers(t *testing.T) {
-	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", askLLM, nil))
+	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", []string{"interaction: llm", answererModel}, nil))
 	r.recovery = func(_ context.Context, _ error, prior func(runtime.ErrorCode) int) (runtime.RecoveryAction, runtime.ErrorCode) {
 		if prior(runtime.ErrCodeExecutionFailed) == 0 {
 			return runtime.RecoveryAction{Kind: runtime.RecoveryRetrySameNode}, runtime.ErrCodeExecutionFailed
@@ -455,7 +469,7 @@ func (s *refusingAskEventStore) AppendEvent(ctx context.Context, runID string, e
 // A store refusing the event does not fail the node: the executor writes the
 // line, no mark is kept, and the next assembly of the visit records the fact.
 func TestAskChannelUnavailable_RefusedEventDoesNotFailTheNode(t *testing.T) {
-	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", askLLM, nil))
+	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", []string{"interaction: llm", answererModel}, nil))
 	r.store = &refusingAskEventStore{RunStore: r.store, refusal: 1}
 	codex := r.backends["codex"]
 	codex.script = func(call int, _ delegate.Task) (delegate.Result, error) {
@@ -480,7 +494,7 @@ func TestAskChannelUnavailable_RefusedEventDoesNotFailTheNode(t *testing.T) {
 
 // A new engine run — a resume after a pause — announces again, once.
 func TestAskChannelUnavailable_ResumeAnnouncesAgain(t *testing.T) {
-	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", []string{"interaction: llm_or_human"}, nil))
+	r := newAskChannelRig(t, askChannelBot("Be careful.", "codex", []string{"interaction: llm_or_human", answererModel}, nil))
 	r.answerer = askAnswerClient{escalate: true}
 	r.backends["codex"].script = func(call int, _ delegate.Task) (delegate.Result, error) {
 		if call == 1 {

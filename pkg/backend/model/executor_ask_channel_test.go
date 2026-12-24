@@ -3,12 +3,14 @@ package model
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
+	"github.com/arketov/iterion/pkg/backend/tool"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/internal/proc"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -49,7 +51,8 @@ type askRig struct {
 	started  int
 }
 
-func newAskRig(backend, system, user string, opts ...ClawExecutorOption) *askRig {
+func newAskRig(t *testing.T, backend, system, user string) *askRig {
+	t.Helper()
 	r := &askRig{backends: map[string]*backendScriptedBackend{}, log: &bytes.Buffer{}}
 	reg := delegate.NewRegistry()
 	for _, name := range []string{"claude_code", "claw", "codex", "kimi", "grok", "opencode", "pi"} {
@@ -66,13 +69,22 @@ func newAskRig(backend, system, user string, opts ...ClawExecutorOption) *askRig
 		LLMFields:         ir.LLMFields{Backend: backend, Model: "test/test-model", SystemPrompt: "sys", UserPrompt: "usr"},
 		InteractionFields: ir.InteractionFields{Interaction: ir.InteractionLLM},
 	}
-	all := append([]ClawExecutorOption{
+	// claw on an interaction mode grants ask_user from the tool registry.
+	tools := tool.NewRegistry()
+	if err := tool.RegisterAskUser(tools, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.RegisterBuiltin("todo_write", "todo_write", json.RawMessage(`{"type":"object"}`),
+		func(context.Context, json.RawMessage) (string, error) { return "ok", nil }); err != nil {
+		t.Fatal(err)
+	}
+	r.exec = NewClawExecutor(NewRegistry(), wf,
+		WithToolRegistry(tools),
 		WithBackendRegistry(reg),
 		WithRetryPolicy(RetryPolicy{MaxAttempts: 2, BackoffBase: time.Millisecond}),
 		WithLogger(iterlog.New(iterlog.LevelWarn, r.log)),
 		WithEventHooks(EventHooks{OnDelegateStarted: func(string, DelegateInfo) { r.started++ }}),
-	}, opts...)
-	r.exec = NewClawExecutor(NewRegistry(), wf, all...)
+	)
 	return r
 }
 
@@ -106,7 +118,7 @@ func TestAskChannel_RefusesBeforeTheBackendStartsWhenTheUserPromptNamesAskUser(t
 	}
 	for _, tc := range cases {
 		t.Run(tc.backend, func(t *testing.T) {
-			r := newAskRig(tc.backend, "Be careful.", "If unsure, call ask_user.")
+			r := newAskRig(t, tc.backend, "Be careful.", "If unsure, call ask_user.")
 			sink := &askSink{}
 			_, err := r.run(sink.context(), nil)
 			wantAskRefusal(t, err, "user prompt")
@@ -126,7 +138,7 @@ func TestAskChannel_RefusesBeforeTheBackendStartsWhenTheUserPromptNamesAskUser(t
 }
 
 func TestAskChannel_RefusesASandboxedClaudeCodeWithoutEndpoint(t *testing.T) {
-	r := newAskRig("claude_code", "Call ask_user when unsure.", "Work.")
+	r := newAskRig(t, "claude_code", "Call ask_user when unsure.", "Work.")
 	r.exec.SetSandbox(&recordingSandboxRun{})
 	sink := &askSink{}
 	_, err := r.run(sink.context(), nil)
@@ -136,7 +148,7 @@ func TestAskChannel_RefusesASandboxedClaudeCodeWithoutEndpoint(t *testing.T) {
 	}
 
 	// With the endpoint and the run token the channel is there.
-	r = newAskRig("claude_code", "Call ask_user when unsure.", "Work.")
+	r = newAskRig(t, "claude_code", "Call ask_user when unsure.", "Work.")
 	r.exec.SetSandbox(&recordingSandboxRun{})
 	r.exec.SetAskUserEndpoint("http://host.docker.internal:39000/ask", "tok")
 	sink = &askSink{}
@@ -160,7 +172,7 @@ func TestAskChannel_RefusalReadsTheRenderedSystemAndUserPrompts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newAskRig("codex", tc.system, tc.user)
+			r := newAskRig(t, "codex", tc.system, tc.user)
 			r.exec.SetVars(tc.vars)
 			_, err := r.run(context.Background(), tc.input)
 			wantAskRefusal(t, err, tc.where)
@@ -192,7 +204,7 @@ func TestAskChannel_NoRefusalWithoutAMentionByTheAuthor(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newAskRig("codex", tc.system, tc.user)
+			r := newAskRig(t, "codex", tc.system, tc.user)
 			r.node.Tools = tc.tools
 			sink := &askSink{}
 			if _, err := r.run(sink.context(), tc.input); err != nil {
@@ -210,7 +222,7 @@ func TestAskChannel_NoRefusalWithoutAMentionByTheAuthor(t *testing.T) {
 }
 
 func TestAskChannel_SerializedInputOfANodeWithoutUserPromptIsNotTheAuthorsText(t *testing.T) {
-	r := newAskRig("codex", "Be careful.", "unused")
+	r := newAskRig(t, "codex", "Be careful.", "unused")
 	r.node.UserPrompt = ""
 	if _, err := r.run(context.Background(), map[string]any{"note": "the last node said ask_user"}); err != nil {
 		t.Fatalf("refused on data: %v", err)
@@ -230,7 +242,7 @@ func TestAskChannel_WarnOverrideRunsTheNodeAndStillAnnounces(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newAskRig("codex", "Call ask_user.", "Work.")
+			r := newAskRig(t, "codex", "Call ask_user.", "Work.")
 			r.node.Answerer.OnAskChannelMissing = tc.node
 			r.exec.workflow.Answerer.OnAskChannelMissing = tc.workflow
 			sink := &askSink{}
@@ -252,12 +264,12 @@ func TestAskChannel_WarnOverrideRunsTheNodeAndStillAnnounces(t *testing.T) {
 }
 
 func TestAskChannel_LLMOrHumanAndJudgeAreInScope(t *testing.T) {
-	r := newAskRig("codex", "Call ask_user.", "Work.")
+	r := newAskRig(t, "codex", "Call ask_user.", "Work.")
 	r.node.Interaction = ir.InteractionLLMOrHuman
 	_, err := r.run(context.Background(), nil)
 	wantAskRefusal(t, err, "system prompt")
 
-	r = newAskRig("codex", "Call ask_user.", "Work.")
+	r = newAskRig(t, "codex", "Call ask_user.", "Work.")
 	judge := &ir.JudgeNode{
 		BaseNode:          ir.BaseNode{ID: "worker"},
 		LLMFields:         r.node.LLMFields,
@@ -273,7 +285,7 @@ func TestAskChannel_OtherInteractionModesAreUntouched(t *testing.T) {
 		ir.InteractionNone, ir.InteractionHuman, ir.InteractionReview, ir.InteractionHumanOrHost,
 	} {
 		for _, backend := range []string{"codex", "claude_code"} {
-			r := newAskRig(backend, "Call ask_user.", "Call ask_user.")
+			r := newAskRig(t, backend, "Call ask_user.", "Call ask_user.")
 			r.node.Interaction = mode
 			sink := &askSink{}
 			if _, err := r.run(sink.context(), nil); err != nil {
@@ -286,7 +298,7 @@ func TestAskChannel_OtherInteractionModesAreUntouched(t *testing.T) {
 	}
 
 	// async keeps its own refusal on a backend that cannot post questions.
-	r := newAskRig("codex", "Call ask_user.", "Work.")
+	r := newAskRig(t, "codex", "Call ask_user.", "Work.")
 	r.node.Interaction = ir.InteractionAsync
 	sink := &askSink{}
 	_, err := r.run(sink.context(), nil)
@@ -301,7 +313,7 @@ func TestAskChannel_OtherInteractionModesAreUntouched(t *testing.T) {
 
 func TestAskChannel_AvailableChannelChangesNothing(t *testing.T) {
 	for _, backend := range []string{"claw", "pi"} {
-		r := newAskRig(backend, "Call ask_user.", "Call ask_user.")
+		r := newAskRig(t, backend, "Call ask_user.", "Call ask_user.")
 		sink := &askSink{}
 		if _, err := r.run(sink.context(), nil); err != nil {
 			t.Fatalf("%s: %v", backend, err)
@@ -317,7 +329,7 @@ func TestAskChannel_AvailableChannelChangesNothing(t *testing.T) {
 func TestAskChannel_ExecutorWritesTheLineWhenNothingRecordsTheFact(t *testing.T) {
 	const line = "Ask channel unavailable: worker: backend codex, case backend_without_sync_ask"
 	t.Run("the sink fails", func(t *testing.T) {
-		r := newAskRig("codex", "Be careful.", "Work.")
+		r := newAskRig(t, "codex", "Be careful.", "Work.")
 		sink := &askSink{err: errors.New("disk full")}
 		if _, err := r.run(sink.context(), nil); err != nil {
 			t.Fatalf("an observation failed the node: %v", err)
@@ -327,7 +339,7 @@ func TestAskChannel_ExecutorWritesTheLineWhenNothingRecordsTheFact(t *testing.T)
 		}
 	})
 	t.Run("no sink", func(t *testing.T) {
-		r := newAskRig("codex", "Be careful.", "Work.")
+		r := newAskRig(t, "codex", "Be careful.", "Work.")
 		if _, err := r.run(context.Background(), nil); err != nil {
 			t.Fatal(err)
 		}
@@ -361,7 +373,7 @@ func TestAskChannel_EachFallbackRouteAnswersForItsOwnBackend(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newAskRig("codex", "Be careful.", "Work.")
+			r := newAskRig(t, "codex", "Be careful.", "Work.")
 			r.backends["codex"].fail = errors.New("boom")
 			r.node.Fallbacks = []ir.Fallback{tc.route}
 			sink := &askSink{}
@@ -390,7 +402,7 @@ func (b *askModelBackend) Execute(_ context.Context, task delegate.Task) (delega
 }
 
 func TestAskChannel_SameBackendOnAnotherModelIsNotAnnouncedAgain(t *testing.T) {
-	r := newAskRig("codex", "Be careful.", "Work.")
+	r := newAskRig(t, "codex", "Be careful.", "Work.")
 	codex := &askModelBackend{failModel: "test/test-model"}
 	reg := delegate.NewRegistry()
 	reg.Register("codex", codex)
@@ -410,7 +422,7 @@ func TestAskChannel_SameBackendOnAnotherModelIsNotAnnouncedAgain(t *testing.T) {
 
 // The request to fix the answer's format reuses the assembled task.
 func TestAskChannel_FormatCorrectionDoesNotAnnounceAgain(t *testing.T) {
-	r := newAskRig("codex", "Be careful.", "Work.")
+	r := newAskRig(t, "codex", "Be careful.", "Work.")
 	r.exec.schemas["out"] = &ir.Schema{Name: "out", Fields: []*ir.SchemaField{{Name: "answer", Type: ir.FieldTypeString}}}
 	r.node.OutputSchema = "out"
 	codex := &stubBackend{results: []delegate.Result{
@@ -437,7 +449,7 @@ func TestAskChannel_FormatCorrectionDoesNotAnnounceAgain(t *testing.T) {
 // on by its own rules, and the primary keeps serving the node.
 func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *testing.T) {
 	t.Run("the primary serves, the route is never built", func(t *testing.T) {
-		r := newAskRig("claw", "Call ask_user.", "Work.")
+		r := newAskRig(t, "claw", "Call ask_user.", "Work.")
 		r.node.Fallbacks = []ir.Fallback{onAny("second", "codex", "")}
 		sink := &askSink{}
 		if _, err := r.run(sink.context(), nil); err != nil {
@@ -448,7 +460,7 @@ func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *te
 		}
 	})
 	t.Run("the chain walks past the refused route", func(t *testing.T) {
-		r := newAskRig("claw", "Call ask_user.", "Work.")
+		r := newAskRig(t, "claw", "Call ask_user.", "Work.")
 		r.backends["claw"].fail = errors.New("boom")
 		r.node.Fallbacks = []ir.Fallback{onAny("second", "codex", ""), onAny("third", "pi", "")}
 		if _, err := r.run(context.Background(), nil); err != nil {
@@ -459,7 +471,7 @@ func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *te
 		}
 	})
 	t.Run("nowhere further to go", func(t *testing.T) {
-		r := newAskRig("claw", "Call ask_user.", "Work.")
+		r := newAskRig(t, "claw", "Call ask_user.", "Work.")
 		r.backends["claw"].fail = errors.New("boom")
 		r.node.Fallbacks = []ir.Fallback{onAny("second", "codex", "")}
 		_, err := r.run(context.Background(), nil)
@@ -469,7 +481,7 @@ func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *te
 		}
 	})
 	t.Run("a refused primary does not walk the chain", func(t *testing.T) {
-		r := newAskRig("codex", "Call ask_user.", "Work.")
+		r := newAskRig(t, "codex", "Call ask_user.", "Work.")
 		r.node.Fallbacks = []ir.Fallback{onAny("second", "claw", "")}
 		_, err := r.run(context.Background(), nil)
 		wantAskRefusal(t, err, "system prompt")
@@ -480,9 +492,10 @@ func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *te
 }
 
 func TestAskChannel_RouteFilteredByOnIsNotAnnounced(t *testing.T) {
-	r := newAskRig("claw", "Be careful.", "Work.")
-	r.backends["claw"].fail = errors.New("boom")
-	// The default triggers do not take an unclassified failure.
+	r := newAskRig(t, "claw", "Be careful.", "Work.")
+	// The default triggers do not take an authentication failure. (An
+	// unclassified one would pass any filter.)
+	r.backends["claw"].fail = &delegate.ErrAuthFailed{Provider: "claw", Detail: "rejected"}
 	r.node.Fallbacks = []ir.Fallback{{Name: "second", Backend: "codex"}}
 	sink := &askSink{}
 	if _, err := r.run(sink.context(), nil); err == nil {
@@ -497,7 +510,7 @@ func TestAskChannel_RouteFilteredByOnIsNotAnnounced(t *testing.T) {
 // once, and the node does not run on it.
 func TestAskChannel_CooledRouteIsAnnouncedOnceAndNotRun(t *testing.T) {
 	now := time.Date(2026, 8, 26, 10, 0, 0, 0, time.UTC)
-	r := newAskRig("codex", "Be careful.", "Work.")
+	r := newAskRig(t, "codex", "Be careful.", "Work.")
 	r.exec.now = func() time.Time { return now }
 	r.backends["codex"].fail = &delegate.ErrRateLimited{
 		Provider: "codex", Kind: delegate.RateLimitKindUsageWindow, ResetAt: now.Add(time.Hour),
@@ -525,7 +538,7 @@ func TestAskChannel_CooledRouteIsAnnouncedOnceAndNotRun(t *testing.T) {
 // question the model raises that way still reaches the node's interaction.
 func TestAskChannel_ProtocolQuestionStillReachesTheInteraction(t *testing.T) {
 	noIterionBinary(t)
-	r := newAskRig("claude_code", "Be careful.", "Work.")
+	r := newAskRig(t, "claude_code", "Be careful.", "Work.")
 	reg := delegate.NewRegistry()
 	reg.Register("claude_code", &stubBackend{results: []delegate.Result{{
 		BackendName: "claude_code",
