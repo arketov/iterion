@@ -255,6 +255,10 @@ func TestAnAsyncQuestionsEventKeepsTheQuestion(t *testing.T) {
 				if !strings.Contains(line, want) || !strings.Contains(line, `"interaction_id":"`) {
 					t.Errorf("the async question's event lost the question (want %q): %s", want, line)
 				}
+				// No answerer is asked: nothing of an escalation.
+				if strings.Contains(line, `"escalated_by_answerer"`) || strings.Contains(line, `"question_key"`) {
+					t.Errorf("the async question's event reads as an escalation: %s", line)
+				}
 			}
 		})
 	}
