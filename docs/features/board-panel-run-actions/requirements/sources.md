@@ -4,7 +4,7 @@ title: Источники
 
 # Источники
 
-Внешние источники в раунде 1 не использовались: задача не затрагивает внешний API, формат, выбор библиотеки или версию платформы.
+Внешний источник один — о безопасности отрисовки Markdown (раздел «Внешние источники»).
 
 ## Код студии
 
@@ -59,3 +59,35 @@ title: Источники
 - Указатель пуст при непустой истории — 20, все в `done`; указатель сброшен записями событий от 06–07.11.2026.
 - Указатель есть, `last_run_status` пуст — 285.
 - Отказов хука в журнале — 15 на 11 задачах, не больше 3 на задачу, все `after_create`; `agent.max_attempts` = 3.
+
+## Код, проверенный в раунде 2
+
+- `pkg/server/pipeline_boards_progress.go:303-375` — полоса карточки по статусу прогона и колонке задачи.
+- `pkg/server/pipeline_boards_projection.go:201-214` и `:595-611` — задача, возвращённая в колонку до запуска после неудачи или отмены, показывается карточкой задачи, а не прогона.
+- `pkg/server/pipeline_boards_tasks.go:472-540` — «ready»: переоткрытие конечной колонки, уход в `waiting_deps` при открытых блокерах, бот не требуется.
+- `pkg/dispatcher/native/state_guard.go:139-149` — `SetStateOrReopen`.
+- `pkg/dispatcher/loop.go:1549-1556` — «Stamp last_run at dispatch (not just at finish)».
+- `pkg/dispatcher/commands.go:702-705`, `:1175-1185` — отметка `gave_up` получает `RunID` попытки, без `Launch`.
+- `pkg/dispatcher/native/issue.go:327-337` — `GiveUp.Current`: колонка и `launch` либо тот же `run_id`.
+- `pkg/dispatcher/native/issue.go:255-281` — поля отказа запуска.
+- `pkg/runtime/budget.go:1140-1145` — `costUSDTotal` растёт только при `dailyCap`.
+- `studio/src/hooks/useRunCheckpointBudget.ts:28` — `c.budget_cost_usd ?? c.cost_usd_total ?? 0`.
+- `pkg/server/server_routes.go:451`, `pkg/cli/studio.go:464`, `pkg/cli/workspace_studio.go:241` — маршруты диспетчера есть, только когда сервер его поднял.
+- `studio/src/components/Runs/conversation/MarkdownText.tsx:18-28` — правила варианта `comment`; «Raw HTML is shown as text in every variant (no rehype-raw).»
+- `studio/package.json:43` — `"react-markdown": "^10.1.0"`.
+- `studio/src/views/Board/IssueCard.tsx:166-172` — приоритет больше нуля показывается как `P<n>`.
+- `studio/src/views/Board/taskPanel/useTaskPanelIssue.ts:14-16` — опрос каждые 5 секунд.
+- `studio/src/lib/launchFailure.ts:6-14` — `describeLaunchFailure`.
+- `docs/dispatcher.md:513-579` — «Retry now … The attempt counter and the resume pointer are kept»; «a reopen also clears its did not start history».
+
+- `pkg/server/pipeline_boards.go:72-80` — маршруты `ready`, `reset`, `close` смонтированы через `boardWriteAuth`.
+- `pkg/server/board_cloud_routes.go:83-99` — в облаке изменение доски требует роль не ниже участника, иначе 403.
+
+## Внешние источники
+
+- https://github.com/remarkjs/react-markdown/blob/main/readme.md, обращение 24-12-2026 — «Use of react-markdown is secure by default.»; «react-markdown typically escapes HTML (or ignores it, with skipHtml)».
+
+## Живая доска и прогоны владельца, раунд 2
+
+- Подсчёт по `run.json` хранилища проекта, 24-12-2026: прогонов 2262, с `budget_cost_usd` — 421, с `cost_usd_total` — 0.
+
