@@ -91,3 +91,14 @@ title: Источники
 
 - Подсчёт по `run.json` хранилища проекта, 24-12-2026: прогонов 2262, с `budget_cost_usd` — 421, с `cost_usd_total` — 0.
 
+## Код, проверенный в раунде 3
+
+- `pkg/server/boarddispatch.go:418-449` и `:490-513` — отказ службы запусков в облаке пишет `launch_refusal`, после предела попыток — отметку `gave_up` с `Launch`; `launch_failures` не пишет.
+- `pkg/dispatcher/commands.go:1096-1115` — `launch_failures` записывает локальный диспетчер.
+- `pkg/dispatcher/retry_actions.go:225-236` — снятие задачи из очереди повторов ставит `Launch: held.prevRunID == ""`.
+- `pkg/dispatcher/launchrefusal.go:24-50` — предел по умолчанию 8 попыток, паузы от 1 до 30 минут, около полутора часов до сдачи.
+- `pkg/dispatcher/boardmongo/store_lease.go:719-721` — повторное открытие в облаке очищает `launch_refusal` и `launch_failures`.
+- `pkg/server/server_routes.go:92` — маршруты доски `/pipelines` регистрируются в обоих режимах.
+- `studio/src/views/Board/board/boardSort.ts:5-10` и `studio/src/views/Board/taskPanel/TaskPanel.tsx:578` — «Let's go» только в `inbox` и `backlog`.
+- `studio/src/api/schema.ts:9381` — `launch_refusal` есть в схеме ответа задачи; блок «Details» его не читает.
+- `docs/features/board-task-sidebar/screens/activity-tab.md:113` и `:126` — запись «Did not start: the launch was refused.» с числом попыток, причиной и временем следующей.

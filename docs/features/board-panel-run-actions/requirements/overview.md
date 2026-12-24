@@ -85,7 +85,7 @@ Board: окно карточки — просмотр, комментарии, �
 
 - действия с прогоном в панели задачи (ФТ-1…ФТ-3);
 - блок текущего прогона и случай «текущего прогона нет» (ФТ-4, ФТ-5);
-- блок «Did not start» и повтор запуска (ФТ-6…ФТ-10);
+- блок «Did not start» по записям `launch_failures` и повтор запуска (ФТ-6…ФТ-10);
 - отрисованное описание и полная шапка (ФТ-11, ФТ-12);
 - защита блока «Bot» от перезаписи (ФТ-13);
 - локальный и облачный режимы, зритель без права записи.
@@ -93,6 +93,7 @@ Board: окно карточки — просмотр, комментарии, �
 ### Вне скоупа
 
 - Всё из раздела «Что уже сделано и повторно не требуется».
+- Блок «Did not start» по облачным отказам службы запусков (`launch_refusal`): пока не решён вопрос В-21, не входит; отказы видны на вкладке «Activity».
 - Отдельный режим просмотра, клавиша `E` как переключатель правки.
 - «Stop» в панели; кнопки «cancel», «Continue with the new bot version (force)» и «Start over» на карточке `/board` не меняются.
 - Отдельный список «История прогонов», сумма стоимости по всем прогонам задачи.
@@ -110,7 +111,8 @@ Board: окно карточки — просмотр, комментарии, �
 - для задачи с ботом нужные данные (полоса, статус, `pausable`, ожидающие вопросы, зависимые задачи, удержание слота) сервер уже считает в проекции;
 - задачи без бота в проекцию не попадают, и при сброшенном указателе панель расходится с проекцией: откуда брать вход правил в этих случаях, решает проектирование;
 - обработчики и подтверждения переносятся из `PipelineColumns.tsx` в общее для двух досок место;
-- действия прогона и доски уже имеют маршруты (pause, resume, reset, ready, close, retries run-now).
+- действия прогона и доски уже имеют маршруты (pause, resume, reset, ready, close, retries run-now);
+- место действий в панели, когда блока «Current run» нет (например, «Close» у задачи без прогона), определяют ТЗ и дизайн.
 
 ## Варианты решения
 
@@ -131,6 +133,7 @@ Board: окно карточки — просмотр, комментарии, �
 | `budget_cost_usd`, `cost_usd_total` | [есть] | `pkg/store/run.go:2764-2781` |
 | `bot`, `bot_args`, `last_run_id`, `runs`, `last_run_status`, `launch_failures`, `gave_up` | [есть] | `pkg/dispatcher/native/issue.go`, `studio/src/api/native.ts` |
 | `hook`, `exit_code`, `error`, `stderr`, `log_path`, `run_id` отказа | [есть] | `pkg/dispatcher/native/issue.go:255-281` |
+| `launch_refusal` | [есть] | `pkg/dispatcher/native/issue.go:298-308`, `studio/src/api/schema.ts:9381` |
 | `retries[].issue_id`, `retries/{id}/run-now` | [есть] | `studio/src/api/dispatcher.ts:316-366`, `pkg/dispatcher/http.go:70` |
 | `markPipelineTaskReady` | [есть] | `studio/src/api/pipelineBoards.ts:626-629` |
 | `currentRunForIssue`, `source.issue_id` прогона | [есть] | `pkg/server/pipeline_boards_projection.go:387-430` |
