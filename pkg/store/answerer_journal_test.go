@@ -69,7 +69,7 @@ func TestLoadInteraction_ReadsEveryAnswererKey(t *testing.T) {
   "answerer_model": "anthropic/claude-haiku-4-5", "answer_cost_usd": 0.0123,
   "context_level": "agent", "degraded_reason": "no_transcript",
   "history_truncated": true, "history_unavailable": true,
-  "handoff_reason": "limit_time"
+  "handoff_reason": "limit_timeout"
 }`
 	if err := os.WriteFile(filepath.Join(dir, "full.json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
