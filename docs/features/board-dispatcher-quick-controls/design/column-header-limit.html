@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Column header: dispatch limit chip - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="default,running,no-snapshot,idle-values,hint,saving,failed,stale,paused,long">
+<!-- Wider than usual so that all five columns (five value cases) are visible; the board scrolls sideways below this width, as in the studio. -->
+<meta name="mockup-viewports" content="1760x900">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="quick-limits.css">
+<!-- Covers: ФТ-4, ФТ-5, ФТ-6, ФТ-9, НФТ-1, НФТ-2, НФТ-3; ТЗ: spec/screen.md (состояния для макета 5-7, 11, 13, 14), spec/data-and-save.md, requirements/functional.md -->
+<style>
+/* tooltips above the header must not be clipped by the scroller in these states */
+:root[data-state="hint"] .board, :root[data-state="failed"] .board, :root[data-state="stale"] .board, :root[data-state="long"] .board { overflow: visible; }
+</style>
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="i-err" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-over" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></symbol>
+</defs></svg>
+
+<div class="shell">
+<aside class="side" aria-label="Primary">
+  <div class="brand"><span class="mascot" aria-hidden="true"></span><span class="wm">ITERION</span><span class="caret" aria-hidden="true"></span></div>
+  <nav aria-label="Primary navigation">
+    <ul><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Home</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Runs</a></li></ul>
+    <div class="cap">Operate</div>
+    <ul><li><a href="#" aria-current="page"><svg class="i"><use href="#i-nav"/></svg>Board</a></li><li><a href="#"><svg class="i"><use href="#i-nav"/></svg>Dispatcher</a></li></ul>
+  </nav>
+  <div class="side-foot"><a href="#"><svg class="i"><use href="#i-nav"/></svg>Settings</a></div>
+</aside>
+
+<div class="app">
+  <header class="hdr"><h1>Board</h1><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage</button><button type="button" class="btn btn-primary">+ New issue</button></header>
+  <main class="page" id="main-content">
+    <div class="ctl">
+      <span class="pill pill-idle" data-show="default idle-values saving stale long">dispatcher: idle</span>
+      <span class="pill pill-running" data-show="running no-snapshot hint failed">dispatcher: running</span>
+      <span class="pill pill-paused" data-show="paused">dispatcher: paused</span>
+      <div class="ctl-r">
+        <button type="button" class="btn btn-primary" data-show="default idle-values saving stale long">▶ Start</button>
+        <button type="button" class="btn btn-secondary" data-show="running no-snapshot hint failed">⏸ Pause</button>
+        <button type="button" class="btn btn-primary" data-show="paused">▶ Resume</button>
+        <button type="button" class="btn btn-danger" data-show="running no-snapshot hint failed paused">■ Stop</button>
+        <button type="button" class="chip" data-show="default idle-values saving long" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 10"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">10</span></button>
+        <button type="button" class="chip" data-show="running hint failed paused" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 8/10, 8 in use"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">8/10</span></button>
+        <button type="button" class="chip" data-show="no-snapshot" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit –/10, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">–/10</span></button>
+        <button type="button" class="chip" data-show="stale" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 10, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">10</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button>
+        <button type="button" class="btn btn-ghost">⚙ Settings</button>
+      </div>
+    </div>
+
+    <div class="banner b-warning" role="status" data-show="paused"><svg class="i" aria-hidden="true"><use href="#i-over"/></svg><div><b>Dispatcher paused</b><p>New issues won't be dispatched until you resume from the toolbar above. In-flight runs continue unaffected.</p></div></div>
+    <div class="filters"><input class="inp" type="search" placeholder="Search title / body / id…" aria-label="Search issues"><label>Sort <select class="inp"><option>Priority</option></select></label><label>Group <select class="inp"><option>No grouping</option></select></label><span class="count" data-show="default running no-snapshot idle-values hint saving failed stale paused">9 issues</span><span class="count" data-show="long">135 issues</span></div>
+    <div class="views"><span>Views</span><button type="button" class="btn btn-ghost">+ Save current view</button></div>
+
+    <!-- Header order: grip, select-all, dot, name | selected, count, eligible mark, NEW limit chip, Column options -->
+    <div class="board">
+      <div class="cols">
+
+        <!-- 1. Ready: eligible, limit 4 -->
+        <section class="col elig" style="border-top-color:var(--color-board-ready)" aria-label="Ready">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Ready"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span>
+              <h2 class="col-name" data-show="default running no-snapshot idle-values hint saving failed stale paused">Ready</h2>
+              <h2 class="col-name" data-show="long" title="Ready for the platform team: security review, rollback window and release sign-off agreed">Ready for the platform team: security review, rollback window and release sign-off agreed</h2></span>
+            <span class="col-r">
+              <span class="sel" data-show="long">12 sel ·</span>
+              <span data-show="default running no-snapshot idle-values hint saving failed stale paused">2</span><span data-show="long">128</span>
+              <span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+              <span class="anch" data-show="default"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span></button></span>
+              <span class="anch" data-show="running paused"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 1/4, 1 in use"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">1/4</span></button></span>
+              <span class="anch" data-show="no-snapshot"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: –/4, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">–/4</span></button></span>
+              <span class="anch" data-show="idle-values"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 9007199254740991"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">9007199254740991</span></button></span>
+              <span class="anch" data-show="hint"><button type="button" class="chip is-focus" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 1/4, 1 in use" aria-describedby="d-hint"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">1/4</span></button><span class="tip tip-top" role="tooltip"><span>Dispatch limit for Ready</span><span id="d-hint">Slots are counted against the column a card was taken from, even if the card has since moved.</span></span></span>
+              <span class="anch" data-show="saving"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 4, saving"><span class="spin" aria-hidden="true"></span><span class="v">4</span></button></span>
+              <span class="anch" data-show="failed"><button type="button" class="chip is-focus" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 1/4, 1 in use, save failed" aria-describedby="d-fail"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">1/4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button><span class="tip tip-top" role="tooltip" id="d-fail"><span>Dispatch limit for Ready</span><span>Save failed: API error 400: manager: the dispatcher was started or stopped while the config was being applied; save again</span><span>Slots are counted against the column a card was taken from, even if the card has since moved.</span></span></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip is-focus" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 4, settings not refreshed" aria-describedby="d-stale"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button><span class="tip tip-top" role="tooltip" id="d-stale"><span>Dispatch limit for Ready</span><span>Couldn't refresh dispatcher settings: API error 502: Bad Gateway</span><span>Slots are counted against the column a card was taken from, even if the card has since moved.</span></span></span>
+              <span class="anch" data-show="long"><button type="button" class="chip is-focus" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed: 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span></button><span class="tip tip-top" role="tooltip"><span>Dispatch limit for Ready for the platform team: security review, rollback window and release sign-off agreed</span><span>Slots are counted against the column a card was taken from, even if the card has since moved.</span></span></span>
+              <button type="button" class="iconbtn" aria-label="Manage Ready column" title="Column options"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+            </span>
+          </div>
+          <div class="col-b" data-show="default running no-snapshot idle-values hint saving failed stale paused">
+            <div class="ic"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out</button><div class="ic-m"><code>a41f09c2</code><span>· updated 4m ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Show the run cost on the board card</button><div class="ic-m"><code>7be2d114</code><span>· updated 1h ago</span></div></div>
+          </div>
+          <div class="col-b" data-show="long">
+            <div class="ic is-sel"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out and keep the original delivery id in the audit trail</button><div class="ic-m"><code>a41f09c2</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Show the run cost on the board card</button><div class="ic-m"><code>7be2d114</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Document the workspace hooks for Windows hosts</button><div class="ic-m"><code>c09a77e1</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Sandbox profile for the review bot</button><div class="ic-m"><code>51d3aa90</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Pin the toolchain version in devbox</button><div class="ic-m"><code>e8812b05</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Rotate the deploy token without downtime</button><div class="ic-m"><code>0d5c41aa</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Trim the event log payload for large diffs</button><div class="ic-m"><code>93b0f7de</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Explain budget warnings in the run header</button><div class="ic-m"><code>2a6e18c4</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Resume a run after a host restart</button><div class="ic-m"><code>b7719e02</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Validate the board import before writing cards</button><div class="ic-m"><code>44c2ab19</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Keep the filter when switching saved views</button><div class="ic-m"><code>f1d80c66</code></div></div>
+            <div class="ic is-sel"><button type="button" class="ic-t">Add a dry run to the relocation offer</button><div class="ic-m"><code>6e4b9d31</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Cache the bot catalog between launches</button><div class="ic-m"><code>18aa52f0</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Report the queue depth in metrics</button><div class="ic-m"><code>c3f01b7a</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Deduplicate retries of the same card</button><div class="ic-m"><code>5b9e2d48</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Show the claim holder on the card</button><div class="ic-m"><code>ae17c905</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Fix the focus ring on the label filter</button><div class="ic-m"><code>7c02f3bb</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Sort retries by the next attempt time</button><div class="ic-m"><code>d94a6011</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Stream the hook output into the run log</button><div class="ic-m"><code>31bf8e7c</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Refuse an unknown bot before claiming the card</button><div class="ic-m"><code>8f65d2a9</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Move the triage banner above the labels</button><div class="ic-m"><code>e20c74d5</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Persist the collapsed sidebar per project</button><div class="ic-m"><code>49d1a0fe</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Warn when two columns share a color</button><div class="ic-m"><code>bc38e512</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Keep card order stable while polling</button><div class="ic-m"><code>05f7a9c3</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Link the last run from the card</button><div class="ic-m"><code>72ae4b60</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Time out a stalled tracker request</button><div class="ic-m"><code>da0913e8</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Name the worktree after the card id</button><div class="ic-m"><code>963cf41b</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Export the board as JSON</button><div class="ic-m"><code>1c84b7d2</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Undo a bulk move with one shortcut</button><div class="ic-m"><code>ef52069a</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Explain why a card was skipped</button><div class="ic-m"><code>3da7c815</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Group swimlanes by repository</button><div class="ic-m"><code>a8061fbc</code></div></div>
+            <div class="ic"><button type="button" class="ic-t">Show the dispatcher uptime on the pill</button><div class="ic-m"><code>60e93a27</code></div></div>
+          </div>
+        </section>
+
+        <!-- 2. In progress: not eligible, saved limit 2 -->
+        <section class="col" style="border-top-color:var(--color-board-in-progress)" aria-label="In progress">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in In progress"><span class="dot" style="background:var(--color-board-in-progress)" aria-hidden="true"></span>
+              <h2 class="col-name" data-show="default running no-snapshot idle-values hint saving failed stale paused">In progress</h2>
+              <h2 class="col-name" data-show="long" title="Waiting for customer sign-off on the migration plan and the agreed rollback window">Waiting for customer sign-off on the migration plan and the agreed rollback window</h2></span>
+            <span class="col-r"><span>2</span>
+              <span class="anch" data-show="default idle-values saving"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span></button></span>
+              <span class="anch" data-show="running hint failed paused"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2/2, 2 in use"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2/2</span></button></span>
+              <span class="anch" data-show="no-snapshot"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: –/2, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">–/2</span></button></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button></span>
+              <span class="anch" data-show="long"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Waiting for customer sign-off on the migration plan and the agreed rollback window: 9007199254740991"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">9007199254740991</span></button></span>
+              <button type="button" class="iconbtn" aria-label="Manage In progress column" title="Column options"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+            </span>
+          </div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Rotate the deploy token without downtime</button><div class="ic-m"><code>0d5c41aa</code><span>· updated 8m ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Trim the event log payload for large diffs</button><div class="ic-m"><code>93b0f7de</code><span>· updated 26m ago</span></div></div>
+          </div>
+        </section>
+
+        <!-- 3. Review: eligible, limit 2, over limit while running -->
+        <section class="col elig" style="border-top-color:var(--color-board-review)" aria-label="Review">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Review"><span class="dot" style="background:var(--color-board-review)" aria-hidden="true"></span><h2 class="col-name">Review</h2></span>
+            <span class="col-r"><span>3</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+              <span class="anch" data-show="default idle-values saving long"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Review: 2"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span></button></span>
+              <span class="anch" data-show="running hint failed paused"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Review: 3/2, 3 in use, over limit"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">3/2</span><svg class="i att-over" aria-hidden="true"><use href="#i-over"/></svg></button></span>
+              <span class="anch" data-show="no-snapshot"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Review: –/2, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">–/2</span></button></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Review: 2, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button></span>
+              <button type="button" class="iconbtn" aria-label="Manage Review column" title="Column options"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+            </span>
+          </div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Explain budget warnings in the run header</button><div class="ic-m"><code>2a6e18c4</code><span>· updated 2h ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Resume a run after a host restart</button><div class="ic-m"><code>b7719e02</code><span>· updated 5h ago</span></div></div>
+            <div class="ic"><button type="button" class="ic-t">Validate the board import before writing cards</button><div class="ic-m"><code>44c2ab19</code><span>· updated 1d ago</span></div></div>
+          </div>
+        </section>
+
+        <!-- 4. Triage: eligible, no limit -->
+        <section class="col elig" style="border-top-color:var(--color-board-ready)" aria-label="Triage">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Triage"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span><h2 class="col-name">Triage</h2></span>
+            <span class="col-r"><span>1</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+              <span class="anch" data-show="default idle-values saving long"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Triage: no limit"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">no limit</span></button></span>
+              <span class="anch" data-show="running hint failed paused"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Triage: 1 · no limit, 1 in use"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">1 · no limit</span></button></span>
+              <span class="anch" data-show="no-snapshot"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Triage: – · no limit, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">– · no limit</span></button></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Triage: no limit, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">no limit</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button></span>
+              <button type="button" class="iconbtn" aria-label="Manage Triage column" title="Column options"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+            </span>
+          </div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Keep the filter when switching saved views</button><div class="ic-m"><code>f1d80c66</code><span>· updated 3d ago</span></div></div>
+          </div>
+        </section>
+
+        <!-- 5. QA: not eligible, saved limit 0 = closed -->
+        <section class="col" style="border-top-color:var(--color-board-backlog)" aria-label="QA">
+          <div class="col-h">
+            <span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in QA"><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h2 class="col-name">QA</h2></span>
+            <span class="col-r"><span>1</span>
+              <span class="anch" data-show="default idle-values long"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for QA: closed"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">closed</span></button></span>
+              <span class="anch" data-show="running hint failed paused"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for QA: 1/0 closed, 1 in use, over limit"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">1/0 closed</span><svg class="i att-over" aria-hidden="true"><use href="#i-over"/></svg></button></span>
+              <span class="anch" data-show="no-snapshot"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for QA: –/0 closed, slots in use unknown"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">–/0 closed</span></button></span>
+              <span class="anch" data-show="saving"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for QA: closed, saving"><span class="spin" aria-hidden="true"></span><span class="v">closed</span></button></span>
+              <span class="anch" data-show="stale"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for QA: closed, settings not refreshed"><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span class="v">closed</span><svg class="i att-err" aria-hidden="true"><use href="#i-err"/></svg></button></span>
+              <button type="button" class="iconbtn" aria-label="Manage QA column" title="Column options"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
+            </span>
+          </div>
+          <div class="col-b">
+            <div class="ic"><button type="button" class="ic-t">Add a dry run to the relocation offer</button><div class="ic-m"><code>6e4b9d31</code><span>· updated 5d ago</span></div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+    document.querySelectorAll('.col.elig').forEach(function (c) { c.classList.toggle('is-dimmed', s === 'paused'); });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>

@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/arketov/iterion/pkg/internal/credentialtx"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -204,6 +205,11 @@ type OAuthRecord struct {
 	Rank      int       `bson:"rank" json:"rank"`
 	CreatedAt time.Time `bson:"created_at" json:"created_at"`
 	UpdatedAt time.Time `bson:"updated_at" json:"updated_at"`
+	// LastUsedAt is when the credential's plaintext was last handed out
+	// (UseOAuthPayload). MarkUsed is its only writer: Upsert never writes
+	// it, so a connect or refresh built from an older snapshot cannot move
+	// it back.
+	LastUsedAt *time.Time `bson:"last_used_at" json:"last_used_at,omitempty"`
 }
 
 // OAuthStore is the persistence interface for sealed OAuth records.
@@ -291,6 +297,8 @@ type OAuthStore interface {
 	// free its successor's. notBefore sets the cool-down the sweep must
 	// respect afterwards; nil clears it.
 	ReleaseRefreshClaim(ctx context.Context, id string, owner string, notBefore *time.Time) error
+	// MarkUsed writes ONLY last_used_at. Missing record → ErrOAuthNotFound.
+	MarkUsed(ctx context.Context, id string, at time.Time) error
 }
 
 // ClaimRefreshRecord binds the lease to the exact credential the caller read.
@@ -416,7 +424,36 @@ func SealOAuthPayload(sealer Sealer, userID string, kind OAuthKind, payload []by
 	return sealer.Seal(payload, oauthAAD(userID, kind))
 }
 
-// OpenOAuthPayload is the inverse: returns the raw JSON blob.
+// UseOAuthPayload opens a stored OAuth record's payload for use and records
+// the use on the record (last_used_at, through uses). It is the opener every
+// production reader goes through; OpenOAuthPayload is its raw primitive.
+func UseOAuthPayload(ctx context.Context, uses UseRecorder, sealer Sealer, rec OAuthRecord) ([]byte, error) {
+	if err := CheckUseRecorder(uses, CredentialOAuth, rec.ID); err != nil {
+		return nil, err
+	}
+	payload, err := OpenOAuthPayload(sealer, rec.UserID, rec.Kind, rec.SealedPayload)
+	if err != nil {
+		return nil, err
+	}
+	uses.RecordUse(ctx, CredentialUse{Kind: CredentialOAuth, ID: rec.ID})
+	return payload, nil
+}
+
+// OAuthUseMarker writes an OAuth record's last_used_at through st. A record
+// deleted since it was read is not an error.
+func OAuthUseMarker(st OAuthStore) UseMarker {
+	return func(ctx context.Context, use CredentialUse, at time.Time) error {
+		err := st.MarkUsed(ctx, use.ID, at)
+		if errors.Is(err, ErrOAuthNotFound) {
+			return nil
+		}
+		return err
+	}
+}
+
+// OpenOAuthPayload is the inverse of SealOAuthPayload: returns the raw JSON
+// blob. It is the raw opener and records nothing: production code opens
+// through UseOAuthPayload (internal/sweep/forgeegress).
 func OpenOAuthPayload(sealer Sealer, userID string, kind OAuthKind, sealed []byte) ([]byte, error) {
 	if sealer == nil {
 		return nil, errors.New("secrets: nil sealer for OpenOAuthPayload")
@@ -882,8 +919,7 @@ func LoadCodexCredentialsFromDisk() (CodexCredentialsView, error) {
 
 // MemoryOAuthStore — for tests.
 type MemoryOAuthStore struct {
-	mu sync.Mutex
-	m  map[string]OAuthRecord
+	m map[string]OAuthRecord
 }
 
 func NewMemoryOAuthStore() *MemoryOAuthStore {
@@ -924,19 +960,37 @@ func mkOAuthKey(userID string, kind OAuthKind, rank int) string {
 	return key
 }
 
-func (s *MemoryOAuthStore) Upsert(_ context.Context, rec OAuthRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) Upsert(ctx context.Context, rec OAuthRecord) error {
+	s, release := s.view(ctx)
+	defer release()
 	if rec.ID == "" {
 		rec.ID = mkOAuthKey(rec.UserID, rec.Kind, rec.Rank)
+	}
+	// last_used_at belongs to MarkUsed, as in the Mongo twin.
+	rec.LastUsedAt = nil
+	if prev, ok := s.m[rec.ID]; ok {
+		rec.LastUsedAt = prev.LastUsedAt
 	}
 	s.m[rec.ID] = rec
 	return nil
 }
 
-func (s *MemoryOAuthStore) Get(_ context.Context, userID string, kind OAuthKind) (OAuthRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) MarkUsed(ctx context.Context, id string, at time.Time) error {
+	s, release := s.view(ctx)
+	defer release()
+	r, ok := s.m[id]
+	if !ok {
+		return ErrOAuthNotFound
+	}
+	t := at
+	r.LastUsedAt = &t
+	s.m[id] = r
+	return nil
+}
+
+func (s *MemoryOAuthStore) Get(ctx context.Context, userID string, kind OAuthKind) (OAuthRecord, error) {
+	s, release := s.view(ctx)
+	defer release()
 	for _, r := range s.m {
 		if r.UserID == userID && r.Kind == kind && r.Rank == 0 {
 			return r, nil
@@ -945,9 +999,9 @@ func (s *MemoryOAuthStore) Get(_ context.Context, userID string, kind OAuthKind)
 	return OAuthRecord{}, ErrOAuthNotFound
 }
 
-func (s *MemoryOAuthStore) GetByID(_ context.Context, id string) (OAuthRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) GetByID(ctx context.Context, id string) (OAuthRecord, error) {
+	s, release := s.view(ctx)
+	defer release()
 	for _, r := range s.m {
 		if r.ID == id {
 			return r, nil
@@ -956,9 +1010,9 @@ func (s *MemoryOAuthStore) GetByID(_ context.Context, id string) (OAuthRecord, e
 	return OAuthRecord{}, ErrOAuthNotFound
 }
 
-func (s *MemoryOAuthStore) ListByUser(_ context.Context, userID string) ([]OAuthRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) ListByUser(ctx context.Context, userID string) ([]OAuthRecord, error) {
+	s, release := s.view(ctx)
+	defer release()
 	var out []OAuthRecord
 	for _, r := range s.m {
 		if r.UserID == userID {
@@ -969,9 +1023,9 @@ func (s *MemoryOAuthStore) ListByUser(_ context.Context, userID string) ([]OAuth
 	return out, nil
 }
 
-func (s *MemoryOAuthStore) Delete(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) Delete(ctx context.Context, id string) error {
+	s, release := s.view(ctx)
+	defer release()
 	// Report ErrOAuthNotFound for a missing key, matching MongoOAuthStore
 	// (DeleteOneChecked). Without parity, a caller that keys behaviour on
 	// the outcome — e.g. auditing a delete only when something was actually
@@ -984,9 +1038,9 @@ func (s *MemoryOAuthStore) Delete(_ context.Context, id string) error {
 	return nil
 }
 
-func (s *MemoryOAuthStore) DueForRefresh(_ context.Context, t time.Time) ([]OAuthRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) DueForRefresh(ctx context.Context, t time.Time) ([]OAuthRecord, error) {
+	s, release := s.view(ctx)
+	defer release()
 	var out []OAuthRecord
 	for _, r := range s.m {
 		if r.AccessTokenExpiresAt == nil || r.AccessTokenExpiresAt.Before(t) {
@@ -996,9 +1050,9 @@ func (s *MemoryOAuthStore) DueForRefresh(_ context.Context, t time.Time) ([]OAut
 	return out, nil
 }
 
-func (s *MemoryOAuthStore) SetAccountLabel(_ context.Context, id string, label string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) SetAccountLabel(ctx context.Context, id string, label string) error {
+	s, release := s.view(ctx)
+	defer release()
 	r, ok := s.m[id]
 	if !ok {
 		return ErrOAuthNotFound
@@ -1009,9 +1063,9 @@ func (s *MemoryOAuthStore) SetAccountLabel(_ context.Context, id string, label s
 	return nil
 }
 
-func (s *MemoryOAuthStore) ClaimRefresh(_ context.Context, id string, owner string, now, until time.Time) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) ClaimRefresh(ctx context.Context, id string, owner string, now, until time.Time) (bool, error) {
+	s, release := s.view(ctx)
+	defer release()
 	r, ok := s.m[id]
 	if !ok {
 		return false, nil
@@ -1026,9 +1080,9 @@ func (s *MemoryOAuthStore) ClaimRefresh(_ context.Context, id string, owner stri
 	return true, nil
 }
 
-func (s *MemoryOAuthStore) ReleaseRefreshClaim(_ context.Context, id string, owner string, notBefore *time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) ReleaseRefreshClaim(ctx context.Context, id string, owner string, notBefore *time.Time) error {
+	s, release := s.view(ctx)
+	defer release()
 	r, ok := s.m[id]
 	// A record that vanished under the holder is the claim-lost outcome,
 	// not a lookup failure — same verdict the Mongo twin's MatchedCount
@@ -1050,9 +1104,9 @@ func copyTimePtr(t *time.Time) *time.Time {
 	return &c
 }
 
-func (s *MemoryOAuthStore) UpdateTokens(_ context.Context, id string, upd OAuthTokenUpdate) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *MemoryOAuthStore) UpdateTokens(ctx context.Context, id string, upd OAuthTokenUpdate) error {
+	s, release := s.view(ctx)
+	defer release()
 	r, ok := s.m[id]
 	if upd.ClaimOwner != "" {
 		// A fenced commit reads its verdict off the fence, exactly like
@@ -1173,6 +1227,9 @@ func (s *MongoOAuthStore) Upsert(ctx context.Context, rec OAuthRecord) error {
 	if err != nil {
 		return err
 	}
+	// last_used_at belongs to MarkUsed: a connect or refresh built from an
+	// older snapshot must not move it back.
+	delete(setBody, "last_used_at")
 
 	_, err = s.coll.UpdateOne(
 		ctx,
@@ -1212,6 +1269,17 @@ func (s *MongoOAuthStore) ListByUser(ctx context.Context, userID string) ([]OAut
 
 func (s *MongoOAuthStore) Delete(ctx context.Context, id string) error {
 	return mongoutil.DeleteOneChecked(ctx, s.coll, bson.M{"_id": id}, ErrOAuthNotFound, "secrets: delete oauth")
+}
+
+func (s *MongoOAuthStore) MarkUsed(ctx context.Context, id string, at time.Time) error {
+	res, err := s.coll.UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{"last_used_at": at}})
+	if err != nil {
+		return fmt.Errorf("secrets: mark oauth record used: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return ErrOAuthNotFound
+	}
+	return nil
 }
 
 func (s *MongoOAuthStore) SetAccountLabel(ctx context.Context, id string, label string) error {
@@ -1405,4 +1473,12 @@ func (s *MongoOAuthStore) DueForRefresh(ctx context.Context, t time.Time) ([]OAu
 		return nil, fmt.Errorf("secrets: decode oauth due for refresh: %w", err)
 	}
 	return out, nil
+}
+
+// OAuth and the administrative claim that authorizes a rotation share
+// one memory transaction. Stored payload slices are replaced as a unit.
+func (s *MemoryOAuthStore) view(ctx context.Context) (*MemoryOAuthStore, func()) {
+	return credentialtx.View(ctx, credentialtx.SharedMemory(), s, func() *MemoryOAuthStore {
+		return &MemoryOAuthStore{m: maps.Clone(s.m)}
+	}, func(v *MemoryOAuthStore) { s.m = v.m })
 }

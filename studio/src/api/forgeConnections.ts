@@ -47,6 +47,13 @@ export interface ForgeIntegration {
    *  posture); any other key round-trips through updateForgeRepoBots
    *  unmodified. */
   launch_vars?: Record<string, string>;
+  provision_pending?: boolean;
+  bot_triggers?: Record<string, ForgeBotTrigger>;
+  subscriptions_sync_error?: string;
+  pool?: Record<string, unknown> | null;
+  overlap?: string;
+  hold_labels?: string[];
+  auto_fix_on_gate_failure?: boolean;
   /** The repo's routing policy (pkg/llmroute, ADR-129) — the binding
    *  level for every run this integration launches, webhook and schedule
    *  alike. Hand-typed: the repo-bots routes carry no request/response
@@ -69,6 +76,21 @@ export interface ForgeIntegration {
     avatar_error?: string;
   } | null;
   created_at: string;
+}
+
+/** Issue-lane pins. One entry replaces only this bot; null labels inherit,
+ * [] accepts any label. These are not PR/review trigger overrides. */
+export interface ForgeBotTrigger {
+  labels: string[] | null;
+  enabled?: boolean | null;
+  residual?: boolean;
+  launch_vars?: Record<string, string>;
+}
+
+export function updateForgeBotTrigger(teamID: string, integrationID: string, bot: string, value: ForgeBotTrigger): Promise<ForgeProvisionResult> {
+  return request(`/teams/${encodeURIComponent(teamID)}/forge/repo-bots/${encodeURIComponent(integrationID)}`, {
+    method: "PATCH", body: JSON.stringify({ bot_triggers: { [bot]: value } }),
+  });
 }
 
 // ForgeTeamRepo is one row of the team-wide connected-repo aggregator
@@ -623,6 +645,10 @@ export async function startGitHubManifest(
   // allow_project_board requests organization_projects:write so a team can
   // bind a GitHub Projects v2 board to its native board (docs/github-board-
   // sync.md); off by default and only ever minted per board call.
+  // allow_security_alerts requests security_events:write +
+  // vulnerability_alerts:write so the server can read and dismiss a
+  // repository's alerts for a posture bot (docs/forge-security-alerts.md);
+  // off by default and only ever minted per server call, never into a run.
   // security_read_only builds a WATCH-ONLY App instead: metadata + Dependabot
   // alerts, both read, and nothing else — the shape meant to be installed on
   // ALL repositories without granting write anywhere. It replaces the runtime
@@ -635,6 +661,7 @@ export async function startGitHubManifest(
     allow_repo_creation?: boolean;
     allow_app_delivery?: boolean;
     allow_security_read?: boolean;
+    allow_security_alerts?: boolean;
     allow_project_board?: boolean;
     security_read_only?: boolean;
   },

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arketov/iterion/pkg/claw/pkg/api"
 	sentry "github.com/getsentry/sentry-go"
+	"github.com/arketov/iterion/pkg/claw/pkg/api"
 
 	"github.com/arketov/iterion/pkg/errtrack"
 	iterlog "github.com/arketov/iterion/pkg/log"

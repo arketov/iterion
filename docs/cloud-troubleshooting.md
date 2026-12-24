@@ -71,7 +71,7 @@ Diagnose:
 Fix:
 - If the lease is stale (`status: running` in lease but no runner pod alive): release with `nats kv del iterion-run-locks <run-id>` and the next runner will pick the run up via JetStream redelivery. The engine resumes from the last checkpoint.
 - If the run was OOM-killed: increase `runner.resources.limits.memory` in your values overlay; some workflows (especially `claude_code` with long context) need ≥ 2 GiB.
-- If the sandbox container is orphaned: `docker ps --filter ancestor=ghcr.io/socialgouv/iterion-sandbox-slim` from the runner host shows lingering containers. Restart the runner pod; the engine drains and recreates sandboxes per run.
+- If the sandbox container is orphaned: `docker ps --filter ancestor=ghcr.io/iterion-cloud/iterion-sandbox-slim` from the runner host shows lingering containers. Restart the runner pod; the engine drains and recreates sandboxes per run.
 
 ### `/readyz` 503 with `mongo: connection refused`
 
@@ -178,4 +178,4 @@ Fix:
 If a symptom isn't covered above and `/readyz` looks healthy:
 1. Capture the full event stream: `iterion report --run-id <id> --output report.md`.
 2. Capture server + runner logs: `kubectl logs ... > /tmp/iterion-logs.txt`.
-3. Open an issue at <https://github.com/SocialGouv/iterion/issues> with both attached. Redact API keys before posting (the privacy_filter / privacy_unfilter tools can help — see [privacy_filter.md](privacy_filter.md)).
+3. Open an issue at <https://github.com/iterion-cloud/iterion/issues> with both attached. Redact API keys before posting (the privacy_filter / privacy_unfilter tools can help — see [privacy_filter.md](privacy_filter.md)).

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { GripVertical, MoreVertical } from "lucide-react";
 
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -52,8 +52,10 @@ interface ColumnProps {
   // are still draggable, but the user gets a clear "nothing will pick
   // these up" signal.
   dimmed?: boolean;
-  // Column-management callbacks (operator-only). Absent for the synthetic
+  // Header-menu callbacks (operator-only). Absent for the synthetic
   // "__unmapped__" column, which renders no header menu / drag handle.
+  // onCreateCard opens the New issue dialog on this column.
+  onCreateCard?: (name: string) => void;
   onEditColumn?: (name: string) => void;
   onDeleteColumn?: (name: string) => void;
   // onMoveColumn nudges a column one slot left/right (keyboard-free reorder).
@@ -61,6 +63,8 @@ interface ColumnProps {
   // onReorderColumn fires when another column header is dropped onto this
   // one: move `dragged` to this column's position.
   onReorderColumn?: (dragged: string, target: string) => void;
+  // A control shown in the header, between the counts and the options menu.
+  headerSlot?: ReactNode;
 }
 
 export function Column({
@@ -86,12 +90,20 @@ export function Column({
   onRestartFresh,
   onOpenRun,
   dimmed,
+  onCreateCard,
   onEditColumn,
   onDeleteColumn,
   onMoveColumn,
   onReorderColumn,
+  headerSlot,
 }: ColumnProps) {
+  // With a control in it the header gives way in this order: the title, then the
+  // control's text; the counts, marks and the menu button keep their size.
+  const slotted = !!headerSlot;
   const [dragOver, setDragOver] = useState(false);
+  // Set by the menu item that opens a dialog: the dialog focuses its own field,
+  // and the closing menu must not pull the focus back behind it.
+  const focusHandedOver = useRef(false);
   const manageable = name !== "__unmapped__";
   const selCount = issues.reduce((n, i) => n + (selectedIds.has(i.id) ? 1 : 0), 0);
   const allSelected = issues.length > 0 && selCount === issues.length;
@@ -143,7 +155,8 @@ export function Column({
       }}
     >
       <div
-        className="px-3 py-2 border-b border-border-default flex items-center justify-between text-xs"
+        data-column-header=""
+        className={`px-3 py-2 border-b border-border-default flex items-center justify-between text-xs ${slotted ? "gap-2" : ""}`}
         // The header is the drag handle for column reorder. Made
         // draggable only for manageable columns; the grip icon signals it.
         draggable={manageable && !!onReorderColumn}
@@ -153,7 +166,9 @@ export function Column({
           e.dataTransfer.effectAllowed = "move";
         }}
       >
-        <span className="flex items-center gap-2 min-w-0">
+        {/* Slotted, the title counts for nothing in this group's own width
+            and takes what the right side leaves. */}
+        <span className={`flex items-center gap-2 ${slotted ? "flex-1" : "min-w-0"}`}>
           {manageable && onReorderColumn && (
             <GripVertical
               className="h-3.5 w-3.5 shrink-0 text-fg-muted cursor-grab"
@@ -177,11 +192,15 @@ export function Column({
             style={{ backgroundColor: color }}
             aria-hidden="true"
           />
-          <span className="font-semibold uppercase tracking-wide text-fg-default truncate">
+          <span
+            className={`font-semibold uppercase tracking-wide text-fg-default truncate ${slotted ? "w-0 flex-1" : ""}`}
+          >
             {display}
           </span>
         </span>
-        <span className="text-fg-muted flex items-center gap-1">
+        <span
+          className={`text-fg-muted flex items-center gap-1 ${slotted ? "min-w-0 whitespace-nowrap" : ""}`}
+        >
           {selCount > 0 && (
             <span className="text-accent-text font-medium">{selCount} sel ·</span>
           )}
@@ -198,7 +217,8 @@ export function Column({
               <span className="sr-only">terminal column</span>
             </>
           )}
-          {manageable && (onEditColumn || onDeleteColumn || onMoveColumn) && (
+          {headerSlot}
+          {manageable && (onEditColumn || onDeleteColumn || onMoveColumn || onCreateCard) && (
             <Popover
               align="end"
               trigger={
@@ -207,7 +227,8 @@ export function Column({
                   variant="ghost"
                   label={`Manage ${display} column`}
                   tooltip="Column options"
-                  className="ml-1"
+                  className={slotted ? "ml-1 shrink-0" : "ml-1"}
+                  data-column-options=""
                   // Don't let the header's dragstart hijack a menu click.
                   draggable={false}
                   onDragStart={(e) => e.preventDefault()}
@@ -216,8 +237,26 @@ export function Column({
                 </IconButton>
               }
               contentClassName="p-1 min-w-40 text-xs"
+              onCloseAutoFocus={(e) => {
+                if (focusHandedOver.current) e.preventDefault();
+                focusHandedOver.current = false;
+              }}
             >
               <div className="flex flex-col">
+                {onCreateCard && (
+                  <PopoverClose asChild>
+                    <button
+                      type="button"
+                      className="text-left px-2 py-1.5 rounded hover:bg-surface-2 text-fg-default"
+                      onClick={() => {
+                        focusHandedOver.current = true;
+                        onCreateCard(name);
+                      }}
+                    >
+                      New issue here…
+                    </button>
+                  </PopoverClose>
+                )}
                 {onEditColumn && (
                   <PopoverClose asChild>
                     <button

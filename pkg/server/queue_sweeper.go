@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	mongostore "github.com/arketov/iterion/pkg/store/mongo"
 
+	"github.com/arketov/iterion/pkg/auth"
 	"github.com/arketov/iterion/pkg/platformcfg"
 	"github.com/arketov/iterion/pkg/queue"
 	natsq "github.com/arketov/iterion/pkg/queue/nats"
@@ -421,6 +423,8 @@ type QueueBackend interface {
 	ListPoolDLQ(ctx context.Context, pool string, cursorSeq uint64, limit int) ([]natsq.DLQMessage, uint64, error)
 	PeekPoolDLQ(ctx context.Context, pool string, seq uint64) (natsq.DLQMessage, json.RawMessage, error)
 	RepublishPoolDLQ(ctx context.Context, pool string, seq uint64) (string, error)
+	RepublishParked(context.Context, string, natsq.DLQMessage) (string, error)
+	DiscardParked(context.Context, string, natsq.DLQMessage) error
 	DiscardPoolDLQ(ctx context.Context, pool string, seq uint64) error
 	PoolDLQDepth(ctx context.Context, pool string) (uint64, error)
 }
@@ -443,6 +447,7 @@ func (s *Server) registerQueueAdminRoutes() {
 	s.mux.Handle("GET /api/admin/dlq/{seq}", s.requireSuperAdmin(http.HandlerFunc(s.handleDLQPeek)))
 	s.mux.Handle("POST /api/admin/dlq/{seq}/replay", s.requireSuperAdmin(http.HandlerFunc(s.handleDLQReplay)))
 	s.mux.Handle("DELETE /api/admin/dlq/{seq}", s.requireSuperAdmin(http.HandlerFunc(s.handleDLQDiscard)))
+	s.mux.Handle("POST /api/admin/ir-copies/adopt", s.requireSuperAdmin(http.HandlerFunc(s.handleIRCopiesAdopt)))
 }
 
 func dlqSeq(r *http.Request) (uint64, bool) {
@@ -488,16 +493,23 @@ func (s *Server) handleDLQPeek(w http.ResponseWriter, r *http.Request) {
 
 // redactDLQPayload is a parked run message for the admin view: its launch
 // vars carry the run's publish grant in clear, masked here. A payload that is
-// not a run message is withheld — the vars it may hold cannot be told apart.
+// not a run message is withheld — the vars it may hold cannot be told apart —
+// and so is one whose vars are not a JSON object, an exact-value frame among
+// them: the grant inside cannot be masked.
 func redactDLQPayload(payload json.RawMessage) json.RawMessage {
 	var msg map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
 		out, _ := json.Marshal(fmt.Sprintf("payload withheld: %d bytes that are not a run message (%v)", len(payload), err))
 		return out
 	}
-	var vars map[string]json.RawMessage
-	if raw, ok := msg["vars"]; !ok || json.Unmarshal(raw, &vars) != nil {
+	raw, ok := msg["vars"]
+	if !ok {
 		return payload
+	}
+	var vars map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &vars); err != nil {
+		out, _ := json.Marshal(fmt.Sprintf("payload withheld: a run message whose vars are not a JSON object, so a grant in them cannot be masked (%v)", err))
+		return out
 	}
 	masked := false
 	for name, raw := range vars {
@@ -555,6 +567,9 @@ func (s *Server) handleDLQReplay(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid seq")
 		return
 	}
+	if s.dispatchReceipt(w, r, auth.DLQDispatch(pool, seq, true, time.Time{})) {
+		return
+	}
 	view, payload, err := s.queue.PeekPoolDLQ(r.Context(), pool, seq)
 	if err != nil {
 		httpError(w, http.StatusNotFound, "dlq replay: %v", err)
@@ -580,6 +595,56 @@ func (s *Server) handleDLQReplay(w http.ResponseWriter, r *http.Request) {
 	if admission := queue.Admit(&msg, run); !admission.Proceeds() {
 		httpError(w, http.StatusConflict, "dlq replay: %s", dlqReplayRefusal(admission.Drop, run, &msg, seq))
 		return
+	}
+	if s.authSvc.RecordsEnabled() {
+		var runID string
+		op := auth.DLQDispatch(pool, seq, true, view.ParkedAt)
+		work := auth.DispatchWork{
+			Check: func(tx context.Context) error {
+				current, e := s.cfg.Store.LoadRun(store.WithoutTenantFilter(tx), view.RunID)
+				if e != nil || !queue.Admit(&msg, current).Proceeds() {
+					return errPlatformCAS
+				}
+				return nil
+			},
+			Send: func(ctx context.Context) auth.DispatchPhase {
+				if msg.IRRef != nil {
+					if e := s.referenceReplayedIRCopy(ctx, msg.IRRef.StorageKey, time.Now().UTC().Truncate(time.Millisecond)); e != nil {
+						return auth.DispatchCancelled
+					}
+				}
+				runID, err = s.queue.RepublishParked(ctx, pool, view)
+				switch {
+				case err == nil:
+					return auth.DispatchComplete
+				case runID != "":
+					return auth.DispatchCleanup
+				case errors.Is(err, natsq.ErrParkedChanged):
+					return auth.DispatchCancelled
+				default:
+					return auth.DispatchUncertain
+				}
+			},
+		}
+		if !s.dispatchPlatform(w, r, op, work) {
+			return
+		}
+		s.auditPlatform(r, "", "dlq.replayed", "run", runID, map[string]any{"seq": seq, "pool": pool})
+		writeJSON(w, map[string]any{"status": "replayed", "run_id": runID, "act_id": auth.ActID(r.Context())})
+		return
+	}
+	// A replayed message starts a new life: the IR copy it names must outlive
+	// it (ADR-186), and one the reaper took is refused here, at the moment
+	// the operator acts, rather than by the runner that cannot load it.
+	if msg.IRRef != nil {
+		if err := s.referenceReplayedIRCopy(r.Context(), msg.IRRef.StorageKey, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+			if errors.Is(err, errIRCopyReclaimed) {
+				httpError(w, http.StatusConflict, "dlq replay: run %s: the program this message names is gone (%v past its retention, ADR-186) — a runner could not load it; resume the run instead, which publishes a fresh copy, then discard the message (DELETE /api/admin/dlq/%d)", view.RunID, err, seq)
+				return
+			}
+			httpError(w, http.StatusBadGateway, "dlq replay: run %s: %v — replay refused, the copy stays", view.RunID, err)
+			return
+		}
 	}
 	// The replay publishes onto the payload's derived subject (the frozen
 	// stamp decides) and discards from the SAME stream the message was
@@ -613,6 +678,10 @@ func dlqReplayRefusal(drop queue.Drop, run *store.Run, msg *queue.RunMessage, se
 		return fmt.Sprintf("run %s is cancelled — a runner drops the redelivery on admission (the cancel wins over the message); resume the run explicitly instead, which re-queues it, %s", run.ID, discard)
 	case queue.DropDeliberateFailure:
 		return fmt.Sprintf("run %s is %s on the code %q — a runner drops the redelivery on admission (the same message would fail identically); resume the run instead, which re-queues it as a new attempt, %s", run.ID, run.Status, run.FailureCode, discard)
+	case queue.DropOperatorPausedHoldsCapacity:
+		return fmt.Sprintf("run %s was paused by an operator, and this message carries the capacity places its admission reserved, which the pause released — a runner drops it on admission; resume the run instead, which re-admits it, %s", run.ID, discard)
+	case queue.DropRetryArmed:
+		return fmt.Sprintf("run %s is parked with its retry armed (%q) — the retry sweeper resumes it, and a runner drops a replayed message on admission; wait for the retry or resume the run, %s", run.ID, run.FailureCode, discard)
 	case queue.DropSettled:
 		switch run.Status {
 		case store.RunStatusPausedWaitingHuman:
@@ -636,7 +705,38 @@ func (s *Server) handleDLQDiscard(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid seq")
 		return
 	}
-	if err := s.queue.DiscardPoolDLQ(r.Context(), pool, seq); err != nil {
+	if s.authSvc.RecordsEnabled() {
+		if s.dispatchReceipt(w, r, auth.DLQDispatch(pool, seq, false, time.Time{})) {
+			return
+		}
+		view, _, err := s.queue.PeekPoolDLQ(r.Context(), pool, seq)
+		if err != nil {
+			httpError(w, http.StatusNotFound, "parked message unavailable")
+			return
+		}
+		op := auth.DLQDispatch(pool, seq, false, view.ParkedAt)
+		work := auth.DispatchWork{
+			Check: func(context.Context) error {
+				if view.Seq != seq {
+					return errPlatformCAS
+				}
+				return nil
+			},
+			Send: func(ctx context.Context) auth.DispatchPhase {
+				err := s.queue.DiscardParked(ctx, pool, view)
+				if errors.Is(err, natsq.ErrParkedChanged) {
+					return auth.DispatchCancelled
+				}
+				if err != nil {
+					return auth.DispatchUncertain
+				}
+				return auth.DispatchComplete
+			},
+		}
+		if !s.dispatchPlatform(w, r, op, work) {
+			return
+		}
+	} else if err := s.queue.DiscardPoolDLQ(r.Context(), pool, seq); err != nil {
 		httpError(w, http.StatusNotFound, "dlq discard: %v", err)
 		return
 	}

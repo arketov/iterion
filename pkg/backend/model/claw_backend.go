@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,6 +77,10 @@ type ClawBackend struct {
 }
 
 func (*ClawBackend) SupportsAsyncQuestions() bool { return true }
+
+// CarriesExactValues: claw reads its answer under the task's value contract
+// (delegate.CarriesExactValues), in process and across the sandbox wire.
+func (*ClawBackend) CarriesExactValues() bool { return true }
 
 // WithClawLogger attaches a leveled logger for operator-facing warnings.
 func WithClawLogger(l *iterlog.Logger) ClawBackendOption {
@@ -292,7 +297,25 @@ const DefaultClawToolMaxSteps = 5
 // no in-container form, Ask-capable permission policies, async interaction,
 // and an MCP server this launcher may not start for a sandboxed run).
 func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result delegate.Result, err error) {
+	// The todo_write scope is decided HERE, before the placement branch: the
+	// sandboxed runner has neither the run id nor the home scope, so it
+	// keys the in-container list by the scope this launcher sends across
+	// the IPC (delegate.IOTask.TodoScope) — a runner left to compute its
+	// own would fall back to the workspace and share it across branches.
+	task = withClawTodoScope(ctx, task)
+	// The value contract the answer is read under (ADR-181 P9b): the task's,
+	// which the executor stamped from the node's context and the sandboxed
+	// runner read off the exact task frame, carried on ctx for every read
+	// below — the generation's structured decode, the tool loop's text, the
+	// script host's frames. A context that already carries the exact
+	// contract keeps it. Every result names it (Result.Values), which is the
+	// runner's announcement across the wire.
+	if delegate.ValueContractFrom(ctx).Exact() {
+		task.Values = delegate.ExactValueContract()
+	}
+	ctx = delegate.WithValueContract(ctx, task.Values)
 	defer func() {
+		result.Values = task.Values
 		// The one exit both placements return through (in process, and the
 		// sandboxed runner's relayed provider error).
 		err = clawUsageWindow(err, time.Now())
@@ -398,25 +421,23 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	// run read — it answers as if the grant were absent, which is exactly
 	// the silent shape review-pr's merge shipped as on its gateway route
 	// (F4: `converge` tool-less on claw, no report, no board issue). The
-	// gate reads the surface the dispatch would serve (ToolDefs and
-	// AllowedTools, both empty), never the nilness of the declaration:
-	// ToolsDeclared is nilness, and the two disagree exactly on `tools: []`
-	// — the shape this arm exists to catch when a node reaches claw through
-	// a route no catalog test names (a team routing cell, a bare-host
-	// fallback). `interaction:` is the one append that fires before the
-	// gate — an interaction node's union is never empty here — so its
-	// grants are served and stay out of this refusal. And the executor's
-	// own schema re-ask stays out of it too: planSchemaReask's claw
-	// continuation REMOVES the surface deliberately (ToolDefs and
-	// AllowedTools nilled, "tools off: the model is asked for the answer it
-	// already has") while keeping the node's capabilities — a task whose
-	// emptiness is the executor's decision, not an author's omission; a
-	// tool-less continuation needs no grant served by design. Without that
-	// exemption every granted node's standard in-place recovery refused
-	// (the refusal is non-retryable and no fallback class matches it). A
-	// non-empty surface (the way review-pr's merge twins declare theirs) is
-	// the remedy, not a route change.
-	if len(task.ToolDefs) == 0 && len(task.AllowedTools) == 0 && len(task.ContinueConversation) == 0 && !task.InteractionEnabled &&
+	// gate reads clawServesToolDefs, the predicate the Tools block below
+	// reads to build the request's tool list: AllowedTools is the CLI
+	// backends' allowlist and a claw task holding it without ToolDefs is
+	// just as tool-less, and ToolsDeclared is the declaration's nilness,
+	// which disagrees with the surface exactly on `tools: []`. An
+	// `interaction:` node passes on its surface itself: its ask_user rides
+	// its ToolDefs. The executor's own schema re-ask stays out of the
+	// refusal: planSchemaReask's claw continuation REMOVES the surface
+	// deliberately (ToolDefs and AllowedTools nilled, "tools off: the model
+	// is asked for the answer it already has") while keeping the node's
+	// capabilities — a task whose emptiness is the executor's decision, not
+	// an author's omission; a tool-less continuation needs no grant served
+	// by design, and refusing it (non-retryable, unmatched by fallback
+	// classification) would turn every granted node's in-place recovery
+	// into a failure. A non-empty surface (the way review-pr's merge twins
+	// declare theirs) is the remedy, not a route change.
+	if !clawServesToolDefs(task) && len(task.ContinueConversation) == 0 &&
 		(delegate.HasBoardCapability(task.Capabilities) || delegate.HasRunsReadCapability(task.Capabilities)) {
 		grants := "board"
 		if !delegate.HasBoardCapability(task.Capabilities) {
@@ -524,6 +545,7 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	// ends with the node (docs/adr/127-an-agent-nodes-processes-end-with-the-node.md).
 	// A runner whose launcher ends the session draws none: everything here
 	// already carries the launcher's, whose end stops and reports it.
+	ctx = tool.WithTodoScope(ctx, task.TodoScope)
 	if !launcherEndsNodeSession(ctx) {
 		token, since := proc.NewNodeSessionToken(), delegate.NodeSessionSince()
 		ctx = proc.WithNodeSessionEnv(ctx, token)
@@ -756,7 +778,7 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	}
 
 	// Tools.
-	if len(task.ToolDefs) > 0 {
+	if clawServesToolDefs(task) {
 		opts.Tools = toolDefsToGeneration(task.ToolDefs)
 		applyAsyncAskExecs(task, opts.Tools)
 		maxSteps := task.ToolMaxSteps
@@ -853,6 +875,35 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	// every exit path (subagentSpendFold).
 	subagentSpend := &SubagentSpend{}
 	ctx = WithSubagentSpend(ctx, subagentSpend)
+	// The node's declared subagents reserve (CM-13) arms on the SAME
+	// accumulator, and the script admission rides the context every nested
+	// dispatch descends from. The applied policy is returned clamped; a
+	// reduction names itself the way a clamp always does, through the
+	// OnClamp-style warn the reserve's arm site keeps to itself until the
+	// runner reports it. The sweep runs on every exit path: children whose
+	// goroutine never returned release their hold here, and the count is
+	// folded into the result so the node names its unfinished bookings
+	// rather than leaking slots silently.
+	appliedReserve := subagentSpend.ArmReserve(task.SubagentReserve)
+	if task.SubagentReserve != nil && appliedReserve != *task.SubagentReserve {
+		if b.logger != nil {
+			b.logger.Warn("[%s] codemode: the platform clamped this node's subagents reserve (requested %+v, applied %+v)", task.NodeID, *task.SubagentReserve, appliedReserve)
+		}
+	}
+	if task.SubagentReserve != nil {
+		// The sweep runs on every exit path: children whose goroutine never
+		// returned release their hold here, and the warn names them. The
+		// SCRIPT admission key is deliberately NOT armed here — it lives on
+		// the script server's nested-dispatch context only
+		// (newScriptToolServer), so a DIRECT agent call from the model's own
+		// turn never reads it and keeps today's behaviour (ADR-161): no
+		// reserve admission, no model-choice refusal.
+		defer func() {
+			if lost := subagentSpend.SweepUnsettled(); lost > 0 && b.logger != nil {
+				b.logger.Warn("[%s] codemode: %d scripted sub-agent(s) of this node never settled their reserve hold — their usage is unknown, their slots are released", task.NodeID, lost)
+			}
+		}()
+	}
 	defer func() { subagentSpendFold(&result, task.Model, subagentSpend) }()
 
 	// Wire the operator-chatbox inbox if the runtime configured one.
@@ -914,7 +965,7 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	// so the only question left here is whether the task says so.
 	if task.Codemode {
 		opts.codemodeState = codemodeStateFrom(ctx)
-		if err := installCodemode(&opts, task.CodemodeDefer, task.CodemodeBounds, func(requested, applied scripthost.Limits) {
+		if err := installCodemode(&opts, task.CodemodeDefer, task.CodemodeBounds, task.SubagentReserve, func(requested, applied scripthost.Limits) {
 			if b.logger != nil {
 				// Both directions travel this seam (#3290): the ceiling REDUCES
 				// an over-reaching bound, the floor RAISES one the child could
@@ -936,9 +987,16 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 		if err != nil || pending.Name != approval.toolName || len(opts.Messages) == 0 {
 			return delegate.Result{}, fmt.Errorf("claw: exact approval has no matching pending conversation")
 		}
-		dispatcher, dispatchCtx := newToolDispatcher(WithoutExactClawApproval(ctx), buildToolMap(opts.Tools), opts.OnToolStarted, opts.OnToolCall, opts.Hooks, opts.MaterializeSecrets, opts.Permission)
+		// The approved call's result joins the conversation the route
+		// receives: its images are shaped under the route's policy, like
+		// every call GenerateTextDirect dispatches.
+		imagesCtx, err := withRouteImagePolicy(WithoutExactClawApproval(ctx), &opts)
+		if err != nil {
+			return delegate.Result{}, fmt.Errorf("claw backend: %w", err)
+		}
+		dispatcher, dispatchCtx := newToolDispatcher(imagesCtx, buildToolMap(opts.Tools), opts.OnToolStarted, opts.OnToolCall, opts.Hooks, opts.MaterializeSecrets, opts.Permission)
 		call := toolUseBlock{ID: task.ResumePendingToolUseID, Name: pending.Name, PartialJSON: string(pending.Input)}
-		block, err := dispatcher.dispatchWithApproval(dispatchCtx, call, approval)
+		block, err := dispatcher.dispatchWithApproval(dispatchCtx, call, approval, dispatcher.images)
 		if err != nil {
 			return delegate.Result{}, err
 		}
@@ -1041,6 +1099,12 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 func clawUsageWindow(err error, now time.Time) error {
 	if err == nil || delegate.IsUsageWindow(err) {
 		return err
+	}
+	// A budget refusal, under whatever status or channel the gateway served
+	// it (LiteLLM: 400, 422, 429, 500, a stream frame), is the spend ceiling
+	// every backend parks on as an account refusal.
+	if spend, ok := delegate.SpendCeilingRefusal(delegate.BackendClaw, err); ok {
+		return spend
 	}
 	var detail string
 	var httpErr *api.APIError
@@ -1599,8 +1663,11 @@ func (b *ClawBackend) generateTextWithToolsAndSchema(ctx context.Context, client
 	// Try the cheap path first: parse the tool-loop's final text as JSON.
 	// If the model already committed to structured output, we're done.
 	if text != "" {
-		var output map[string]any
-		if err := json.Unmarshal([]byte(text), &output); err == nil {
+		output, ok, err := delegate.ValueContractFrom(ctx).DecodeObject(ctx, []byte(text))
+		if err != nil {
+			return meteredFailure(ctx, task, result.TotalUsage), fmt.Errorf("claw backend: the tool loop's answer: %w", err)
+		}
+		if ok {
 			tokens := annotateUsage(ctx, output, task.Model, result.TotalUsage)
 			return delegate.Result{
 				CostUSD:         estimateUsageCost(ctx, task.Model, result.TotalUsage),
@@ -1628,7 +1695,14 @@ func (b *ClawBackend) generateTextWithToolsAndSchema(ctx context.Context, client
 	if answerTurn := final.FinishReason != FinishToolCalls && len(final.ToolCalls) == 0; answerTurn {
 		raw, source := harvestStructured(task.OutputSchema, result.Text, final.Thinking, final.FinishReason == FinishLength, true)
 		var output map[string]any
-		if raw != nil && json.Unmarshal(raw, &output) == nil {
+		harvested := false
+		if raw != nil {
+			var err error
+			if output, harvested, err = delegate.ValueContractFrom(ctx).DecodeObject(ctx, raw); err != nil {
+				return meteredFailure(ctx, task, result.TotalUsage), fmt.Errorf("claw backend: the tool loop's answer, read from its %s: %w", source, err)
+			}
+		}
+		if harvested {
 			b.logger.Warn("[%s] structured output read from the %s of the tool loop's final turn — its text held no JSON object to parse", task.NodeID, source)
 			tokens := annotateUsage(ctx, output, task.Model, result.TotalUsage)
 			return delegate.Result{
@@ -1803,7 +1877,14 @@ func (b *ClawBackend) generateTextWithToolsAndSchema(ctx context.Context, client
 		if !ran {
 			finalTurn = fmt.Sprintf("none on this attempt, the conversation it replays already holding the %d tool turns of its tool_max_steps", toolStepBudgetFrom(ctx).limit)
 		}
-		return meteredFailure(ctx, task, billed), fmt.Errorf("claw backend: text+tools generation produced empty response after tool loop and structured-output recovery failed — the tool loop's final turn: %s; the recovery pass: %v",
+		// The recovery's error is WRAPPED: its type is the cause of record
+		// (a provider refusal, a context overflow, a transient fault), and
+		// every layer above — the in-node retry, node recovery, the run's
+		// redelivery — decides from it rather than from this text.
+		if recErr == nil {
+			recErr = errors.New("no structured object returned")
+		}
+		return meteredFailure(ctx, task, billed), fmt.Errorf("claw backend: text+tools generation produced empty response after tool loop and structured-output recovery failed — the tool loop's final turn: %s; the recovery pass: %w",
 			finalTurn, recErr)
 	}
 	output := map[string]any{"text": text}
@@ -1969,6 +2050,41 @@ func clawRunnerHome(ctx context.Context, task delegate.Task) string {
 	}
 	sum := sha256.Sum256([]byte(kind + "\x00" + identity))
 	return clawRunnerHomePrefix + hex.EncodeToString(sum[:])
+}
+
+// withClawTodoScope stamps the delegation's todo scope on the task unless it
+// already carries one — the scope a launcher sent across the sandbox IPC is
+// the one the in-container Execute keeps.
+func withClawTodoScope(ctx context.Context, task delegate.Task) delegate.Task {
+	if task.TodoScope == "" {
+		task.TodoScope = clawTodoScope(ctx, task)
+	}
+	return task
+}
+
+// clawTodoScope names the delegation whose todo_write checklist this is: the
+// run or fan-out branch (the runner-home identity), the node and its loop
+// iteration. Keyed by the workspace alone, the parallel branches of one
+// fan-out — and the rounds of a loop — shared a single checklist and worked
+// each other's items (#3746). "" when no identity is wired (a library
+// dispatch), which keeps the per-workspace file.
+func clawTodoScope(ctx context.Context, task delegate.Task) string {
+	identity := task.HomeScope
+	if identity == "" {
+		identity = RunnerHomeScopeFromContext(ctx)
+	}
+	if identity == "" {
+		identity = RunIDFromContext(ctx)
+	}
+	if identity == "" {
+		return ""
+	}
+	iteration := task.Iteration
+	if iteration == 0 {
+		iteration = LoopIterationFromContext(ctx)
+	}
+	sum := sha256.Sum256([]byte(identity + "\x00" + task.NodeID + "\x00" + strconv.Itoa(iteration)))
+	return hex.EncodeToString(sum[:12])
 }
 
 // executeViaSandboxRunner forwards the task to the iterion-claw-runner
@@ -2226,7 +2342,14 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 	// soon as it is overridden.
 	drainBound := proc.SetWaitDelay(cmd, clawRunnerWaitDelay)
 
+	// The runner is unproven from its start until its session is ended: an
+	// aborted exec client leaves it running in the container until then, so
+	// a drain that ends the run in between records an undecided effect
+	// (UnprovenSandboxedCommands), never an interruption a resume would
+	// re-execute beside it.
+	settled := beginUnprovenSandboxedCommand(ctx, task.NodeID)
 	if err := cmd.Start(); err != nil {
+		settled()
 		// No reaper exists yet — ownership means releasing the ends here
 		// too, not leaving them to the finalizers.
 		_ = stdinR.Close()
@@ -2235,7 +2358,10 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 		_ = stdoutW.Close()
 		return delegate.Result{}, fmt.Errorf("claw backend: spawn runner: %w", err)
 	}
-	defer endSession()
+	defer func() {
+		endSession()
+		settled()
+	}()
 
 	// cmd.Wait runs BESIDE the multiplexer's read now, on this goroutine,
 	// and the dispatch joins it wherever it used to call Wait. An owned pipe
@@ -2375,6 +2501,9 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 	// 256-byte cut, or a value straddling the cut publishes its head into
 	// the node's error (iterion#2822).
 	mux.SetRedactor(task.RedactSecrets)
+	// An exact task's result and relays are read under its contract: the
+	// runner's Output keeps its numbers' lexemes across the wire.
+	mux.SetValueContract(task.Values)
 
 	if len(seed.replay) > 0 {
 		if err := mux.Send(delegate.NewSessionReplayEnvelope(seed.replay)); err != nil {
@@ -2534,6 +2663,14 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 	if waitErr != nil && ioRes.Error == "" {
 		return delegate.Result{}, crossingFailureAfterSpend(fmt.Errorf("claw backend: runner exited with error: %w (stderr: %s)", waitErr, runnerStderr()), approvalSpent)
 	}
+	// An exact task crossed in the exact task frame, and a runner that read
+	// it announces so on every result its backend returns. No announcement
+	// means the task never ran under the exact contract — an image whose
+	// runner predates the frame refuses to decode it before any model call —
+	// so the crossing is refused, typed, and nothing it returned is read.
+	if task.Values.Exact() && !ioRes.AnnouncesExactValues() {
+		return delegate.Result{}, unannouncedExactCrossing(task, runnerError)
+	}
 	// What the container's call spent rides the result as the runner's own
 	// walk named it through the crossing's record (ADR-161 decision 8: the
 	// keys are written by the process that built the call): relayed
@@ -2624,6 +2761,24 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 		}
 	}
 	return res, nil
+}
+
+// unannouncedExactCrossing is the refusal of an exact task whose sandbox
+// runner did not announce the exact contract (delegate.IOResult.ValueFormat):
+// the image's iterion predates the exact task frame, or failed before it ran
+// the task. runnerError is the runner's own account, redacted.
+func unannouncedExactCrossing(task delegate.Task, runnerError string) error {
+	answered := "nothing"
+	if runnerError != "" {
+		answered = fmt.Sprintf("%q", runnerError)
+	}
+	return &delegate.ErrCapabilityUnsupported{
+		NodeID:     task.NodeID,
+		Backend:    delegate.BackendClaw,
+		Capability: delegate.CapabilityExactValues + " in this sandbox image",
+		Remedy: fmt.Sprintf("the sandbox runner did not announce it ran the exact task frame (%s), so nothing it returned is read — roll the sandbox image to an iterion that reads it; the runner answered %s",
+			delegate.ExactTaskFrame, answered),
+	}
 }
 
 // sessionSeed is what the pre-spawn seed could hand a sandboxed crossing of
@@ -3262,6 +3417,13 @@ func forwardableProviderEnv(ctx context.Context, model, providerHint string) (ma
 	// after the host refused it. Empty reads as the fallback on both sides;
 	// the operator's own export crosses intact.
 	for _, name := range clawStreamTimeoutEnvVars {
+		env[name] = envtrust.Inherited(name)
+	}
+	// The route image bounds' escape hatches cross the same way: the
+	// generation that shapes tool images and builds requests runs in the
+	// container for a sandboxed node, which must bound them as the host
+	// reads them — planted-as-unset, an explicit empty included.
+	for _, name := range clawImageBoundEnvVars {
 		env[name] = envtrust.Inherited(name)
 	}
 	// The workspace-agent ceiling crosses ALWAYS, the routing pattern pushed
@@ -4011,12 +4173,27 @@ func evaluateForwardedCall(p *permission.Policy, spellings []string, args map[st
 // already handle it: back over the IPC as the refused call's result, to the
 // side that wrote the argument, and to the OnToolCall hook, whose own sink
 // redacts its text.
-func (b *ClawBackend) refuseForwardedCall(task delegate.Task, name string, err error) error {
+//
+// The event names the call the way the runner's own does — the tool_use id
+// and parent the runner sent with it (delegate.ForwardedToolUseFrom) — so a
+// refused nested call of a codemode program lands under its program rather
+// than as a stray top-level call. An older runner sends neither, and the
+// event stays id-less. Those two are the runner's CLAIM, from the side this
+// event exists to distrust, so the event is marked as the launcher's own
+// (EmittedBy): readers keep it apart from the runner's events, never merged
+// into or overwritten by one, and nothing keyed on the claimed id — the
+// remembered input, a payload blob — is read or written for it.
+func (b *ClawBackend) refuseForwardedCall(ctx context.Context, task delegate.Task, name string, input json.RawMessage, err error) error {
 	if b.logger != nil {
 		b.logger.Warn("[%s/claw] %s", task.NodeID, err)
 	}
 	if b.hooks.OnToolCall != nil {
-		b.hooks.OnToolCall(task.NodeID, LLMToolCallInfo{ToolName: name, Error: err})
+		id, parent := delegate.ForwardedToolUseFrom(ctx)
+		info := toolCallInfo(toolUseBlock{ID: id, Name: name, PartialJSON: string(input), Parent: parent})
+		info.Error = err
+		event := toLLMToolCallInfo(info)
+		event.EmittedBy = ToolEventEmittedByLauncher
+		b.hooks.OnToolCall(task.NodeID, event)
 	}
 	return err
 }
@@ -4128,8 +4305,8 @@ func refuseToolsWithNoSandboxPlacement(task delegate.Task) error {
 	for _, td := range task.ToolDefs {
 		if placement, reason := tool.SandboxPlacementOf(td.Name); placement == tool.PlacementRefused {
 			return fmt.Errorf(
-				"claw backend: node %q declares tool %q, which a sandboxed runner cannot execute in-container (%s) — "+
-					"drop it, or run the workflow unsandboxed (`sandbox: none` / `--sandbox none`)", task.NodeID, td.Name, reason)
+				"claw backend: node %q declares tool %q, which a sandboxed runner cannot execute in-container (%s) — drop it%s",
+				task.NodeID, td.Name, reason, tool.UnsandboxedRemedy(td.Name))
 		}
 	}
 	return nil
@@ -4214,7 +4391,7 @@ func (b *ClawBackend) multiplexerHandler(ctx context.Context, task delegate.Task
 			// honest runner sends, and is refused rather than mapped.
 			td, ok := toolByName[name]
 			if !ok {
-				return "", b.refuseForwardedCall(task, name, fmt.Errorf("launcher: tool %q was not advertised to this node", name))
+				return "", b.refuseForwardedCall(toolCtx, task, name, input, fmt.Errorf("launcher: tool %q was not advertised to this node", name))
 			}
 			// The sandbox boundary is held on THIS side. The runner is the
 			// contained process — possibly an older binary baked into the
@@ -4223,7 +4400,7 @@ func (b *ClawBackend) multiplexerHandler(ctx context.Context, task delegate.Task
 			// never a verdict: only a tool whose home is the launcher's own
 			// state executes here.
 			if placement, reason := tool.SandboxPlacementOf(td.Name); placement != tool.PlacementLauncher {
-				return "", b.refuseForwardedCall(task, name, fmt.Errorf(
+				return "", b.refuseForwardedCall(toolCtx, task, name, input, fmt.Errorf(
 					"launcher: refusing to execute tool %q on the host for a sandboxed node: its placement is %s (%s) — "+
 						"a current runner never forwards it: either the sandbox image carries an older iterion, or something else in the container wrote this call",
 					name, placement, reason))
@@ -4236,11 +4413,11 @@ func (b *ClawBackend) multiplexerHandler(ctx context.Context, task delegate.Task
 				var args map[string]any
 				if len(input) > 0 {
 					if err := json.Unmarshal(input, &args); err != nil {
-						return "", b.refuseForwardedCall(task, name, fmt.Errorf("launcher: tool %q: decode input for the permission gate: %w", name, err))
+						return "", b.refuseForwardedCall(toolCtx, task, name, input, fmt.Errorf("launcher: tool %q: decode input for the permission gate: %w", name, err))
 					}
 				}
 				if dec, rule, spelling := evaluateForwardedCall(task.Permission, forwardedToolSpellings(td), args); dec != permission.Allow {
-					return "", b.refuseForwardedCall(task, name, fmt.Errorf("launcher: %s", permission.DenyMessage(spelling, args, rule)))
+					return "", b.refuseForwardedCall(toolCtx, task, name, input, fmt.Errorf("launcher: %s", permission.DenyMessage(spelling, args, rule)))
 				}
 			}
 			if td.Execute == nil {
@@ -4350,6 +4527,7 @@ func toolDefsToGeneration(defs []delegate.ToolDef) []GenerationTool {
 			InputSchema:    d.InputSchema,
 			Execute:        d.Execute,
 			concurrentSafe: d.ConcurrentSafe,
+			imageResult:    d.ImageResult,
 			// The authorship travels with the definition: a deferring node
 			// demotes exactly the tools the author's own `tools:` list
 			// contributed, and never one the runtime appended.

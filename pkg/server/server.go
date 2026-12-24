@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"github.com/arketov/iterion/pkg/cloudsched"
 	"github.com/arketov/iterion/pkg/server/cloudpublisher"
+	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -141,7 +143,15 @@ type Server struct {
 	// readings (#2693): nil when the operator removed the bound
 	// (ITERION_DSL_READ_ADMISSION_MAX_BYTES=0).
 	readAdmission *readAdmissionGate
-	cfg           Config
+	// conflictAdmission bounds the memory of concurrent merge-conflict
+	// listings, on a ceiling of their own (conflict_admission.go): nil when
+	// the operator removed the bound (ITERION_MERGE_CONFLICT_ADMISSION_MAX_MB=0).
+	conflictAdmission *conflictAdmissionGate
+	// conflictWriteTimeout is the write deadline of a listing's response
+	// (ITERION_MERGE_CONFLICT_WRITE_TIMEOUT); 0 is none.
+	conflictWriteTimeout time.Duration
+	requestBodyTimeout   time.Duration
+	cfg                  Config
 	// extraOrigins are allowed environment origins resolved at construction.
 	extraOrigins           []string
 	logger                 *iterlog.Logger
@@ -232,6 +242,7 @@ type Server struct {
 	authSvc        *auth.Service
 	authLimiter    authRateLimiterBackend
 	signer         *auth.JWTSigner
+	studioAssets   fs.FS
 	oidcRegistry   *oidc.Registry
 	oidcStates     oidc.StateStore
 	desktopTickets desktopsso.Store
@@ -243,9 +254,12 @@ type Server struct {
 	// /api/local/secrets handlers need its scope-aware ops (ForScope, Project,
 	// Global, ListScoped), so keeping the concrete type here avoids a
 	// type-assertion in every handler. Nil in cloud mode.
-	localSecrets    *secrets.LayeredGenericSecretStore
-	runSecrets      secrets.RunSecretsStore
-	sealer          secrets.Sealer
+	localSecrets *secrets.LayeredGenericSecretStore
+	runSecrets   secrets.RunSecretsStore
+	sealer       secrets.Sealer
+	// credUses is Config.CredentialUses; read it through credentialUses,
+	// which builds a ledger over the server's own stores when none is wired.
+	credUses        secrets.UseRecorder
 	oauthStore      secrets.OAuthStore
 	oauthPending    secrets.OAuthPendingStore
 	webhookConfigs  webhooks.ConfigStore
@@ -307,12 +321,10 @@ type Server struct {
 	// tenant-scoped counterpart to the read-only baked catalog. Non-nil enables
 	// cloud bot editing (/api/teams/:id/bot-sources + bot_editing_enabled).
 	botSources botsource.Store
-	// runnerBuilds answers "what engine actually executes runs here", read off
-	// the build each runner stamps on the runs it takes. Nil in local mode
-	// (server and engine are one process) and on any store without the
-	// capability — the engine floor then reports this build alone
-	// (engine_floor.go).
-	runnerBuilds runnerBuildObserver
+	// fleet answers "which builds can execute a run launched now": the live
+	// fleet registry (Config.FleetRegistry). Nil in local mode — the engine
+	// floor then reports this build alone (engine_floor.go).
+	fleet FleetRegistry
 	// botRoles / sandboxCfg are TTL resolvers over the platform settings
 	// families; the *Store fields are the write surfaces of the admin routes.
 	botRoles         *platformcfg.Resolver[platformcfg.BotRoles]
@@ -328,6 +340,10 @@ type Server struct {
 	// policy document (ADR-121 delivery 2: "org:<id>" / "team:<id>") —
 	// nil in local mode, where no tenant level exists to fold.
 	routingPolicyStoreFor func(docID string) platformcfg.Store[platformcfg.RoutingPolicyRecord]
+	// runPolicyStoreFor builds the store of one run-policy level (ADR-183):
+	// the platform, an org, a team, a bot in its team. Nil without a Mongo
+	// database (local mode): the levels read unset there.
+	runPolicyStoreFor RunPolicyStoreFor
 	// The gateway price feed's tenant state (ADR-163): the feed lists and
 	// the reconciler's answers. nil (local mode) means no feed exists and
 	// the operator table is every run's floor; the priceFeedTransitions
@@ -369,6 +385,10 @@ type Server struct {
 	overrideShadowSlugs     map[string]struct{}
 	overrideShadowRowsBlind bool
 
+	// rateLimitErrLog throttles the log of a limiter that does not answer
+	// (rateLimit); the zero value is ready.
+	rateLimitErrLog rateLimitErrLog
+
 	configShares   configshare.Store
 	configShareSvc *configshare.Service
 	// configShareFC overrides forge-client resolution in tests (nil in prod →
@@ -393,6 +413,10 @@ type Server struct {
 	// built from and evicted by forgetForgeAppClient.
 	forgeAppClients   map[string]*cachedForgeAppClient
 	forgeAppClientsMu sync.Mutex
+	// projectBotRolesChecked is set once this replica's forge sweep has
+	// listed the over-privileged project bots
+	// (warnOverPrivilegedProjectBotsOnce).
+	projectBotRolesChecked atomic.Bool
 	// boardBindings ties a team to one forge PROJECT board (ADR-097). Nil in
 	// local mode, which is what self-disables the endpoints and the sync
 	// worker.
@@ -415,6 +439,15 @@ type Server struct {
 	authorTrustOnce   sync.Once
 	forgeOrchestrator *forge.Orchestrator
 	forgeStates       forgeStateBackend
+	// forgeRoutingDefault is ITERION_FORGE_ROUTING_DEFAULT parsed once in
+	// New (lane → mode); forgeRoutingDefaultErr is its refusal, which fails
+	// the server's start (ListenAndServe, StartEmbedded).
+	forgeRoutingDefault    map[string]string
+	forgeRoutingDefaultErr error
+	// operatorForgeHostsErr is the refusal of a malformed
+	// ITERION_WEBHOOK_FORGE_HOSTS, read in New; it fails ListenAndServe and
+	// StartEmbedded before anything serves.
+	operatorForgeHostsErr error
 	// forgeGatesMemo holds the merge-gate posture of a (tenant, bot) pair for
 	// a short window, for the repo listing every open studio tab polls
 	// (gatesMergesMemo). Zero value ready.
@@ -470,6 +503,13 @@ type Server struct {
 	// gateSweep is the operator-configured sweep cadence
 	// (gateSweepSettingsFromEnv), resolved once in New.
 	gateSweep gateSweepSettings
+	// irCopyReap is the operator configuration of the IR copy reaper
+	// (irCopyReapSettingsFromEnv), resolved once in New.
+	irCopyReap irCopyReapSettings
+	// gatePauseAnswer is the operator's bound on how long a paused gating
+	// run may hold its claim unanswered (gatePauseAnswerFromEnv), resolved
+	// once in New. Unset → defaultGatePauseAnswerAfter.
+	gatePauseAnswer gatePauseAnswerSetting
 	// leaseHandoverOff and leaseHandoverPasses are the operator's override
 	// over every leased net's handover (leaseHandoverFromEnv), resolved once
 	// in New so one warning is logged per process rather than one per net.
@@ -683,6 +723,12 @@ type Server struct {
 	// forgePublishExpiryCancel unsubscribes the publish-grant reaper — the
 	// consumer that shortens a grant once its run can no longer publish.
 	forgePublishExpiryCancel func(context.Context)
+	// runCloneRevokeCancel unsubscribes the per-run forge token revocation
+	// (startRunCloneTokenRevocation).
+	runCloneRevokeCancel func(context.Context)
+	// runCloneGrace, when positive, replaces runCloneTokenPostRunGrace (a
+	// test's shortened grace).
+	runCloneGrace time.Duration
 	// boardSyncCancel stops the project-board reconciliation worker at
 	// shutdown, so a drain does not leave a pass writing to a forge.
 	// This one is a goUntilShutdown context.CancelFunc, NOT a bus
@@ -697,6 +743,10 @@ type Server struct {
 	// a record store AND the eventbus were wired at boot; the spine's sweep
 	// net is stopped by the shutdown join, not by this.
 	runOutcomeSpineCancel func(context.Context)
+	// spinePauses remembers the pauses whose auto-comment this replica has
+	// confirmed, so the spine sweep does not re-read long human-gate pauses
+	// every minute. In memory only; see pauseMemory.
+	spinePauses pauseMemory
 	// forgeProjSem bounds concurrent forge→board projection goroutines,
 	// held on the Server (not a package var) so tests spawning independent
 	// Server instances get independent semaphore state (#1477 follow-up Q4).
@@ -750,6 +800,11 @@ type Server struct {
 	// MarketplaceEnabled).
 	marketplace marketplace.Store
 
+	// marketplaceInspect overrides how a submission's source is inspected.
+	// nil (production) picks by mode: a cloud submitter is inspected through
+	// marketplace.InspectRemoteSource, a local one through InspectSource.
+	marketplaceInspect func(ctx context.Context, source, ref, path string) (*marketplace.SourceInfo, error)
+
 	// redis is the optional Valkey client backing the distributed state
 	// stores (see Config.Redis).
 	redis *valkey.Client
@@ -772,16 +827,7 @@ func (s *Server) boardMCPServiceOption(logger *iterlog.Logger, runStore store.Ru
 	if (s.cfg.NativeTrackerStore == nil && runStore == nil) || s.boardMCPTokens == nil {
 		return nil, false
 	}
-	mux := http.NewServeMux()
-	if s.cfg.NativeTrackerStore != nil {
-		RegisterBoardMCPRoutes(mux, "/api/v1/mcp/board", s.cfg.NativeTrackerStore, s.boardMCPTokens)
-	}
-	RegisterRunsMCPRoutes(mux, "/api/v1/mcp/runs", runStore, s.boardMCPTokens)
-	// The connector MCP facade (#2758) shares the mux: one gateway listener,
-	// one token, one registry.
-	if deps, ok := s.connectorMCPDeps(); ok {
-		RegisterConnectorMCPRoutes(mux, "/api/v1/mcp/connectors", deps, s.boardMCPTokens)
-	}
+	mux := s.hostMCPMux(runStore)
 	reg := s.boardMCPTokens
 	return runview.WithBoardMCP(mux, func(caps []string, sourceIssueID, runID string) string {
 		token := newBoardMCPToken()
@@ -858,6 +904,7 @@ func (s *Server) connectorMCPDeps() (ConnectorMCPDeps, bool) {
 		// through the tenant's own composition (#2757).
 		CatalogForTenant: s.catalogForTenant,
 		Sealer:           s.sealer,
+		Uses:             s.credentialUses(),
 		Client:           client,
 		Logger:           s.logger,
 	}, true
@@ -899,12 +946,13 @@ func (s *Server) connectorCatalogFor(tenantID string) connection.Catalog {
 // passes Port=0. Tests that construct Config{} directly previously got
 // 4891 by default; they now get a random port, which is what we want
 // to avoid cross-test bind conflicts.
-// runSocketDurationEnvVars are the run-socket lifetime and standing-period
+// runSocketDurationEnvVars are the request, run-socket lifetime and standing-period
 // knobs an operator may override with Go durations. An unparsable or
 // non-positive value is answered with the default — and NAMED at boot
 // (warnInvalidEnvDurations): the operator stated a value, and it is not
 // honoured.
 var runSocketDurationEnvVars = []string{
+	requestBodyTimeoutEnv,
 	"ITERION_RUN_WS_MAX_LIFETIME",
 	"ITERION_RUN_SHELL_MAX_LIFETIME",
 	"ITERION_RUN_SHELL_IDLE_TIMEOUT",
@@ -997,6 +1045,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		forgeProjSem:         make(chan struct{}, forgeProjectionSemCap),
 		authSvc:              cfg.AuthService,
 		signer:               cfg.AuthSigner,
+		studioAssets:         StaticFS,
 		oidcRegistry:         cfg.OIDCRegistry,
 		oidcStates:           cfg.OIDCStates,
 		desktopTickets:       cfg.DesktopTickets,
@@ -1065,6 +1114,13 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		priceFeedStates:      cfg.PriceFeedStates,
 		priceFeedTransitions: map[string]string{},
 	}
+	// The merge-conflict listings' own ceiling and write deadline: resolved
+	// from the environment once per process, apart from the DSL readings'.
+	s.requestBodyTimeout = envDurationOrDefault(requestBodyTimeoutEnv, defaultRequestBodyTimeout)
+	s.conflictAdmission, s.conflictWriteTimeout = conflictAdmissionFromEnv()
+	s.credUses = cfg.CredentialUses
+	s.forgeRoutingDefault, s.forgeRoutingDefaultErr = parseForgeRoutingDefault(os.Getenv(envForgeRoutingDefault))
+	s.operatorForgeHostsErr = validateOperatorForgeHosts()
 	// The tenant routing-policy levels (ADR-121 delivery 2): per-org and
 	// per-team policy documents in their own collection. No resolver, no
 	// TTL — one bounded point read per launch, and an outage refuses the
@@ -1075,6 +1131,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		s.routingPolicyStoreFor = func(docID string) platformcfg.Store[platformcfg.RoutingPolicyRecord] {
 			return platformcfg.NewMongoScoped[platformcfg.RoutingPolicyRecord](db, platformcfg.ColRoutingPolicies, docID)
 		}
+		s.runPolicyStoreFor = MongoRunPolicyStores(db)
 	}
 	// Platform settings families (bot_roles + sandbox): TTL resolvers over
 	// the stores. A nil store keeps them nil-safe — Get returns nil and
@@ -1088,6 +1145,10 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 	} else {
 		s.botVars = platformcfg.NewResolver(cfg.BotVarsSettings, logger.Warn)
 	}
+	// The fetcher is shared with the launch-time plugin resolver (cmd
+	// wiring): installing the origin-bound credential reader on it here
+	// covers the registration check, the context bindings and every launch.
+	s.installPluginSourceCredential(s.pluginSourceFetcher)
 	s.budgetFloorStore = cfg.BudgetFloorSettings
 	if cfg.BudgetFloorResolver != nil {
 		// Shared with the cloud publisher (cmd wiring): ONE resolver, so an
@@ -1095,7 +1156,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		// instead of after the TTL.
 		s.budgetFloor = cfg.BudgetFloorResolver
 	} else if cfg.BudgetFloorSettings != nil {
-		s.budgetFloor = platformcfg.NewResolver(cfg.BudgetFloorSettings, logger.Warn)
+		s.budgetFloor = platformcfg.NewResolver(cfg.BudgetFloorSettings, budgetfloor.ResolverWarn(logger.Warn))
 	}
 	if cfg.SandboxResolver != nil {
 		// Shared with the cloud publisher (cmd wiring): ONE resolver
@@ -1119,11 +1180,9 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 	// exist for them — same reason the roles/sandbox resolvers are.
 	s.platformBots = s.newPlatformBotsResolver()
 	s.bakedCatalog = s.newBakedCatalogResolver()
-	// The fleet's own build report, when the store can serve it (Mongo).
-	// Absent in local mode, where appinfo already answers for both halves.
-	if obs, ok := cfg.Store.(runnerBuildObserver); ok {
-		s.runnerBuilds = obs
-	}
+	// The live fleet registry (cloud). Absent in local mode, where appinfo
+	// already answers for both halves.
+	s.fleet = cfg.FleetRegistry
 	// Runtime usage-cap resolver: env defaults + the DB record, TTL-cached.
 	// A malformed env policy leaves it nil — the health echo reports the
 	// invalid value (existing behaviour) instead of a resolver quietly
@@ -1228,21 +1287,31 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 			// secrets the orchestrator deletes are pinnable by any
 			// webhook or subscription of the tenant, and a plain store
 			// delete would leave those pins dead in silence.
-			Secrets:         s.pinSweepingSecrets(),
-			ApiKeys:         s.apiKeys,
-			Sealer:          s.sealer,
-			Bindings:        s.botBindings,
-			Bots:            s.forgeBotForge,
-			Invocations:     s.forgeBotInvocations,
-			Schedules:       cfg.ScheduledBots,
-			AdminFor:        s.forgeAdminFor,
-			AdminForToken:   s.forgeAdminForToken,
-			BotAvatar:       s.projectBotAvatar(),
-			GitHubAppMinter: s.forgeAppMinter,
-			PublicURL:       cfg.PublicURL,
+			Secrets:     s.pinSweepingSecrets(),
+			ApiKeys:     s.apiKeys,
+			Sealer:      s.sealer,
+			Uses:        s.credentialUses(),
+			Bindings:    s.botBindings,
+			Bots:        s.forgeBotForge,
+			Invocations: s.forgeBotInvocations,
+			Schedules:   cfg.ScheduledBots,
+			// The forge subscription projector (ADR-172): nil — no
+			// projection, and every switch to the spine refused — when no
+			// trigger store is wired. Its role bots are the ones the router's
+			// staleness check reads, so both sides hash the same digest.
+			Subscriptions: s.forgeSubscriptionProjector(cfg.TriggerStore),
+			AdminFor:      s.forgeAdminFor,
+			AdminForToken: s.forgeAdminForToken,
+			BotAvatar:     s.projectBotAvatar(),
+			// ITERION_FORGE_PROJECT_BOT_LIFETIME_DAYS, the operator's
+			// lever over the bound (forge.ProjectBotLifetime by default).
+			ProjectBotLifetime: projectBotLifetimeFromEnv(os.Getenv, s.warnf),
+			GitHubAppMinter:    s.forgeAppMinter,
+			PublicURL:          cfg.PublicURL,
 		}
 	}
 	s.hub = NewHub(logger)
+	s.hub.checkStanding = s.checkStanding
 	errtrack.Go("server.hub", s.hub.Run)
 	// File watcher is only meaningful in local mode where the studio
 	// SPA is editing files on disk that the server should hot-reload.
@@ -1285,8 +1354,9 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 			opts = append(opts, runview.WithRecoveryPassive())
 		}
 		// Repo-targeted runs merge in a server-side clone; the service
-		// needs the forge credential lookup to clone and push.
-		opts = append(opts, runview.WithForgeTokenResolver(s.forgeTokenForRun))
+		// needs the forge credential lookup to clone and push, and reaches
+		// a team's forge over https at a public address only.
+		opts = append(opts, runview.WithForgeTokenResolver(s.forgeTokenForRun), runview.WithStrictMergeEgress())
 		// A fork drops a key pin whose key no longer exists — the credential
 		// sweep's rule, on the frame the fork copies (runview.Fork).
 		if s.apiKeys != nil {
@@ -1365,6 +1435,11 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		if cfg.Alerts != nil {
 			svcOpts = append(svcOpts, runview.WithAlerts(*cfg.Alerts))
 		}
+		// The board outcome write goes through the store this process already
+		// has open (the studio's own), not a second one on the same folder.
+		if cfg.NativeTrackerStore != nil {
+			svcOpts = append(svcOpts, runview.WithEpisodeBoard(cfg.NativeTrackerStore.Root(), cfg.NativeTrackerStore))
+		}
 		if mcpStore, openErr := store.New(storeDir); openErr != nil {
 			logger.Warn("runs MCP: open store %s: %v — sandboxed runs.read disabled", storeDir, openErr)
 		} else if opt, ok := s.boardMCPServiceOption(logger, mcpStore); ok {
@@ -1412,6 +1487,8 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 	}
 	s.replicaID = newReplicaID()
 	s.gateSweep = gateSweepSettingsFromEnv(envOperator, s.warnf)
+	s.irCopyReap = irCopyReapSettingsFromEnv(s.cfg.IRCopyQueueWindow, envOperator, s.warnf)
+	s.gatePauseAnswer = gatePauseAnswerFromEnv(envOperator, s.warnf)
 	s.leaseHandoverOff, s.leaseHandoverPasses = leaseHandoverFromEnv(envOperator, s.warnf)
 	// Wire the same Origin allowlist used for HTTP CORS into the WebSocket
 	// upgrader so cross-origin browser tabs can't subscribe to file events.
@@ -1448,6 +1525,9 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		Addr:              net.JoinHostPort(cfg.Bind, fmt.Sprintf("%d", cfg.Port)),
 		Handler:           s.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		// A merge conflict listing whose client stopped reading resets its
+		// connection (abortableConn), which needs the connection.
+		ConnContext: withServedConn,
 	}
 	// Auto-register the boot workdir in the shared project registry so
 	// it shows up in the SPA's ProjectSwitcher — mirrors the desktop

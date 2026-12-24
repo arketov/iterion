@@ -1,8 +1,11 @@
 // The scrollable column area of the board: flat per-state columns, or
 // swimlanes when a grouping dimension is active. Owns the shared
 // renderStateColumn/renderUnmapped builders so both layouts produce
-// identical <Column>s; column-management affordances (header menu, reorder
-// handle) are offered only in the flat view, so swimlane columns stay clean.
+// identical <Column>s; the header menu (new card, column management), the
+// reorder handle and the limit control are offered only in the flat view, so
+// swimlane columns stay clean.
+
+import type { ReactNode } from "react";
 
 import type {
   DispatchSkipView,
@@ -28,6 +31,8 @@ export function BoardColumnsArea({
   dispatcherPaused,
   activeLabels,
   columns,
+  renderColumnLimit,
+  onCreateInColumn,
   onColumnDrop,
   onCardClick,
   onCardDragStart,
@@ -50,6 +55,11 @@ export function BoardColumnsArea({
   dispatcherPaused: boolean;
   activeLabels: Set<string>;
   columns: UseColumnManagementResult;
+  /** Builds the limit control of a column's header. Left out where there is no
+   *  dispatcher to limit. */
+  renderColumnLimit?: (state: NativeState) => ReactNode;
+  /** Opens the New issue dialog on a column (its header menu). */
+  onCreateInColumn: (stateName: string) => void;
   onColumnDrop: (ids: string[], toState: string) => void;
   onCardClick: (iss: NativeIssue, e: React.MouseEvent) => void;
   onCardDragStart: (iss: NativeIssue, e: React.DragEvent) => void;
@@ -64,8 +74,8 @@ export function BoardColumnsArea({
   onClearSelection: () => void;
 }) {
   // renderStateColumn builds a <Column> for a board state from a byState
-  // map. Used by both the flat board and each swimlane; column-management
-  // affordances (menu, reorder handle) are offered only in the flat view
+  // map. Used by both the flat board and each swimlane; the header menu, the
+  // reorder handle and the limit control are offered only in the flat view
   // (manage=true), so swimlane columns stay clean.
   const renderStateColumn = (
     s: NativeState,
@@ -97,10 +107,12 @@ export function BoardColumnsArea({
       onRestartFresh={onRestartFresh}
       onOpenRun={onOpenRun}
       dimmed={dispatcherPaused}
+      onCreateCard={manage ? onCreateInColumn : undefined}
       onEditColumn={manage ? columns.onEditColumn : undefined}
       onDeleteColumn={manage ? columns.onDeleteColumn : undefined}
       onMoveColumn={manage ? columns.onMoveColumn : undefined}
       onReorderColumn={manage ? columns.onReorderColumn : undefined}
+      headerSlot={manage ? renderColumnLimit?.(s) : undefined}
     />
   );
 

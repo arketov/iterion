@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/ambient"
+	"github.com/arketov/iterion/pkg/dispatcher/episode"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/git"
 	iterlog "github.com/arketov/iterion/pkg/log"
@@ -52,6 +53,11 @@ type ResumeOptions struct {
 	// spawned by the studio server. The CLI writes a .pid file so the
 	// server can detect liveness across its own restart.
 	Background bool
+	// Automatic marks a resume the platform scheduled once capacity came
+	// back (the studio server's detached runner, runview.ResumeSpec's
+	// Automatic): the attempt it opens is a capacity retry (ADR-184), as
+	// the in-process and cloud paths name it.
+	Automatic bool
 	// Budget carries CLI overrides for the workflow's budget: block,
 	// mirroring `iterion run`. The documented "budget exceeded → raise the
 	// budget + resume" recovery relies on this. Non-zero wins; zero
@@ -149,8 +155,9 @@ type ResumeOptions struct {
 // RunResumeWithFile resumes a paused run using a workflow file and answers.
 // iterFile is optional: when empty, the run's persisted FilePath (recorded at
 // launch — for inline launches, this is the server's inline-source cache
-// path) is used. This lets the CLI resume an inline-launched run without
-// the caller re-supplying the source.
+// path) is used, so the CLI resumes an inline-launched run without the caller
+// re-supplying the source. A persisted relative name that is not on disk is
+// read from the store's recipe cache instead (persistedWorkflowPath).
 func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions, p *Printer) error {
 	if opts.RunID == "" {
 		return fmt.Errorf("--run-id is required")
@@ -200,6 +207,15 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 		return fmt.Errorf("cannot open store: %w", err)
 	}
 
+	// Point 8: the board task of the run (the board folder sits beside the runs
+	// folder the run was found in) gets the outcome of every episode this command
+	// drives. A failure is a warning in the log: it never changes the output or
+	// the exit code.
+	episodeBoards := episode.NewLocalBoards()
+	defer episodeBoards.Close()
+	episodeStep := episode.NewLocalStep(s, storeDir, episodeBoards, logger)
+	recordEpisode := func() { episodeStep.Record(context.WithoutCancel(ctx), opts.RunID) }
+
 	ctx, r, err := store.LoadRunWithValueFormat(ctx, s, opts.RunID)
 	if err != nil {
 		return fmt.Errorf("cannot load run: %w", err)
@@ -234,11 +250,14 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 	// Fall back to the FilePath persisted at launch when --file was omitted.
 	// Inline-launched runs have this pointing at the server's inline-source
 	// cache, so resume replays the exact bytes the run was launched with.
+	// A source found nowhere is refused below, where a missing file always
+	// was: after the status and the answers, before the workflow is opened.
+	var missingSource error
 	if iterFile == "" {
-		iterFile = r.FilePath
-		if iterFile == "" {
+		if r.FilePath == "" {
 			return fmt.Errorf("--file is required: run %q has no persisted workflow path", opts.RunID)
 		}
+		iterFile, missingSource = persistedWorkflowPath(storeDir, opts.RunID, r)
 	}
 
 	resumingFromFailure := false
@@ -291,6 +310,9 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 	}
 	opts.Budget = mergePersistedResumeBudget(r.BudgetOverrides, opts.Budget)
 
+	if missingSource != nil {
+		return missingSource
+	}
 	wf, wfHash, iterFile, bundleHandle, bundleCleanup, err := resumeOpenWorkflow(r, iterFile)
 	// Install cleanup BEFORE the error check: resumeOpenWorkflow returns a
 	// live cleanup (the .botz temp-dir remover) even on a bundle compile
@@ -362,6 +384,9 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 	}
 	if raw := runview.RunBudgetOverrides(&opts.Budget); raw != nil {
 		resumeOpts = append(resumeOpts, runtime.WithBudgetOverrides(raw))
+	}
+	if opts.Automatic {
+		resumeOpts = append(resumeOpts, runtime.WithResumeCause(store.AttemptCapacityRetry))
 	}
 	var superviseHub *supervise.EventHub
 	var hookObservers []func(store.Event)
@@ -550,7 +575,11 @@ func RunResumeWithFile(ctx context.Context, iterFile string, opts ResumeOptions,
 		// refusal is said where the studio reads the run, its log.
 		logger.Error("resume of run %s refused before it claimed the run, which stays %s: %s", opts.RunID, r.Status, runtime.OperatorMessage(err))
 	}
-	err = autoResumeLoop(ctx, eng, s, opts.RunID, resolveAutoResume(opts.AutoResume, opts.Budget, opts.Retry), err, logger)
+	// Point 8: the first resume has returned; its episode goes onto the card.
+	recordEpisode()
+	autoCfg := resolveAutoResume(opts.AutoResume, opts.Budget, opts.Retry)
+	autoCfg.OnResumed = recordEpisode
+	err = autoResumeLoop(ctx, eng, s, opts.RunID, autoCfg, err, logger)
 	return reportResumeOutcome(p, s, opts.RunID, err, map[string]any{
 		"run_id":   opts.RunID,
 		"workflow": wf.Name,

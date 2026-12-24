@@ -144,6 +144,14 @@ func main() {
 			errtrack.Flush()
 			os.Exit(1)
 		}
+		// A quiet attention result printed its output already: the exit status
+		// 3 is all that is left to say, and a second JSON document would break
+		// the one the command wrote.
+		var quiet *cli.AttentionError
+		if errors.As(err, &quiet) && quiet.Quiet {
+			errtrack.Flush()
+			os.Exit(3)
+		}
 		if jsonOutput {
 			newPrinter().JSON(map[string]string{"error": err.Error()})
 		} else {

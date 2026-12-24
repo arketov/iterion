@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,6 +225,24 @@ func (r *EngineRunner) DeclaredVars(string) map[string]struct{} {
 	return out
 }
 
+// ManifestDispatchVars returns the dispatch_vars declared by the manifest of the
+// bundle this runner opened when it was built — a `.botz` archive, a bundle
+// directory or a promoted main.bot — so the vars belong to the workflow the
+// runner runs. Empty for a loose .bot, a bundle without a manifest and a
+// manifest without dispatch_vars. It reads no disk, the set does not change
+// after construction, and the caller must not modify the map.
+//
+// The shape differs from RoutingRunner.BotDispatchVars on purpose. A config
+// with one workflow: gets a bare EngineRunner as the dispatcher's runner; if it
+// satisfied that interface, the default workflow's manifest would bind every
+// card, whichever bot the card names.
+func (r *EngineRunner) ManifestDispatchVars() map[string]string {
+	if r.bundle == nil || r.bundle.Manifest == nil {
+		return nil
+	}
+	return r.bundle.Manifest.DispatchVars
+}
+
 // Close releases any resources tied to the workflow source — in
 // particular, removes the extraction directory of a `.botz` archive.
 // Safe to call multiple times AND concurrently: the cleanup runs exactly
@@ -302,12 +321,24 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) (retErr 
 			r.logger.Info("%s", inj.Summary())
 		}
 	}
-	var preparation store.RunInvocationPreparation = store.NewLegacyRunInvocation{Spec: store.RunCreateSpec{ID: spec.RunID, WorkflowName: runWf.Name, Inputs: spec.Vars}}
+	// The options the birth does not decide: a fresh dispatch's preimage is
+	// built from them, and so is the engine that executes the run.
+	launchOpts := r.dispatchEngineOptions(spec, runHash)
+	var preparation store.RunInvocationPreparation
 	if spec.ResumeFromRunID != "" {
 		if spec.ResumeFromRunID != spec.RunID {
 			return fmt.Errorf("%w: resume and dispatch run IDs differ", store.ErrValueFormatChanged)
 		}
 		preparation = store.ExistingRunInvocation{ID: spec.RunID}
+	} else {
+		// A fresh dispatch births its run through the launch preimage of the
+		// engine it builds below (ADR-181 D3): the launch states the run ID
+		// and the vars, the engine's options the rest.
+		preimage, err := runtime.LaunchPreimageOf(ctx, runWf, baseStore, store.Run{ID: spec.RunID, Inputs: spec.Vars}, launchOpts...)
+		if err != nil {
+			return fmt.Errorf("engine runner: launch preimage of run %s: %w", spec.RunID, err)
+		}
+		preparation = store.LaunchBirthInvocation{Preimage: preimage}
 	}
 	invocation, err := store.PrepareRunInvocation(ctx, baseStore, preparation)
 	if invocation.Context != nil {
@@ -466,21 +497,18 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) (retErr 
 		}()
 	}
 
-	opts := []runtime.EngineOption{
+	opts := append(slices.Clone(launchOpts),
 		runtime.WithLogger(runLogger),
-		runtime.WithWorkflowHash(runHash),
-		runtime.WithFilePath(r.workflowPath),
-		runtime.WithRunName(store.GenerateRunName(r.workflowPath + ":" + spec.RunID)),
-		// Without this, every transient hiccup (http2 timeout against
-		// the ChatGPT-codex endpoint, an LLM rate-limit 429, a DNS
-		// flutter, …) fails the run terminally at the first attempt —
-		// the runview/studio launch path wires the same dispatcher and
-		// gets 6 exponential-backoff retries on network transients,
-		// but dispatcher-spawned bot runs had no recovery policy at
-		// all. Today's dogfood caught it: Nexie's explore retried
-		// gracefully through two http2 timeouts, then feature_dev's
-		// reviewer_gpt hit the same error and died on the first try.
-		runtime.WithRecoveryDispatch(recovery.Dispatch(recovery.DefaultRecipes())),
+		// Per-issue workspace becomes the runtime workDir so ${PROJECT_DIR}
+		// in bot var defaults expands to the dispatcher's isolated
+		// worktree path, not the daemon's cwd (= host repo). Without
+		// this, docs-refresh's `workspace_dir: "${PROJECT_DIR}"` resolved
+		// to the host repo and fix_claude Edit calls landed directly
+		// on the operator's working tree (2026-05-21 dogfood). The
+		// after_create hook in dispatch_defaults.go seeds the path
+		// via `git worktree add --detach`. The run's record carries none
+		// of it, so the preimage's options leave it out.
+		runtime.WithWorkDir(spec.WorkspacePath),
 		// Subbot nodes need a host-supplied runner (the bare engine can't
 		// compile a child .bot — import cycle with runview). The CLI and the
 		// studio each wired one; this path never did, so every `subbot` node
@@ -493,53 +521,14 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) (retErr 
 			r.workflowPath, spec.StoreDir, spec.WorkspacePath, s, r.sealer, spec.DailyCap, runLogger,
 			r.runEnv,
 		)),
-	}
-	// Stamp the issue back-reference so the studio's RunHeader can
-	// link to the originating kanban ticket. Only set when the
-	// dispatcher actually populated the spec — direct CLI / studio
-	// launches leave these empty and the Source field stays nil.
-	if spec.Issue != nil && spec.Issue.ID != "" {
-		opts = append(opts, runtime.WithSource(&store.RunSource{
-			Kind:             store.RunSourceKindDispatcher,
-			IssueID:          spec.Issue.ID,
-			IssueIdentifier:  spec.Issue.Identifier,
-			IssueTitle:       spec.Issue.Title,
-			ClaimedFromState: spec.Issue.ClaimedFromState,
-		}))
-	}
-	opts = append(opts,
-		// Per-issue workspace becomes the runtime workDir so ${PROJECT_DIR}
-		// in bot var defaults expands to the dispatcher's isolated
-		// worktree path, not the daemon's cwd (= host repo). Without
-		// this, docs-refresh's `workspace_dir: "${PROJECT_DIR}"` resolved
-		// to the host repo and fix_claude Edit calls landed directly
-		// on the operator's working tree (2026-05-21 dogfood). The
-		// after_create hook in dispatch_defaults.go seeds the path
-		// via `git worktree add --detach`.
-		runtime.WithWorkDir(spec.WorkspacePath),
 		runtime.WithEventObserver(func(evt store.Event) {
 			if spec.OnEvent != nil {
 				spec.OnEvent(string(evt.Type))
 			}
 		}),
 	)
-	if r.bundle != nil {
-		opts = append(opts, runtime.WithBundle(r.bundle))
-	}
-	// Enforce the per-(store, UTC-day) spend cap when the dispatcher wired
-	// one onto the spec. Without this, dispatcher-launched runs neither
-	// record spend into the shared ledger nor self-pause, so the
-	// dispatcher's refreshCostCap gate would read a ledger nobody writes
-	// to and the cap would never fire — the primary surface for
-	// limits.max_cost_per_day_usd. WithDailyCap(nil) is inert.
-	if spec.DailyCap != nil {
-		opts = append(opts, runtime.WithDailyCap(spec.DailyCap))
-	}
 	if superviseHub != nil {
 		opts = append(opts, runtime.WithEventObserver(superviseHub.Publish))
-	}
-	if len(r.runEnv) > 0 {
-		opts = append(opts, runtime.WithRunEnv(r.runEnv))
 	}
 	eng := runtime.New(runWf, s, exec, opts...)
 
@@ -562,7 +551,9 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) (retErr 
 			}
 		}
 		engineHandoff = true
-		return eng.Resume(ctx, spec.ResumeFromRunID, nil)
+		// The dispatcher's retry re-drives the prior run's park: its code
+		// names the attempt's cause, as a cloud redelivery's does (ADR-184).
+		return eng.ResumePark(ctx, spec.ResumeFromRunID)
 	}
 
 	if superviseHub != nil {
@@ -572,6 +563,59 @@ func (r *EngineRunner) Dispatch(ctx context.Context, spec DispatchSpec) (retErr 
 	}
 	engineHandoff = true
 	return eng.RunPrepared(ctx, spec.RunID, spec.Vars, invocation)
+}
+
+// dispatchEngineOptions are the options of a dispatch's engine that its
+// birth does not decide: a fresh dispatch births its run through the launch
+// preimage they give (runtime.LaunchPreimageOf), and Dispatch builds the
+// engine that executes the run from them and from the options its host
+// setup adds once the run is born (its run logger, its subbot runner, its
+// event observers), none of which the run's record carries.
+func (r *EngineRunner) dispatchEngineOptions(spec DispatchSpec, runHash string) []runtime.EngineOption {
+	opts := []runtime.EngineOption{
+		runtime.WithWorkflowHash(runHash),
+		runtime.WithFilePath(r.workflowPath),
+		runtime.WithRunName(store.GenerateRunName(r.workflowPath + ":" + spec.RunID)),
+		// Without this, every transient hiccup (http2 timeout against
+		// the ChatGPT-codex endpoint, an LLM rate-limit 429, a DNS
+		// flutter, …) fails the run terminally at the first attempt —
+		// the runview/studio launch path wires the same dispatcher and
+		// gets 6 exponential-backoff retries on network transients,
+		// but dispatcher-spawned bot runs had no recovery policy at
+		// all. Today's dogfood caught it: Nexie's explore retried
+		// gracefully through two http2 timeouts, then feature_dev's
+		// reviewer_gpt hit the same error and died on the first try.
+		runtime.WithRecoveryDispatch(recovery.Dispatch(recovery.DefaultRecipes())),
+	}
+	// Stamp the issue back-reference so the studio's RunHeader can
+	// link to the originating kanban ticket. Only set when the
+	// dispatcher actually populated the spec — direct CLI / studio
+	// launches leave these empty and the Source field stays nil.
+	if spec.Issue != nil && spec.Issue.ID != "" {
+		opts = append(opts, runtime.WithSource(&store.RunSource{
+			Kind:             store.RunSourceKindDispatcher,
+			IssueID:          spec.Issue.ID,
+			IssueIdentifier:  spec.Issue.Identifier,
+			IssueTitle:       spec.Issue.Title,
+			ClaimedFromState: spec.Issue.ClaimedFromState,
+		}))
+	}
+	if r.bundle != nil {
+		opts = append(opts, runtime.WithBundle(r.bundle))
+	}
+	// Enforce the per-(store, UTC-day) spend cap when the dispatcher wired
+	// one onto the spec. Without this, dispatcher-launched runs neither
+	// record spend into the shared ledger nor self-pause, so the
+	// dispatcher's refreshCostCap gate would read a ledger nobody writes
+	// to and the cap would never fire — the primary surface for
+	// limits.max_cost_per_day_usd. WithDailyCap(nil) is inert.
+	if spec.DailyCap != nil {
+		opts = append(opts, runtime.WithDailyCap(spec.DailyCap))
+	}
+	if len(r.runEnv) > 0 {
+		opts = append(opts, runtime.WithRunEnv(r.runEnv))
+	}
+	return opts
 }
 
 // spawnSupervisors starts the workflow's declared supervisors beside the

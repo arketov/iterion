@@ -2,7 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/bundle"
@@ -38,6 +42,39 @@ func buildResumeAnswers(opts ResumeOptions, resumingFromFailure bool) (map[strin
 	}
 	return answers, nil
 }
+
+// persistedWorkflowPath is the path a resume without --file opens for the
+// run's persisted FilePath. That path is used as is unless the OS answers that
+// nothing is there. A relative one is then a run launched by recipe name, read
+// from its copy in the recipe cache of storeDir — the store the run was loaded
+// from; an absolute one never reads the cache. With no copy either, the error
+// says so, except for a bundle run, where re-opening the bundle still decides.
+// It only reads the filesystem, and the copy's path is never persisted.
+func persistedWorkflowPath(storeDir, runID string, r *store.Run) (string, error) {
+	saved := r.FilePath
+	if _, err := os.Stat(saved); !errors.Is(err, fs.ErrNotExist) || filepath.IsAbs(saved) {
+		return saved, nil
+	}
+	if cached, ok := store.CachedRecipePath(storeDir, saved); ok {
+		return cached, nil
+	}
+	if r.BundlePath != "" {
+		return saved, nil
+	}
+	return saved, &missingRecipeCopyError{path: saved, runID: runID, cacheDir: store.RecipeCacheDir(storeDir)}
+}
+
+// missingRecipeCopyError refuses a resume whose persisted workflow is neither
+// on disk nor in the recipe cache. It is a missing file to errors.Is, like the
+// open error it stands in for, and like it not a user-input error.
+type missingRecipeCopyError struct{ path, runID, cacheDir string }
+
+func (e *missingRecipeCopyError) Error() string {
+	return fmt.Sprintf(`cannot read file: workflow "%s" of run %s is not on disk and has no copy in %s; pass --file <path to the workflow>`,
+		e.path, e.runID, e.cacheDir)
+}
+
+func (e *missingRecipeCopyError) Unwrap() error { return fs.ErrNotExist }
 
 // resumeOpenWorkflow re-materialises the workflow source for a resume
 // session. When the run was launched from a `.botz` archive or
@@ -180,7 +217,10 @@ func buildResumeExecutor(
 	exec, err := runview.BuildExecutor(runview.ExecutorSpec{
 		Ctx:      ctx,
 		Workflow: wf,
-		Vars:     nil,
+		// A resume passes no launch vars; the run's minted grant (its forge
+		// publish bearer and endpoints) is replayed from its record, where the
+		// engine reads every other input.
+		Vars:     store.MintedLaunchVarsOfRun(r),
 		Store:    s,
 		RunID:    opts.RunID,
 		Logger:   logger,

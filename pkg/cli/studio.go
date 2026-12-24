@@ -32,6 +32,7 @@ import (
 	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/server"
 	"github.com/arketov/iterion/pkg/store"
+	weekbinding "github.com/arketov/iterion/pkg/weeek/binding"
 )
 
 // DefaultMaxConcurrentPipelines is the cap every local studio entry point
@@ -415,6 +416,9 @@ func RunStudio(ctx context.Context, opts StudioOptions, p *Printer) error {
 	if nsErr == nil {
 		ns.SetLogger(logger)
 		cfg.NativeTrackerStore = ns
+		// The WEEEK sync's bindings live in a file next to the board's own; the
+		// field stays empty, and the sync absent, when the board did not open.
+		cfg.WeeekBindings = weekbinding.NewFileStore(weekbinding.FilePath(resolvedStoreDir))
 		if opts.RecoveryPassive {
 			logger.Warn("studio: RECOVERY-PASSIVE mode — dispatcher, triggers, watches, reconciliation and background cleanup are disabled; use only explicit assistant or run actions")
 		} else {

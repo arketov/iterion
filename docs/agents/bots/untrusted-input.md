@@ -84,7 +84,7 @@ notion of what the node can do, never by grepping tool names:
   only withholds the file-writing tools and runs under `bypassPermissions`
   with whatever else the tool list leaves visible — a shell included.
 
-**Enforcement:** `bots/catalog_untrusted_input_boundary_test.go` compiles
+**Enforcement:** `internal/sweep/catalogcorpus/catalog_untrusted_input_boundary_test.go` compiles
 every catalog bot, classifies every agent and judge with the rule above,
 and fails on any member whose system prompt lacks the phrase. The only
 exemption is a per-agent `deferred` entry naming the session that owns the
@@ -114,9 +114,7 @@ beyond them and what a walk REACHED rather than returned:
 
 A node of a bundle's `main.bot` is keyed `<bundle>/<node>`; every other file is
 keyed by its path relative to `bots/` without the extension
-(`examples/ultracode/sample:implementer`, `golden-master/extend:extend_campaign`),
-except the dispatcher fallback, which keeps the historical
-`cli/dispatch_bots_default:`.
+(`examples/ultracode/sample:implementer`, `golden-master/extend:extend_campaign`).
 
 A `supervisor NAME:` is not a graph node — `ir.Workflow.Supervisors` is a field
 beside `Nodes` — so the class walk and its complement are both blind to it, and

@@ -1,5 +1,7 @@
 package main
 
+import "sync/atomic"
+
 // Event names emitted via wruntime.EventsEmit and consumed by the SPA.
 // Keep in lockstep with studio/src/lib/desktopEvents.ts.
 const (
@@ -43,4 +45,31 @@ const (
 	// "visible" while minimised, so the SPA shell relays this to its panes
 	// to pause the canvas animations.
 	eventWindowMinimised = "window:minimised"
+	// The operator may have to replay an access removal after failover.
+	// No identity, request data or credential crosses the bridge.
+	eventCloudRemovalWarning = "cloud:removal-warning"
+	eventCloudRemovalCheck   = "cloud:removal-check"
+	eventCloudRemovalSeen    = "cloud:removal-seen"
 )
+
+// Startup can rehydrate a connection before a frame subscribes. Hold
+// only the fact that a warning is due, across reloads of this window.
+type cloudRemovalSignal struct {
+	pending atomic.Bool
+	emit    func()
+}
+
+func (s *cloudRemovalSignal) raise() {
+	s.pending.Store(true)
+	if s.emit != nil {
+		s.emit()
+	}
+}
+
+func (s *cloudRemovalSignal) check() {
+	if s.pending.Load() && s.emit != nil {
+		s.emit()
+	}
+}
+
+func (s *cloudRemovalSignal) seen() { s.pending.Store(false) }

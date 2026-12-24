@@ -44,6 +44,10 @@ export interface BotEntry {
   /** Orthogonal facets (manifest `tags`, governed vocabulary). Power the
    *  by-tag views. Editable in the Bot metadata panel. */
   tags?: string[];
+  /** Maturity (manifest `tier`): one of the closed set in
+   *  lib/botTaxonomy.ts (stable, beta, alpha, internal). Read-only — no
+   *  metadata edit writes it. Absent when the manifest declares none. */
+  tier?: string;
   /** Resolved catalog visibility: manifest `enabled` default composed
    *  with the workspace overlay. `false` = hidden from Nexie + the board
    *  picker (but still listed in the Catalog manager to flip back on).
@@ -85,7 +89,7 @@ export interface BotEntry {
   /** Typed routing contract (manifest `invocations:`) — how this bot can be
    *  triggered (forge event, /slash-command, schedule, board) and the
    *  execution mode each path uses. Drives the Integrations picker grouping.
-   *  Empty for orchestrators (Nexie/Evoly) and loose .bot files. */
+   *  Empty for orchestrators (Nexie/Deep Blue) and loose .bot files. */
   invocations?: Invocation[];
   /** Launch-form hints (manifest `launch:` block) — which vars the bot
    *  considers its main inputs vs noise. Purely presentational: the launch

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -257,11 +258,37 @@ func fillVarGaps(dst, src map[string]string) map[string]string {
 // it instead of the PR URL's origin: the only way to reach a GitLab or a
 // Forgejo served under a sub-path. A bot that declares no such var drops it.
 // Stamped before the operator's layers, which keep the last word.
+//
+// The value is the pin in the chokepoint's canonical form — its origin
+// (scheme, folded host, non-default port) followed by its own path — the
+// same base the lane's server-side calls address, never the stored text: a
+// pin with a trailing dot, an explicit :443 or another case names the same
+// forge and reaches the run as that forge's one spelling. A pin with no
+// usable origin is not stamped (the lane's entry refuses its deliveries).
 func withForgeBaseURL(vars map[string]string, cfg webhooks.Config) map[string]string {
-	if base := strings.TrimSpace(cfg.ForgeBaseURL); base != "" {
+	if base, ok := canonicalPinnedForgeBase(cfg.ForgeBaseURL); ok {
 		vars["forge_base_url"] = base
 	}
 	return vars
+}
+
+// canonicalPinnedForgeBase renders a webhook's forge_base_url pin as its
+// canonical origin followed by its own path, without a trailing slash; ok
+// is false for an empty or malformed pin.
+func canonicalPinnedForgeBase(pin string) (string, bool) {
+	pin = strings.TrimSpace(pin)
+	if pin == "" {
+		return "", false
+	}
+	o, err := canonicalForgeBase(pin)
+	if err != nil {
+		return "", false
+	}
+	u, err := url.Parse(pin)
+	if err != nil {
+		return "", false
+	}
+	return o.String() + strings.TrimRight(u.EscapedPath(), "/"), true
 }
 
 // reviewPRVars composes the launch-vars map every forge-specific
@@ -642,9 +669,25 @@ func forgePREventTargets(
 			// trusted default, so both of today's callers are unchanged.
 			Trust:       prov.Trust,
 			ExpectedSHA: prov.ExpectedSHA,
+			// The head every caller proved lives in this repository (an
+			// untrusted head is a fork's, and pushes nothing): the payload's
+			// own source branch, never the vars' source_branch, which the
+			// operator and rule layers above may rewrite.
+			PRHead:        prHeadIfSameRepo(prov.Trust, sourceBranch),
+			DefaultBranch: prov.DefaultBranch,
 		})
 	}
 	return targets
+}
+
+// prHeadIfSameRepo is the push fact a pull-request target carries: its head
+// branch when the provenance is trusted (a same-repository head), none for
+// a fork's.
+func prHeadIfSameRepo(trust store.RunTrust, sourceBranch string) string {
+	if !trust.Trusted() {
+		return ""
+	}
+	return strings.TrimSpace(sourceBranch)
 }
 
 // selectIssueLabeledBot picks the bot for a freshly-labeled issue. Unlike a
@@ -660,15 +703,11 @@ func (s *Server) selectIssueLabeledBot(
 	meta webhookEventMeta,
 	payloadHash, srcIP string,
 ) (string, bool) {
-	botID := cfg.DefaultBotID
-	if implementer := s.roleBots().Implementer; botID == "" && cfg.AllowsBot(implementer) {
-		botID = implementer
-	}
-	if botID == "" {
-		if botID = cfg.SelectBot(); botID == "" {
-			botID = s.roleBots().Reviewer
-		}
-	}
+	roles := s.roleBots()
+	// The election is webhooks.LegacyIssueWinner, the definition the forge
+	// subscription planner shares; checkBotPermitted judges the scope itself
+	// and owns the refusal's delivery row and 403.
+	botID, _ := webhooks.LegacyIssueWinner(cfg, roles.Implementer, roles.Reviewer)
 	return s.checkBotPermitted(ctx, w, cfg, meta, botID, payloadHash, srcIP)
 }
 
@@ -689,19 +728,30 @@ func (s *Server) checkBotPermitted(
 	return botID, true
 }
 
-// gateLabelBotVisibility is the label door's visibility arm (#2676): the
-// shared resolver's verdict, delivered as the family's filtered answer. It
-// records the filtered delivery, writes the 200 body and reports ok=false
-// when the bot is disabled — or when its visibility could not be read: a
-// refused overlay starts nothing, fail closed, the card door's rule.
-func (s *Server) gateLabelBotVisibility(ctx context.Context, w http.ResponseWriter, cfg webhooks.Config, meta webhookEventMeta, botID, payloadHash, srcIP string) bool {
-	visible, err := s.botVisibleForLaunch(ctx, cfg.TenantID, botID)
+// labelBotVisibilityRefusal is the label door's visibility verdict (#2676),
+// split from its writer so the spine router can judge a PER-BOT refusal
+// beside the bots that still launch: "" when the bot is visible and may
+// launch, else the reason — a disabled bot, or a visibility that could not
+// be read (a refused overlay starts nothing, fail closed, the card door's
+// rule).
+func (s *Server) labelBotVisibilityRefusal(ctx context.Context, tenantID, botID string) string {
+	visible, err := s.botVisibleForLaunch(ctx, tenantID, botID)
 	if err == nil && visible {
-		return true
+		return ""
 	}
-	reason := fmt.Sprintf("bot %q is disabled in the catalogue — a label does not start it", botID)
 	if err != nil {
-		reason = fmt.Sprintf("the visibility of bot %q could not be read: %v", botID, err)
+		return fmt.Sprintf("the visibility of bot %q could not be read: %v", botID, err)
+	}
+	return fmt.Sprintf("bot %q is disabled in the catalogue — a label does not start it", botID)
+}
+
+// gateLabelBotVisibility is the legacy writer around
+// labelBotVisibilityRefusal: it records the filtered delivery, writes the
+// 200 body and reports ok=false when the bot must not launch.
+func (s *Server) gateLabelBotVisibility(ctx context.Context, w http.ResponseWriter, cfg webhooks.Config, meta webhookEventMeta, botID, payloadHash, srcIP string) bool {
+	reason := s.labelBotVisibilityRefusal(ctx, cfg.TenantID, botID)
+	if reason == "" {
+		return true
 	}
 	s.recordTerminalWebhookDelivery(ctx, cfg, meta, webhooks.StatusFiltered, payloadHash, srcIP, reason)
 	if s.logger != nil {
@@ -814,6 +864,12 @@ func (s *Server) writeSingleLaunchResult(w http.ResponseWriter, r *http.Request,
 		writeJSONStatus(w, http.StatusOK, map[string]string{
 			"status": webhooks.StatusFiltered, "error": res.Error,
 		})
+	case res.Status == webhooks.StatusCarded:
+		// A carded claim the ROUTER decided: the card is the launch, the
+		// answer names it — the same body the legacy carded writer wrote.
+		writeJSONStatus(w, http.StatusAccepted, map[string]string{
+			"status": "carded", "bot": res.BotID, "card_id": res.CardID,
+		})
 	default:
 		// Floor the code. httpError with 0 reaches WriteHeader(0), which
 		// net/http PANICS on — killing the request goroutine, so the forge
@@ -846,6 +902,10 @@ type launchProvenance struct {
 	// Nil on every lane but the fork gesture's — an untrusted target that
 	// names no author is refused by the gate, never launched unmetered.
 	ForkAuthor *webhooks.ForkAuthorRef
+	// DefaultBranch is the repository's default branch as the verified
+	// payload names it: the branch a push allowance never reaches. Empty
+	// when the payload does not say.
+	DefaultBranch string
 }
 
 // forgeLaunchTarget is one resolved (bot, idempotency key, vars) triple of a
@@ -871,6 +931,15 @@ type forgeLaunchTarget struct {
 	// duplicate of existing, the row that answers it. Never persisted, like
 	// onLaunched; an admission refusal decides no claim and fires none.
 	onClaimDecided func(claimed bool, existing *webhooks.Delivery)
+	// subscriptionID and routedBy are the target's spine attribution
+	// (ADR-172): the forge-bound subscription that claimed the event for
+	// BotID, and the router that decided it (webhooks.RoutingSpine). Both are
+	// empty on a target legacy routed. The tail stamps them on the delivery
+	// row and parks them on its retry target, so every rewrite of the row —
+	// the sweeper's, a manual retry's, a forge redelivery's — writes them
+	// again.
+	subscriptionID string
+	routedBy       string
 	BotID          string
 	IdemKey        string
 	Vars           map[string]string
@@ -890,6 +959,14 @@ type forgeLaunchTarget struct {
 	// per-contributor bound the tail's admission gate meters. Nil on every
 	// lane but the fork gesture's.
 	ForkAuthor *webhooks.ForkAuthorRef
+	// PRHead is the head branch of the same-repository pull request the
+	// verified payload names — the one ref a pr_head bot may push to — and
+	// DefaultBranch the repository's default branch when the payload says
+	// it. Set by the pull-request event builder alone (forgePREventTargets),
+	// from the payload's own fields, never from a launch var; empty on every
+	// other target.
+	PRHead        string
+	DefaultBranch string
 }
 
 // claimDecided reports the tail's claim decision to the target's observer.
@@ -908,6 +985,11 @@ type webhookLaunchResult struct {
 	RunID      string `json:"run_id,omitempty"`
 	DeliveryID string `json:"delivery_id,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// SubscriptionID and CardID carry a spine target's attribution in the
+	// launches array: the forge-bound subscription that claimed the event,
+	// and the card a board target claims (ADR-172 §7).
+	SubscriptionID string `json:"subscription_id,omitempty"`
+	CardID         string `json:"card_id,omitempty"`
 
 	denial     *launchDenial
 	httpStatus int
@@ -920,6 +1002,10 @@ type webhookLaunchResult struct {
 	// run only once the launch returns), or died mid-launch. It is the row's
 	// latest stamp, so a reader can tell the two apart by age.
 	claimedAt time.Time
+	// mayHaveStarted is set on a launch error after which a run may exist
+	// (runview.RunMayHaveStarted): the launch kept its metered slot, and a
+	// caller counting launches keeps its own.
+	mayHaveStarted bool
 }
 
 // duplicateOf fills out as a duplicate of the existing claim row.
@@ -1253,7 +1339,11 @@ func (s *Server) prepareWebhookTarget(
 	// retry and the board branch of dispatchInvocation cross too — the board
 	// branch before it writes any card, since a Ready card is a launch that
 	// never reaches this line.
-	if reason := webhookProvenanceRefusal(cfg, t.Trust, t.ExpectedSHA); reason != "" {
+	reason := webhookProvenanceRefusal(cfg, t.Trust, t.ExpectedSHA)
+	if reason == "" {
+		reason = webhookPinnedRepoRefusal(cfg, t.RepoURL)
+	}
+	if reason != "" {
 		s.recordTerminalWebhookDelivery(ctx, cfg, meta, webhooks.StatusFiltered, payloadHash, srcIP, reason)
 		if s.logger != nil {
 			s.logger.Warn("webhooks: %s/%s %s refused for %s: %s", cfg.Provider, meta.ProjectPath, meta.SubjectID, botID, reason)
@@ -1366,11 +1456,17 @@ func (s *Server) prepareWebhookTarget(
 	delivery := newWebhookDelivery(cfg, meta, webhooks.StatusAccepted, payloadHash, srcIP)
 	delivery.IdempotencyKey = idemKey
 	delivery.BotID = botID
+	// The spine attribution is the target's, on a first claim and on the
+	// take-over of a failed row alike: both write the row whole, so it is
+	// stamped here from the target, never carried from the stored row.
+	delivery.SubscriptionID, delivery.RoutedBy = t.subscriptionID, t.routedBy
 	if t.durableRetry {
 		delivery.RetryTarget = &webhooks.DeferredTarget{
 			BotID: t.BotID, IdemKey: t.IdemKey, Vars: cloneWebhookVars(t.Vars),
 			RepoURL: t.RepoURL, RepoRef: t.RepoRef, Trust: t.Trust, ExpectedSHA: t.ExpectedSHA,
-			ForkAuthor: t.ForkAuthor,
+			ForkAuthor:     t.ForkAuthor,
+			SubscriptionID: t.subscriptionID, RoutedBy: t.routedBy,
+			PRHead: t.PRHead, DefaultBranch: t.DefaultBranch,
 		}
 		delivery.PublicBase = s.publicBaseURL(r)
 	}
@@ -1476,6 +1572,12 @@ func (s *Server) prepareWebhookTarget(
 		// webhook's tenant so the bot's deterministic publish node posts
 		// through the server's live forge client (never a workspace token).
 		vars, minted, verr := s.injectForgePublishVars(ctx, cfg.TenantID, "", botID, vars, r, t.Trust)
+		// A delivery naming no pull request (an issue lane) gets the repo
+		// read grant of its target instead, for a bot declaring a run read:
+		// the repository the webhook verified, never a var.
+		if verr == nil && minted == "" {
+			vars, minted, verr = s.injectRepoGrant(ctx, cfg.TenantID, "", botID, hostOfURL(t.RepoURL), meta.ProjectPath, vars, r, t.Trust)
+		}
 		if verr != nil {
 			// Two refusals reach here: a launch pinning another team's publish
 			// grant (errForgePublishGrantTenant) — the run would carry a
@@ -1562,6 +1664,7 @@ func (s *Server) prepareWebhookTarget(
 			}
 			out.Status = webhooks.StatusLaunchError
 			out.Error = fmt.Sprintf("launch failed: %v", lerr)
+			out.mayHaveStarted = runview.RunMayHaveStarted(lerr)
 			out.DeliveryID = delivery.ID
 			out.attempts = delivery.Attempts
 			out.httpStatus = http.StatusBadGateway
@@ -1677,6 +1780,51 @@ func webhookProvenanceRefusal(cfg webhooks.Config, trust store.RunTrust, expecte
 		return forkLaneNoPoolRefusal
 	}
 	return ""
+}
+
+// webhookPinnedRepoRefusal answers why a launch on a webhook with a pinned
+// forge_base_url must not clone repoURL ("" when it may): the clone URL a
+// payload names is as attacker-written as its PR URL, so on a pinned webhook
+// its exact origin (scheme, host, port) must be the pin's. An unpinned
+// webhook, or a target naming no clone URL, is not this check's concern.
+// Every launch path crosses it next to webhookProvenanceRefusal: the launch
+// tail, the board branch of dispatchInvocation, the lane card writer and the
+// durable retry.
+func webhookPinnedRepoRefusal(cfg webhooks.Config, repoURL string) string {
+	pin := strings.TrimSpace(cfg.ForgeBaseURL)
+	repoURL = strings.TrimSpace(repoURL)
+	if pin == "" || repoURL == "" {
+		return ""
+	}
+	want, err := canonicalForgeBase(pin)
+	if err != nil {
+		return "webhook forge_base_url is malformed"
+	}
+	got, err := canonicalForgeBase(repoURL)
+	if err != nil {
+		return "payload clone URL has no usable forge origin"
+	}
+	if got != want {
+		return fmt.Sprintf("payload clone URL origin %s is not the webhook's pinned forge %s", got, want)
+	}
+	return ""
+}
+
+// webhookPinnedSubjectRefusal answers why a delivery on a webhook with a
+// pinned forge_base_url must be refused at its lane's entry ("" when it may
+// proceed): the payload's own URL of its subject (what) must name the
+// pinned host, the rule every lane resolving a credential applies through
+// pinnedForgeBase. An unpinned webhook is not this check's concern.
+func webhookPinnedSubjectRefusal(cfg webhooks.Config, subjectURL, what string) string {
+	if strings.TrimSpace(cfg.ForgeBaseURL) == "" {
+		return ""
+	}
+	payload, err := canonicalForgeBase(subjectURL)
+	if err != nil {
+		return what + " URL has no usable forge host"
+	}
+	_, refusal := pinnedForgeBase(cfg.ForgeBaseURL, payload, what)
+	return refusal
 }
 
 // forkLanePoolFor is the pool a webhook launch names for its run: the

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/SocialGouv/iterion/main/docs/references/iterion-author.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/iterion-cloud/iterion/main/docs/references/iterion-author.schema.json
 # Every declaration kind, every node kind, every block, every header and
 # entry shape the author schema knows, in one profile-2 document. A
 # fixture of the schema, not a program: nothing here compiles.
@@ -199,6 +199,10 @@ nodes:
       script_bytes: 524288
       result_bytes: 2097152
       tool_result_bytes: 131072
+      subagents_tokens: 200000
+      subagents_tokens_per_agent: 50000
+      subagents_concurrent: 2
+      subagents_steps_per_agent: 10
     permission: ask
     allow: ["Read(**)"]
     ask: ["Bash(git *)"]
@@ -414,6 +418,7 @@ workflow:
   loop_budget_guard: on
   repo_devbox: off
   workspace_checkpoint: on
+  workspace_tracking: off
   permission: deny
   allow: ["Read(**)"]
   ask: ["Edit(**)"]

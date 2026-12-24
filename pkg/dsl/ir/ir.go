@@ -53,9 +53,16 @@ type Workflow struct {
 	// Contracts are the unit's `contract` declarations by name, each bound
 	// to this program (ADR-099); Contract is the one the workflow names by
 	// `contract:` (nil = none).
-	Contracts      map[string]*PublicContract
-	Contract       *PublicContract
-	Worktree       string // "auto" runs in a per-run git worktree; "" or "none" runs in-place
+	Contracts map[string]*PublicContract
+	Contract  *PublicContract
+	Worktree  string // "auto" runs in a per-run git worktree; "" or "none" runs in-place
+
+	// WorktreeDeclared reports that the workflow wrote its own `worktree:`
+	// field; false means Worktree holds the auto default. A workflow that
+	// declares `worktree: auto` commits its work in stride, which the
+	// runner banks to the forge (DeclaresWorktreeAuto).
+	WorktreeDeclared bool
+
 	Compress       string // compress output-compression mode: on|ultra|off ("" = unset)
 	AutoMemory     string // backend auto-memory (MEMORY.md) switch: on|off ("" = unset → off)
 	AmbientContext string // ambient context default for agent/judge nodes: none|workspace|operator|all ("" = unset)
@@ -73,6 +80,11 @@ type Workflow struct {
 	// judge nodes inherit field by field (ResolveCodemodeBounds). nil = none
 	// declared, which leaves every field to scripthost.DefaultLimits.
 	CodemodeBounds *CodemodeBounds
+	// CodemodeSubagents is the workflow-level DEFAULT sub-agent reserve its
+	// agent and judge nodes inherit field by field
+	// (ResolveCodemodeSubagents). nil = none declared: the agent tool stays
+	// withheld from every node's scripts that declares none of its own.
+	CodemodeSubagents *CodemodeSubagents
 	// LoopBudgetGuard switches the back-edge affordability guard — the
 	// refusal to start a loop iteration the budget cannot fund: on|off
 	// ("" = unset → ITERION_LOOP_BUDGET_GUARD → on).
@@ -90,6 +102,7 @@ type Workflow struct {
 	// net would hold nothing, and it writes a branch to a repository the
 	// operator may only have meant to read.
 	WorkspaceCheckpoint string
+	WorkspaceTracking   string       // workspace captures of an in-place run: on|off ("" = unset → ITERION_WORKSPACE_TRACK → on)
 	Permission          string       // permission gate mode: off|ask|deny ("" = unset → off)
 	PermissionAllow     []string     // allow rules (Claude-Code `Tool(pattern)` syntax, e.g. "Bash(go test:*)")
 	PermissionAsk       []string     // ask rules
@@ -317,7 +330,11 @@ type AgentNode struct {
 	// is a seam that rots untested. One line adds it back the day a reader
 	// holds an LLMNode rather than the node.
 	CodemodeBounds *CodemodeBounds
-	Permission     string // permission gate mode override: off|ask|deny ("" = inherit workflow)
+	// CodemodeSubagents is this node's declared sub-agent reserve; nil
+	// inherits the workflow's, field by field. Arming it is what makes the
+	// agent tool callable from this node's programs (CM-13).
+	CodemodeSubagents *CodemodeSubagents
+	Permission        string // permission gate mode override: off|ask|deny ("" = inherit workflow)
 	// PermissionAllow/Ask/Deny are the node's own permission rule lists.
 	// A non-empty list REPLACES the workflow list of the SAME kind; an
 	// empty one inherits it. Read through EffectivePermissionRules —
@@ -369,7 +386,11 @@ type JudgeNode struct {
 	// workflow's, field by field. Clamped to scripthost.Ceiling in the
 	// parent at spawn, with C347 at compile where a value is above it.
 	CodemodeBounds *CodemodeBounds
-	Permission     string // permission gate mode override: off|ask|deny ("" = inherit workflow)
+	// CodemodeSubagents is this node's declared sub-agent reserve; nil
+	// inherits the workflow's, field by field. Arming it is what makes the
+	// agent tool callable from this node's programs (CM-13).
+	CodemodeSubagents *CodemodeSubagents
+	Permission        string // permission gate mode override: off|ask|deny ("" = inherit workflow)
 	// PermissionAllow/Ask/Deny are the node's own permission rule lists.
 	// A non-empty list REPLACES the workflow list of the SAME kind; an
 	// empty one inherits it. Read through EffectivePermissionRules —
@@ -1592,6 +1613,52 @@ func (s *Secret) IsFile() bool {
 // is not written there.
 func (s *Secret) HasInlineValue() bool {
 	return s != nil && strings.TrimSpace(s.Value) != ""
+}
+
+// RequiredSecretNames returns, sorted, the declared secret names that MUST
+// resolve to a non-empty value for a run to proceed: non-`optional` and with
+// no inline `value:` (an inline value is materialised by the run, never
+// resolved from the store). Both launch-time required-secret gates (the cloud
+// publisher's and the local executor's) and the bot setup read model read
+// this one definition. Nil-safe.
+func (w *Workflow) RequiredSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
+}
+
+// OptionalSecretNames is RequiredSecretNames' complement among the declared
+// secrets a launch must be given: the `optional: true` ones without an inline
+// value, sorted. A run starts without them, but the steps that read one skip
+// or degrade, so a setup view names them rather than reading "no secret".
+func (w *Workflow) OptionalSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || !s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Grants reports whether the secret may reach sink: every sink when the

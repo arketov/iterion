@@ -14,6 +14,7 @@ import (
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/sandbox"
 	"github.com/arketov/iterion/pkg/scripthost"
+	"github.com/arketov/iterion/pkg/secrets"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/arketov/iterion/pkg/workspacetrack"
 )
@@ -62,6 +63,10 @@ type SharedSandbox struct {
 	// the parent's credential admission read it: an adopted child's own
 	// admission judges its nodes on the same mount (ADR-161 decision 4).
 	CredentialHome credroute.SandboxHomeState
+	// GitPush is the push allowance of the run that owns the sandbox: its
+	// git gateway enforces it for every git command in the container, so a
+	// child whose own allowance is not within it is refused adoption.
+	GitPush secrets.GitPushAllowance
 }
 
 // WithSharedSandbox makes the engine execute every node in the given
@@ -150,7 +155,7 @@ func WithRepoDevbox(mode string) EngineOption {
 // WithSandboxDefaultImage sets the image ref used as fallback when
 // `sandbox: auto` is active but no .devcontainer/devcontainer.json is
 // found. Empty string lets the runtime pick the built-in default
-// (`ghcr.io/socialgouv/iterion-sandbox-slim:<iterion-version>`).
+// (`ghcr.io/iterion-cloud/iterion-sandbox-slim:<iterion-version>`).
 func WithSandboxDefaultImage(ref string) EngineOption {
 	return func(e *Engine) { e.sandboxDefaultImage = ref }
 }
@@ -281,6 +286,12 @@ func WithParallelSaveWindow(d time.Duration) EngineOption {
 //
 // nil disables workspace versioning (worktree runs keep using the
 // per-node git snapshots).
+//
+// A tracker is access to the store's snapshots, not the decision to capture:
+// callers attach it whenever they have a local store, and New drops it when
+// the workflow's `workspace_tracking`, or ITERION_WORKSPACE_TRACK for a
+// workflow that declares none, switches the captures off (see
+// WorkspaceTrackingEnabled).
 func WithWorkspaceTracker(t workspacetrack.Tracker) EngineOption {
 	return func(e *Engine) { e.workspaceTracker = t }
 }
@@ -719,6 +730,37 @@ func WithOnResumeAdmitted(fn func()) EngineOption {
 	return func(e *Engine) { e.onResumeAdmitted = fn }
 }
 
+// WithResumeClaimGuard hands every resume claim a check of the run document
+// it is about to claim from, called once per claim attempt before any write
+// of the claim — after the supersession check, on every claim road (a quota
+// or handoff restatement, a correction entry, a plain or queued-attempt
+// claim). An error refuses the claim with nothing written: the engine returns
+// it wrapped, and records no status for it. A guard also makes the pause path
+// claim first (claimsFirst), so no write of that path moves the run to a
+// status the guard did not see. Not propagated to a subbot child's engine.
+// The cloud runner passes its capacity guard (store.ErrCapacityPlaceLost,
+// store.ErrCapacityLedgerUnavailable).
+func WithResumeClaimGuard(guard func(ctx context.Context, run *store.Run) error) EngineOption {
+	return func(e *Engine) { e.resumeClaimGuard = guard }
+}
+
+// WithOnResumablePark calls fn after EACH write of failed_resumable the
+// engine makes on its own run — a node's failure, a resumable `fail` node,
+// an interruption, a timeout, the setup phase, a sandbox start, the budget
+// preflight, a resume whose pause handoff did not complete, a failed
+// restoration of child resources, the failed re-invocation of a denied tool
+// approval, the stop of a prepared run — with the code it wrote and the
+// error it returns for that park:
+// the error its caller will read, sentinels included (a deliberate failure, a
+// trust refusal), or nil where that error carries nothing beyond the code. A
+// caller that holds places for the run past the engine's return reads them to
+// start that hold at the park itself, not after its own post-engine steps.
+// TestEveryEngineParkFiresTheHook inventories the park's writers from the
+// store's source and keeps a new one from skipping the hook.
+func WithOnResumablePark(fn func(ctx context.Context, code store.FailureCode, returned error)) EngineOption {
+	return func(e *Engine) { e.onResumablePark = fn }
+}
+
 // WithQueuedAttempt makes the resume claim of a queued run the claim of one
 // attempt: the one queued no later than publishedAt, the publication of the
 // delivery this engine executes. A run queued again after it — a cancel, then
@@ -740,14 +782,12 @@ func WithResumeReceiptID(id string) EngineOption {
 	return func(e *Engine) { e.resumeReceiptID = id }
 }
 
-// WithArtifactContractsPrevalidated avoids re-running the contract-only gate
-// when an in-process launch authority has just validated the same immutable
-// artifact set synchronously. Under enforce, exact checkpoint bodies are still
-// loaded and identity-checked by Resume because they are required to rebuild
-// execution state; legacy/report retain their compatibility behavior. Do not
-// carry this option across a process or queue boundary.
-func WithArtifactContractsPrevalidated(prevalidated bool) EngineOption {
-	return func(e *Engine) { e.artifactContractsChecked = prevalidated }
+// WithResumeCause names why the trigger resumes the run (ADR-184): a
+// capacity retry, a recovery after a lost runner, an operator resume of a
+// run the claim finds queued. It wins over the cause the claim path knows
+// (an answer, a failure), keeping that path's gate; "" leaves the path's own.
+func WithResumeCause(kind store.AttemptCauseKind) EngineOption {
+	return func(e *Engine) { e.resumeCause = kind }
 }
 
 // WithArtifactResumePreflight reuses the immutable artifact bodies loaded by

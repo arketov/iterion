@@ -1,8 +1,4 @@
-import {
-  type NativeBoard,
-  type NativeIssue,
-} from "@/api/native";
-import { LaunchFailureDetails } from "@/components/shared/LaunchFailureDetails";
+import { type NativeBoard } from "@/api/native";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Combobox } from "@/components/ui/Combobox";
 import { Input } from "@/components/ui/Input";
@@ -11,12 +7,9 @@ import { Select } from "@/components/ui/Select";
 import { TagInput } from "@/components/ui/TagInput";
 
 import { Field } from "./Field";
-import { LastRunSection } from "./LastRunSection";
-import { PullRequestsSection } from "./PullRequestsSection";
 
 interface TicketTabProps {
   board: NativeBoard;
-  initial: NativeIssue | null;
   title: string;
   setTitle: (v: string) => void;
   body: string;
@@ -32,15 +25,14 @@ interface TicketTabProps {
   allAssignees: string[];
   fields: Record<string, string>;
   setFields: (v: Record<string, string>) => void;
-  // Pre-built repo-first scoping picker/note; IssueModal owns the state
-  // (uses useActiveRepo + issue.external) and passes down a ready node.
+  // Pre-built repo-first scoping picker; IssueModal owns the state
+  // (uses useActiveRepo) and passes down a ready node.
   // Undefined outside cloud mode (or with zero connected repos).
   repositoryField?: React.ReactNode;
 }
 
 export function TicketTab({
   board,
-  initial,
   title,
   setTitle,
   body,
@@ -86,7 +78,6 @@ export function TicketTab({
             value={state}
             onChange={(e) => setState(e.target.value)}
             size="md"
-            disabled={!!initial /* edits go through transition for the audit log */}
           >
             {board.states.map((s) => (
               <option key={s.name} value={s.name}>
@@ -94,11 +85,6 @@ export function TicketTab({
               </option>
             ))}
           </Select>
-          {initial && (
-            <p className="text-xs text-fg-muted mt-1">
-              Drag the card to move between states.
-            </p>
-          )}
         </Field>
         <Field
           label="Priority"
@@ -137,37 +123,6 @@ export function TicketTab({
       </div>
 
       {repositoryField}
-
-      {initial && (initial.launch_failures?.length ?? 0) > 0 && (
-        <div
-          className="rounded border border-danger/40 bg-danger-soft p-2 space-y-2"
-          data-testid="launch-failures-section"
-        >
-          <div className="text-micro uppercase tracking-wide text-danger-fg">
-            Did not start
-          </div>
-          {[...initial.launch_failures!].reverse().map((f, i) => (
-            <div
-              key={`${f.at}-${f.run_id ?? ""}`}
-              className={i > 0 ? "border-t border-danger/20 pt-2" : undefined}
-            >
-              <LaunchFailureDetails failure={f} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {initial &&
-        (initial.runs?.length || initial.last_run_id || initial.last_workdir) && (
-          <LastRunSection
-            runID={initial.last_run_id}
-            workdir={initial.last_workdir}
-            runs={initial.runs}
-            issueID={initial.id}
-          />
-        )}
-
-      {initial && <PullRequestsSection issue={initial} />}
 
       {(board.fields ?? []).map((f) => (
         <Field key={f.name} label={(f.display ?? f.name) + ` (${f.type})`}>

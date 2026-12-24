@@ -2,10 +2,13 @@
 // together: data (useBoardData), filters + saved views (useBoardFilters →
 // BoardFilterBar), dispatcher overlay (useDispatcherPoll), per-column
 // derivations (useBoardColumns/useSwimlanes), selection + drag-drop + undo,
-// column management (useColumnManagement → ColumnDialogHost), issue CRUD
-// (useIssueActions → IssueModalHost), bulk actions and keyboard shortcuts.
+// column management (useColumnManagement → ColumnDialogHost), issue creation
+// and deletion (useIssueActions → IssueModalHost), the task panel that shows
+// and edits an existing issue (taskPanel/, opened by the `issue` URL
+// parameter), bulk actions and keyboard shortcuts.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 
 import { cancelIssue } from "@/api/dispatcher";
@@ -14,7 +17,9 @@ import { resumeRun } from "@/api/runs";
 import DispatcherControlBar from "@/components/shared/DispatcherControlBar";
 import TrackerErrorBanner from "@/components/shared/TrackerErrorBanner";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
+import ColumnLimitControl from "@/components/Dispatcher/ColumnLimitControl";
 import SettingsDrawer from "@/components/Dispatcher/SettingsDrawer";
+import { refreshDispatcherConfig } from "@/components/Dispatcher/useQuickLimit";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { useBoardKeyboard } from "@/hooks/useBoardKeyboard";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -31,6 +36,7 @@ import { ColumnDialogHost } from "./board/ColumnDialogHost";
 import { EmptyBoard } from "./board/EmptyBoard";
 import { EmptyBoardBanner } from "./board/EmptyBoardBanner";
 import { IssueModalHost } from "./board/IssueModalHost";
+import type { NativeIssue, NativeState } from "@/api/native";
 import { isDispatchable } from "./board/boardSort";
 import { useBoardBulkActions } from "./board/useBoardBulkActions";
 import { useBoardColumns } from "./board/useBoardColumns";
@@ -43,21 +49,61 @@ import { useDispatcherPoll } from "./board/useDispatcherPoll";
 import { useIssueActions } from "./board/useIssueActions";
 import { useSwimlanes } from "./board/useSwimlanes";
 import { useTabBadge } from "./board/useTabBadge";
+import { sameIssueRef } from "./taskPanel/Relations";
+import TaskPanel from "./taskPanel/TaskPanel";
+import type { UnavailableReason } from "./taskPanel/useTaskPanelIssue";
 import {
   useTransitionHistory,
   useUndoKeyboardShortcut,
 } from "./board/useUndoTransitions";
+import {
+  WEEEK_PAGE_PATH,
+  WeeekReadingContext,
+  WeeekStatusChip,
+  readingOf,
+} from "./weeek/boardEntry";
+import { weeekStatus } from "./weeek/statusStore";
+import { useWeeekAccess, useWeeekStatus } from "./weeek/useWeeekStatus";
+
+/** The limit chip of a column's header; the control itself knows whether the
+ *  column has one. */
+function renderColumnLimit(state: NativeState) {
+  return (
+    <ColumnLimitControl
+      name={state.name}
+      label={state.display ?? state.name}
+      eligible={!!state.eligible}
+    />
+  );
+}
 
 export default function BoardView() {
   const [, setLocation] = useLocation();
   const search = useSearch();
-  const focusFromUrl = useMemo(() => {
-    return new URLSearchParams(search).get("focus");
+  const { focusFromUrl, issueParam } = useMemo(() => {
+    const p = new URLSearchParams(search);
+    return { focusFromUrl: p.get("focus"), issueParam: p.get("issue") };
   }, [search]);
+  // The address is the ONE source of "which issue is open" (FT-7): every change
+  // of its parameters replaces the history entry (Back leaves the page, it does
+  // not close the panel) and keeps the parameters it does not own.
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const updateParams = useCallback(
+    (mutate: (p: URLSearchParams) => void) => {
+      const next = new URLSearchParams(searchRef.current);
+      mutate(next);
+      const qs = next.toString();
+      searchRef.current = qs;
+      setLocation(`/board${qs ? `?${qs}` : ""}`, { replace: true });
+    },
+    [setLocation],
+  );
 
   const { board, issues, setIssues, loading, error, setError, refresh, forceRefresh } =
     useBoardData();
 
+  const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -185,19 +231,116 @@ export default function BoardView() {
     onCardDragStart,
   } = useBoardSelection({ filteredIssues, flatIssueIds, byState });
 
+  // ----- the task panel ----------------------------------------------------
+  // The panel shows the issue the `issue` parameter names (a full id, a bare
+  // uuid or a prefix; the studio writes the full id). It is mounted only once
+  // the board is loaded and not empty; until then the parameter is not touched.
+  const panelOpen = !!issueParam && !!board && issues.length > 0;
+  const panelSeed: NativeIssue | null = useMemo(
+    () => (issueParam ? (issues.find((i) => sameIssueRef(issueParam, i.id)) ?? null) : null),
+    [issueParam, issues],
+  );
+  const [panelFocusRequest, setPanelFocusRequest] = useState(0);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [reloadSignal, setReloadSignal] = useState(0);
+  const boardAreaRef = useRef<HTMLDivElement | null>(null);
+  const lastParamRef = useRef<string | null>(null);
+
+  const openPanel = useCallback(
+    (id: string, opts?: { focusPanel?: boolean }) => {
+      if (opts?.focusPanel) setPanelFocusRequest((n) => n + 1);
+      updateParams((p) => p.set("issue", id));
+    },
+    [updateParams],
+  );
+
+  // After closing, the focus goes back to the title button of the card the
+  // panel showed when the board still has it, else to the board area.
+  const focusCardOf = useCallback((id: string | null) => {
+    window.setTimeout(() => {
+      if (id) {
+        const cards = document.querySelectorAll<HTMLElement>("[data-issue-card]");
+        for (const card of cards) {
+          if (card.dataset.issueId === id) {
+            const title = card.querySelector<HTMLElement>("[data-issue-title]");
+            if (title) {
+              title.focus();
+              return;
+            }
+          }
+        }
+      }
+      boardAreaRef.current?.focus();
+    }, 0);
+  }, []);
+
+  const closePanel = useCallback(() => {
+    const shown = issueParam ? issues.find((i) => sameIssueRef(issueParam, i.id)) : null;
+    lastParamRef.current = null;
+    setPanelFocusRequest(0);
+    updateParams((p) => p.delete("issue"));
+    focusCardOf(shown?.id ?? null);
+  }, [issueParam, issues, updateParams, focusCardOf]);
+
+  // The panel found the issue under its full id: the address is rewritten, and
+  // that rewrite is not a navigation (it must not redo the selection).
+  const onPanelResolved = useCallback(
+    (fullId: string) => {
+      lastParamRef.current = fullId;
+      updateParams((p) => p.set("issue", fullId));
+    },
+    [updateParams],
+  );
+
+  // An address that names no issue (404) or several (400): the board without a
+  // panel, the parameter removed, and a message in the board's error banner.
+  const onPanelUnavailable = useCallback(
+    (reason: UnavailableReason, requested: string) => {
+      lastParamRef.current = null;
+      setPanelFocusRequest(0);
+      updateParams((p) => p.delete("issue"));
+      setError(
+        reason === "not_found"
+          ? `Issue ${requested} does not exist`
+          : `Issue id ${requested} matches more than one issue`,
+      );
+    },
+    [updateParams, setError],
+  );
+
+  // Opening or switching the issue in the panel — a click, ↑/↓, a link, the
+  // address — makes it the ONLY selected card when the board shows it, and
+  // clears the selection when the filters hide it (else Delete or ←/→ would
+  // act on another card while the panel shows this one). Runs once per new
+  // value of the parameter. An address that also carries `focus` selects the
+  // card of `focus` instead (the effect below), so the issue does not.
+  useEffect(() => {
+    if (!issueParam) {
+      lastParamRef.current = null;
+      return;
+    }
+    if (!board) return;
+    if (lastParamRef.current === issueParam) return;
+    lastParamRef.current = issueParam;
+    if (focusFromUrl && issues.some((i) => i.id === focusFromUrl)) return;
+    const match = issues.find((i) => sameIssueRef(issueParam, i.id));
+    setSingleSelection(match && flatIssueIds.includes(match.id) ? match.id : null);
+  }, [issueParam, focusFromUrl, board, issues, flatIssueIds, setSingleSelection]);
+
   // Apply the ?focus=<issueID> deep-link from the Dispatcher view's
   // retry-queue rows. Runs once after issues load so the auto-selected
-  // card is actually present in state. Self-clears the param so a hard
-  // reload doesn't re-focus on an issue the user has since moved on
-  // from.
+  // card is actually present in state. It removes ONLY `focus` from the
+  // address (the `issue` parameter stays) so a hard reload doesn't re-focus
+  // on an issue the user has since moved on from. With both parameters the
+  // issue opens and the card of `focus` is the selected one.
   useEffect(() => {
     if (!focusFromUrl) return;
     if (issues.length === 0) return;
     const match = issues.find((i) => i.id === focusFromUrl);
     if (!match) return;
     setSingleSelection(match.id);
-    setLocation("/board", { replace: true });
-  }, [focusFromUrl, issues, setLocation, setSingleSelection]);
+    updateParams((p) => p.delete("focus"));
+  }, [focusFromUrl, issues, updateParams, setSingleSelection]);
 
   // Mirror eligible-state counts into the browser tab title so a pinned
   // board surfaces new ready/in-progress work without focusing the tab.
@@ -208,17 +351,51 @@ export default function BoardView() {
   // ref from the undo handler is what breaks the dragDrop↔undo cycle.
   const { recordTransition, historyRef } = useTransitionHistory();
 
+  const panelMatches = useCallback(
+    (id: string) => !!issueParam && sameIssueRef(issueParam, id),
+    [issueParam],
+  );
   const { onDrop, onColumnDrop } = useBoardDragDrop({
     setIssues,
     setError,
     recordTransition,
+    // A transition of the issue the panel shows: the panel re-reads it.
+    onTransitioned: (id) => {
+      if (panelMatches(id)) setReloadSignal((n) => n + 1);
+    },
   });
 
-  // Issue-modal glue: create/edit state + the CRUD handlers.
-  const { creating, setCreating, editing, setEditing, onCreate, onSave, onDelete } =
-    useIssueActions({ refresh, setError, confirm, setSelectedIds, setAnchorId });
+  // A deletion made in this tab closes the panel that showed the issue.
+  const onIssueDeleted = useCallback(
+    (id: string) => {
+      if (!panelMatches(id)) return;
+      lastParamRef.current = null;
+      setPanelFocusRequest(0);
+      updateParams((p) => p.delete("issue"));
+      focusCardOf(null);
+    },
+    [panelMatches, updateParams, focusCardOf],
+  );
 
-  const modalOpen = creating || editing !== null || helpOpen || settingsOpen;
+  // "New issue" state + create and delete.
+  const {
+    creating,
+    setCreating,
+    createState,
+    openCreateIn,
+    onCreate,
+    deleteWithConfirm,
+    onDelete,
+  } = useIssueActions({
+    refresh,
+    setError,
+    confirm,
+    setSelectedIds,
+    setAnchorId,
+    onDeleted: onIssueDeleted,
+  });
+
+  const modalOpen = creating || helpOpen || settingsOpen;
   useUndoKeyboardShortcut({ historyRef, onDrop, modalOpen });
 
   // The staging/dispatch lane: the first eligible, non-terminal state
@@ -261,6 +438,7 @@ export default function BoardView() {
     addToast,
     confirm,
     setLocation,
+    onDeleted: onIssueDeleted,
   });
 
   useBoardKeyboard({
@@ -268,27 +446,56 @@ export default function BoardView() {
     byState,
     selectedId: anchorId,
     modalOpen,
-    onSelect: setSingleSelection,
+    panelOpen,
+    onClosePanel: closePanel,
+    // ↑/↓ select the neighbour; an open panel follows it (focus stays on the
+    // board). null (Esc) only clears the selection.
+    onSelect: (id) => {
+      setSingleSelection(id);
+      if (id && panelOpen) openPanel(id);
+    },
     onToggleSelect: toggleSelection,
     onSelectAllVisible: selectAllVisible,
     onCreate: () => setCreating(true),
+    // Enter / e: the selected (anchor) issue in the panel, focus on the panel.
     onEdit: (id) => {
       const iss = issues.find((i) => i.id === id);
-      if (iss) setEditing(iss);
+      if (iss) openPanel(iss.id, { focusPanel: true });
     },
     onDelete: (id) => void onDelete(id),
     onTransition: (id, toState) => void onDrop(id, toState),
     onShowHelp: () => setHelpOpen((v) => !v),
   });
 
+  // The one shared reading of the WEEEK binding state (the sync page polls the
+  // same store): read once when the board opens and again on "Refresh", never
+  // polled here. The header chip, the card badges and the card window's
+  // section all derive from it, so they never multiply requests.
+  const weeekAccess = useWeeekAccess();
+  const weeekSnap = useWeeekStatus(weeekAccess.key, { poll: false });
+  const weeekReading = useMemo(
+    () => readingOf(weeekSnap, weeekAccess.key),
+    [weeekSnap, weeekAccess.key],
+  );
+
   useHeaderSlot({
-    left: <span className="text-xs font-medium text-fg-default">Board</span>,
+    left: (
+      <span className="flex items-center gap-2">
+        <span className="text-xs font-medium text-fg-default">Board</span>
+        <WeeekStatusChip snap={weeekSnap} keyOfBinding={weeekAccess.key} />
+      </span>
+    ),
     right: board ? (
       <BoardHeaderActions
         onManageLabels={() => setLocation("/board/labels")}
         onManageFields={() => setLocation("/board/fields")}
+        onWeeekSync={() => setLocation(WEEEK_PAGE_PATH)}
         onAddColumn={columns.openAddColumn}
-        onRefresh={() => void forceRefresh()}
+        onRefresh={() => {
+          void forceRefresh();
+          setRefreshSignal((n) => n + 1);
+          void weeekStatus.read();
+        }}
         onNewIssue={() => setCreating(true)}
       />
     ) : null,
@@ -302,14 +509,27 @@ export default function BoardView() {
   }
 
   return (
-    <div className="h-full min-h-0 w-full min-w-0 flex flex-col overflow-clip">
+    <WeeekReadingContext.Provider value={weeekReading}>
+    <div className="h-full min-h-0 w-full min-w-0 flex overflow-clip">
+      {/* Everything the page shows narrows beside the panel — the dispatcher
+          bar, warnings, filters, selection bar and columns; the columns that
+          no longer fit scroll horizontally as before. */}
+      <div
+        ref={boardAreaRef}
+        tabIndex={-1}
+        data-board-area
+        className="h-full min-h-0 min-w-0 flex-1 flex flex-col overflow-clip outline-none"
+      >
       {dispatcherEnabled && (
         <DispatcherControlBar onOpenSettings={() => setSettingsOpen(true)} />
       )}
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onSaved={() => void refresh()}
+        onSaved={() => {
+          void refresh();
+          void refreshDispatcherConfig(queryClient);
+        }}
       />
 
       {error && <InlineBanner tone="danger">{error}</InlineBanner>}
@@ -369,10 +589,14 @@ export default function BoardView() {
         dispatcherPaused={dispatcherPaused}
         activeLabels={filters.labelFilter}
         columns={columns}
+        renderColumnLimit={dispatcherEnabled ? renderColumnLimit : undefined}
+        onCreateInColumn={openCreateIn}
         onColumnDrop={onColumnDrop}
         onCardClick={onCardClick}
         onCardDragStart={onCardDragStart}
-        onOpenCard={setEditing}
+        // A card opened by a click, a double click or its title: shown in the
+        // panel (a click on the issue already shown changes nothing).
+        onOpenCard={(iss) => openPanel(iss.id)}
         onSelectColumn={selectColumn}
         onLabelToggle={filters.onLabelToggle}
         onCancelRun={onCancelRun}
@@ -382,27 +606,50 @@ export default function BoardView() {
         onClearSelection={() => setSingleSelection(null)}
       />
 
+      </div>
+
+      {panelOpen && issueParam && (
+        <TaskPanel
+          issueId={issueParam}
+          seed={panelSeed}
+          board={board}
+          boardIssues={issues}
+          allAssignees={allAssignees}
+          focusRequest={panelFocusRequest}
+          refreshSignal={refreshSignal}
+          reloadSignal={reloadSignal}
+          onClose={closePanel}
+          onResolved={onPanelResolved}
+          onUnavailable={onPanelUnavailable}
+          onOpenIssue={(id) => openPanel(id, { focusPanel: true })}
+          onIssueWritten={(iss) =>
+            setIssues((cur) => cur.map((i) => (i.id === iss.id ? iss : i)))
+          }
+          onStaleWriteFailed={(message) => setError(message)}
+          transition={(id, to, reportError) => onDrop(id, to, { reportError })}
+          dispatchIssue={async (id, reportError) => {
+            const ok = await onDrop(id, dispatchState, { reportError });
+            if (ok) {
+              addToast(dispatcherEnabled ? "Dispatched 1 issue" : "Staged 1 issue", "success");
+            }
+            return ok;
+          }}
+          deleteIssue={deleteWithConfirm}
+        />
+      )}
+
       <IssueModalHost
         board={board}
         creating={creating}
-        editing={editing}
+        createState={createState}
         allAssignees={allAssignees}
         onCreate={onCreate}
-        onSave={onSave}
         onCloseCreate={() => setCreating(false)}
-        onCloseEdit={() => setEditing(null)}
-        onDelete={(id) => void onDelete(id)}
-        onDispatch={(id) => {
-          void onDrop(id, dispatchState);
-          addToast(
-            dispatcherEnabled ? "Dispatched 1 issue" : "Staged 1 issue",
-            "success",
-          );
-        }}
       />
       <ColumnDialogHost board={board} columns={columns} />
       {confirmDialog}
       {helpOpen && <BoardKeyboardHelp onClose={() => setHelpOpen(false)} />}
     </div>
+    </WeeekReadingContext.Provider>
   );
 }

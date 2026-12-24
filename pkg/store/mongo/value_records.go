@@ -47,7 +47,10 @@ func (s *Store) valueWriteFormat(ctx context.Context, id string) (store.ValueFor
 
 // withValueRecordWrite serializes publication against birth/delete with a real
 // parent write. The callback contains only Mongo operations and may be retried;
-// external uploads and user codecs must already have completed.
+// external uploads and user codecs must already have completed. The parent
+// write's deletion clause is the one its read in the same transaction decided
+// (runDeletionClause), and the callback's own writes of the run record take
+// it too (notDeletedAfterRead).
 func (s *Store) withValueRecordWrite(ctx context.Context, id string, apply func(context.Context, store.ValueFormat, *store.Run) error) error {
 	original, err := store.ValueFormatForWrite(ctx, id)
 	if err != nil {
@@ -59,7 +62,7 @@ func (s *Store) withValueRecordWrite(ctx context.Context, id string, apply func(
 	}
 	defer sess.EndSession(ctx)
 	_, err = sess.WithTransaction(ctx, func(sc context.Context) (any, error) {
-		p, err := s.valueParent(sc, id)
+		p, deletion, err := s.readRunFormatParentShown(sc, id)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +87,7 @@ func (s *Store) withValueRecordWrite(ctx context.Context, id string, apply func(
 				return nil, err
 			}
 		} else {
-			filter := notDeleted(withTenantFilter(sc, bson.M{"_id": id, "$and": bson.A{valueFormatPredicate(original), correctionVersionFilter(p.CASVersion)}}))
+			filter := withRunDeletionClause(withTenantFilter(sc, bson.M{"_id": id, "$and": bson.A{valueFormatPredicate(original), correctionVersionFilter(p.CASVersion)}}), deletion)
 			changed, err := s.runs.UpdateOne(sc, filter, versionRunUpdate(bson.M{"$set": bson.M{"updated_at": time.Now().UTC()}}))
 			if err != nil {
 				return nil, err
@@ -93,7 +96,7 @@ func (s *Store) withValueRecordWrite(ctx context.Context, id string, apply func(
 				return nil, store.ErrRunConflict
 			}
 		}
-		return nil, apply(sc, original, p)
+		return nil, apply(withReadRunDeletion(sc, deletion), original, p)
 	})
 	if errors.Is(err, errValuePublicationNoop) {
 		return nil
@@ -183,6 +186,36 @@ func (s *Store) publishValueEvent(ctx context.Context, runID string, doc bson.M)
 }
 
 var errValuePublicationNoop = errors.New("value publication unchanged")
+
+// An exact record carries every payload of its codec, an empty one included:
+// the reader refuses a record missing one. A server-side write that empties a
+// payload of an exact record writes the codec's empty payload, where it
+// removes the element from a legacy record (omitempty).
+var (
+	// exactConsumedInteractionQuestions is the interaction_questions of an
+	// exact checkpoint whose pause pointer a status transition consumes
+	// (statusTransitionSet).
+	exactConsumedInteractionQuestions = exactEmptyPayload(store.ExactCheckpoint, &store.Checkpoint{}, "interaction_questions")
+	// exactDeletedInputs is the inputs of an exact run's tombstone
+	// (beginValueDeletion).
+	exactDeletedInputs = exactEmptyPayload(store.ExactRun, &store.Run{}, "inputs")
+)
+
+// exactEmptyPayload is the value field holds in the exact encoding of empty,
+// a zero record of kind. It is a constant of the codec, computed once at
+// start: a codec that cannot encode a zero record is a defect of the build,
+// reported as regexp.MustCompile reports one.
+func exactEmptyPayload(kind store.ExactRecordKind, empty any, field string) bson.RawValue {
+	raw, err := store.EncodeValueRecordBSON(context.Background(), store.ExactValueFormat, kind, empty)
+	var value bson.RawValue
+	if err == nil {
+		value, err = bson.Raw(raw).LookupErr(field)
+	}
+	if err != nil {
+		panic(fmt.Errorf("store/mongo: the exact %s codec encodes no empty %s payload: %w", kind, field, err))
+	}
+	return value
+}
 
 func checkpointValueDocuments(ctx context.Context, f store.ValueFormat, cp *store.Checkpoint) (any, any, error) {
 	if cp == nil {

@@ -9,6 +9,9 @@ interface Args {
   byState: Map<string, NativeIssue[]>;
   selectedId: string | null;
   modalOpen: boolean;
+  /** The task panel is open: Esc closes it before it clears the selection. */
+  panelOpen?: boolean;
+  onClosePanel?: () => void;
   onSelect: (id: string | null) => void;
   onToggleSelect: (id: string) => void;
   onSelectAllVisible: () => void;
@@ -22,22 +25,27 @@ interface Args {
 // useBoardKeyboard wires keyboard navigation for the kanban board.
 //   c / n        : open the New Issue modal
 //   ? or shift+/ : toggle the keyboard-help overlay
-//   Esc          : clear selection
+//   Esc          : close the task panel, else clear the selection
 //   Cmd/Ctrl+A   : select every visible (filtered) card
 //   x            : toggle the anchor card in/out of the selection
 //   ↑ / ↓        : navigate within the current column
 //   ← / →        : move the selected card to the previous/next column
-//   Enter / e    : open the selected card
+//   Enter / e    : show the selected card in the task panel (focus moves there)
 //   Del / Bksp   : delete the selected card
 //
 // The handler is window-scoped but skips inputs/textareas/contenteditable
 // targets, and bails out entirely while any modal is open so the modal
-// keeps Escape / Enter for its own form actions.
+// keeps Escape / Enter for its own form actions. It is just as silent while
+// the focus is anywhere INSIDE the task panel (a field, a button, a link, the
+// width separator): Delete on a panel button would delete the selected card,
+// Enter on one would open the issue again. The panel owns its own keys.
 export function useBoardKeyboard({
   board,
   byState,
   selectedId,
   modalOpen,
+  panelOpen = false,
+  onClosePanel,
   onSelect,
   onToggleSelect,
   onSelectAllVisible,
@@ -51,6 +59,7 @@ export function useBoardKeyboard({
     const handler = (e: KeyboardEvent) => {
       if (modalOpen) return;
       if (isTypingTarget(e.target)) return;
+      if (isInsidePanelOrDialog(e.target)) return;
 
       // Cmd/Ctrl+A selects every visible card. Handled before the
       // modifier bail below so the combo isn't swallowed.
@@ -77,6 +86,11 @@ export function useBoardKeyboard({
       }
 
       if (e.key === "Escape") {
+        if (panelOpen && onClosePanel) {
+          e.preventDefault();
+          onClosePanel();
+          return;
+        }
         if (selectedId) {
           e.preventDefault();
           onSelect(null);
@@ -137,13 +151,25 @@ export function useBoardKeyboard({
     byState,
     selectedId,
     modalOpen,
+    panelOpen,
+    onClosePanel,
     onSelect,
+    onToggleSelect,
+    onSelectAllVisible,
     onCreate,
     onEdit,
     onDelete,
     onTransition,
     onShowHelp,
   ]);
+}
+
+// isInsidePanelOrDialog is true when the focus sits inside the task panel or
+// inside an open dialog (the confirmation of a delete, "View diff", the branch
+// dialog…): the board's keys are not theirs.
+export function isInsidePanelOrDialog(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return target.closest("[data-task-panel], [role='dialog'], [role='alertdialog']") !== null;
 }
 
 // locateSelection returns the column the selected issue lives in, plus

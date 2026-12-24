@@ -182,7 +182,10 @@ stateDiagram-v2
 The slot accounting is **global** (`agent.max_concurrent`) **plus
 per-state** (`agent.max_concurrent_by_state`). A workflow state in
 the per-state map cannot exceed its individual cap even when the
-global cap has room.
+global cap has room. A state with no entry is bounded by the global
+cap alone, and a cap of `0` closes the column: the dispatcher takes no
+card from it. The studio changes both limits in place, see
+[The saved config](#the-saved-config).
 
 A run holds the slot of the column its card was **first claimed from**, which
 the dispatcher records on the run as `source.claimed_from_state`
@@ -238,6 +241,12 @@ resumed out-of-band and then killed by a studio restart reads
 resumes the same run (table below). The cloud board coordinator runs the same
 sweep for cloud-launched cards.
 
+Before it moves a card, the sweep
+records the card's last-run episode (comment and last run result) for every
+episode status, so a run finished by `iterion resume` or the run console leaves
+its comment even when the card stays parked
+([architecture](features/board-task-sidebar/architecture.md)).
+
 That sweep only sees cards still in `awaiting_input`. When the resumed run
 moves its own card out of the column (to `blocked`, say) — or an operator
 drags the card back to `ready` — the pause's claim would stay for good, and a
@@ -249,7 +258,7 @@ what protects a live finish worker, which keeps renewing it until its last
 write. The column is not looked at and the card is not moved; a `paused_*`,
 `failed_resumable`, `cancelled` or in-flight run keeps the claim. The cloud
 board parks a card without a claim, so it needs no such sweep. Design:
-[ADR-176](adr/176-settled-claim-sweep.md).
+[ADR-201](adr/201-settled-claim-sweep.md).
 
 A reboot (new PID) drops the park-claim. `in_progress` stays eligible
 for crash-recovery, but a live `last_run` is **never** replaced by a
@@ -387,7 +396,8 @@ Each tick (`polling.interval_ms`, default 30s):
    set (operator closed the GitHub issue, dragged the native card to
    "done"), cancel the worker. The dispatch is yielded back to the
    tracker as the source of truth.
-3. **Sweep the parked cards.** `reconcileParked` finishes the
+3. **Sweep the parked cards.** `reconcileParked` records the episode of each
+   parked card's last run and finishes the
    lifecycle of cards answered out of band; `reconcileSettledClaims`
    releases the claim a settled run left on a card that moved out of
    `awaiting_input`; `reconcileStrandedPaused` re-parks a paused
@@ -636,8 +646,8 @@ lifecycle hook failed first) is therefore **also written on the card**
 attempt, the minted run id and the log path; at most 20, newest last) and
 stays there until the card's next successful launch or until the operator
 reopens the card. The board card
-shows *did not start: after_create hook, exit code 128*, the card's Ticket tab
-lists every attempt under *Did not start* with *Show full error*, and the
+shows *did not start: after_create hook, exit code 128*, the Details tab of
+the card's task panel lists every attempt under *Did not start* with *Show full error*, and the
 *Runs* and *Dispatcher* pages list such cards in a *Did not start* panel even
 while no dispatcher is attached. The failure is not a run: nothing opens a run
 console or a diff for it.
@@ -686,7 +696,7 @@ record that carries no column-entry time counts as an unfinished transition.
 With `completed_state: none` there is nothing to complete and the old
 behaviour stays. The cloud dispatcher keeps its own watchdog for finished
 runs; this guard is the native tracker's. Design record:
-[ADR-175](adr/175-finish-worker-retries-completed-state-move.md).
+[ADR-180](adr/180-finish-worker-retries-completed-state-move.md).
 
 #### `completed_state` and eligible columns
 
@@ -732,6 +742,24 @@ issue to `agent.failed_state` (default `blocked`) and drops the retry, so a
 doomed ticket stops burning model spend. If the board cannot represent that
 state the move is refused and the unbounded retry is kept instead — a ticket is
 never frozen in place.
+
+#### Failure codes that are never retried (`agent.no_retry_failure_codes`)
+
+`agent.no_retry_failure_codes` is a list of run failure codes — the `code:` of
+the workflow's `fail` node, for example `IMPL_BLOCKED`. When a run fails with
+a listed code the dispatcher does not retry: the card goes straight to
+`agent.failed_state` (the same terminal move as a give-up), whatever
+`max_attempts` still allows, and the log says the code is listed. Matching is
+exact and case-sensitive; blank entries are dropped. The default is an empty
+list, which changes nothing. Like the built-in give-up on deterministic
+failures, it needs a representable `failed_state` — with `failed_state: none`
+the ordinary bounded retry ladder applies.
+
+```yaml
+agent:
+  max_attempts: 3
+  no_retry_failure_codes: [IMPL_BLOCKED]
+```
 
 Only a failed attempt spends the budget. A run interrupted because the operator
 dragged the card out of `agent.running_state` is not an attempt: it schedules no
@@ -880,12 +908,20 @@ git.
 4. The run's worktree directory is removed. The branch stays.
 
 So **nothing reaches the branch checked out in your project by itself.** The
-result is a branch you can look at, and the card shows a *Run* row for it.
+result is a branch you can look at, and the task panel's *Activity* tab shows a
+run entry for it.
+
+**What the card records.** When an attempt ends, before it moves the card, the
+dispatcher records the run's episode on the card — an `iterion` comment and, for
+an ending, the last run result — outside the decision loop. Its orphan-run
+watchdog and the sweep of the Awaiting input column do the same. Cards of
+external trackers record nothing
+([architecture](features/board-task-sidebar/architecture.md)).
 
 | Where | What you see |
 |---|---|
-| Card → **Ticket** tab → *Run* row | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
-| Card → *Worktree* row | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the card then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
+| Task panel (click the card) → **Activity** tab → the run's entry ([the Activity tab](features/board-task-sidebar/screens/activity-tab.md)) | The run id (opens the run console, with the *From ticket* header) and **View diff**: the run's whole branch diff, without leaving the board |
+| Task panel → **Activity** tab → the run's entry → *Worktree* row (local mode only) | The directory the run executed in, with a VS Code link. It is shown only while the directory exists: a `worktree: auto` run removes it when the run ends cleanly, and the entry then shows a *Branch* row instead (the branch name, a copy button and **Discard**) |
 | Run console → header | Branch name, `merge_status`, the final commit |
 | Your project, `git branch --list "iterion/run/*"` | The branch itself |
 
@@ -1183,8 +1219,12 @@ route a brand-new workflow per ticket you add it to `assignee_workflows:`
 (or supply a custom runner that keys off `DispatchSpec.Assignee`).
 
 Vars: the routed bot's `assignee_dispatch` entry, else the `dispatch_vars`
-of the bot's manifest (read at dispatch time), else `dispatch.vars`
-are rendered first, then `BotArgs` is merged on top.
+of the bot's manifest (a discovered bot's is read at dispatch time, a bundle
+named by an `assignee_workflows` entry as opened when the routing was built —
+see [per-assignee dispatch overrides](#per-assignee-dispatch-overrides)), else
+`dispatch.vars` are rendered first, then `BotArgs` is merged on top. The card's
+value wins on a shared key even when it is empty or only whitespace: nothing is
+substituted from the card's text.
 See [pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go)
 (`buildSpec`) and [pkg/dispatcher/dispatch_vars.go](../pkg/dispatcher/dispatch_vars.go)
 for the merge, and
@@ -1198,7 +1238,8 @@ takes the same flags for an existing card — see
 [native-tracker.md](native-tracker.md). The same fields are settable over
 REST (`POST /api/v1/native/issues` or `PATCH /api/v1/native/issues/{id}`
 with `{ "bot": "feature_dev", "bot_args": { "feature_prompt": "…" } }`), via
-the board MCP `set_bot`, or in the studio Launch modal. Operators can also
+the board MCP `set_bot`, or in the studio (the *Bot* block of the card's task
+panel, or the New issue dialog when creating a card). Operators can also
 route purely through `assignee_workflows:` + `assignee_dispatch:`.
 
 ### Per-assignee dispatch overrides
@@ -1212,12 +1253,37 @@ heterogeneous bot catalogue.
 `assignee_dispatch:` solves that — when an issue's assignee has an
 entry here, its `vars:` **replace** the global `dispatch.vars`
 wholesale for that dispatch. A bot can also carry its own binding in its
-manifest (`dispatch_vars:`, see [your own bot on the board](howto-board-bot.md)); that is read from the
-bot **at every dispatch**, so a bot created or edited after the dispatcher was
-configured is picked up on its next card with no configuration change. The
-order is: the explicit `assignee_dispatch` entry, then the bot's manifest
-`dispatch_vars`, then the global `dispatch.vars`. An `assignee_dispatch` key is
-looked up by the same tolerant name routing uses (see above).
+manifest (`dispatch_vars:`, see [your own bot on the board](howto-board-bot.md)).
+The order is: the explicit `assignee_dispatch` entry, then the bot's manifest
+`dispatch_vars`, then the global `dispatch.vars`. The first set found replaces
+the others wholesale, and the card's `bot_args` are merged on top. An
+`assignee_dispatch` key is looked up by the same tolerant name routing uses
+(see above). Which manifest is read depends on how the card routes:
+
+- **A bot discovered under `bots.paths`** — its manifest is read from the bot
+  **at every dispatch**, so a bot created or edited after the dispatcher was
+  configured is picked up on its next card with no configuration change.
+- **An `assignee_workflows` entry that names a bundle** (a bundle directory, a
+  `.botz` archive, or the `main.bot` of a bundle directory) — the manifest of
+  that bundle, as opened when the routing was built. It lives as long as the
+  entry's compiled workflow does: it is read again when the routing is rebuilt
+  (a saved config that changes `workflow:`, `assignee_workflows` or
+  `bots.paths`, see [Hot-reload](#hot-reload)) or after Stop and Start, and
+  editing the manifest on disk in between has no effect. The manifest's
+  `enabled` flag does not matter here, and a bot of the same name under
+  `bots.paths` is never consulted for such a card.
+- **An entry that names a standalone `.bot` file, or a bundle whose manifest has
+  no `dispatch_vars`** — the global `dispatch.vars`.
+- **The default `workflow:`** — never reads a manifest: a card that falls back to
+  it gets the global `dispatch.vars`.
+
+A manifest set replaces the global one, so pointing an `assignee_workflows`
+entry at a bundle that carries `dispatch_vars` changes what its cards receive:
+the manifest's vars come **instead of** the global `dispatch.vars`. For
+`feature-dev` the manifest also sets `open_mr: "true"` and `source_issue_ref`,
+so a card dispatched from the board through such an entry opens a pull request
+when the run ends, as it does through `bots.paths`. An `assignee_dispatch` entry
+for the same key keeps winning over the manifest.
 
 ```yaml
 workflow: workflows/triage.bot
@@ -1246,6 +1312,28 @@ dispatch:
     issue_title: "{{ issue.title }}"
     issue_body:  "{{ issue.body }}"
 ```
+
+**An `assignee_dispatch` entry must carry every var its bot cannot do without.**
+The entry replaces the vars wholesale: nothing is added to it from the bot's
+manifest or from the card's text. A bot var with no default — `feature_prompt`
+of `feature-dev` — that neither the entry nor the card's `bot_args` sets
+reaches the bot as the unrendered `{{vars.feature_prompt}}`. The `feature-dev`
+entry above sets it; this one does not, so every card without
+`bot_args.feature_prompt` would run `feature-dev` with that literal text:
+
+```yaml
+assignee_dispatch:
+  feature-dev:
+    vars:
+      workspace_dir: "{{ dispatcher.workspace_path }}"   # no feature_prompt
+```
+
+The dispatcher knows no bot by name, so nothing supplies `feature_prompt` on a
+route that ends on the global `dispatch.vars` either: the default `workflow:`
+(when `require_assignee` is off), or an `assignee_workflows` entry that names a
+standalone `.bot` or a bundle without `dispatch_vars`. A card for `feature-dev`
+on such a route gets `feature_prompt` only from `dispatch.vars`, from an
+`assignee_dispatch` entry, or from its own `bot_args.feature_prompt`.
 
 Validation rules:
 
@@ -1282,7 +1370,7 @@ already links it:
 ```yaml
 ticket_router:
   enabled: true
-  implement_bot: feature-dev   # bot for a PR-less issue (default)
+  implement_bot: feature-dev   # bot for a PR-less issue (default); must be found under bots.paths or routed in assignee_workflows
 ```
 
 **GitHub setup note.** GitHub's `gh issue edit --add-label` errors if the
@@ -1315,10 +1403,56 @@ in a dispatchable column starts a paid run of the implement bot; the
 dispatcher logs one WARN per process the first time it routes this way. To
 make unassigned cards wait for an assignee, keep `ticket_router` off. The
 decision and its rejected alternative are in
-[ADR-174](adr/174-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+[ADR-179](adr/179-ticket-router-outranks-require-assignee-on-trackers-without-pr-probe.md).
+
+**When the implement bot cannot run.** The router only names the bot; the
+card then goes through the same guard as a card whose bot was set by hand.
+When the bot is not found under `bots.paths` and `assignee_workflows` has no
+entry for it — the usual case is a project that keeps no `feature-dev`
+there while `ticket_router.enabled` is true and `implement_bot` is empty —
+the unassigned card is **not** claimed and **not** run on the default
+`workflow:` (with or without `require_assignee`): it stays in its column and
+shows in the *Won't dispatch* table. The reason keeps the plain explanation
+and adds where the name came from and the three ways out:
+
+```text
+bot "feature-dev" can't be resolved (<why the registry could not find it>); it was chosen by ticket_router, not by the card (ticket_router.implement_bot is empty, so it defaults to "feature-dev"); fix: put the bot under bots.paths, route it in assignee_workflows, or set ticket_router.implement_bot to another bot
+```
+
+With `implement_bot` set, the clause in brackets reads
+`ticket_router.implement_bot is "<value>"`. A bot that is found but switched
+off in the catalog gets a different first sentence and different ways out:
+
+```text
+bot "my-bot" has no active dispatch route (disabled in catalog or unrouted); it was chosen by ticket_router, not by the card (ticket_router.implement_bot is "my-bot"); fix: enable the bot in the catalog, route it in assignee_workflows, or set ticket_router.implement_bot to another bot
+```
+
+The skip is rewritten on every tick and clears itself once the bot resolves.
+The dispatcher logs one WARN per bot name, not one per card and tick.
+Spellings that differ only in case, `_` or spaces are one name, and the memory
+lasts as long as the dispatcher instance: a config reload keeps it, a stop and
+start of the dispatcher logs the name again.
+
+```text
+dispatcher: <the reason above> — skipping the cards ticket_router sends to this bot (refusing to silently run the default workflow); logged once per bot name, retried every tick
+```
+
+A different `implement_bot` that does not resolve logs one more line. A card
+whose bot was set by hand keeps its plain reason and its WARN on every tick.
+
+**A statically routed implement bot runs.** For the bot the router chose, an
+`assignee_workflows` entry with the same name (matched as
+[above](#routing-by-issue-assignee)) is enough: the card is dispatched to that
+workflow even when the bot is not under `bots.paths`. A config that names the
+same bot in `ticket_router` (or leaves the default) and in
+`assignee_workflows` therefore starts a paid run of that workflow for every
+unassigned card: check the pair before enabling the router. A card whose
+`Bot` is set by hand is still looked up under `bots.paths` first; an
+`assignee_workflows` entry does not stand in for the bot file there.
 
 Implemented in
-[pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`).
+[pkg/dispatcher/loop.go](../pkg/dispatcher/loop.go) (`routeUnassignedIssue`,
+and `resolveExplicitBot` for the checks above).
 
 ## Hot-reload
 
@@ -1353,6 +1487,11 @@ workflow (the default preset) keeps refusing a card no bot routes to, even if
 edited without touching those fields is not re-read (dynamically resolved bots
 are cached by name): Stop and Start to pick it up.
 
+A [limit chip](#the-saved-config) in the studio saves through the same
+`PUT /config`: the new limit applies at the next dispatch decision. A limit
+lowered below the slots in use cancels nothing, and the runs in flight finish.
+The save neither lifts a pause nor starts a stopped dispatcher.
+
 ## Tracker adapters
 
 ### `tracker.kind: native`
@@ -1364,9 +1503,25 @@ The kanban store iterion ships with. Storage lives at
 board.json                     # state + custom-field schema
 issues/<id>.json               # one file per issue
 events.jsonl                   # append-only audit log
+issues.lock                    # cross-process write lock
+weeek-binding.json             # WEEEK board sync binding, if one was created
+weeek-binding.json.lock        # its cross-process lock
 ```
 
-See [docs/native-tracker.md](native-tracker.md) for the full reference.
+`weeek-binding.json` belongs to the optional WEEEK board sync, not to the
+board: the dispatcher never reads it, and it is the same file whether or not
+the dispatcher runs. Its format is version 2; a build reads only that version
+and refuses a file of another one without rewriting it. See [docs/native-tracker.md](native-tracker.md) for the
+full reference.
+
+The optional [WEEEK board sync](weeek-board-sync.md) is a neighbour of this
+adapter, not a tracker kind: there is no `tracker.kind: weeek`, and the
+dispatcher takes no work from WEEEK. The sync fills the **native** board from
+the boards of a WEEEK project (cards created from open tasks by the operator's
+import rules; status, the labels of the tag map and — once switched on — new
+comments moved both ways, except the dispatcher's own service comments, those
+written as `dispatcher`, which never leave the board) and the dispatcher then
+picks those cards up like any other card of the board, by the same claim rules.
 
 ### `tracker.kind: github`
 
@@ -1377,7 +1532,7 @@ default; set `tracker.github.token: $GITHUB_TOKEN` for headless / CI.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # optional
     include_labels: [dispatcher-eligible]
     exclude_labels: [blocked, on-hold]
@@ -1422,12 +1577,12 @@ convention to maintain.
 tracker:
   kind: github
   github:
-    repo: SocialGouv/iterion
+    repo: iterion-cloud/iterion
     token: $GITHUB_TOKEN                # REQUIRED in board mode
     claimed_label: iterion-claimed      # the claim is still a label
     project:
-      owner: SocialGouv
-      number: 203
+      owner: iterion-cloud
+      number: 1
       # owner_kind: org                 # or "user"; default org
       # candidate_statuses: [Planned]   # the columns eligible for dispatch
       # status_map:                     # override the shipped vocabulary
@@ -1538,7 +1693,7 @@ when `server.port` is set — pass `iterion dispatch --no-server`.
 | `/api/v1/dispatcher/issues/{id}`                     | GET    | Per-issue dispatcher view.                |
 | `/api/v1/dispatcher/issues/{id}/cancel`              | POST   | Cancel an in-flight run.                 |
 | `/api/v1/dispatcher/retries/{id}/run-now`            | POST   | Make a queued retry due now, keeping its attempt and resume pointer (`202`, `{"issue_id","status":"due","paused"}`); `404` when the issue has no pending retry, `503` the request was cancelled before the dispatcher answered. |
-| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered. |
+| `/api/v1/dispatcher/retries/{id}`                    | DELETE | Remove a queued retry: file the card under `agent.failed_state` and stamp it as given up (`200`, `{"issue_id","status":"given_up","state"}`); `404` no pending retry, `409` no failed state to file under or the board refuses the move, `502` the tracker failed, `503` the request was cancelled or timed out before the dispatcher answered or the board's write lock stayed busy (`error_code: native_store_busy`). |
 | `/api/v1/dispatcher/ws`                              | WS     | Snapshot stream (push on each tick).     |
 | `/api/v1/native/*`                                  | —      | Kanban store CRUD (when native is wired).|
 | `/api/server/info`                                  | GET    | SPA bootstrap (flags `dispatcher_enabled`, `native_tracker_enabled`). |
@@ -1562,8 +1717,35 @@ changed the routing is rebuilt from it too (see [Hot-reload](#hot-reload)).
 
 `GET /config` shows the saved form with a literal secret masked as `***`
 (an `$ENV` reference is not a secret and stays visible; GitHub, Forgejo and
-GitLab alike). `PUT /config` reads a `***` token as *unchanged*, so saving the
-settings form never overwrites a stored token with the mask.
+GitLab alike). `PUT /config` reads a `***` token as *unchanged*, so saving from
+the studio never overwrites a stored token with the mask.
+
+The studio changes this config in two ways: the **Settings** form saves it as a
+whole, and a **limit chip** changes one slot limit without opening the form.
+
+| Chip | Where | What it sets |
+|---|---|---|
+| Global limit | The dispatcher control bar, on the Board and Dispatcher pages | `agent.max_concurrent`, 1 or more |
+| Column limit | The column header on the Board | That column's entry in `agent.max_concurrent_by_state`: 0 (shown as `closed`) or more, or **No limit**, which removes the entry |
+
+A chip opens a popover, and nothing is written until **Apply** or Enter. Apply
+reads the saved config again, changes that one limit in it and sends the whole
+config with `PUT /config`, so other keys saved in the meantime survive; applying
+the value already saved writes nothing. `PUT /config` has no version check, so
+the last save wins: a **Settings** form opened before an Apply and saved after it
+puts the old limit back, and a save from elsewhere that lands between the chip's
+read and its write is lost.
+
+While the dispatcher is `running` or `paused`, a chip also shows the slots in
+use (`2/4`). A column counts the runs that hold
+[its slot](#state-machine), wherever their cards are now.
+
+A column header has a chip when the column is eligible or already has a saved
+cap. There are no column chips in a grouped (swimlane) view, on the
+`__unmapped__` column, or with `tracker.kind` `github`, `forgejo` or `gitlab`;
+the global chip stays. Without a saved config the global chip is disabled
+(*Save a config in Settings first*) and there are no column chips. A server with
+no local dispatcher (cloud) shows no chips.
 
 ## Single-instance safety
 
@@ -1657,6 +1839,20 @@ resolve that misses re-reads the file or compares `issues/` with the index
 compares the directory listing with the index and reconciles on a
 difference. `GET /api/v1/native/issues?refresh=1` — the Board's **Refresh**
 button — re-reads every card and answers `500` if that scan fails.
+
+**The write lock (native board, `ITERION_NATIVE_LOCK_WAIT`).** Every write to
+the native store — cards, `board.json`, `events.jsonl` — by any process or
+store instance holds an OS lock on `<store-dir>/dispatcher/issues.lock`
+([board task panel — data model](features/board-task-sidebar/data-model.md)).
+A writer waits for it at most `ITERION_NATIVE_LOCK_WAIT`: a Go duration or a
+bare number of seconds, default `10s`; `0`, `0s` or `off` waits without a
+bound; anything else falls back to `10s`, and the store logs the value it
+ignored. A write that runs out of wait changes nothing and fails as busy: `503`
+with `error_code: native_store_busy` over REST, exit code 1 from `iterion
+issue`, a tool error from the board tools
+([contract](features/board-task-sidebar/contracts/file-store-busy.md)). On a
+filesystem that cannot lock, the store logs `native store: cross-process write
+lock unavailable …` once and orders writes within its own process only.
 
 **The un-leased horizon (cloud board).** A claim a mixed-fleet write
 stripped of its lease is only reclaimable once nothing has touched the

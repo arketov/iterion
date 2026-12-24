@@ -30,7 +30,7 @@ An "API key" is not a principal kind: `api_keys` rows are BYOK provider keys, a 
 - **`config_editor` is orthogonal, not a rung** (ADR-078). It ranks 0, so `AtLeast` places it nowhere. `canEditConfigShares` has a `config_editor` *term* (and `canEditBots`, which delegates to it). It is not thereby a one-capability role: the role-blind surfaces admit it like any team principal — for example `requireMemoryWriteAuth` on non-global spaces, `canMutateScopedRecord` for its own records, the cost-cap override, and the run list and stats of its active team.
 - **The org ladder** — `member` (1) < `admin` (2) < `owner` (3). No gate asks for owner.
 - **`is_super_admin` is a flag on the user, not a role value.** It short-circuits every team/org `can*` gate and bypasses `gateLaunch` entirely; some gates are not bypassed — the origin gate, the ghost refusal and `requirePlatformApiKey`, for example.
-- **The org mirror rule** — `OrgRoleForTeamRole`: `AtLeast(RoleAdmin)` → `OrgRoleAdmin`, `AtLeast(RoleViewer)` → `OrgRoleMember`, anything off the ladder (`config_editor`, or an empty role) → `""`, i.e. no org membership at all — the runtime mirror writes none, skipping before its upsert; the `iterion migrate orgs` backfill does not skip it: its upsert of the empty role is refused, and the migration aborts mid-run.
+- **The org mirror rule** — `OrgRoleForTeamRole`: every ladder role (`AtLeast(RoleViewer)`, owner included) → `OrgRoleMember`, anything off the ladder (`config_editor`, or an empty role) → `""`, i.e. no org membership at all — the runtime mirror writes none, skipping before its upsert. A team rank never makes an org admin: an invitation carries its org role apart from its team role (`Invitation.OrgRoleOnAccept` — member unless an org invitation named admin or owner, capped at its minter's standing). The `iterion migrate orgs` backfill keeps its own mapping (`backfillOrgRole`: team admin/owner → org admin, since the org it creates IS that one team) and does not skip the empty role: its upsert of it is refused, and the migration aborts mid-run.
 
 ## The decision points
 
@@ -52,8 +52,11 @@ Call sites are counted over `pkg/` and `cmd/`, excluding `_test.go`, as `grep -r
 | `canManageOrg` | [auth_authz.go](../../pkg/server/auth_authz.go) | not synthetic, and: super-admin, or a stored org membership `AtLeast(OrgRoleAdmin)` — the store, never the claim. The fail-closed form of `canManageOrgOrFail`, the same predicate returning the read that stopped a "no" — taken directly by `handleCreateTeam` alone | 27 |
 | `orgAdminOfTeam` | [auth_authz.go](../../pkg/server/auth_authz.go) | the team resolves, its `OrgID` is non-empty, and `canManageOrg` passes on that org. The fail-closed form of `orgAdminOfTeamOrFail` | 2 |
 | `requireOrgStandingToWriteOrgRole` | [auth_authz.go](../../pkg/server/auth_authz.go) | an org-membership role write, after the route's own gate: the written role mirrors to no org role, or the team has no parent org, or super-admin; else the writer's stored membership in that org `AtLeast` the role written | 1 |
-| `requireSuperAdmin` | [middleware.go](../../pkg/server/middleware.go) | `requireAuth` passes and `isSuperAdmin` holds | 61 |
-| `isSuperAdmin` | [middleware.go](../../pkg/server/middleware.go) | `cfg.DisableAuth`, or the ctx identity's `IsSuperAdmin` | 3 |
+| `requireSuperAdmin` | [middleware.go](../../pkg/server/middleware.go) | `requireAuth` passes, then `platformAuthority` checks the platform landing. The wrapper marks the registered operation as a platform read or write | 85 |
+| `platformAuthority` | [derivation_gate.go](../../pkg/server/derivation_gate.go) | A privileged identity passes `platformAuthorityStands` when records are enabled. Local mode admits the development principal | 5 |
+| `platformAuthorityStands` | [derivation_gate.go](../../pkg/server/derivation_gate.go) | Rechecks standing and the account's platform role for this request | 4 |
+| `platformBranch` | [derivation_gate.go](../../pkg/server/derivation_gate.go) | A privileged branch inside a handler checks `ExercisePlatformAuthority` at the platform before using the role | 6 |
+| `mayExercisePlatform` | [derivation_gate.go](../../pkg/server/derivation_gate.go) | Returns false if `platformBranch` refuses or cannot determine authority | 19 |
 | `canMutateScopedRecord` | [generic_secrets_routes.go](../../pkg/server/generic_secrets_routes.go) | super-admin; or a user-scoped record whose `ScopeUserID` is the caller's; or an org-tier scope and `canManageOrg`; else `canManageTeam` | 2, from `canMutateApiKey` ([byok_routes.go](../../pkg/server/byok_routes.go), 2) and `canMutateGenericSecret` (2) |
 | `requireMemoryWriteAuth` | [memory_routes.go](../../pkg/server/memory_routes.go) | the space's visibility is not `global`, or there is no identity store, or the caller is super-admin | 3 |
 | `requirePlatformApiKey` | [admin_llm_routes.go](../../pkg/server/admin_llm_routes.go) | the addressed key exists and its `ScopeTeamID` is the platform tenant | 2 |
@@ -118,7 +121,7 @@ flowchart TD
 | `orgAdminOfTeam` | ❌ | ❌ | ❌ | ❌ | ❌ | `their org's teams only` | `a team with an org only` | ❌ | ❌ | `n/r` |
 | `canViewOrg` | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ | ❌ | `n/r` |
 | `canManageOrg` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | `n/r` |
-| `requireSuperAdmin` / `isSuperAdmin` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | `n/r` |
+| `requireSuperAdmin` / `platformAuthority` / `platformAuthorityStands` / `platformBranch` / `mayExercisePlatform` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | `n/r` |
 | `handlePutOrgMember` — place an existing account in an org | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | `n/r` |
 | `canMutateApiKey` / `canMutateGenericSecret` → `canMutateScopedRecord` | `own` | `own` | `own` · team rows ✅ · `org-tier → org admin` | `own` | `own` | `own` · their org's team rows ✅ · their org's `org-tier` ✅ | ✅ | ❌ | ❌ | `n/r` |
 | `requireMemoryWriteAuth` | `tenant ✅ · global ❌` | `tenant ✅ · global ❌` | `tenant ✅ · global ❌` | `tenant ✅ · global ❌` | `needs a team` | `tenant ✅ · global ❌` — step-in (admin claim) | ✅ | `n/r` | `n/r` | `n/r` |
@@ -168,7 +171,7 @@ done | sed -E 's/^s\.mux\.Handle(Func)?\("//; s/"$//' | sort -u | wc -l
 
 Three things the count does not say:
 
-- Sub-trees mounted on the bare `ServeMux` behind the recorder are not in it: [pkg/dispatcher/native/http.go](../../pkg/dispatcher/native/http.go) (`/api/v1/native`) and [pkg/dispatcher/manager.go](../../pkg/dispatcher/manager.go) (`/api/v1/dispatcher`) register their own, as do the board and runs MCP transports and the three `X-Iterion-Run` forge routes ([server_routes.go](../../pkg/server/server_routes.go), [route_recorder.go](../../pkg/server/route_recorder.go)).
+- Sub-trees mounted through the recording mux's raw registrar (`s.mux.ServeMux`) are not in it: [pkg/dispatcher/native/http.go](../../pkg/dispatcher/native/http.go) (`/api/v1/native`) and [pkg/dispatcher/manager.go](../../pkg/dispatcher/manager.go) (`/api/v1/dispatcher`) register their own, as do the board and runs MCP transports and the four `X-Iterion-Run` forge routes ([server_routes.go](../../pkg/server/server_routes.go), [route_recorder.go](../../pkg/server/route_recorder.go)); the connector MCP transport mounts only on the dedicated host-MCP gateway mux (`hostMCPMux`, [mcp_board_handler.go](../../pkg/server/mcp_board_handler.go)). They are recorded in its raw table and inventoried in [cloud-rest-api-generated.md](../cloud-rest-api-generated.md), where the runtime mux walk holds them.
 - A route can be *absent* rather than refused with a 403, depending on the deployment.
 - **74** of the 460 are the run-addressed class: a wildcard at the id position under `/api/runs` or `/api/ws/runs`.
 

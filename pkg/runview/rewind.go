@@ -415,6 +415,24 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 		return nil, fmt.Errorf("%w: %s (rewindable: %s)",
 			ErrRewindNotRewindable, run.Status, joinStatuses(rewindableStatuses))
 	}
+	// A paused run is rewindable because no engine holds it; one its runner
+	// keeps warm (ADR-183) still has a live sandbox behind it. Its runner
+	// parks it first, and the rewind reads the run the park left.
+	if run.WarmHoldLive(time.Now()) {
+		if run, err = s.parkWarmBeforeMutation(ctx, run); err != nil {
+			return nil, fmt.Errorf("runview: rewind: %w", err)
+		}
+		if err := spec.ExpectOrigin.Verify(run); err != nil {
+			return nil, fmt.Errorf("runview: rewind: %w", err)
+		}
+		if run.WarmHoldLive(time.Now()) {
+			return nil, fmt.Errorf("runview: rewind: %w: run %s is held warm again", ErrRunHeldWarm, run.ID)
+		}
+		if !isRewindableStatus(run.Status) {
+			return nil, fmt.Errorf("%w: %s (rewindable: %s)",
+				ErrRewindNotRewindable, run.Status, joinStatuses(rewindableStatuses))
+		}
+	}
 	cp := run.Checkpoint
 	if cp == nil {
 		return nil, fmt.Errorf("runview: rewind: run %s has no checkpoint — nothing to rewind", spec.RunID)
@@ -557,6 +575,9 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 	if err := s.store.SaveRun(ctx, run); err != nil {
 		return nil, fmt.Errorf("claim run for rewind: %w", err)
 	}
+	// Point 3: the rewind parks the run at cancelled with no process behind
+	// it — an ending of its task's episode.
+	s.recordEpisode(run.ID)
 	if err := runtime.RestoreReclaimedWorktree(ctx, s.store, run); err != nil {
 		return nil, err
 	}
@@ -567,7 +588,7 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 	}
 	files := &FileRevertResult{Scope: string(RestoreScopeNone), SkipReason: "restore scope is \"none\" — the workspace was left exactly as it stands"}
 	if scope != RestoreScopeNone {
-		files, err = s.revertWorkspace(run, wf, cp, pivot, sourcePath, scope)
+		files, err = s.revertWorkspace(ctx, run, wf, cp, pivot, sourcePath, scope)
 		if err != nil {
 			return nil, err
 		}

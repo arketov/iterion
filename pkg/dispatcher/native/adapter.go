@@ -52,6 +52,10 @@ func (a *Adapter) ListCandidates(ctx context.Context) ([]tracker.Issue, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Safety net for D3: release waiting_deps cards whose blockers are all
+	// done but that no blocker transition will ever announce. Best-effort —
+	// a failed sweep must not stop the poll.
+	_ = SweepWaitingDeps(a.store)
 	eligible, err := a.LaunchStates()
 	if err != nil {
 		return nil, err
@@ -103,16 +107,21 @@ func (a *Adapter) UpdateState(ctx context.Context, id, newState string) error {
 	return err
 }
 
+// DispatcherCommentAuthor is the author of the service comments the
+// dispatcher leaves on a card (Adapter.Comment). A reader that must tell them
+// apart from the comments of people and bots compares with this constant.
+const DispatcherCommentAuthor = "dispatcher"
+
 // Comment appends a note to the issue's discussion thread under the
-// "dispatcher" author — the dispatcher and finalize hooks are the callers
-// that leave a trail (e.g. the MR/PR back-link a run posts at the end).
+// DispatcherCommentAuthor author — the dispatcher and finalize hooks are the
+// callers that leave a trail (e.g. the MR/PR back-link a run posts at the end).
 // Operator-authored comments arrive via the REST endpoint, which calls
 // Store.AddComment directly with the operator as author.
 func (a *Adapter) Comment(ctx context.Context, id, body string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, _, err := a.store.AddComment(id, "dispatcher", body)
+	_, _, err := a.store.AddComment(id, DispatcherCommentAuthor, body)
 	return err
 }
 
@@ -500,3 +509,14 @@ var (
 	_ tracker.ClaimLeaser = (*Adapter)(nil)
 	_ tracker.ClaimReaper = (*Adapter)(nil)
 )
+
+// LocalBoard is the file-backed task store the adapter wraps, nil when the
+// board lives anywhere else (the Mongo store of the cloud). The dispatcher's
+// local outcome write (pkg/dispatcher/episode) goes to a board it can reach on
+// disk only; in the cloud the server's outcome receiver owns that write.
+func (a *Adapter) LocalBoard() BoardStore {
+	if s, ok := a.store.(*Store); ok && s != nil {
+		return s
+	}
+	return nil
+}

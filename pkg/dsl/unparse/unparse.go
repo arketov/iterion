@@ -1225,7 +1225,9 @@ func (w *fileWriter) writeFails(decls []*ast.FailDecl) {
 			writeQuotedProp(&w.b, "description", fd.Description)
 		}
 		if fd.Code != "" {
-			writeProp(&w.b, "code", fd.Code)
+			// Read as a string or an identifier (expectStringOrIdentLine):
+			// bare when it is one name, quoted otherwise.
+			writeProp(&w.b, "code", identOrStr(&w.b, fd.Code))
 		}
 		if fd.Message != "" {
 			writeQuotedProp(&w.b, "message", fd.Message)
@@ -1324,6 +1326,10 @@ func (w *fileWriter) writeWorkflows(workflows []*ast.WorkflowDecl) {
 
 		if wf.WorkspaceCheckpoint != "" {
 			writeProp(&w.b, "workspace_checkpoint", wf.WorkspaceCheckpoint)
+		}
+
+		if wf.WorkspaceTracking != "" {
+			writeProp(&w.b, "workspace_tracking", wf.WorkspaceTracking)
 		}
 
 		if wf.Permission != "" {
@@ -1507,22 +1513,11 @@ func identOrStr(b *buf, v string) string {
 	return b.str(v)
 }
 
+// isBareIdent reports whether the lexer reads s as one identifier — its
+// start and part runes and its length cap, nameProblem — so it can be
+// written bare.
 func isBareIdent(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i, r := range s {
-		if i == 0 {
-			if r != '_' && !unicode.IsLetter(r) {
-				return false
-			}
-			continue
-		}
-		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return true
+	return nameProblem(s) == ""
 }
 
 // writeReasoningEffortProp emits a reasoning_effort field. Bare enum
@@ -1620,9 +1615,16 @@ func writeSecretsBlock(b *buf, sb *ast.SecretsBlock, indent string) {
 			fmt.Fprintf(b, "%s    hosts: [%s]\n", indent, quoteList(b, s.Hosts))
 		}
 		if len(s.Sinks) > 0 {
-			// Sink names are identifiers of a closed vocabulary: written bare,
-			// as the parser reads them.
-			fmt.Fprintf(b, "%s    sinks: [%s]\n", indent, strings.Join(s.Sinks, ", "))
+			// Sink names are identifiers of a closed vocabulary, read as
+			// strings or identifiers (parseStringList): each written bare when
+			// it is one name, quoted otherwise, so a name outside the
+			// vocabulary reaches the compiler's refusal instead of tearing
+			// the list.
+			sinks := make([]string, len(s.Sinks))
+			for i, k := range s.Sinks {
+				sinks[i] = identOrStr(b, k)
+			}
+			fmt.Fprintf(b, "%s    sinks: [%s]\n", indent, strings.Join(sinks, ", "))
 		}
 		if s.Description != "" {
 			writeStrProp(b, indent+"    ", "description", s.Description)
@@ -2027,6 +2029,18 @@ func writeCodemodeBlock(b *buf, cb *ast.CodemodeBlock, indent string) {
 	}
 	if cb.StoreBytes != 0 {
 		fmt.Fprintf(b, "%sstore_bytes: %d\n", inner, cb.StoreBytes)
+	}
+	if cb.SubagentsTokens != 0 {
+		fmt.Fprintf(b, "%ssubagents_tokens: %d\n", inner, cb.SubagentsTokens)
+	}
+	if cb.SubagentsTokensPerAgent != 0 {
+		fmt.Fprintf(b, "%ssubagents_tokens_per_agent: %d\n", inner, cb.SubagentsTokensPerAgent)
+	}
+	if cb.SubagentsConcurrent != 0 {
+		fmt.Fprintf(b, "%ssubagents_concurrent: %d\n", inner, cb.SubagentsConcurrent)
+	}
+	if cb.SubagentsStepsPerAgent != 0 {
+		fmt.Fprintf(b, "%ssubagents_steps_per_agent: %d\n", inner, cb.SubagentsStepsPerAgent)
 	}
 }
 

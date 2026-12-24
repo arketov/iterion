@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
@@ -32,6 +32,11 @@ export interface WizardFormProps {
   // (e.g. RunView's Approve / Reject buttons reading from
   // onAnswerChange).
   hideSubmit?: boolean;
+  // Answers to start from instead of the spec's defaults — what the operator
+  // had typed before this form was torn down and mounted again (the kanban
+  // panel keeps drafts by run id). Only the keys the spec asks about are
+  // taken; a different spec later in this mount resets to its own defaults.
+  restoredAnswers?: FormAnswer;
 }
 
 // WizardForm renders a FormSpec. With multiple questions and the
@@ -52,15 +57,27 @@ export function WizardForm({
   busy = false,
   mode = "auto",
   hideSubmit = false,
+  restoredAnswers,
 }: WizardFormProps) {
   const initial = useMemo(() => initialAnswers(spec), [spec]);
-  const [answers, setAnswers] = useState<FormAnswer>(initial);
+  const [answers, setAnswers] = useState<FormAnswer>(() => {
+    if (!restoredAnswers) return initial;
+    const out: FormAnswer = { ...initial };
+    for (const id of Object.keys(initial)) {
+      if (restoredAnswers[id] !== undefined) out[id] = restoredAnswers[id];
+    }
+    return out;
+  });
+  const settledInitial = useRef(initial);
   const [step, setStep] = useState(0);
   const [visited, setVisited] = useState<Set<number>>(() => new Set([0]));
   const uid = useId();
 
   // Reset internal state when the spec identity changes (new pause).
+  // The mount itself is not a change: it keeps restored answers.
   useEffect(() => {
+    if (settledInitial.current === initial) return;
+    settledInitial.current = initial;
     setAnswers(initial);
     setStep(0);
     setVisited(new Set([0]));

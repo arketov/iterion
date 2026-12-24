@@ -5,7 +5,8 @@
 malformed header is refused. Null, arrays, floating point headers, and repeated
 JSON/BSON header keys do not mean legacy. Selector aliases (including Unicode case folds) refuse in reads and Mongo atomic predicates; projections preserve their original spelling. This storage layer is inactive at
 runtime: new format-2 births remain disabled until transport, runtime, API and
-reader composition is completed and reviewed.
+reader composition is completed and reviewed. Protocol 1 is storage only under
+[`iterion_exact`](exact-qualification-lane.md).
 
 A format binding copies the original run ID and normalized format into the
 context. It is not execution, tenant, or financial authority. Delayed work and
@@ -102,6 +103,27 @@ deleted run. Mongo tombstones retain a format header, so binding validation
 precedes the deleted-run compatibility. Historical filesystem tombstones have
 no such header: the run ID and context are checked, without inventing an
 inter-format comparison after deletion.
+
+## Run listings
+
+The run listings (`/api/runs`, `/api/admin/runs`) ask Mongo one indexed
+question per page (`store.RunWindowObservingStore`, #3822, #3831): status,
+workflow, `updated_at >= since`, a tenant set and the `(created_at, _id)`
+keyset, newest first, through `created_id_desc`, `tenant_created_id_desc`,
+`tenant_status_created_id_desc` and `tenant_workflow_created_id_desc`. A page
+no index serves in that order (a `since` page, or a status or workflow page no
+tenant leads) reads in finds of at most 100 documents; every other page is one
+find. Known gap (#3863): a tenant set of more than 200 members can still walk,
+past Mongo's `internalQueryMaxScansToExplode`. `EnsureSchema` never drops an
+index: once every replica and runner pool runs #3831, the operator checks that
+`db.runs.getIndexes()` lists `tenant_status_created_id_desc`, then runs
+`db.runs.dropIndex("tenant_status_created")`. Both value formats store every
+listing key as plain BSON (`TestRunListingKeysEncodeIdenticallyInBothValueFormats`);
+each match crosses the decode `LoadRun` uses, and one that does not decode is
+reported per id. That decode reads the tenant by the strict canonical
+rule on every read (#3830): an alias, duplicate or non-string tenant key is
+refused `ErrInvalidRunDataIdentity`. Repo, bundle and node filters stay in Go and stop the limit
+pushdown. Equivalence with the id-by-id scan: `TestRunListingWindowNativeMongo`.
 
 ## PR reverse lookup
 

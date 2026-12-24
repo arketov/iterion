@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Board: where the limit chips are - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="default,empty,swimlanes,external,no-config,cloud">
+<!-- Wider than usual, with the sidebar collapsed, so that all six columns are visible. -->
+<meta name="mockup-viewports" content="1920x900">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="quick-limits.css">
+<!-- Covers: ФТ-1, ФТ-4, ФТ-7; ТЗ: spec/screen.md (где элемента нет; состояния для макета 16-18), spec/data-and-save.md, requirements/functional.md -->
+<style>
+.side { width: 56px; align-items: center; }
+.side .brand { width: 100%; justify-content: center; padding: 0; }
+.side nav { padding: 8px 6px; width: 100%; }
+.side nav a, .side-foot a { justify-content: center; padding: 0; height: 32px; }
+.side-foot { width: 100%; padding: 8px 6px; }
+.side a[aria-current="page"]::before { content: none; }
+.lanes { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 16px; }
+.lanes .cols { height: auto; }
+.lanes h2.lane { margin: 0 0 8px; font-size: var(--text-body); text-transform: uppercase; letter-spacing: .025em; }
+.lanes h2.lane span { margin-left: 8px; font-weight: 400; color: var(--color-fg-muted); }
+.lanes .col { height: 240px; }
+.lanes-note { margin: 0; font-size: var(--text-micro); color: var(--color-fg-subtle); }
+.onboard { flex: none; display: flex; align-items: flex-start; gap: 12px; margin: 12px 12px 0; padding: 12px; background: var(--color-surface-1); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); font-size: var(--text-title); }
+.onboard > div { flex: 1; min-width: 0; }
+.onboard p { margin: 2px 0 0; font-size: var(--text-body); color: var(--color-fg-muted); }
+.onboard kbd { font-family: var(--font-mono); font-size: var(--text-caption); padding: 1px 4px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); }
+</style>
+</head>
+<body>
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></symbol>
+</defs></svg>
+
+<div class="shell">
+<aside class="side" aria-label="Primary">
+  <div class="brand"><span class="mascot" aria-hidden="true"></span></div>
+  <nav aria-label="Primary navigation">
+    <ul><li><a href="#" aria-label="Home"><svg class="i"><use href="#i-nav"/></svg></a></li><li><a href="#" aria-label="Runs"><svg class="i"><use href="#i-nav"/></svg></a></li></ul>
+    <ul><li><a href="#" aria-label="Board" aria-current="page"><svg class="i"><use href="#i-nav"/></svg></a></li><li data-show="default empty swimlanes external no-config"><a href="#" aria-label="Dispatcher"><svg class="i"><use href="#i-nav"/></svg></a></li></ul>
+  </nav>
+  <div class="side-foot"><a href="#" aria-label="Open settings"><svg class="i"><use href="#i-nav"/></svg></a></div>
+</aside>
+
+<div class="app">
+  <header class="hdr"><h1>Board</h1><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage</button><button type="button" class="btn btn-primary">+ New issue</button></header>
+  <main class="page" id="main-content">
+    <!-- cloud (dispatcher_enabled off): the bar is not mounted at all -->
+    <div class="ctl" data-show="default empty swimlanes external no-config">
+      <span class="pill pill-idle">dispatcher: idle</span>
+      <div class="ctl-r">
+        <button type="button" class="btn btn-primary" data-show="default empty swimlanes external">▶ Start</button>
+        <button type="button" class="btn btn-primary" data-show="no-config" title="Save a config in Settings first" disabled>▶ Start</button>
+        <span class="anch" data-show="default empty swimlanes external"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Global dispatch limit 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="w">Limit</span><span class="v">4</span></button></span>
+        <span class="anch" data-show="no-config"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-disabled="true" aria-label="Global dispatch limit, value unknown" aria-describedby="d-noconf"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="w">Limit</span><span class="v">–</span></button><span class="sr-only" id="d-noconf">Save a config in Settings first</span></span>
+        <button type="button" class="btn btn-ghost">⚙ Settings</button>
+      </div>
+    </div>
+
+    <div class="filters">
+      <input class="inp" type="search" placeholder="Search title / body / id…" aria-label="Search issues">
+      <label>Sort <select class="inp"><option>Priority</option></select></label>
+      <label data-show="default empty external no-config cloud">Group <select class="inp"><option>No grouping</option></select></label>
+      <label data-show="swimlanes">Group <select class="inp"><option>Assignee</option></select></label>
+      <span class="count" data-show="default swimlanes external no-config cloud">7 issues</span>
+      <span class="count" data-show="empty">0 issues</span>
+    </div>
+    <div class="views"><span>Views</span><button type="button" class="btn btn-ghost">+ Save current view</button></div>
+
+    <div class="onboard" data-show="empty">
+      <div><strong>Your kanban is empty</strong><p>Create your first issue (or press <kbd>c</kbd>) · Issues land in the first <em>eligible</em> column (green dot) · Wire a dispatcher at <code>/dispatcher</code> to auto-run workflows · Press <kbd>?</kbd> for shortcuts</p></div>
+      <button type="button" class="btn btn-primary">+ Create issue</button>
+      <button type="button" class="btn btn-ghost" aria-label="Dismiss onboarding banner">×</button>
+    </div>
+
+    <!-- flat view -->
+    <div class="board" data-show="default empty external no-config cloud">
+      <div class="cols">
+        <section class="col" style="border-top-color:var(--color-board-backlog)" aria-label="Backlog">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Backlog" data-cards><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h2 class="col-name">Backlog</h2></span><span class="col-r"><span data-count>2</span><button type="button" class="iconbtn" aria-label="Manage Backlog column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Group swimlanes by repository</button><div class="ic-m"><code>a8061fbc</code><span>@mira</span></div></div><div class="ic"><button type="button" class="ic-t">Export the board as JSON</button><div class="ic-m"><code>1c84b7d2</code><span>@sam</span></div></div></div>
+        </section>
+        <section class="col" style="border-top-color:var(--color-board-ready)" aria-label="Ready">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Ready" data-cards><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span><h2 class="col-name">Ready</h2></span><span class="col-r"><span data-count>1</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+            <span class="anch" data-show="default empty"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Ready: 4"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">4</span></button></span>
+            <button type="button" class="iconbtn" aria-label="Manage Ready column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out</button><div class="ic-m"><code>a41f09c2</code><span>@mira</span></div></div></div>
+        </section>
+        <section class="col" style="border-top-color:var(--color-board-in-progress)" aria-label="In progress">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in In progress" data-cards><span class="dot" style="background:var(--color-board-in-progress)" aria-hidden="true"></span><h2 class="col-name">In progress</h2></span><span class="col-r"><span data-count>1</span>
+            <span class="anch" data-show="default empty"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for In progress: 2"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">2</span></button></span>
+            <button type="button" class="iconbtn" aria-label="Manage In progress column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Rotate the deploy token without downtime</button><div class="ic-m"><code>0d5c41aa</code><span>@sam</span></div></div></div>
+        </section>
+        <section class="col" style="border-top-color:var(--color-board-review)" aria-label="Review">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Review" data-cards><span class="dot" style="background:var(--color-board-review)" aria-hidden="true"></span><h2 class="col-name">Review</h2></span><span class="col-r"><span data-count>1</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span>
+            <span class="anch" data-show="default empty"><button type="button" class="chip" aria-haspopup="dialog" aria-expanded="false" aria-label="Dispatch limit for Review: no limit"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span class="v">no limit</span></button></span>
+            <button type="button" class="iconbtn" aria-label="Manage Review column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Sandbox profile for the review bot</button><div class="ic-m"><code>51d3aa90</code><span>@mira</span></div></div></div>
+        </section>
+        <section class="col" style="border-top-color:var(--color-board-done)" aria-label="Done">
+          <div class="col-h"><span class="col-l"><svg class="i grip" aria-hidden="true"><use href="#i-grip"/></svg><input type="checkbox" aria-label="Select all in Done" data-cards><span class="dot" style="background:var(--color-board-done)" aria-hidden="true"></span><h2 class="col-name">Done</h2></span><span class="col-r"><span data-count>1</span><span class="done-mark" aria-hidden="true">✓</span><span class="sr-only">terminal column</span><button type="button" class="iconbtn" aria-label="Manage Done column"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Pin the toolchain version in devbox</button><div class="ic-m"><code>e8812b05</code><span>@sam</span></div></div></div>
+        </section>
+        <!-- synthetic column: no chip, no menu, no grip; present only when it has cards -->
+        <section class="col" data-show="default external no-config cloud" style="border-top-color:var(--color-board-backlog)" aria-label="Unmapped">
+          <div class="col-h"><span class="col-l"><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h2 class="col-name">Unmapped</h2></span><span class="col-r"><span>1</span></span></div>
+          <div class="col-b"><div class="ic"><button type="button" class="ic-t">Card left in a state that was removed from the board</button><div class="ic-m"><code>3da7c815</code><span>state: triage</span></div></div></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- swimlanes: no header menu, no grip, no column chips -->
+    <div class="lanes" data-show="swimlanes">
+      <p class="lanes-note">Column editing is available with Group: none.</p>
+      <section>
+        <h2 class="lane">@mira<span>3</span></h2>
+        <div class="cols">
+          <section class="col" style="border-top-color:var(--color-board-backlog)" aria-label="Backlog, @mira"><div class="col-h"><span class="col-l"><input type="checkbox" aria-label="Select all in Backlog"><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h3 class="col-name">Backlog</h3></span><span class="col-r"><span>1</span></span></div><div class="col-b"><div class="ic"><button type="button" class="ic-t">Group swimlanes by repository</button></div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-ready)" aria-label="Ready, @mira"><div class="col-h"><span class="col-l"><input type="checkbox" aria-label="Select all in Ready"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span><h3 class="col-name">Ready</h3></span><span class="col-r"><span>1</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span></span></div><div class="col-b"><div class="ic"><button type="button" class="ic-t">Retry the forge webhook when the delivery times out</button></div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-in-progress)" aria-label="In progress, @mira"><div class="col-h"><span class="col-l"><span class="dot" style="background:var(--color-board-in-progress)" aria-hidden="true"></span><h3 class="col-name">In progress</h3></span><span class="col-r"><span>0</span></span></div><div class="col-b"><div class="col-none">No issues</div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-review)" aria-label="Review, @mira"><div class="col-h"><span class="col-l"><input type="checkbox" aria-label="Select all in Review"><span class="dot" style="background:var(--color-board-review)" aria-hidden="true"></span><h3 class="col-name">Review</h3></span><span class="col-r"><span>1</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span></span></div><div class="col-b"><div class="ic"><button type="button" class="ic-t">Sandbox profile for the review bot</button></div></div></section>
+        </div>
+      </section>
+      <section>
+        <h2 class="lane">@sam<span>3</span></h2>
+        <div class="cols">
+          <section class="col" style="border-top-color:var(--color-board-backlog)" aria-label="Backlog, @sam"><div class="col-h"><span class="col-l"><input type="checkbox" aria-label="Select all in Backlog"><span class="dot" style="background:var(--color-board-backlog)" aria-hidden="true"></span><h3 class="col-name">Backlog</h3></span><span class="col-r"><span>1</span></span></div><div class="col-b"><div class="ic"><button type="button" class="ic-t">Export the board as JSON</button></div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-ready)" aria-label="Ready, @sam"><div class="col-h"><span class="col-l"><span class="dot" style="background:var(--color-board-ready)" aria-hidden="true"></span><h3 class="col-name">Ready</h3></span><span class="col-r"><span>0</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span></span></div><div class="col-b"><div class="col-none">No issues</div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-in-progress)" aria-label="In progress, @sam"><div class="col-h"><span class="col-l"><input type="checkbox" aria-label="Select all in In progress"><span class="dot" style="background:var(--color-board-in-progress)" aria-hidden="true"></span><h3 class="col-name">In progress</h3></span><span class="col-r"><span>1</span></span></div><div class="col-b"><div class="ic"><button type="button" class="ic-t">Rotate the deploy token without downtime</button></div></div></section>
+          <section class="col" style="border-top-color:var(--color-board-review)" aria-label="Review, @sam"><div class="col-h"><span class="col-l"><span class="dot" style="background:var(--color-board-review)" aria-hidden="true"></span><h3 class="col-name">Review</h3></span><span class="col-r"><span>0</span><span class="elig-dot" aria-hidden="true">●</span><span class="sr-only">dispatch eligible</span></span></div><div class="col-b"><div class="col-none">No issues</div></div></section>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  /* "empty" state: same columns without cards */
+  var flat = document.querySelector('.board .cols');
+  var bodies = [].map.call(flat.querySelectorAll('.col-b'), function (b) { return [b, b.innerHTML]; });
+  var counts = [].map.call(flat.querySelectorAll('[data-count]'), function (c) { return [c, c.textContent]; });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    var empty = s === 'empty';
+    bodies.forEach(function (p) { p[0].innerHTML = empty ? '<div class="col-none">No issues</div>' : p[1]; });
+    counts.forEach(function (p) { p[0].textContent = empty ? '0' : p[1]; });
+    flat.querySelectorAll('[data-cards]').forEach(function (c) { c.hidden = empty; });
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () {
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>

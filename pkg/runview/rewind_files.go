@@ -78,7 +78,7 @@ type FileRevertResult struct {
 // rewind is still worth having, and the caller surfaces SkipReason so the
 // gap is loud rather than silent. A git command that FAILS is fatal —
 // "cannot" and "broke" are different answers.
-func (s *Service) revertWorkspace(run *store.Run, wf *ir.Workflow, cp *store.Checkpoint, pivot, sourcePath string, scope RestoreScope) (*FileRevertResult, error) {
+func (s *Service) revertWorkspace(ctx context.Context, run *store.Run, wf *ir.Workflow, cp *store.Checkpoint, pivot, sourcePath string, scope RestoreScope) (*FileRevertResult, error) {
 	if run.WorkDir == "" {
 		return &FileRevertResult{SkipReason: "run has no recorded workspace"}, nil
 	}
@@ -89,10 +89,16 @@ func (s *Service) revertWorkspace(run *store.Run, wf *ir.Workflow, cp *store.Che
 		// This is also the shape where the workspace is the operator's
 		// LIVE CHECKOUT, so the default breadth is `produced` — the
 		// restore stays inside what the run is recorded to have changed.
+		if reason := s.inPlaceStretchRefusal(ctx, run, wf, cp, pivot); reason != "" {
+			return &FileRevertResult{Scope: string(scope.orDefault(RestoreScopeProduced)), SkipReason: reason}, nil
+		}
 		return s.revertViaTracker(run, wf, cp, pivot, sourcePath, scope.orDefault(RestoreScopeProduced))
 	}
 	ref, skip := findPreNodeRef(run, wf, cp, pivot)
 	if skip != "" {
+		if reason := s.worktreeStretchRefusal(ctx, run, wf, cp, pivot); reason != "" {
+			return &FileRevertResult{Scope: string(RestoreScopeFull), SkipReason: reason}, nil
+		}
 		// Fall back to iterion's own versioning: a worktree run may still
 		// have been captured by the tracker (e.g. the git ref was never
 		// written because the boundary predates the marker). Its lookup is
@@ -836,6 +842,8 @@ func (s *Service) RestoreWorkspaceSnapshot(ctx context.Context, runID, snapshotI
 		if !claimed {
 			return nil, fmt.Errorf("%w: status changed under us — reload and retry", ErrRewindNotRewindable)
 		}
+		// Point 3: parked at cancelled with no process behind it.
+		s.recordEpisode(run.ID)
 		return s.restoreBanked(run, snapshotID)
 	}
 	return nil, fmt.Errorf("%w: %s — stop the run before restoring its workspace", ErrRewindNotRewindable, run.Status)

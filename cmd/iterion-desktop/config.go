@@ -48,6 +48,10 @@ type Config struct {
 	// mu guards every mutation + the in-memory copy that's about to be
 	// serialised. Acquired by Save().
 	mu sync.Mutex `json:"-"`
+	// now is the wall clock behind LastOpened; nil means time.Now. A test
+	// sets a clock that does not move between touches, as Windows' does
+	// within its granularity. Not serialised.
+	now func() time.Time `json:"-"`
 }
 
 // ProjectKindLocal / ProjectKindCloud discriminate a MRU entry. An empty
@@ -392,15 +396,29 @@ func (c *Config) SetCurrentProject(id string) bool {
 // moved past it. The MRU order is a sort on these stamps, and on Windows
 // two touches within the system clock's granularity (milliseconds) read
 // the same time, so the stable sort kept the older project first.
+// The floor is a UTC instant: a loaded stamp keeps its offset, and one
+// nanosecond past 9999-12-31T23:59:59.999999999+14:00 is year 10000 in that
+// offset. A stamp at latestStamp is no floor: the next instant is year 10000
+// even in UTC, which time.Time cannot marshal to JSON, so following it would
+// make every Save fail. Such stamps only come from a hand-edited or corrupt
+// config.
 func (c *Config) openedNowLocked() time.Time {
-	now := time.Now().UTC()
+	clock := c.now
+	if clock == nil {
+		clock = time.Now
+	}
+	now := clock().UTC()
 	for _, p := range c.RecentProjects {
-		if !now.After(p.LastOpened) {
-			now = p.LastOpened.Add(time.Nanosecond)
+		if !now.After(p.LastOpened) && p.LastOpened.Before(latestStamp) {
+			now = p.LastOpened.UTC().Add(time.Nanosecond)
 		}
 	}
 	return now
 }
+
+// latestStamp is the last UTC instant time.Time marshals to JSON (RFC 3339
+// allows four-digit years only).
+var latestStamp = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 
 func (c *Config) sortByMRU() {
 	sort.SliceStable(c.RecentProjects, func(i, j int) bool {
