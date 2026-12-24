@@ -560,6 +560,23 @@ export type AwaitMode = (typeof iterDslEnumValuesByProperty)["await"][number];
 // the old editor-only `HumanMode` and adds llm/llm_or_human surfaces.
 export type InteractionMode = (typeof iterDslEnumValuesByProperty)["interaction"][number];
 
+export type InteractionContext = (typeof iterDslEnumValuesByProperty)["interaction_context"][number];
+export type AskChannelPolicy = (typeof iterDslEnumValuesByProperty)["on_ask_channel_missing"][number];
+
+// The controls of the llm / llm_or_human answerer, on agent, judge, human and
+// workflow. The keys mirror jsonAnswerer (pkg/dsl/ast/jsonenc_answerer.go).
+// An absent key is "not written": a node takes the workflow's value, else the
+// default. A written 0 is a value (it lifts the ceiling), so never fold it
+// into `undefined`.
+export interface AnswererControls {
+  interaction_context?: InteractionContext;
+  interaction_max_depth?: number;
+  interaction_max_cost_usd?: number;
+  /** A Go duration ("90s"); "0" lifts the ceiling. */
+  interaction_timeout?: string;
+  on_ask_channel_missing?: AskChannelPolicy;
+}
+
 // "none" disables reasoning entirely; only the models whose matrix carries it
 // (GPT-6 Sol/Luna) honour it — claw and claude_code clamp it to low elsewhere,
 // pi spells it off, codex's CLI refuses it on a model without it.
@@ -586,7 +603,7 @@ export interface FallbackDecl {
   when?: string;
 }
 
-export interface AgentDecl {
+export interface AgentDecl extends AnswererControls {
   /** The `##` lines written around this declaration, each carrying the
    *  place it was written at. Carry them back untouched: the save writes
    *  each one above the line it names. */
@@ -640,7 +657,7 @@ export interface AgentDecl {
   fallbacks?: FallbackDecl[];
 }
 
-export interface JudgeDecl {
+export interface JudgeDecl extends AnswererControls {
   /** The `##` lines written around this declaration, each carrying the
    *  place it was written at. Carry them back untouched: the save writes
    *  each one above the line it names. */
@@ -763,7 +780,7 @@ export interface RouterDecl {
   needs?: string[];
 }
 
-export interface HumanDecl {
+export interface HumanDecl extends AnswererControls {
   /** The `##` lines written around this declaration, each carrying the
    *  place it was written at. Carry them back untouched: the save writes
    *  each one above the line it names. */
@@ -867,7 +884,7 @@ export interface SubbotDecl {
 // Workflow
 // ---------------------------------------------------------------------------
 
-export interface WorkflowDecl {
+export interface WorkflowDecl extends AnswererControls {
   /** The `##` lines written around this declaration, each carrying the
    *  place it was written at. Carry them back untouched: the save writes
    *  each one above the line it names. */

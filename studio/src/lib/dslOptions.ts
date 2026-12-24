@@ -118,6 +118,23 @@ export const HUMAN_INTERACTION_OPTIONS: SelectOption[] = optionsFrom(
 export const HUMAN_INTERACTION_HELP =
   "human = always wait for input; llm = LLM generates answer (requires model); llm_or_human = LLM tries first, escalates to human if undecided.";
 
+// Curated order: the levels from the narrowest, and the default policy first.
+export const INTERACTION_CONTEXT_OPTIONS: SelectOption[] = orderedFrom(
+  iterDslEnumValuesByProperty.interaction_context,
+  ["none", "digest", "agent"],
+);
+
+export const INTERACTION_CONTEXT_HELP =
+  "What the llm / llm_or_human answerer gets: none (the questions and the system prompt), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session, on claw). Default: none.";
+
+export const ON_ASK_CHANNEL_MISSING_OPTIONS: SelectOption[] = orderedFrom(
+  iterDslEnumValuesByProperty.on_ask_channel_missing,
+  ["fail", "warn"],
+);
+
+export const ON_ASK_CHANNEL_MISSING_HELP =
+  "What happens when the native ask_user channel is unavailable and the node's own text names ask_user: fail ends the node with an error before it starts, warn lets it run. Default: fail.";
+
 // No registry enum counterpart: `permission` is declared with checked()
 // (Ident form narrowed by the compiler, spec.go pPermission), so its words
 // never reach iterDslEnumValuesByProperty.

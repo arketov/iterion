@@ -21,6 +21,7 @@ import {
   WORKTREE_HELP,
 } from "@/lib/dslOptions";
 import { IconButton } from "@/components/ui";
+import AnswererFields from "./forms/AnswererFields";
 import CompactionFields from "./forms/CompactionFields";
 import MCPConfigFields from "./forms/MCPConfigFields";
 
@@ -122,6 +123,11 @@ export default function WorkflowSettingsForm() {
         }
         options={[{ value: "", label: "(per-node default)" }, ...INTERACTION_OPTIONS]}
         help="Default interaction mode for ask_user / human-in-the-loop requests in this workflow."
+      />
+      <AnswererFields
+        owner="workflow"
+        value={workflow}
+        onChange={(updates) => updateWorkflow(workflow.name, updates)}
       />
       <SelectField
         label="Worktree"

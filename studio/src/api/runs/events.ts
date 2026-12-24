@@ -223,6 +223,20 @@ export interface HumanInputRequestedEvent extends RunEventBase {
     max_turns?: number;
     review_url?: string;
     verdict?: Record<string, unknown>;
+    // Escalation of an llm / llm_or_human answerer: the same blocking pause,
+    // and none of these keys is on any other pause. `handoff_reason` is
+    // written for a failure or a ceiling only; absent on an escalation, the
+    // answerer itself asked for a person.
+    escalated_by_answerer?: boolean;
+    handoff_reason?: "answerer_failed" | "limit_depth" | "limit_cost" | "limit_timeout";
+    question_key?: string;
+    chain_depth?: number;
+    answerer_model?: string;
+    answer_cost_usd?: number;
+    context_level?: import("../types").InteractionContext;
+    degraded_reason?: "human_node" | "backend_unsupported" | "no_transcript";
+    history_truncated?: boolean;
+    history_unavailable?: boolean;
     [key: string]: unknown;
   };
 }
@@ -525,6 +539,12 @@ export type PassthroughEventType =
   | "model_drift"
   | "model_served_via_facade"
   | "session_degraded"
+  // The answerer journal of an llm / llm_or_human node. An escalation has no
+  // type of its own: it is human_input_requested.
+  | "interaction_auto_answered"
+  | "interaction_context_degraded"
+  | "interaction_limit_exceeded"
+  | "ask_channel_unavailable"
   | "workspace_trust_withdrawal"
   | "sandbox_skipped"
   | "sandbox_floor_applied"
