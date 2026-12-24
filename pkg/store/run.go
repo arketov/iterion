@@ -2790,6 +2790,37 @@ type Checkpoint struct {
 	// state so restart/resume can continue incomplete branches without
 	// replaying completed nodes or sharing iteration counters with siblings.
 	Parallel *ParallelCheckpoint `json:"parallel,omitempty" bson:"parallel,omitempty"`
+
+	// AutoAnswers carries the answerer's answers to the questions of a node
+	// still in flight, at most one element per question key, so a resume does
+	// not ask (and pay) again. An element lives until its node completes; a
+	// failure or a pause keeps it, and a rewind drops the elements of the
+	// nodes it replays. A node inside a parallel branch keeps its elements on
+	// BranchCheckpoint.AutoAnswers. Absent on checkpoints written before the
+	// field existed, and never written empty.
+	AutoAnswers []AutoAnswer `json:"auto_answers,omitempty" bson:"auto_answers,omitempty"`
+}
+
+// AutoAnswer is one element of Checkpoint.AutoAnswers: what the answerer
+// returned for one question, and its attempt. It holds no question text. The
+// answers are not masked — the engine reads them back for the node, as it does
+// the node outputs beside them.
+type AutoAnswer struct {
+	QuestionKey string `json:"question_key" bson:"question_key"`
+	NodeID      string `json:"node_id" bson:"node_id"` // the node that asked
+	// Answers is "question key → answer" as the answerer returned it, without
+	// the reserved "_" keys. A free value: it has its own payload path in the
+	// exact record codec (exactCheckpointPaths).
+	Answers     map[string]any `json:"answers" bson:"answers"`
+	RequestedAt time.Time      `json:"requested_at" bson:"requested_at"`
+	AnsweredAt  time.Time      `json:"answered_at" bson:"answered_at"`
+	// The attempt fields, named and typed as on Interaction.
+	AnswererModel      string  `json:"answerer_model,omitempty" bson:"answerer_model,omitempty"`
+	AnswerCostUSD      float64 `json:"answer_cost_usd,omitempty" bson:"answer_cost_usd,omitempty"`
+	ContextLevel       string  `json:"context_level,omitempty" bson:"context_level,omitempty"`
+	DegradedReason     string  `json:"degraded_reason,omitempty" bson:"degraded_reason,omitempty"`
+	HistoryTruncated   bool    `json:"history_truncated,omitempty" bson:"history_truncated,omitempty"`
+	HistoryUnavailable bool    `json:"history_unavailable,omitempty" bson:"history_unavailable,omitempty"`
 }
 
 // PausedNodeID returns the operator-facing node that owns the pending
@@ -2865,6 +2896,8 @@ type BranchCheckpoint struct {
 	// in that window still has the answer needed to finish the human node.
 	ResumeAnswers  map[string]any `json:"resume_answers,omitempty" bson:"resume_answers,omitempty"`
 	ResumeAnswered bool           `json:"resume_answered,omitempty" bson:"resume_answered,omitempty"`
+	// AutoAnswers is the branch-private twin of Checkpoint.AutoAnswers.
+	AutoAnswers []AutoAnswer `json:"auto_answers,omitempty" bson:"auto_answers,omitempty"`
 }
 
 // IncomingEdge identifies a workflow edge that actually fired into a node
@@ -3032,6 +3065,33 @@ const (
 	// Its answer acknowledges that the cause is addressed; it is never the
 	// node's output — the node re-executes on resume.
 	InteractionKindRecovery = "recovery"
+	// InteractionKindAutoAnswer is the journal record of a question the
+	// answerer of an interaction: llm / llm_or_human node answered. It is
+	// written once, already answered and masked; no run resumes on it.
+	InteractionKindAutoAnswer = "auto_answer"
+)
+
+// Values of Interaction.AnsweredBy. Empty means no answerer took part.
+const (
+	AnsweredByLLM   = "llm"
+	AnsweredByHuman = "human"
+)
+
+// Values of Interaction.DegradedReason: why a context_level "agent" answerer
+// was lowered.
+const (
+	DegradedHumanNode          = "human_node"
+	DegradedBackendUnsupported = "backend_unsupported"
+	DegradedNoTranscript       = "no_transcript"
+)
+
+// Values of Interaction.HandoffReason: why the engine handed a question to a
+// human. An answerer that asked for a human itself leaves the field empty.
+const (
+	HandoffAnswererFailed = "answerer_failed"
+	HandoffLimitDepth     = "limit_depth"
+	HandoffLimitCost      = "limit_cost"
+	HandoffLimitTimeout   = "limit_timeout"
 )
 
 // Interaction records a human pause/resume exchange.
@@ -3039,7 +3099,7 @@ type Interaction struct {
 	ID          string         `json:"id" bson:"interaction_id"`
 	RunID       string         `json:"run_id" bson:"run_id"`
 	NodeID      string         `json:"node_id" bson:"node_id"`
-	Kind        string         `json:"kind,omitempty" bson:"kind,omitempty"` // "" (blocking pause) | InteractionKindAsync | InteractionKindAwait | InteractionKindRecovery
+	Kind        string         `json:"kind,omitempty" bson:"kind,omitempty"` // "" (blocking pause) | InteractionKindAsync | InteractionKindAwait | InteractionKindRecovery | InteractionKindAutoAnswer
 	RequestedAt time.Time      `json:"requested_at" bson:"requested_at"`
 	AnsweredAt  *time.Time     `json:"answered_at,omitempty" bson:"answered_at,omitempty"`
 	Questions   map[string]any `json:"questions,omitempty" bson:"questions,omitempty"`
@@ -3065,6 +3125,31 @@ type Interaction struct {
 	// or mixed pre- and post-rewind answers into one output. A retired
 	// record is in neither list.
 	RetiredAt *time.Time `json:"retired_at,omitempty" bson:"retired_at,omitempty"`
+
+	// The answerer fields: set on an auto_answer record, and on the
+	// blocking-pause record of a question an answerer handed to a human (its
+	// attempt). All optional and omitted when empty, so a record without an
+	// answerer keeps its bytes and an older record reads with them zero. They
+	// hold scalars and closed codes only, never question or answer text.
+
+	// QuestionKey is the identity of the question, 64 lowercase hex.
+	QuestionKey string `json:"question_key,omitempty" bson:"question_key,omitempty"`
+	// ChainDepth is the question's position in the node's auto-answer chain,
+	// from 0; read only together with QuestionKey.
+	ChainDepth int `json:"chain_depth,omitempty" bson:"chain_depth,omitempty"`
+	// AnsweredBy is AnsweredByLLM, AnsweredByHuman (from the moment the pause
+	// is written) or empty, which means "unspecified", never "human".
+	AnsweredBy    string  `json:"answered_by,omitempty" bson:"answered_by,omitempty"`
+	AnswererModel string  `json:"answerer_model,omitempty" bson:"answerer_model,omitempty"`
+	AnswerCostUSD float64 `json:"answer_cost_usd,omitempty" bson:"answer_cost_usd,omitempty"`
+	// ContextLevel is the level configured for the node (none | digest |
+	// agent), not the one reached.
+	ContextLevel       string `json:"context_level,omitempty" bson:"context_level,omitempty"`
+	DegradedReason     string `json:"degraded_reason,omitempty" bson:"degraded_reason,omitempty"`
+	HistoryTruncated   bool   `json:"history_truncated,omitempty" bson:"history_truncated,omitempty"`
+	HistoryUnavailable bool   `json:"history_unavailable,omitempty" bson:"history_unavailable,omitempty"`
+	// HandoffReason is set on a pause record only.
+	HandoffReason string `json:"handoff_reason,omitempty" bson:"handoff_reason,omitempty"`
 }
 
 // InteractionTurn is one message in a guided review-gate dialogue.

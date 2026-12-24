@@ -77,6 +77,31 @@ const (
 	//   - interaction_id, node_id (the asking node), async: true
 	EventInteractionAnswered EventType = "interaction_answered"
 
+	// The answerer journal of an interaction: llm / llm_or_human node. An
+	// escalation has no type of its own: it is human_input_requested carrying
+	// escalated_by_answerer. The data keys share the names and closed codes of
+	// the Interaction record (docs/persisted-formats.md, "Answerer journal
+	// events"). Additive: readers ignore types they do not know.
+
+	// EventInteractionAutoAnswered: a question was answered without a pause.
+	// Data: {interaction_id, question_key, chain_depth, iteration,
+	// iteration_path?, questions, answers, answerer_model, answer_cost_usd,
+	// context_level, degraded_reason?, history_truncated?,
+	// history_unavailable?}.
+	EventInteractionAutoAnswered EventType = "interaction_auto_answered"
+	// EventInteractionContextDegraded: an "agent" context answerer was
+	// lowered. Data: {question_key, chain_depth, iteration, iteration_path?,
+	// context_level, degraded_reason, backend?}.
+	EventInteractionContextDegraded EventType = "interaction_context_degraded"
+	// EventInteractionLimitExceeded: a depth, cost or time ceiling of the
+	// answerer was exceeded. Data: {question_key, chain_depth, iteration,
+	// iteration_path?, limit, limit_value, outcome, answerer_model?,
+	// answer_cost_usd?, context_level?}.
+	EventInteractionLimitExceeded EventType = "interaction_limit_exceeded"
+	// EventAskChannelUnavailable: the native ask_user channel is unavailable
+	// to a node. Data: {backend, channel_case, iteration, iteration_path?}.
+	EventAskChannelUnavailable EventType = "ask_channel_unavailable"
+
 	// asyncEventDataKey marks a human_input_requested event as a
 	// NON-BLOCKING async question (ADR-081) — see IsAsyncHumanInput.
 	asyncEventDataKey           = "async"

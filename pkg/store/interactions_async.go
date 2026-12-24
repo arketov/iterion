@@ -13,6 +13,13 @@ import (
 // as a conflict, never silently overwrite the first.
 var ErrInteractionAlreadyAnswered = errors.New("interaction already answered")
 
+// ErrInteractionNotFound marks the read of an interaction record that does not
+// exist in an existing run. Both stores wrap it around their own "no such file
+// / no such document" error; any other read failure (disk, network, corrupted
+// document, cancellation) does not carry it. The read of a record of an absent
+// run is not covered by this contract.
+var ErrInteractionNotFound = errors.New("store: interaction not found")
+
 // Async-interaction helpers (ADR-081). These are free functions over the
 // RunStore interface — NOT interface methods — so the filesystem and Mongo
 // stores share one implementation with identical semantics, built on the
@@ -112,8 +119,9 @@ func sortInteractionsByRequestedAt(ins []*Interaction) {
 	})
 }
 
-// RetireAsyncInteractions marks every async interaction of the given
-// nodes as no longer asked, and returns how many it retired.
+// RetireAsyncInteractions marks every async interaction and auto_answer
+// record of the given nodes as no longer asked, and returns how many it
+// retired.
 //
 // Used by an in-place rewind: the questions those nodes posted belong to
 // an execution that is being replayed, so leaving them live would make
@@ -128,10 +136,11 @@ func RetireAsyncInteractions(ctx context.Context, rs RunStore, runID string, nod
 }
 
 // RetireInteractions marks every interaction of the given nodes as no
-// longer asked. When includeBlocking is true the ordinary blocking-pause
-// interactions (Kind == "", the human-gate answers a resume records) are
-// retired too — the case an in-place rewind onto the human gate needs,
-// so the resume-side helper advancePastAnsweredHumanNodeOnResume
+// longer asked. Async questions and auto_answer records are always retired: a
+// replayed node asks, and the answerer answers, afresh. When includeBlocking
+// is true the ordinary blocking-pause interactions (Kind == "", the human-gate
+// answers a resume records) are retired too — the case an in-place rewind onto
+// the human gate needs, so the resume-side helper advancePastAnsweredHumanNodeOnResume
 // (pkg/runtime) cannot pick up the pre-rewind answers a second time. In
 // pair with Run.LastRewindAt, this is the twin refusal #1435 gate
 // finding Rac891d asks for.
@@ -154,8 +163,8 @@ func RetireInteractions(ctx context.Context, rs RunStore, runID string, nodeIDs 
 			continue
 		}
 		switch in.Kind {
-		case InteractionKindAsync:
-			// always retired — the historical scope of this call.
+		case InteractionKindAsync, InteractionKindAutoAnswer:
+			// always retired, whatever includeBlocking says.
 		case "":
 			if !includeBlocking {
 				continue

@@ -1549,3 +1549,49 @@ func TestApplyRewindRecoversOwnerAcrossEquivalentJSONNumberTypes(t *testing.T) {
 		t.Fatalf("recovered artifact owner = %q, want seed", owner)
 	}
 }
+
+// A rewind retires the auto_answer records of the nodes it replays and drops
+// their carried answers, so the replayed question is the answerer's again. The
+// node holding a carry is one that never completed, so it has no output.
+func TestRewind_DropsAutoAnswersOfReplayedNodes(t *testing.T) {
+	carry := func(nodeID string) store.AutoAnswer {
+		return store.AutoAnswer{QuestionKey: nodeID + "-key", NodeID: nodeID, Answers: map[string]any{"q1": "main"}}
+	}
+	cp := &store.Checkpoint{
+		NodeID:      "verify",
+		Outputs:     outputsOf("survey", "plan", "implement"),
+		AutoAnswers: []store.AutoAnswer{carry("plan"), carry("verify")},
+	}
+	svc, st, runID := seedRun(t, linearBot, cp, store.RunStatusFailedResumable)
+	ctx := context.Background()
+	answered := time.Now().UTC()
+	for _, nodeID := range []string{"plan", "verify"} {
+		if err := st.WriteInteraction(ctx, &store.Interaction{
+			ID: "auto-" + nodeID, RunID: runID, NodeID: nodeID, Kind: store.InteractionKindAutoAnswer,
+			RequestedAt: answered, AnsweredAt: &answered,
+		}); err != nil {
+			t.Fatalf("seed interaction: %v", err)
+		}
+	}
+
+	if _, err := svc.Rewind(ctx, RewindSpec{RunID: runID, NodeID: "implement"}); err != nil {
+		t.Fatalf("Rewind: %v", err)
+	}
+
+	run, err := st.LoadRun(ctx, runID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := run.Checkpoint.AutoAnswers; len(got) != 1 || got[0].NodeID != "plan" {
+		t.Errorf("auto_answers = %+v, want only the upstream node's", got)
+	}
+	for nodeID, retired := range map[string]bool{"plan": false, "verify": true} {
+		in, err := st.LoadInteraction(ctx, runID, "auto-"+nodeID)
+		if err != nil {
+			t.Fatalf("load interaction: %v", err)
+		}
+		if (in.RetiredAt != nil) != retired {
+			t.Errorf("auto-%s retired = %v, want %v", nodeID, in.RetiredAt != nil, retired)
+		}
+	}
+}

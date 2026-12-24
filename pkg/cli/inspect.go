@@ -238,6 +238,7 @@ func RunInspect(opts InspectOptions, p *Printer) error {
 				if inter.AnsweredAt != nil {
 					p.KV("Answered", FormatTime(*inter.AnsweredAt))
 				}
+				answererFieldsOf(inter).print(p)
 				p.Blank()
 			}
 		}

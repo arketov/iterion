@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -78,6 +79,9 @@ func (s *FilesystemRunStore) LoadInteraction(ctx context.Context, runID, interac
 }
 func loadInteractionFromDirectory(ctx context.Context, f ValueFormat, dir *runPayloadDirectory, interactionID string) (*Interaction, error) {
 	data, err := dir.ReadFile(interactionID + ".json")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("store: load interaction: %w: %w", ErrInteractionNotFound, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store: load interaction: %w", err)
 	}

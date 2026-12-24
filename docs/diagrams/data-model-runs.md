@@ -173,7 +173,7 @@ erDiagram
 - `run_data_v1_user_messages` is the staged incarnation inbox; protocol-one admission remains closed. Its namespace also participates in reads, CAS and cleanup. Rows can outlive a published header, so the organization sweep removes all births by tenant, including orphan rows.
 - The five staged `run_data_v1_events`, `run_data_v1_logs`, `run_data_v1_plans`, `run_data_v1_notes` and `run_data_v1_seq` collections isolate stream data and counters by incarnation. Admission remains closed. Their logical relationships are optional because rows can outlive the parent header; tenant cleanup covers orphan births. Notes and counters have no TTL.
 - A gap in `seq` is normal.
-- `interactions` is the durable question/answer record and `runs.checkpoint.interaction_id` is only a pointer to the pending one. An `auto_answer` record is written already answered and masked, and no checkpoint points to it.
+- `interactions` is the durable question/answer record and `runs.checkpoint.interaction_id` is only a pointer to the pending one. An `auto_answer` record is written already answered and masked, and no checkpoint points to it; what a node still in flight needs to resume with the same answers is embedded, unmasked, in `runs.checkpoint.auto_answers` (and in its parallel branch entry).
 - `dev` is a tenant *value*, not a team. A server started with `DisableAuth` stamps the store ctx under the id `dev` for both tenant and owner, so every row written in that ctx — for example `events` — carries `tenant_id: dev`.
 
 ## Block 2 — the run tree and the run's identity edges
