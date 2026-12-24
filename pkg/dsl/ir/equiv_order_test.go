@@ -143,6 +143,14 @@ func setDifferently(v reflect.Value) bool {
 		m := reflect.MakeMap(v.Type())
 		m.SetMapIndex(reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem())
 		v.Set(m)
+	case reflect.Struct:
+		// One field set differently parts the two structs.
+		for i := range v.NumField() {
+			if f := v.Field(i); f.CanSet() {
+				return setDifferently(f)
+			}
+		}
+		return false
 	default:
 		return false
 	}
