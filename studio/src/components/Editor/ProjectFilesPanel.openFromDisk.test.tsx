@@ -61,9 +61,10 @@ function setEnv(desktopPane: boolean) {
   setFilePickerEnvForTest({ window: win, isDesktopPane: () => desktopPane });
 }
 
-function setInfo(mode: string | null, workDir: string | undefined = WORK_DIR) {
+// `workDir: null` = server info without a work_dir (`undefined` would pick the default).
+function setInfo(mode: string | null, workDir: string | null = WORK_DIR) {
   useServerInfoStore.setState({
-    info: mode === null ? null : ({ mode, work_dir: workDir } as unknown as ServerInfo),
+    info: mode === null ? null : ({ mode, work_dir: workDir ?? undefined } as unknown as ServerInfo),
     loading: false,
     error: null,
   });
@@ -167,7 +168,7 @@ describe("start pane: the request to the shell (ТС-5.6)", () => {
   });
 
   it("asks with an empty string when the server info has no work_dir", async () => {
-    setInfo("local", undefined);
+    setInfo("local", null);
     vi.mocked(pickWorkflowFileViaShell).mockResolvedValueOnce("");
     renderPanel();
     await screen.findByText(REL);
