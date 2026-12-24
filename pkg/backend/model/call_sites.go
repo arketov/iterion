@@ -221,8 +221,10 @@ func nodeCallSites(v RouteView, n ir.Node, backendOf func(ir.Node) string) []Cal
 		site := v.dispatchSite(id, id, SiteNode, n, backendOf(n))
 		out := []CallSite{site}
 		inf := n.(interface{ GetInteractionFields() *ir.InteractionFields }).GetInteractionFields()
-		if mdl := strings.TrimSpace(v.field(inf.InteractionModel)); interactsWithModel(inf.Interaction) && mdl != "" {
-			out = append(out, directSite(id+interactionSiteSuffix, id, SiteInteraction, mdl, true))
+		if interactsWithModel(inf.Interaction) {
+			if mdl := v.answererModel(n, inf.InteractionModel); mdl != "" {
+				out = append(out, directSite(id+interactionSiteSuffix, id, SiteInteraction, mdl, true))
+			}
 		}
 		return append(out, v.fallbackSites(n, site)...)
 	case *ir.RouterNode:
@@ -235,7 +237,11 @@ func nodeCallSites(v RouteView, n ir.Node, backendOf func(ir.Node) string) []Cal
 		case node.Interaction == ir.InteractionReview:
 			return []CallSite{directSite(id+reviewCompanionSiteSuffix, id, SiteReviewCompanion, v.field(node.Model), true)}
 		case interactsWithModel(node.Interaction):
-			site := directSite(id, id, SiteHumanLLM, v.field(node.Model), false)
+			mdl := v.field(node.Model)
+			if strings.TrimSpace(ir.ExpandEnvWithDefault(mdl)) == "" {
+				mdl = v.field(node.InteractionModel)
+			}
+			site := directSite(id, id, SiteHumanLLM, mdl, false)
 			site.Degrades = node.Interaction == ir.InteractionLLMOrHuman
 			return []CallSite{site}
 		}
@@ -262,6 +268,21 @@ func nodeCallSites(v RouteView, n ir.Node, backendOf func(ir.Node) string) []Cal
 		return []CallSite{{ID: id, NodeID: id, Kind: SiteUnread, Node: n, Role: credroute.RoleNode}}
 	}
 	return nil
+}
+
+// answererModel is the model the direct call answering an agent's or a
+// judge's question is made on: interaction_model, else the node's own when it
+// names its provider — a bare alias is one only the node's backend reads, and
+// a direct call cannot be made on it.
+func (v RouteView) answererModel(n ir.Node, interactionModel string) string {
+	if mdl := strings.TrimSpace(v.field(interactionModel)); mdl != "" {
+		return mdl
+	}
+	own := strings.TrimSpace(Baseline(v, n))
+	if _, _, err := ParseModelSpec(ir.ExpandEnvWithDefault(own)); err != nil {
+		return ""
+	}
+	return own
 }
 
 // reviewCompanionSiteSuffix is the site of a review gate's companion.

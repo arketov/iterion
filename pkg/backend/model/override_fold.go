@@ -266,16 +266,17 @@ func EffectiveProviders(v RouteView, known map[string]bool) ProviderResolution {
 	for _, n := range wf.Nodes {
 		fields, ok := llmFieldsOf(n)
 		if !ok {
-			if mdl, human := humanLLMModelOf(n); human {
+			if _, human := humanLLMModelOf(n); human {
 				// The human node's LLM half (#2691): a direct generation on
-				// node.Model, read as the interaction arm below reads an
-				// agent's — the spec's own prefix routes, no hint, no
-				// backend, and no override cell (executeHumanLLMWithSpend
-				// never consults ForNode).
+				// node.Model, else interaction_model, read as the
+				// interaction arm below reads an agent's — the spec's own
+				// prefix routes, no hint, no backend, and no override cell
+				// (executeHumanLLMWithSpend never consults ForNode).
 				seenAnyLLM = true
 				acc.backend, acc.backendLate = "", false
 				acc.site = n.NodeID()
-				acc.resolveDirect(v.field(mdl), "")
+				h := n.(*ir.HumanNode)
+				acc.resolveDirect(v.field(h.Model), v.field(h.InteractionModel))
 				continue
 			}
 			if spec, selfRepair, agentRung := recoveryRungsOf(n); selfRepair || agentRung {
@@ -344,7 +345,13 @@ func EffectiveProviders(v RouteView, known map[string]bool) ProviderResolution {
 			if f := inf.GetInteractionFields(); f != nil && (f.Interaction == ir.InteractionLLM || f.Interaction == ir.InteractionLLMOrHuman) {
 				acc.backend, acc.backendLate = "", false
 				acc.site = n.NodeID() + interactionSiteSuffix
-				acc.resolveDirect(v.field(f.InteractionModel), v.field(fields.Model))
+				// The node's model after the override cascade, as the
+				// question carries it at dispatch.
+				nodeModel := fields.Model
+				if ov.Model != "" {
+					nodeModel = ov.Model
+				}
+				acc.resolveDirect(v.field(f.InteractionModel), v.field(nodeModel))
 			}
 		}
 		// A `fallbacks:` route (ADR-087) is a path the run may take: a

@@ -180,7 +180,7 @@ They share the exact property surface (a tool-ref list accepts dotted refs and a
 | `images` | string list | Image paths sent with the prompt |
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | How the node asks the operator (ADR-081); human_or_host lets the host application answer in the operator's place, whichever comes first (docs/assistant-dock.md, C212) |
 | `interaction_prompt` | ident | Prompt the llm interaction mode answers with in the operator's place |
-| `interaction_model` | string | Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_model` | string | Model the llm interaction mode answers with, unset the node's own model (after the override cascade); on a human node `model` comes first and this one applies where `model` is unset. A {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
 | `interaction_context` | one of `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
 | `interaction_max_depth` | int | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
 | `interaction_max_cost_usd` | number | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |

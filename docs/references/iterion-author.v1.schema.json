@@ -1020,7 +1020,7 @@
           "type": "integer"
         },
         "interaction_model": {
-          "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
+          "description": "Model the llm interaction mode answers with, unset the node's own model (after the override cascade); on a human node `model` comes first and this one applies where `model` is unset. A {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
@@ -1410,7 +1410,7 @@
           "type": "integer"
         },
         "interaction_model": {
-          "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
+          "description": "Model the llm interaction mode answers with, unset the node's own model (after the override cascade); on a human node `model` comes first and this one applies where `model` is unset. A {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
@@ -1641,7 +1641,7 @@
           "type": "integer"
         },
         "interaction_model": {
-          "description": "Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
+          "description": "Model the llm interaction mode answers with, unset the node's own model (after the override cascade); on a human node `model` comes first and this one applies where `model` is unset. A {{vars.x}} reference resolves (vars only), then ${VAR:-default}",
           "pattern": "^[^\\n\\r\\x85]*$",
           "type": "string"
         },
