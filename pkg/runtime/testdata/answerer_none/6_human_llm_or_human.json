@@ -1,0 +1,67 @@
+{
+  "requests": [
+    {
+      "model": "test-model",
+      "request": {
+        "max_tokens": 8192,
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "{\"ctx\":\"ok\",\"zeta\":\"last \\u003cb\\u003e \\u0026 \\\\\\\"quoted\\\\\\\"\"}",
+                "type": "text"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "test-model",
+        "stream": false,
+        "system": "Decide about ok.",
+        "thinking": {
+          "type": "off"
+        },
+        "tool_choice": {
+          "name": "structured_output",
+          "type": "tool"
+        },
+        "tools": [
+          {
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "description": "Return the structured output matching the required schema.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "decision": {
+                  "type": "string"
+                },
+                "needs_human_input": {
+                  "type": "boolean"
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "decision",
+                "needs_human_input",
+                "ok"
+              ],
+              "type": "object"
+            },
+            "name": "structured_output"
+          }
+        ]
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "node_id": "gate",
+      "system": "Decide about ok.",
+      "user": "{\"ctx\":\"ok\",\"zeta\":\"last \\u003cb\\u003e \\u0026 \\\\\\\"quoted\\\\\\\"\"}"
+    }
+  ]
+}

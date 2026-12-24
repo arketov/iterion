@@ -1,0 +1,11 @@
+{
+  "requests": null,
+  "prompts": [
+    {
+      "node_id": "gate",
+      "system": "Decide.",
+      "user": ""
+    }
+  ],
+  "run_error": "[EXECUTION_FAILED] node \"gate\" execution failed: model: human node \"gate\": structured generation: this node produced no message to send: give the agent/judge a `user:` prompt, or feed it input from an upstream node or workflow input — a `system:` prompt alone is not a conversation turn (node: gate)"
+}
