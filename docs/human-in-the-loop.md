@@ -257,6 +257,11 @@ an approval.
   records `interaction_limit_exceeded` naming the ceiling.
 - What the answerer spends counts in the run's spend and budget, on top of
   the per-answer ceiling.
+- A ceiling is passed only strictly above its value. The cost is counted as
+  each model call returns, and the call that crosses it cancels the answer;
+  an answerer that reports only when it ends is judged on its total.
+- One answer names one ceiling, the first seen. A run being cancelled
+  meanwhile is a cancellation: no ceiling, no failure, no pause.
 
 A control written where nothing reads it — under a mode other than `llm` and
 `llm_or_human`, a cost or time ceiling below the `agent` context, a depth or
@@ -265,7 +270,9 @@ A control written where nothing reads it — under a mode other than `llm` and
 
 A failed answerer — a provider error, a reply that does not match the
 schema, a model the backend cannot run — follows the same split: a pause
-under `llm_or_human`, a node error under `llm`.
+under `llm_or_human`, a node error under `llm`. The cause is a warning line of
+the run log. A question handed over this way pauses even when the answer's own
+spend crossed the run's budget; the budget stops the run at its next check.
 
 ### When `ask_user` is not there
 

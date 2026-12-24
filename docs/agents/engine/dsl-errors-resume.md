@@ -9,6 +9,11 @@ Read it when a run fails, resumes or rewinds, or a checkpoint looks torn ([docs/
 - **Diagnostics** (`pkg/dsl/ir/compile.go`, `pkg/dsl/ir/validate.go`) — compile-time warnings/errors with sparse codes C001–C199 plus the C2xx async/bundle families (unknown refs, routing issues, unreachable nodes, undeclared cycles, attachments, presets, capability checks (C080–C082), cursor declarations (C083–C086), etc.; the codes live in `pkg/dsl/ir` (`diagnostics_codes.go` and the per-feature files beside it))
 - **Sentinel errors**: `ErrRunPaused` (resumable), `ErrRunCancelled` (resumable with checkpoint), `ErrBudgetExceeded`
 - **Resumable failures**: Most runtime failures produce `failed_resumable` status with a checkpoint. See `docs/resume.md` for the exhaustive matrix.
+- **The answerer under `interaction: llm`** (`llm_or_human` pauses instead; `pkg/runtime/answer_handoff.go`): the node fails `failed_resumable` / `EXECUTION_FAILED`, the text naming the ceiling and the property whose `0` lifts it:
+  - `exceeded interaction recursion depth (6 > 5) — raise interaction_max_depth …`
+  - `interaction answer exceeded interaction_max_cost_usd ($0.6200 > $0.5000) — raise interaction_max_cost_usd …`
+  - `interaction answer exceeded interaction_timeout (3m0s) — raise interaction_timeout or set it to "0s" …`
+  - `interaction LLM for node "<node>" failed: <masked cause>` for an answerer failure on an `agent` or `judge`; a `human` node fails with its ordinary node error.
 
 ### Refusals before the engine
 

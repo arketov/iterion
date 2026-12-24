@@ -706,7 +706,7 @@ Five properties tune the answerer of `interaction: llm` and `llm_or_human` — o
 
 The values are read literally: unlike `model:` and `interaction_model:`, none takes `{{vars.x}}`, and `interaction_timeout` does not expand `${VAR:-default}` (a run reads no environment, [ADR-132](adr/132-a-run-reads-no-environment.md)). An unreadable value is refused: a word outside `interaction_context` or `on_ask_channel_missing` (the message lists the accepted ones), a negative or fractional number, a time that is not a non-negative Go duration ([C122](references/diagnostics.md)).
 
-Two warnings guard the contract. A control written where nothing reads it — a mode other than `llm` and `llm_or_human`, a ceiling of cost or time under a context other than `agent`, a depth or a channel policy on a `human` node — draws [C363](references/diagnostics.md). An `agent` or `judge` whose prompt names `ask_user` while its effective `interaction` is `none` draws [C362](references/diagnostics.md): no `ask_user` tool is registered for it. What the engine does with each value at run time is described in [human in the loop](human-in-the-loop.md).
+Two warnings guard the contract. A control written where nothing reads it — a mode other than `llm` and `llm_or_human`, a ceiling of cost or time under a context other than `agent`, a depth or a channel policy on a `human` node — draws [C363](references/diagnostics.md). An `agent` or `judge` whose prompt names `ask_user` while its effective `interaction` is `none` draws [C362](references/diagnostics.md): no `ask_user` tool is registered for it. The cost and time ceilings are read at the `agent` level only; `none` and `digest` are one direct call without them. What the engine does with each value at run time is described in [human in the loop](human-in-the-loop.md).
 
 ## Deterministic nodes
 
@@ -1263,6 +1263,14 @@ consequences worth knowing:
 The numeric fields (`max_cost_usd`, `max_tokens`, `max_iterations`,
 `warn_tokens`) are typed, so they fail at compile time instead
 (`C046` for a malformed `max_cost_usd`).
+
+What the answerer of `interaction: llm` / `llm_or_human` spends is part of the
+run's spend: each answer is booked, whatever its outcome, and counts one
+iteration. The per-answer ceiling `interaction_max_cost_usd`
+([answerer controls](#answerer-controls)) does not read the budget, and the
+budget does not stop an answer part-way: with a budget declared,
+`interaction_max_cost_usd: 0` removes the only bound on how far one answer can
+overshoot it.
 
 #### Budget and loop back-edges
 
