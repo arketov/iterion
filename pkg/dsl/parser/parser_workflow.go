@@ -125,6 +125,12 @@ func (p *parser) parseWorkflowDecl() *ast.WorkflowDecl {
 			wd.WorkspaceCheckpoint = p.expectIdent()
 			p.skipNewlines()
 
+		case TokenWorkspaceTracking:
+			p.next() // consume "workspace_tracking"
+			p.expect(TokenColon)
+			wd.WorkspaceTracking = p.expectIdent()
+			p.skipNewlines()
+
 		case TokenPermission:
 			p.next() // consume "permission"
 			p.expect(TokenColon)

@@ -395,7 +395,7 @@ func (e *Engine) runPreparedEntry(ctx context.Context, runID string, inputs map[
 	// (e.g. review_loop 48/50) — the current counter comes from each
 	// node_started's iteration_path, the bound (max) from here. Literal
 	// caps only; expression / unbounded caps emit 0 (max unknown).
-	if err := e.emit(ctx, runID, store.EventRunStarted, "", runStartedPayload(e.workflow, run)); err != nil {
+	if err := e.emit(ctx, runID, store.EventRunStarted, "", e.noteWorkspaceTrackingOff(runStartedPayload(e.workflow, run))); err != nil {
 		st, stCode, err := e.markFailedBestEffort(ctx, runID, "emit run_started", err)
 		return setupErrFrom(st, stCode, fmt.Errorf("runtime: emit run_started: %w", err))
 	}

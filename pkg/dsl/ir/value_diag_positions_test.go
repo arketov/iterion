@@ -30,6 +30,7 @@ func TestValueDiagnosticsCarryASourcePosition(t *testing.T) {
 		{fmt.Sprintf(wf, "loop_budget_guard", "zz"), DiagInvalidLoopBudgetGuard, 5, 3, "loop_budget_guard", 0, 0},
 		{fmt.Sprintf(wf, "repo_devbox", "zz"), DiagInvalidRepoDevbox, 5, 3, "repo_devbox", 0, 0},
 		{fmt.Sprintf(wf, "workspace_checkpoint", "zz"), DiagInvalidWorkspaceCheckpoint, 5, 3, "workspace_checkpoint", 0, 0},
+		{fmt.Sprintf(wf, "workspace_tracking", "zz"), DiagInvalidWorkspaceTracking, 5, 3, "workspace_tracking", 5, 25},
 		{fmt.Sprintf(wf, "worktree", "zz"), DiagInvalidWorktree, 5, 3, "worktree", 5, 15},
 		{fmt.Sprintf(wf, "permission", "zz"), DiagInvalidPermission, 5, 3, "permission", 0, 0},
 		// A block property spans its body.

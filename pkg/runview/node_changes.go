@@ -75,6 +75,12 @@ func (s *Service) NodeChanges(ctx context.Context, runID, nodeID string, iterati
 		// process never executed — so the stat cache this resolve warms
 		// must not be pinned for the life of the studio.
 		defer s.forgetTrackerCacheIfNotLive(run.ID)
+		// Before the labels: the ones an uncaptured execution is asked for
+		// would be an earlier execution's.
+		if reason := s.nodeChangesStretchReason(ctx, run, nodeID, iteration); reason != "" {
+			out.Reason = reason
+			return out, nil
+		}
 		if set, ok := s.nodeChangesFromTracker(run.ID, nodeID, iteration); ok {
 			return set, nil
 		}

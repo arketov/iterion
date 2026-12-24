@@ -185,6 +185,8 @@ const (
 	TokenRepoDevbox
 	// WorkspaceCheckpoint mid-run workspace preservation switch: on|off
 	TokenWorkspaceCheckpoint
+	// WorkspaceTracking workspace captures switch: on|off
+	TokenWorkspaceTracking
 	// Permission gate: scalar mode + allow/ask/deny rule lists
 	TokenPermission
 	TokenAllow
@@ -363,6 +365,7 @@ var tokenNames = map[TokenType]string{
 	TokenLoopBudgetGuard:     "loop_budget_guard",
 	TokenRepoDevbox:          "repo_devbox",
 	TokenWorkspaceCheckpoint: "workspace_checkpoint",
+	TokenWorkspaceTracking:   "workspace_tracking",
 	TokenPermission:          "permission",
 	TokenAuth:                "auth",
 	TokenAllow:               "allow",
@@ -516,6 +519,7 @@ var keywords = map[string]TokenType{
 	"loop_budget_guard":     TokenLoopBudgetGuard,
 	"repo_devbox":           TokenRepoDevbox,
 	"workspace_checkpoint":  TokenWorkspaceCheckpoint,
+	"workspace_tracking":    TokenWorkspaceTracking,
 	"permission":            TokenPermission,
 	"allow":                 TokenAllow,
 	"ask":                   TokenAsk,

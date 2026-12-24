@@ -598,6 +598,7 @@ var Kinds = append([]Kind{
 			checked("loop_budget_guard", "Decline a loop's back-edge the budget cannot fund: on (default) or off (C133)", "on", "off"),
 			checked("repo_devbox", "Load the target repo's devbox.json toolchain: on (default) or off (C134)", "on", "off"),
 			checked("workspace_checkpoint", "Mid-run preservation of a copy-based sandbox's workspace as a checkpoint branch pushed to the run's own remote: on (default) or off (C139)", "on", "off"),
+			checked("workspace_tracking", "Workspace captures of a run that works in place: on (default) or off (C901)", "on", "off"),
 			pPermission,
 			prop("allow", StringList, "Permission rules always allowed, Tool(pattern) syntax"),
 			prop("ask", StringList, "Permission rules that pause for approval"),

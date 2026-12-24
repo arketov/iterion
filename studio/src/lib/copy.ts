@@ -18,3 +18,10 @@ export const DISCARD_CHANGES_PROMPT: ConfirmOptions = {
   confirmLabel: "Discard",
   confirmVariant: "danger",
 };
+
+/**
+ * Why a dispatcher setting cannot be used yet: the server holds no saved
+ * config. Said by the Start button's title, by a limit chip that cannot be
+ * changed and by the refusal of a limit write.
+ */
+export const SAVE_CONFIG_FIRST = "Save a config in Settings first";

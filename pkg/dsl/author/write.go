@@ -1502,6 +1502,7 @@ func (w *writer) workflow(wf *ast.WorkflowDecl) *yaml.Node {
 	p.str("loop_budget_guard", wf.LoopBudgetGuard)
 	p.str("repo_devbox", wf.RepoDevbox)
 	p.str("workspace_checkpoint", wf.WorkspaceCheckpoint)
+	p.str("workspace_tracking", wf.WorkspaceTracking)
 	p.str("permission", wf.Permission)
 	p.set("allow", strList(wf.Allow))
 	p.set("ask", strList(wf.Ask))

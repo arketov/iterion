@@ -23,6 +23,20 @@ function isAbsolute(p: string): boolean {
   return p.startsWith("/") || /^[A-Za-z]:\//.test(p);
 }
 
+/** relativeToProjectRoot returns the path relative to the project folder when
+ *  the slash-form absolute path p lies under workDir, else null. The one
+ *  string comparison shared by Open… (a typed path) and the run console (the
+ *  path a run recorded): a drive-letter path compares without regard to case,
+ *  as the file system does. */
+export function relativeToProjectRoot(p: string, workDir: string): string | null {
+  const root = toSlashes(workDir).replace(/\/+$/, "");
+  const windowsLike = /^[A-Za-z]:$/.test(root.slice(0, 2));
+  const a = windowsLike ? p.toLowerCase() : p;
+  const b = windowsLike ? root.toLowerCase() : root;
+  if (a.startsWith(`${b}/`)) return p.slice(root.length + 1);
+  return null;
+}
+
 /** normalizeWorkflowPath returns the path to open: relative to the project
  *  folder (workDir, when the server told it) in slash form. An absolute path
  *  inside the project folder is made relative — a drive-letter path compares
@@ -47,11 +61,8 @@ export function normalizeWorkflowPath(input: string, workDir?: string): OpenByPa
   if (kind !== "bot") return { ok: false, error: "Only .bot files open in the editor." };
 
   if (isAbsolute(p) && workDir) {
-    const root = toSlashes(workDir).replace(/\/+$/, "");
-    const windowsLike = /^[A-Za-z]:$/.test(root.slice(0, 2));
-    const a = windowsLike ? p.toLowerCase() : p;
-    const b = windowsLike ? root.toLowerCase() : root;
-    if (a.startsWith(`${b}/`)) return { ok: true, path: p.slice(root.length + 1) };
+    const rel = relativeToProjectRoot(p, workDir);
+    if (rel !== null) return { ok: true, path: rel };
     return { ok: false, error: "That file is outside the project folder, and the editor opens project files only." };
   }
   return { ok: true, path: p };

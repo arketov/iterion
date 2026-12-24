@@ -286,6 +286,12 @@ func WithParallelSaveWindow(d time.Duration) EngineOption {
 //
 // nil disables workspace versioning (worktree runs keep using the
 // per-node git snapshots).
+//
+// A tracker is access to the store's snapshots, not the decision to capture:
+// callers attach it whenever they have a local store, and New drops it when
+// the workflow's `workspace_tracking`, or ITERION_WORKSPACE_TRACK for a
+// workflow that declares none, switches the captures off (see
+// WorkspaceTrackingEnabled).
 func WithWorkspaceTracker(t workspacetrack.Tracker) EngineOption {
 	return func(e *Engine) { e.workspaceTracker = t }
 }
