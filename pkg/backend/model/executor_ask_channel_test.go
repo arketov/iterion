@@ -408,6 +408,31 @@ func TestAskChannel_SameBackendOnAnotherModelIsNotAnnouncedAgain(t *testing.T) {
 	}
 }
 
+// The request to fix the answer's format reuses the assembled task.
+func TestAskChannel_FormatCorrectionDoesNotAnnounceAgain(t *testing.T) {
+	r := newAskRig("codex", "Be careful.", "Work.")
+	r.exec.schemas["out"] = &ir.Schema{Name: "out", Fields: []*ir.SchemaField{{Name: "answer", Type: ir.FieldTypeString}}}
+	r.node.OutputSchema = "out"
+	codex := &stubBackend{results: []delegate.Result{
+		{Output: map[string]any{"wrong": true}},
+		{Output: map[string]any{"answer": "ok"}},
+	}}
+	reg := delegate.NewRegistry()
+	reg.Register("codex", codex)
+	r.exec.backendRegistry = reg
+	sink := &askSink{}
+	out, err := r.run(sink.context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codex.calls != 2 || out["answer"] != "ok" {
+		t.Fatalf("calls = %d, output = %v, want one correction", codex.calls, out)
+	}
+	if len(sink.got) != 1 {
+		t.Errorf("announcements = %+v, want one", sink.got)
+	}
+}
+
 // A refusal on a fallback route is that route's build failure: the chain goes
 // on by its own rules, and the primary keeps serving the node.
 func TestAskChannel_RefusedFallbackRouteIsAnOrdinaryBuildFailureOfTheRoute(t *testing.T) {
