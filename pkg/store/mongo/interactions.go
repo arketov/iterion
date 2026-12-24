@@ -47,6 +47,9 @@ func (s *Store) LoadInteraction(ctx context.Context, runID, interactionID2 strin
 	}
 	res := s.interactions.FindOne(ctx, withTenantFilter(ctx, bson.M{"_id": interactionID2Key(runID, interactionID2)}))
 	raw, err := res.Raw()
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, fmt.Errorf("store/mongo: load interaction %s/%s: %w: %w", runID, interactionID2, store.ErrInteractionNotFound, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store/mongo: load interaction %s/%s: %w", runID, interactionID2, err)
 	}
@@ -75,6 +78,9 @@ func (s *Store) AnswerInteractionCAS(ctx context.Context, runID, interactionID s
 		raw, e := res.Raw()
 		if errors.Is(e, mongo.ErrNoDocuments) {
 			if exists := s.interactions.FindOne(sc, withTenantFilter(sc, bson.M{"_id": interactionID2Key(runID, interactionID)})).Err(); exists != nil {
+				if errors.Is(exists, mongo.ErrNoDocuments) {
+					return fmt.Errorf("store/mongo: answer interaction %s/%s: %w: %w", runID, interactionID, store.ErrInteractionNotFound, exists)
+				}
 				return exists
 			}
 			return store.ErrInteractionAlreadyAnswered

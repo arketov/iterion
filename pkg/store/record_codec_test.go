@@ -70,7 +70,7 @@ func leafType(t reflect.Type) reflect.Type {
 }
 func appendPath(path []string, s string) []string { return append(append([]string(nil), path...), s) }
 
-var cpPaths = []string{"Outputs", "LoopPreviousOutput", "LoopCurrentOutput", "Artifacts", "Vars", "InteractionQuestions", "FiredEvents", "Parallel/PendingInteractionQuestions", "Parallel/Branches/*/Outputs", "Parallel/Branches/*/Artifacts", "Parallel/Branches/*/LoopPreviousOutput", "Parallel/Branches/*/LoopCurrentOutput", "Parallel/Branches/*/ResumeAnswers"}
+var cpPaths = []string{"Outputs", "LoopPreviousOutput", "LoopCurrentOutput", "Artifacts", "Vars", "InteractionQuestions", "FiredEvents", "Parallel/PendingInteractionQuestions", "Parallel/Branches/*/Outputs", "Parallel/Branches/*/Artifacts", "Parallel/Branches/*/LoopPreviousOutput", "Parallel/Branches/*/LoopCurrentOutput", "Parallel/Branches/*/ResumeAnswers", "AutoAnswers/[]/Answers", "Parallel/Branches/*/AutoAnswers/[]/Answers"}
 
 func prefixPaths(prefix string, paths []string) []string {
 	a := make([]string, len(paths))
@@ -96,11 +96,15 @@ func outputs() map[string]map[string]any {
 
 var instant = time.Date(2026, 11, 3, 17, 29, 1, 123000000, time.UTC)
 
-func fixtureRun() *store.Run {
-	return &store.Run{ID: "run", FormatVersion: 1, CreatedAt: instant, Inputs: payload(), PublicContract: json.RawMessage(`{"z":9007199254740993.0,"a":2}`), ResumePauseHandoff: &store.ResumePauseHandoff{ID: "handoff", InteractionQuestions: payload()}, Checkpoint: &store.Checkpoint{NodeID: "gate", Outputs: outputs(), LoopPreviousOutput: outputs(), LoopCurrentOutput: outputs(), Artifacts: outputs(), Vars: payload(), InteractionQuestions: payload(), FiredEvents: outputs(), BackendConversation: json.RawMessage(`[{"x":9007199254740993.0}]`), Parallel: &store.ParallelCheckpoint{RouterNodeID: "router", PendingInteractionQuestions: payload(), Branches: map[string]*store.BranchCheckpoint{"b.$literal": {BranchID: "b", Outputs: outputs(), Artifacts: outputs(), LoopPreviousOutput: outputs(), LoopCurrentOutput: outputs(), ResumeAnswers: payload()}, "nil": nil}}}}
+func autoAnswers() []store.AutoAnswer {
+	return []store.AutoAnswer{{QuestionKey: "k", NodeID: "gate", Answers: payload(), RequestedAt: instant, AnsweredAt: instant, AnswerCostUSD: 0.5}, {QuestionKey: "l", NodeID: "gate", RequestedAt: instant, AnsweredAt: instant}}
 }
-func TestExactRecordAll23Payloads(t *testing.T) {
-	if len(runPlan.Slots)+len(interactionPlan.Slots)+len(eventPlan.Slots)+len(artifactPlan.Slots)+len(queuePlan.Slots) != 23 {
+
+func fixtureRun() *store.Run {
+	return &store.Run{ID: "run", FormatVersion: 1, CreatedAt: instant, Inputs: payload(), PublicContract: json.RawMessage(`{"z":9007199254740993.0,"a":2}`), ResumePauseHandoff: &store.ResumePauseHandoff{ID: "handoff", InteractionQuestions: payload()}, Checkpoint: &store.Checkpoint{NodeID: "gate", Outputs: outputs(), LoopPreviousOutput: outputs(), LoopCurrentOutput: outputs(), Artifacts: outputs(), Vars: payload(), InteractionQuestions: payload(), FiredEvents: outputs(), AutoAnswers: autoAnswers(), BackendConversation: json.RawMessage(`[{"x":9007199254740993.0}]`), Parallel: &store.ParallelCheckpoint{RouterNodeID: "router", PendingInteractionQuestions: payload(), Branches: map[string]*store.BranchCheckpoint{"b.$literal": {BranchID: "b", Outputs: outputs(), Artifacts: outputs(), LoopPreviousOutput: outputs(), LoopCurrentOutput: outputs(), ResumeAnswers: payload(), AutoAnswers: autoAnswers()}, "nil": nil}}}}
+}
+func TestExactRecordAll25Payloads(t *testing.T) {
+	if len(runPlan.Slots)+len(interactionPlan.Slots)+len(eventPlan.Slots)+len(artifactPlan.Slots)+len(queuePlan.Slots) != 25 {
 		t.Fatal("slot count")
 	}
 	cases := []struct {
@@ -401,8 +405,37 @@ func TestExactRecordExplicitRegistryExhaustive(t *testing.T) {
 		}
 		total += len(explicit)
 	}
-	if total != 23 {
+	if total != 25 {
 		t.Fatal(total)
 	}
-	t.Log("23 explicit paths equal mechanical inventory of actual store+queue types")
+	t.Log("25 explicit paths equal mechanical inventory of actual store+queue types")
+}
+
+// An exact checkpoint written before auto_answers existed carries no such key,
+// and reads back with no carry.
+func TestExactRecordCheckpointWithoutAutoAnswers(t *testing.T) {
+	src := fixtureRun().Checkpoint
+	src.AutoAnswers = nil
+	src.Parallel.Branches["b.$literal"].AutoAnswers = nil
+	prepared, err := cpPlan.Prepare(t.Context(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, _ := prepared.JSON()
+	b, _ := prepared.BSON()
+	if bytes.Contains(j, []byte("auto_answers")) || bytes.Contains(b, []byte("auto_answers")) {
+		t.Fatal("an absent carry was written")
+	}
+	for name, decode := range map[string]func(*store.Checkpoint) error{
+		"json": func(dst *store.Checkpoint) error { return cpPlan.DecodeJSON(t.Context(), j, dst) },
+		"bson": func(dst *store.Checkpoint) error { return cpPlan.DecodeBSON(t.Context(), b, dst) },
+	} {
+		var got store.Checkpoint
+		if err := decode(&got); err != nil {
+			t.Fatal(name, err)
+		}
+		if got.AutoAnswers != nil || got.Parallel.Branches["b.$literal"].AutoAnswers != nil {
+			t.Fatalf("%s: carry appeared from nothing", name)
+		}
+	}
 }
