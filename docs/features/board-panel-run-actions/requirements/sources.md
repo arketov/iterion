@@ -102,3 +102,12 @@ title: Источники
 - `studio/src/views/Board/board/boardSort.ts:5-10` и `studio/src/views/Board/taskPanel/TaskPanel.tsx:578` — «Let's go» только в `inbox` и `backlog`.
 - `studio/src/api/schema.ts:9381` — `launch_refusal` есть в схеме ответа задачи; блок «Details» его не читает.
 - `docs/features/board-task-sidebar/screens/activity-tab.md:113` и `:126` — запись «Did not start: the launch was refused.» с числом попыток, причиной и временем следующей.
+
+## Код и документация, проверенные в раунде 4
+
+- `pkg/dispatcher/native/issue.go:298-308` — `launch_refusal`: `attempts`, `last_at`, `not_before`, `last_reason`; хука и кода выхода нет.
+- `pkg/server/boarddispatch.go:304-310` — облачный диспетчер: запуск только из `ready`, предельная колонка `blocked`.
+- `docs/dispatcher.md:461-504` — пауза 1, 2, 4 минуты и далее, не больше 30; после 8 отказов подряд задача уходит в `blocked`; успешный запуск и «Reopen» очищают запись.
+- `pkg/dispatcher/native/store_issues.go:591-595` — повторное открытие очищает `launch_refusal`.
+- `studio/src/views/Board/taskPanel/FeedEntries.tsx:173-182` — запись ленты об отказе: попытки, причина, «Next attempt not before».
+- `studio/src/api/native.ts:71-82` — в типе `NativeIssue` есть `launch_failures` и `gave_up`, поля `launch_refusal` нет.

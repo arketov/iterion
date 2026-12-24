@@ -85,7 +85,7 @@ Board: окно карточки — просмотр, комментарии, �
 
 - действия с прогоном в панели задачи (ФТ-1…ФТ-3);
 - блок текущего прогона и случай «текущего прогона нет» (ФТ-4, ФТ-5);
-- блок «Did not start» по записям `launch_failures` и повтор запуска (ФТ-6…ФТ-10);
+- блок «Did not start» по записям `launch_failures` и по облачным отказам `launch_refusal`, повтор запуска (ФТ-6…ФТ-10, ФТ-14);
 - отрисованное описание и полная шапка (ФТ-11, ФТ-12);
 - защита блока «Bot» от перезаписи (ФТ-13);
 - локальный и облачный режимы, зритель без права записи.
@@ -93,7 +93,7 @@ Board: окно карточки — просмотр, комментарии, �
 ### Вне скоупа
 
 - Всё из раздела «Что уже сделано и повторно не требуется».
-- Блок «Did not start» по облачным отказам службы запусков (`launch_refusal`): пока не решён вопрос В-21, не входит; отказы видны на вкладке «Activity».
+- Повтор облачного запуска раньше `not_before` и история прежних причин отказа в блоке: для этого нужны новый маршрут и новое поле на сервере.
 - Отдельный режим просмотра, клавиша `E` как переключатель правки.
 - «Stop» в панели; кнопки «cancel», «Continue with the new bot version (force)» и «Start over» на карточке `/board` не меняются.
 - Отдельный список «История прогонов», сумма стоимости по всем прогонам задачи.
@@ -112,6 +112,7 @@ Board: окно карточки — просмотр, комментарии, �
 - задачи без бота в проекцию не попадают, и при сброшенном указателе панель расходится с проекцией: откуда брать вход правил в этих случаях, решает проектирование;
 - обработчики и подтверждения переносятся из `PipelineColumns.tsx` в общее для двух досок место;
 - действия прогона и доски уже имеют маршруты (pause, resume, reset, ready, close, retries run-now);
+- облачные отказы приходят в ответе задачи полем `launch_refusal`, сервер не меняется; тип `NativeIssue` студии получает это поле;
 - место действий в панели, когда блока «Current run» нет (например, «Close» у задачи без прогона), определяют ТЗ и дизайн.
 
 ## Варианты решения
@@ -133,7 +134,9 @@ Board: окно карточки — просмотр, комментарии, �
 | `budget_cost_usd`, `cost_usd_total` | [есть] | `pkg/store/run.go:2764-2781` |
 | `bot`, `bot_args`, `last_run_id`, `runs`, `last_run_status`, `launch_failures`, `gave_up` | [есть] | `pkg/dispatcher/native/issue.go`, `studio/src/api/native.ts` |
 | `hook`, `exit_code`, `error`, `stderr`, `log_path`, `run_id` отказа | [есть] | `pkg/dispatcher/native/issue.go:255-281` |
-| `launch_refusal` | [есть] | `pkg/dispatcher/native/issue.go:298-308`, `studio/src/api/schema.ts:9381` |
+| `launch_refusal`: `attempts`, `last_at`, `last_reason`, `not_before` | [есть] | `pkg/dispatcher/native/issue.go:298-308`, `studio/src/api/schema.ts:9381` |
+| «Next attempt not before» | [есть] | `studio/src/views/Board/taskPanel/FeedEntries.tsx:173-182` |
+| «The launch was refused» | [новое] | надпись этой фичи |
 | `retries[].issue_id`, `retries/{id}/run-now` | [есть] | `studio/src/api/dispatcher.ts:316-366`, `pkg/dispatcher/http.go:70` |
 | `markPipelineTaskReady` | [есть] | `studio/src/api/pipelineBoards.ts:626-629` |
 | `currentRunForIssue`, `source.issue_id` прогона | [есть] | `pkg/server/pipeline_boards_projection.go:387-430` |
@@ -153,6 +156,7 @@ Board: окно карточки — просмотр, комментарии, �
 | Отказ запуска (используется и в `LaunchFailuresPanel`, чей вид не меняется) | `studio/src/components/shared/LaunchFailureDetails.tsx` | [есть] |
 | Поле описания | `studio/src/views/Board/taskPanel/fields.tsx` | [есть] |
 | Блок «Bot» | `studio/src/views/Board/taskPanel/BotBlock.tsx` | [есть] |
+| Тип `NativeIssue`: добавить поле `launch_refusal` | `studio/src/api/native.ts` | [есть] |
 | Правила действий | `studio/src/views/PipelineBoard/primaryAction.ts`, `studio/src/views/PipelineBoard/cardCapabilities.ts` | [есть] |
 | Обработчики и подтверждения действий | `studio/src/views/PipelineBoard/PipelineColumns.tsx` | [есть] |
 | Проекция доски `/pipelines` (источник данных правил) | `pkg/server/pipeline_boards_projection.go`, `pkg/server/pipeline_boards_progress.go` | [есть] |
@@ -169,6 +173,7 @@ Board: окно карточки — просмотр, комментарии, �
 - «Retry from zero» в любой колонке после неудачи — панель предлагала бы больше, чем `/pipelines`.
 - Reset для задач без бота через доработку сервера, либо ни одного действия таким задачам — первое расширяет сервер, второе отнимает паузу и закрытие.
 - Оставить блок «Bot» без защиты — чужое изменение молча затирается.
+- Облачные отказы только на вкладке «Activity» — в облаке блок «Did not start» не появлялся бы.
 
 ## Улучшения сверх запроса
 
