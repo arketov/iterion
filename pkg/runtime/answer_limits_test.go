@@ -287,7 +287,9 @@ func TestAnswererCeilings_CostAndTimeStopTheAnswer(t *testing.T) {
 						if rec.ContextLevel != "agent" || math.Abs(rec.AnswerCostUSD-cost) > 1e-9 || len(rec.Answers) != 0 {
 							t.Errorf("record = %+v", rec)
 						}
-						if lines := r.consoleLines("handed to human"); len(lines) != 1 || !strings.Contains(lines[0], "reason "+tc.reason+")") {
+						// The ceiling's warning says "handed to human" too: pick the pause's line.
+						if lines := r.consoleLines("Human input requested"); len(lines) != 1 ||
+							!strings.Contains(lines[0], "worker: handed to human (") || !strings.Contains(lines[0], "reason "+tc.reason+")") {
 							t.Errorf("console = %q", lines)
 						}
 						return
