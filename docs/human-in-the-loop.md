@@ -296,6 +296,16 @@ checked. At compile time,
 [C362](references/diagnostics.md) warns about a prompt that names `ask_user`
 under `interaction: none`, and C271 about the four backends above.
 
+### In the studio
+
+The five controls are fields of the inspector. An `agent` or `judge` node whose
+own `interaction:` is `llm` or `llm_or_human` shows all five; a `human` node
+under those modes shows the context, the cost and the timeout; the workflow
+settings always show all five, next to the default interaction. An emptied
+field removes the property, so the node inherits again, while a typed `0` is
+written and lifts the ceiling. A property the form does not show stays in the
+file.
+
 ### Inside a parallel branch
 
 A branch of a `fan_out_all`, `fan_out_each` or `llm multi: true` router does
@@ -324,7 +334,9 @@ The engine journals every question the answerer takes:
   `ask_channel_unavailable` each have an event and a console line.
 
 The fields are listed in [persisted formats](persisted-formats.md#interactions),
-and `iterion inspect --run-id <id> --events` shows the events. The engine
+and `iterion inspect --run-id <id> --events` shows the events. The studio's
+event log lists them by type and node, and a question handed to a person is
+answered in the run console like any other pause. The engine
 posts no comment on a board card; a bot does that
 ([below](#posting-the-question-and-answer-on-a-board-card)). An automatic
 answer is not a human approval.
