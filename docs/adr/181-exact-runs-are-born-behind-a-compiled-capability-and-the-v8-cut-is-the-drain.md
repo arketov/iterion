@@ -432,7 +432,7 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 | P15a | Store genesis + ledger-state birth behaviour (D2 table) | P3, P15 |
 | P16 | Mongo `v=2` on Exact documents: defence in depth against pre-P15 Mongo binaries | P4 |
 | PW | **Windows:** PID lock that does not pin its path, atomic no-replace publication, native `windows-latest` lane (plan L8-03). Coordinates with #3075/#3083 | — |
-| P17 | **Flip** (breaking, in the hold): delete the tag; P17 mints the token; `RunFormatVersion = 2`; legacy creators refuse; the producer emits schema 36 (P11b) together with the L6-04 reseed | all of the above (P1–P16, P15a, PW); lands in the hold before R1 and R2, which rehearse it. The cut, not P17, is gated on R2 |
+| P17 | **Flip** (breaking, in the hold): delete the tag; P17 mints the token; `RunFormatVersion = 2`; legacy creators refuse; the producer emits schema 37 (P11b) together with the L6-04 reseed | all of the above (P1–P16, P15a, PW); lands in the hold before R1 and R2, which rehearse it. The cut, not P17, is gated on R2 |
 
 ## Consequences
 
