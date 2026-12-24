@@ -289,9 +289,40 @@ parent's).
   "budget_cost_usd": 1.25,
   "budget_iterations_used": 7,
   "budget_elapsed_ns": 90000000000,
-  "cost_usd_total": 1.25
+  "cost_usd_total": 1.25,
+  "auto_answers": [
+    {
+      "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+      "node_id": "review",
+      "answers": { "q1": "main" },
+      "requested_at": "2026-01-01T00:01:00Z",
+      "answered_at": "2026-01-01T00:01:07Z",
+      "answerer_model": "anthropic/claude-haiku-4-5",
+      "answer_cost_usd": 0.0123,
+      "context_level": "digest",
+      "history_truncated": true
+    }
+  ]
 }
 ```
+
+`auto_answers` carries what the answerer of an `interaction: llm` or
+`llm_or_human` node returned while that node is still in flight, so a resume
+takes the answer from the checkpoint instead of asking — and paying — again. A
+node inside a parallel branch keeps its elements on that branch's entry
+(`parallel.branches.<id>.auto_answers`). There is at most one element per
+`question_key`; `node_id` is the node that asked; `answers` is the map as the
+answerer returned it, without the reserved `_` keys, and is **not masked** (like
+the node outputs beside it). The attempt fields (`answerer_model`,
+`answer_cost_usd`, `context_level`, `degraded_reason`, `history_truncated`,
+`history_unavailable`) have the names, types and values of the
+[interaction record](#answerer-fields-auto-answers-and-escalations). An element
+holds no question text, chain depth, session reference or error message. It
+lives until its node completes: a node failure or a pause keeps it, a rewind
+drops the elements of the nodes it replays (and the whole `parallel` block), and
+a fork starts without any. The field is additive: it is never written empty, a
+checkpoint without it reads as none, and an older replica ignores it (and drops
+it when it rewrites the checkpoint, which costs one more answerer call).
 
 `node_sessions` keys default to the node id. A `session: persist` node may
 declare `session_slot: <name>` so serial nodes share one durable conversation;
@@ -761,8 +792,10 @@ Rules readers can rely on:
 - A record without these fields (written before they existed, or a pause
   without an answerer) reads without error; an empty `answered_by` means
   "unspecified", never `human`.
+- An `auto_answer` record is closed: it cannot be answered and it is never
+  listed among the pending questions.
 - A rewind that replays a node retires its `auto_answer` records
-  (`retired_at`); a retired record is invisible to the lookup by key and is
+  (`retired_at`), whether or not it retires blocking pauses; a retired record is invisible to the lookup by key and is
   replaced when the replayed node asks the same question again.
 
 The checkpoint embeds pending questions as a resilience fallback if the
