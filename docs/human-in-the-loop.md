@@ -263,7 +263,9 @@ and the run records `interaction_context_degraded` with the reason:
 | `backend_unsupported` | the backend that served the question has no `agent` answerer | `digest`: no tools |
 
 The lowered `digest` call follows the rules of `digest`: it needs a model a
-direct call can resolve and a credential for it.
+direct call can resolve and a credential for it. Lowered with
+`backend_unsupported`, it carries no node history either: the answer to an
+`agent` or `judge` question is marked `history_unavailable`.
 
 ### The answerer only reads
 
