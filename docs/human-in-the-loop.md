@@ -207,6 +207,41 @@ every other backend, `claude_code` included, there is no history to read: the
 answerer gets the node's task and the questions, and the answer is marked
 `history_unavailable`. A `human` node's history is its input.
 
+The additions go into the user message; the system prompt and the answer schema
+are those of `none`:
+
+```text
+<node_task> … </node_task>
+<node_history omitted_messages="37"> … </node_history>
+<questions> … </questions>
+```
+
+- **Task.** An `agent` or `judge` node's `system:` and `user:` prompts as the
+  asking step received them, without what the engine adds around them (the
+  reminder of a prior answer, protocol text, an expanded workspace command); a
+  node with no `user:` shows its serialized input there. A `human` node shows
+  its `instructions:`, rendered once per visit: a question handed to a person
+  shows that same text. A `human` node with no instructions sends exactly what
+  `none` sends.
+- **History.** The conversation the question carries, as the tool loop held
+  it: text, tool calls and tool results, without reasoning blocks or the
+  unanswered `ask_user` call; an image reads `[image omitted]`. No session file
+  is read, and `session: persist` is not needed. A `claw` question with no
+  readable conversation — one asked through the JSON fallback protocol — is
+  `history_unavailable` too.
+- **Window.** The answerer model's input window comes from the model catalogs
+  (for a gateway id, `context_window` in `OPENAI_COMPATIBLE_MODELS`), 32 000
+  tokens when none knows the model, with 8 192 left to the reply. Whole
+  messages are dropped from the oldest end and the answer is marked
+  `history_truncated`. The task and the questions are never cut: a request the
+  provider then refuses is an answerer failure.
+- **Secrets.** The history takes the pass of persisted text before it is
+  measured — known secret values become their placeholders, token-shaped ones
+  are masked — and the whole request then crosses the model boundary like any
+  prompt. The task and the history are written neither to the interaction
+  record nor to the auto-answer event; the answerer's `llm_prompt` event
+  carries the message, masked as every event.
+
 **`agent` runs on `claw` only.** The answerer starts from the asking node's
 conversation and leaves that conversation unchanged. It holds `read_file`,
 `grep` and `glob`. On an `agent` or `judge` node they are narrowed to what
