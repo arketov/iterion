@@ -9,6 +9,7 @@ title: Панель задачи — прогон, повтор запуска, 
 - `requirements` — требования фичи и состояние цикла их сбора
 - `project.md` — проектирование: ключевые инженерные решения фичи
 - `contracts/` — контракты HTTP, которые вводит фича
+- `screens/` — экраны изменённых частей панели
 - `architecture.md` — взаимодействие компонентов: как сервер находит прогоны задачи и индекс прогонов в памяти
 - `glossary.md` — термины фичи
 - `open-questions.md` — вопросы этапа ТЗ и решения по умолчанию
@@ -206,6 +207,7 @@ flowchart LR
 |---|---|
 | `docs/features/board-task-sidebar/screens/task-panel.md` | Шапка (3); полоса «Answer» и статусы запусков (4); строка действий и отказы (5) |
 | `docs/features/board-task-sidebar/screens/details-tab.md` | Описание и блок «Bot» (3); «Last run result» и выбор прогона для «Dispatcher gave up» (4); «Did not start» и «Dispatcher gave up» (6) |
+| `docs/features/board-task-sidebar/open-questions.md` и ветка чужого изменения в `user-flows.md` | Блок «Bot» — исключение из «побеждает последняя запись» (3) |
 | `docs/features/board-task-sidebar/screens/activity-tab.md` | Текущий прогон в ленте (4); «Did not start» (6) |
 | `docs/features/board-task-sidebar/screens/board-with-panel.md` | Обновление карточки после действия и повтора, если поведение меняется (5, 6) |
 | `docs/features/board-task-sidebar/user-flows.md` | Блок прогона в сценариях (4); «Did not start», если поведение меняется (6) |
