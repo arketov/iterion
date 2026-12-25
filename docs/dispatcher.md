@@ -505,7 +505,11 @@ operator's *Reopen*, so a card reopened after the cap starts its retries
 afresh. The pipeline board shows a card filed this way in its **Needs
 attention** lane — the give-up stamp carries `launch: true`, so it needs
 no run to be current, and a card nobody could launch is not filed among
-the done ones.
+the done ones. The card's task panel on `/board` shows the ledger as one
+*Did not start* row — *The launch was refused*, the attempt count, the last
+instant and reason, and *Next attempt not before* while the card waits in
+`ready` — and, once the card is given up, *Retry launch* to reopen it
+([screen](features/board-panel-run-actions/screens/did-not-start.md)).
 
 Each verdict is logged **once per card and reason**, and every watchdog
 pass logs one tally line — `N refused at admission, M returned to their
@@ -558,6 +562,10 @@ Each row of the Dispatcher page's *Retry queue* has two actions:
   the card out of the dispatch column on the board instead.
 
 Both are plain HTTP calls too — see [HTTP / WS surface](#http--ws-surface).
+
+The card's task panel on `/board` offers the same *Retry now* request as
+*Retry launch*, where the card has a *Did not start* block
+([screen](features/board-panel-run-actions/screens/did-not-start.md)).
 
 A row also disappears by itself when its card is dragged out of the dispatch
 columns on the board (for example to `done` or `blocked`): a card there is no
@@ -649,11 +657,15 @@ lifecycle hook failed first) is therefore **also written on the card**
 attempt, the minted run id and the log path; at most 20, newest last) and
 stays there until the card's next successful launch or until the operator
 reopens the card. The board card
-shows *did not start: after_create hook, exit code 128*, the Details tab of
-the card's task panel lists every attempt under *Did not start* with *Show full error*, and the
-*Runs* and *Dispatcher* pages list such cards in a *Did not start* panel even
-while no dispatcher is attached. The failure is not a run: nothing opens a run
-console or a diff for it.
+shows *did not start: after_create hook, exit code 128*, and the *Runs* and
+*Dispatcher* pages list such cards in a *Did not start* panel (latest attempt,
+*Show full error*) even while no dispatcher is attached. The Details tab of the
+card's task panel groups the records that share hook, exit code and error into
+one row with the attempt count and the last lines of stderr, opens the full text
+with *Open log*, and offers *Retry launch* for a card in the retry queue or one
+the dispatcher gave up on
+([screen](features/board-panel-run-actions/screens/did-not-start.md)). The
+failure is not a run: nothing opens a run console or a diff for it.
 
 Retries are timer-driven (`time.AfterFunc` per issue, no min-heap).
 The timer callback posts `cmdRetryDue{issueID}` on the actor channel

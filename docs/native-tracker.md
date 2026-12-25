@@ -294,7 +294,11 @@ operator reopens the card. Both stores (files and Mongo) carry it (in Mongo a
 record is one atomic append, so concurrent attempts are not lost),
 `UpdatedAt` is not bumped (it orders dispatching), and the studio renders it on
 the board card, in the Details tab of the card's task panel, and in the *Did not start* panel of
-the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue).
+the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue). The
+cloud board dispatcher records a launch the run service refused separately, as
+`launch_refusal`
+([dispatcher](dispatcher.md#claim-selection-on-the-cloud-board--what-is-never-claimed));
+of these three views only the task panel shows it.
 
 **A history entry is a run that exists.** The dispatcher stamps a run into
 `runs` / `last_run_id` only once its lifecycle hooks (`after_create`,
@@ -382,8 +386,8 @@ Clicking a card on `/board` opens a non-modal task panel on the right
 instead of an *Edit issue* dialog; creating a card stays the *New issue*
 dialog. The panel has two tabs: *Details* (the card's fields, each saved as
 you leave it; the *Bot* block saves with its own **Save**; the column picker,
-blockers and the card's links, the current run and the *Did not start*
-attempts, and the linked pull requests (cloud)) and *Activity* (the card's
+blockers and the card's links, the current run, the dispatcher's give-up and
+*Did not start*, and the linked pull requests (cloud)) and *Activity* (the card's
 history in one feed — creation, column moves, runs (with their status, the
 console link, *View diff* and the answer form of a run waiting for input),
 comments including the automatic ones iterion writes after each run outcome,
@@ -439,6 +443,21 @@ while the board re-reads its list. A refusal shows in the panel: a `404` does
 not mark the card deleted, and a busy file store does not claim that nothing
 was saved.
 
+*Did not start* shows what the dispatcher recorded when no run was created.
+Hook failures with the same hook, exit code and error are one row: the attempt
+count over the stored records, the last time, the shell and the last three lines
+of stderr (without stderr, the first three of the error). A launch refusal of
+the run service (cloud) is one more row, *The launch was refused*, with its
+attempt count, time, reason and, while the card waits in `ready` to be tried
+again, *Next attempt not before*. **Open log** unfolds the full text in the
+panel and `log_path` can be copied; the log file itself is never served.
+**Retry launch** makes a queued retry due at once (attempt count kept; while the
+dispatcher is paused the panel says it runs after *Resume*; a `404` says the
+card has left the queue) or, for a card the dispatcher gave up on, moves it to
+Ready with a fresh attempt budget. The block also carries **Retry from zero**
+when the card has that run action. *Dispatcher gave up* also recognizes a
+give-up that names the newest failed launch.
+
 While it is open the panel re-reads the card and its current run id every 5 s,
 and each run it shows every period unless that run is `finished`, so a resume,
 rewind or pause done outside the studio shows without reopening it; the board
@@ -448,7 +467,8 @@ without a panel asks for no events and no runs of single cards. The rules live i
 [the Details tab](features/board-task-sidebar/screens/details-tab.md),
 [the Activity tab](features/board-task-sidebar/screens/activity-tab.md),
 [the current run](features/board-panel-run-actions/screens/current-run.md),
-[the run actions](features/board-panel-run-actions/screens/run-actions.md) and
+[the run actions](features/board-panel-run-actions/screens/run-actions.md),
+[Did not start](features/board-panel-run-actions/screens/did-not-start.md) and
 [the header, the description and the Bot block](features/board-panel-run-actions/screens/header-description-bot.md).
 
 ### Custom fields

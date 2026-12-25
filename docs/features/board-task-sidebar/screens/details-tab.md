@@ -17,8 +17,8 @@ title: "Экран: вкладка «Details»"
 | 1 | «Title» | `title` | Всегда | Название |
 | 2 | «Column» и «Priority» в одной строке | `state`; `priority` | Всегда | Колонку выбором, приоритет числом |
 | 3а | «Current run» или «No current run» | Карточка задачи, запись текущего прогона, `last_run_status` и поля ошибки, `runs` | По [экрану блока](../../board-panel-run-actions/screens/current-run.md) | Ничего; на этом месте — [действия с прогоном](../../board-panel-run-actions/screens/run-actions.md) |
-| 3б | «Dispatcher gave up» | `gave_up` | Пока отметка актуальна | Ничего |
-| 3в | «Did not start» | `launch_failures` | Пока в списке есть записи | Ничего |
+| 3б | «Dispatcher gave up» | `gave_up` | Пока диспетчер сдался | Ничего; [«Retry launch»](../../board-panel-run-actions/screens/did-not-start.md) |
+| 3в | «Did not start» | `launch_failures`, `launch_refusal` | Пока есть записи или отказ службы запусков | Ничего; [«Retry launch» и «Retry from zero»](../../board-panel-run-actions/screens/did-not-start.md) |
 | 3г | «Claimed by» | `claim` | Пока значение не пусто | Ничего |
 | 4 | «Description» | `body` | Всегда | Описание |
 | 5 | «Labels» и «Assignee» | `labels`; `assignee` | Всегда | Метки и исполнителя |
@@ -241,16 +241,11 @@ title: "Экран: вкладка «Details»"
 
 ### «Dispatcher gave up»
 
-Блок показывается по `gave_up`, пока отметка актуальна: колонка задачи равна `state` отметки, и либо отметка сделана до запуска (`launch`), либо её `run_id` равен id текущего прогона ([экран блока](../../board-panel-run-actions/screens/current-run.md), раздел «Какой прогон показан»). Иначе блока нет.
-
-- Текст: «The dispatcher gave up on this issue after <attempts> attempts.» — без «after …», если попыток нет.
-- Причина, если есть, второй строкой: «Reason: <reason>».
+Когда панель считает, что диспетчер сдался, тексты блока и «Retry launch» — [экран «Did not start»](../../board-panel-run-actions/screens/did-not-start.md), раздел «Блок «Dispatcher gave up»».
 
 ### «Did not start»
 
-- Блок виден, пока в `launch_failures` есть записи: по блоку на отказ, новые сверху.
-- Состав отказа и «Show full error» — как в окне до фичи ([dispatcher](../../../dispatcher.md), раздел о повторах и отказах хука).
-- Не больше 20 записей; список очищается при следующем успешном запуске.
+Группы отказов хука, отказ службы запусков, «Open log», «Retry launch» и «Retry from zero» — [экран «Did not start»](../../board-panel-run-actions/screens/did-not-start.md).
 
 ### «Claimed by»
 

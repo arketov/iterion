@@ -167,7 +167,7 @@ Goal: hand a task to a bot through the Board and let the dispatcher run it.
    error, a link to the run). A run that pauses for a human parks the card in
    *Awaiting input* until you answer.
 
-If the card shows *did not start* instead, the launch failed before a run existed (a lifecycle hook such as `after_create` exited non-zero): the Details tab of the card's task panel and the *Did not start* panel of the Runs and Dispatcher pages show the full error, and there is no run console for it.
+If the card shows *did not start* instead, the launch failed before a run existed (a lifecycle hook such as `after_create` exited non-zero). There is no run console for it: the Details tab of the card's task panel (*Open log*) and the *Did not start* panel of the Runs and Dispatcher pages (*Show full error*) show the full error. The task panel counts identical failures in one row and, where the card is queued for a retry or the dispatcher gave up on it, offers *Retry launch*.
 
 An open task panel follows the board: it re-reads the card every 5 s and shows the *Current run* and new *Did not start* records, and each field saves on its own when you leave it, sending only that field.
 
