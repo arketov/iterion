@@ -169,7 +169,7 @@ Goal: hand a task to a bot through the Board and let the dispatcher run it.
 
 If the card shows *did not start* instead, the launch failed before a run existed (a lifecycle hook such as `after_create` exited non-zero): the Details tab of the card's task panel and the *Did not start* panel of the Runs and Dispatcher pages show the full error, and there is no run console for it.
 
-An open task panel follows the board: it re-reads the card every 5 s and shows new *Last run* and *Did not start* records, and each field saves on its own when you leave it, sending only that field.
+An open task panel follows the board: it re-reads the card every 5 s and shows the *Current run* and new *Did not start* records, and each field saves on its own when you leave it, sending only that field.
 
 If a card created from the CLI or by an assistant does not show up, press
 **Refresh**. Mechanics and settings: [dispatcher](dispatcher.md),

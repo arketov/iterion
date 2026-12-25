@@ -253,7 +253,7 @@ dispatched and worked. Where it shows:
 | `iterion issue show` | `Last run` / `Last run result` (status · code · instant) / `Last run error` |
 | `iterion remote issues list` | a `LAST RUN` column (status · code · instant) |
 | studio board grid | the `↪ last run` chip names the status and turns to the warning tone; the cause rides its title |
-| studio task panel, Details tab | the last run result: status, time, link, code, error text; for a card with no `last_run_status` the status is read from the last run's record |
+| studio task panel, Details tab | the card's current run: status, bot, start, duration, cost, code, error text, link; status and error come from the card's fields only while they describe that run and it has ended or its record is not loaded ([current run](features/board-panel-run-actions/screens/current-run.md)) |
 | `GET /api/v1/native/issues`, the pipeline-board routes | the fields themselves (the `Issue` schema in [openapi.json](../openapi.json)) |
 
 The same tuple is on a cloud schedule ([scheduling](scheduling.md)) and on a
@@ -382,7 +382,7 @@ Clicking a card on `/board` opens a non-modal task panel on the right
 instead of an *Edit issue* dialog; creating a card stays the *New issue*
 dialog. The panel has two tabs: *Details* (the card's fields, each saved as
 you leave it; the *Bot* block saves with its own **Save**; the column picker,
-blockers and the card's links, the last run result and the *Did not start*
+blockers and the card's links, the current run and the *Did not start*
 attempts, and the linked pull requests (cloud)) and *Activity* (the card's
 history in one feed — creation, column moves, runs (with their status, the
 console link, *View diff* and the answer form of a run waiting for input),
@@ -418,14 +418,25 @@ picks **Keep mine** (the block's values replace the server's on the next
 **Save**) or **Take new** (the edit is dropped). The check covers what the panel
 has already read; the write itself carries no version precondition.
 
-While it is open the panel re-reads the card every 5 s and each run it shows
-every period unless that run is `finished`, so a resume, rewind or pause done
-outside the studio shows without reopening it; the board without a panel asks
-for no events and no runs of single cards. The rules live in
+The *Current run* block shows the status, bot, start, duration without
+pauses, cost (`—` when the run record carries none), error and a *View run*
+link of one run. Its id is `current_run_id` from
+`GET /api/v1/pipeline-board/tasks/{id}`, or `last_run_id` when that answer is
+empty or has not arrived; the panel never picks a run from the card's `runs`
+history. A card whose pointer was reset and that has no unfinished run reads
+*No current run* with *Runs in history: N*, which opens *Activity*. The
+*Answer* strip and the dispatcher's give-up mark follow the same run, and a
+current run missing from `runs` gets its own entry at the end of the feed.
+
+While it is open the panel re-reads the card and its current run id every 5 s,
+and each run it shows every period unless that run is `finished`, so a resume,
+rewind or pause done outside the studio shows without reopening it; the board
+without a panel asks for no events and no runs of single cards. The rules live in
 [the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
 [the panel frame](features/board-task-sidebar/screens/task-panel.md),
 [the Details tab](features/board-task-sidebar/screens/details-tab.md),
-[the Activity tab](features/board-task-sidebar/screens/activity-tab.md) and
+[the Activity tab](features/board-task-sidebar/screens/activity-tab.md),
+[the current run](features/board-panel-run-actions/screens/current-run.md) and
 [the header, the description and the Bot block](features/board-panel-run-actions/screens/header-description-bot.md).
 
 ### Custom fields
