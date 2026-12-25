@@ -25,10 +25,13 @@ title: Источники ТЗ — прогон и повтор запуска �
 - Поля карточки доски — схема `PipelineBoardCard` маршрута `GET /api/v1/pipeline-board` -> [openapi.json](../../../openapi.json).
 - Адресация задачи полным id, uuid или префиксом, `400` на неоднозначный префикс и текст `issue not found` -> [контракт событий задачи](../board-task-sidebar/contracts/issue-events-api.md), разделы «Маршрут и запрос» и «Ошибки».
 - Маршруты задач по id обслуживаются от команды задачи, чтение доступно наблюдателю -> [cloud REST API](../../cloud-rest-api.md), раздел «Runs surface».
-- Формы тела `4xx` и `5xx` -> [отказы HTTP](../../agents/engine/http-failures.md).
+- Форма тела `5xx` -> [отказы HTTP](../../agents/engine/http-failures.md).
+- Форма тела `{"error": …}` у `4xx` -> [контракт событий задачи](../board-task-sidebar/contracts/issue-events-api.md), раздел «Ошибки».
 - Чтение хранилища задач не ждёт блокировку и не отказывает по занятости -> [контракт занятого хранилища](../board-task-sidebar/contracts/file-store-busy.md), раздел «Когда возникает».
-- Поля записи прогона `source.issue_id`, `parent_run_id`, `forked_from` -> [persisted formats](../../persisted-formats.md), раздел `run.json`.
+- Поле записи прогона `source.issue_id` -> [persisted formats](../../persisted-formats.md), раздел `run.json`.
+- Поля записи прогона `parent_run_id` и `forked_from` -> код: запись прогона в пакете `pkg/store`.
+- Файловое хранилище в ответах «прогоны задачи» и «дочерние прогоны» пропускает любую нечитаемую запись -> код: пакет `pkg/store`.
 - Облачные индексы `tenant_source_issue_created` и `tenant_parent_run_created` -> код: пакет `pkg/store/mongo`.
-- Доска молча пропускает запись прогона, которую не может прочитать -> код: пакет `pkg/runview`.
+- Доска пропускает с предупреждением запись прогона, которую не может прочитать, а отказ запроса к Mongo отдаёт ошибкой -> код: пакеты `pkg/runview`, `pkg/store/mongo`.
 - Неизвестный `GET` под `/api/` сервер с интерфейсом студии отвечает `404` в JSON, а не страницей студии -> код: пакет `pkg/server`.
 - Замеры полного чтения списка прогонов и сверки файлов `run.json` -> [проектирование](project.md), раздел «Исходные факты».
