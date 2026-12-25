@@ -51,7 +51,8 @@ title: Источники ТЗ — прогон и повтор запуска �
 
 - `GET /api/runs/{id}`: `status`, `bundle_display_name`, `bundle_name`, `workflow_name`, `created_at`, `active_duration_ms`, `current_run_start`, `checkpoint.budget_cost_usd`, `checkpoint.cost_usd_total`, `error`, `failure_code` -> [openapi.json](../../../openapi.json).
 - Поля задачи `last_run_id`, `runs`, `last_run_status`, `last_run_error`, `last_run_error_code`, `gave_up` -> схема `Issue` в [openapi.json](../../../openapi.json).
-- Значок запуска на карточке строится только по полям задачи -> [native tracker](../../native-tracker.md), раздел «Storage layout», таблица «Where it shows».
+- Значок запуска на карточке строится по полям задачи, есть при непустом `last_run_id` и в `in_progress` не называет статус; задаче из идущих локального диспетчера вместо него показан свой значок -> код: пакет `studio/src/views/Board`.
+- Запись ленты по `last_run_id` у задачи без `runs` берёт рабочую папку из `last_workdir` задачи -> код: пакет `studio/src/views/Board`.
 - У бота без бюджета события не несут активного времени, и `active_duration_ms` складывается только из закрытых окон -> [ADR-054](../../adr/054-monotonic-active-duration-semantic-loop-counting.md), раздел «Consequences».
 - Нулевая стоимость в `checkpoint` не передаётся и неотличима от отсутствующей -> код: пакет `pkg/store`.
 - Статус записи запуска опрашивается каждый период, кроме `finished`, а 404 не повторяется -> [каркас панели](../board-task-sidebar/screens/task-panel.md), раздел «Статусы запусков», и [вкладка «Activity»](../board-task-sidebar/screens/activity-tab.md), раздел «Статусы запусков в ленте».
