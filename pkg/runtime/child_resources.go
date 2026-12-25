@@ -211,6 +211,7 @@ func (e *Engine) executeWithResources(ctx context.Context, rs *runState, node ir
 		return nil, err
 	}
 	defer cancel()
+	ctx = rs.withModelEffect(ctx)
 	execute := func() (map[string]any, error) {
 		var output map[string]any
 		var err error

@@ -36,7 +36,7 @@ func (c *compiler) validateAnswererTimeouts(w *Workflow) {
 	check("workflow", w.Name, "workflow", w.Answerer.InteractionTimeout)
 }
 
-// validateAskUserMentions is C362: an agent or judge whose own prompt text
+// validateAskUserMentions is C365: an agent or judge whose own prompt text
 // names ask_user while its effective interaction is none. No ask_user tool is
 // registered for such a node, so the instruction cannot be followed. A human
 // node never has an effective none.
@@ -145,7 +145,7 @@ func (w *Workflow) answererReadBy(n Node, prop string) answererUnread {
 	return answererRead
 }
 
-// validateAnswererControlsRead is C363: a control of the answerer written
+// validateAnswererControlsRead is C366: a control of the answerer written
 // where nothing reads it. A node's own value is judged against that node; a
 // workflow value against every node that would inherit it, so a value one
 // node reads draws nothing, on the workflow or on a node it does not reach.
@@ -185,7 +185,7 @@ func (c *compiler) validateAnswererControlsRead(w *Workflow) {
 	}
 }
 
-// answererUnreadNode completes a node's C363: the reason, and the remedy.
+// answererUnreadNode completes a node's C366: the reason, and the remedy.
 func (w *Workflow) answererUnreadNode(n Node, prop string, why answererUnread) string {
 	switch why {
 	case answererUnreadMode:
@@ -200,7 +200,7 @@ func (w *Workflow) answererUnreadNode(n Node, prop string, why answererUnread) s
 	}
 }
 
-// answererUnreadRun completes the workflow's C363 when no node of the run
+// answererUnreadRun completes the workflow's C366 when no node of the run
 // reads the control, whatever it declares itself.
 func (w *Workflow) answererUnreadRun(nodes []Node, prop string) string {
 	// The furthest any node gets through the conditions: a run with one

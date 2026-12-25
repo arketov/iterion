@@ -34,8 +34,6 @@ github.com/arketov/iterion/pkg/sandbox/execenv	TestHostProfileIsCapturedAndReadi
 github.com/arketov/iterion/pkg/sandbox/execenv	TestWireChunksHaveNoProtocolPayloadCeiling	#4307
 github.com/arketov/iterion/pkg/sandbox/execenv	TestWirePreservesNativeValuesAndSeparatesControl	#4307
 
-# backend: #4309
-github.com/arketov/iterion/pkg/backend/sessionpack	TestCollectSkipsHardlink	#4309
 
 # server: #4310
 github.com/arketov/iterion/pkg/runview/runstream	TestFileSourceBoundaryInitiallyDanglingConfiguredAlias	#4310

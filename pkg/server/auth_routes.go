@@ -36,6 +36,11 @@ func (s *Server) registerAuthRoutes() {
 	// Anonymous routes (public via isPublicPath).
 	s.mux.HandleFunc("POST /api/auth/login", loginLimit(s.handleLogin))
 	s.mux.HandleFunc("POST /api/auth/mfa/verify", s.limitRoute("mfa", loginRouteBucket, nil)(s.handleVerifyFactor))
+	// Mail an email OTP for a sign-in challenge that offers the mailbox:
+	// public (the ticket is the credential), throttled like the verify
+	// route and per ticket in the handler; the challenge store counts the
+	// sends per ticket and per account.
+	s.mux.HandleFunc("POST /api/auth/mfa/email-otp", s.limitRoute("mfa-mail", loginRouteBucket, nil)(s.handleSendEmailOTP))
 	// Complete a forced password rotation for a pending_password_change
 	// account (e.g. the bootstrapped super-admin). Public + login-rate-limited
 	// because the user holds no session until they have rotated.
@@ -67,6 +72,7 @@ func (s *Server) registerAuthRoutes() {
 
 	// Authenticated routes.
 	s.mux.Handle("GET /api/auth/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
+	s.registerDeviceRoutes()
 	s.mux.Handle("POST /api/auth/me/team/{team_id}", s.requireAuth(http.HandlerFunc(s.handleSwitchTeam)))
 	s.mux.Handle("POST /api/auth/me/org/{org_id}", s.requireAuth(http.HandlerFunc(s.handleSwitchOrg)))
 	// The routes that change or remove a credential of the account ask the
@@ -84,6 +90,8 @@ func (s *Server) registerAuthRoutes() {
 			return ""
 		},
 	)
+	s.mux.Handle("POST /api/me/mfa/step-up/verify", s.requireAuth(passwordProofLimit(s.handleVerifyStepUp)))
+	s.mux.Handle("POST /api/me/mfa/step-up/email-otp", s.requireAuth(passwordProofLimit(s.handleSendStepUpEmailOTP)))
 	s.mux.Handle("GET /api/me/mfa", s.requireAuth(http.HandlerFunc(s.handleListFactors)))
 	s.mux.Handle("POST /api/me/mfa/totp/begin", s.requireAuth(passwordProofLimit(s.handleBeginTOTP)))
 	s.mux.Handle("POST /api/me/mfa/totp/finish", s.requireAuth(passwordProofLimit(s.handleFinishTOTP)))

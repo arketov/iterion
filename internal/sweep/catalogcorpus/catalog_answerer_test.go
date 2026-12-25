@@ -20,13 +20,13 @@ func answererCorpus(t *testing.T) []string {
 }
 
 // askUserWithoutInteractionNodes is the frozen list of shipped nodes whose
-// prompt names ask_user while their interaction is none (C362). `survey` of
+// prompt names ask_user while their interaction is none (C365). `survey` of
 // the evolve bot is one: the list shrinks when a bot is fixed and grows only
 // with a reason written here.
 var askUserWithoutInteractionNodes = []string{"evolve/main.bot:survey"}
 
 // The answerer's controls and their two warnings land on the shipped
-// workflows without an error: C362 on exactly the frozen nodes, C363 on none.
+// workflows without an error: C365 on exactly the frozen nodes, C366 on none.
 func TestCatalogAnswererDiagnostics(t *testing.T) {
 	var mentions []string
 	for _, path := range answererCorpus(t) {
@@ -45,7 +45,7 @@ func TestCatalogAnswererDiagnostics(t *testing.T) {
 	}
 	slices.Sort(mentions)
 	if !slices.Equal(mentions, askUserWithoutInteractionNodes) {
-		t.Errorf("C362 on %v, want the frozen list %v", mentions, askUserWithoutInteractionNodes)
+		t.Errorf("C365 on %v, want the frozen list %v", mentions, askUserWithoutInteractionNodes)
 	}
 }
 

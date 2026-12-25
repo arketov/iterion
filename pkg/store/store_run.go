@@ -125,6 +125,7 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 		// bookkeeping. Mongo keeps it off r too, except a live merge
 		// claim, which it adopts onto r.
 		rr := *r
+		rr.PendingModelEffects = persisted.PendingModelEffects
 		rr.SpentToolApprovals = persisted.SpentToolApprovals
 		rr.UnresolvedToolApproval = persisted.UnresolvedToolApproval
 		rr.ToolApprovalClaim = nil
@@ -224,6 +225,7 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	// failure code is its own and lands, and writeRunLockedContext gives it a
 	// fresh execution epoch.
 	rr := *r
+	rr.PendingModelEffects = nil
 	rr.SpentToolApprovals = nil
 	rr.UnresolvedToolApproval = ""
 	rr.ToolApprovalClaim = nil
@@ -268,7 +270,7 @@ func (s *FilesystemRunStore) PatchRunBudgetOverrides(ctx context.Context, runID 
 // the caller didn't account for (its own follow-up writeRun would
 // then race the persisted state against its own in-memory copy).
 func (s *FilesystemRunStore) loadRunRawContext(ctx context.Context, id string) (*Run, error) {
-	if err := sanitizePathComponent("run ID", id); err != nil {
+	if err := filesystemRunIDRefusal(id); err != nil {
 		return nil, err
 	}
 	p := s.runJSONPath(id)
@@ -514,7 +516,7 @@ func (s *FilesystemRunStore) ClaimResumeWithCodemodeQuota(ctx context.Context, i
 		return nil, err
 	}
 	defer unlock()
-	if r.Status != claim.ExpectedStatus {
+	if r.Status != claim.ExpectedStatus || len(r.PendingModelEffects) != 0 {
 		return nil, nil
 	}
 	if (fenced || claim.ExpectedStatus != RunStatusQueued) && r.CASVersion != claim.ExpectedVersion {
@@ -545,7 +547,11 @@ func (s *FilesystemRunStore) ClaimResumeWithCodemodeQuota(ctx context.Context, i
 		}
 	}
 	if claim.PauseHandoff != nil {
+		// The handoff retains the original answer across setup failures.
+		// Arm the model effect only when the delegate is ready to run.
 		r.ResumePauseHandoff = claim.PauseHandoff
+	} else {
+		reserveModelResume(ctx, r)
 	}
 	transitionRunStatus(r, RunStatusRunning, "", RunOutcomeMeta{})
 	var expectedEpoch *string
@@ -765,7 +771,7 @@ func (s *FilesystemRunStore) flipToQueued(ctx context.Context, id string, from R
 		return QueuedFlip{}, false, err
 	}
 	defer unlock()
-	if r.Status != from || (r.UnresolvedToolApproval != "" && !acknowledged) || (version != nil && r.CASVersion != *version) {
+	if r.Status != from || len(r.PendingModelEffects) != 0 || (r.UnresolvedToolApproval != "" && !acknowledged) || (version != nil && r.CASVersion != *version) {
 		return QueuedFlip{}, false, nil
 	}
 	marker := NextQueuedAt(at, r.QueuedAt)
@@ -859,6 +865,9 @@ func (s *FilesystemRunStore) transitionQueuedAttempt(ctx context.Context, id str
 		return false, err
 	}
 	defer unlock()
+	if to == RunStatusRunning && len(r.PendingModelEffects) != 0 {
+		return false, nil
+	}
 	if r.Status != RunStatusQueued || !MatchesExactQueuedAt(r.QueuedAt, meta.ExactQueuedAt) || (meta.ExactQueuedAt.IsZero() && newerQueuedAttempt(r, publishedAt)) {
 		return false, nil
 	}
@@ -1045,6 +1054,9 @@ func (s *FilesystemRunStore) SaveCheckpoint(ctx context.Context, id string, cp *
 	if err != nil {
 		return err
 	}
+	if !consumeModelEffect(ctx, r, cp) {
+		return ErrRunConflict
+	}
 	// Same pointer discipline as the transition tail: a checkpoint
 	// carrying interaction evidence may only land while the run's
 	// status carries it (CarriesPausePointer) — otherwise a stale
@@ -1084,6 +1096,9 @@ func (s *FilesystemRunStore) PauseRun(ctx context.Context, id string, cp *Checkp
 	if err != nil {
 		return err
 	}
+	if !consumeModelEffect(ctx, r, cp) {
+		return ErrRunConflict
+	}
 	r.Checkpoint = cp
 	r.Status = RunStatusPausedWaitingHuman
 	r.ToolApprovalClaim = nil
@@ -1110,7 +1125,7 @@ func (s *FilesystemRunStore) PauseRun(ctx context.Context, id string, cp *Checkp
 	r.FailureCode = ""
 	r.FinishedAt = nil
 	r.UpdatedAt = time.Now().UTC()
-	return s.writeRunLockedContext(ctx, r, false, nil)
+	return s.writeRunLockedWithNextEpoch(ctx, r, false, nil, ModelBranchPauseEpoch(ctx))
 }
 
 // failRunCheckpointed is the shared body of FailRunResumable and

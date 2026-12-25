@@ -120,7 +120,7 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	}
 
 	a.requestedAt = e.answererNow()
-	a.result = e.answerWithinCeilings(ctx, answerer, req)
+	a.result = e.answerWithinCeilings(rs.withModelEffect(ctx), answerer, req)
 	a.answeredAt = e.answererNow()
 	return a, nil
 }

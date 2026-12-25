@@ -266,7 +266,7 @@ an approval.
 A control written where nothing reads it — under a mode other than `llm` and
 `llm_or_human`, a cost or time ceiling below the `agent` context, a depth or
 `on_ask_channel_missing` on a `human` node — draws
-[C363](references/diagnostics.md) at compile time.
+[C366](references/diagnostics.md) at compile time.
 
 A failed answerer — a provider error, a reply that does not match the
 schema, a model the backend cannot run — follows the same split: a pause
@@ -300,7 +300,7 @@ asking, and the event is what shows that the tool was missing.
 
 `human` nodes and the `async`, `review` and `human_or_host` modes are not
 checked. At compile time,
-[C362](references/diagnostics.md) warns about a prompt that names `ask_user`
+[C365](references/diagnostics.md) warns about a prompt that names `ask_user`
 under `interaction: none`, and C271 about the four backends above.
 
 ### In the studio
@@ -659,8 +659,9 @@ attachment store: a tool node prints
 `[iterion] attachment=<path> name=<n>` on stdout, the runtime persists
 the file, and the gate's inbound payload previews it: images, audio and
 video as media; JSON, markdown and other text inline (folded when long).
-`.xml` / `.html` / `.svg` / `.js` stay a download (`neutralizeActiveMIME`
-downgrades them; the studio keeps the same carve-out). Anything else
+`.xml` / `.html` / `.svg` / `.js` stay a download (the attachment route
+serves every type a browser executes as a download, `mimesniff.IsActive`;
+the studio keeps the same carve-out). Anything else
 stays a download. See
 [attachments.md](attachments.md#a-tool-node-hands-over-a-file-it-produced).
 
@@ -710,8 +711,8 @@ care which surface answered the gate.
 ### Limits
 
 Uploads pass the same gate as launch-time attachments: server-sniffed
-MIME against the allowlist (images, audio, video, pdf, text, json, yaml,
-archives), `--max-upload-size` per file (50 MB web, 1 GB desktop) and
+MIME against the allowlist (images, audio, video, pdf, plain text,
+zip/gzip/tar archives, office documents — [the list](attachments.md#limits)), `--max-upload-size` per file (50 MB web, 1 GB desktop) and
 `--max-total-upload-size` per submission. `--max-uploads-per-run` is
 counted against the run's existing attachments plus the batch being
 promoted, so a gate answered repeatedly (a loop) cannot grow the run's

@@ -8,6 +8,7 @@ import ServerUnreachable from "@/components/shared/ServerUnreachable";
 import SignedOutNotice from "@/components/shared/SignedOutNotice";
 import WorkspaceBoundary from "@/views/botWorkspace/WorkspaceBoundary";
 import SignOutUnconfirmed from "@/components/shared/SignOutUnconfirmed";
+import { useCardPath } from "@/views/PipelineBoard/cardRoute";
 
 // Routes are React.lazy'd so each view ships its own chunk and the
 // initial download covers only the shell + AuthGate. The eager imports
@@ -303,7 +304,7 @@ function identityIndependentDoor(location: string, serverInfo: ServerInfo | null
 // "anonymous" state and dispatches to the matching public view.
 function AuthGate() {
   const attempt = useSyncExternalStore(subscribeSignIn, currentSignIn);
-  const { status, signOut, isRestricted, mfaRestricted, mfaStateUnknown, sessionLineage, activeRole, retryConnection, retryKeychainUnlock, signOutUnconfirmed } = useAuth();
+  const { status, signOut, isRestricted, mfaRestricted, mfaStateUnknown, sessionLineage, formLineage, activeRole, retryConnection, retryKeychainUnlock, signOutUnconfirmed } = useAuth();
   const [location] = useLocation();
   const serverInfo = useServerInfoStore((s) => s.info);
 
@@ -314,7 +315,7 @@ function AuthGate() {
     return () => setUnauthorizedHandler(null);
   }, [signOut]);
 
-  if (attempt && status !== "signing_out") {
+  if (attempt && status !== "signing_out" && (!attempt.step || status !== "loading")) {
     return <VerifySignIn key={attempt.version} attempt={attempt} />;
   }
   if (status === "loading") {
@@ -539,7 +540,7 @@ function AuthGate() {
   // /x/<id>/studio/… with nothing else to change.
   return (
     <Router base={STUDIO_BASE}>
-      <StudioShell key={sessionLineage} activeRole={activeRole} isRestricted={isRestricted} />
+      <StudioShell key={formLineage ?? sessionLineage} activeRole={activeRole} isRestricted={isRestricted} />
     </Router>
   );
 }
@@ -600,6 +601,16 @@ function StudioShell({
         )
       }
     </>
+  );
+}
+
+// Both lookup and crash recovery must distinguish the original paths.
+function PipelineCardRoute() {
+  const { pathname, encodedId } = useCardPath();
+  return (
+    <ErrorBoundary area="Pipeline card view" resetKey={pathname}>
+      <PipelineCardPage encodedId={encodedId} />
+    </ErrorBoundary>
   );
 }
 
@@ -922,16 +933,10 @@ function AuthedApp() {
               />
             </Route>
           )}
-          {/* The dedicated card page every "open full page" link and
-              assistant action navigates to (cardRoutePath). The Switch
-              reuses one boundary instance across routes, so resetKey clears
-              a crash (an id segment holding %25 throws a URIError) as soon
-              as the location changes. */}
+          {/* Board links and the assistant's "Open pipeline" action land here. */}
           {serverInfo?.native_tracker_enabled ? (
             <Route path="/pipelines/cards/:kind/:id">
-              <ErrorBoundary area="Pipeline card view" resetKey={location}>
-                <PipelineCardPage />
-              </ErrorBoundary>
+              <PipelineCardRoute />
             </Route>
           ) : (
             <Route path="/pipelines/cards/:kind/:id">

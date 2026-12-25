@@ -6,11 +6,12 @@ import (
 
 	"github.com/arketov/iterion/internal/subbottest"
 	iterlog "github.com/arketov/iterion/pkg/log"
+	"github.com/arketov/iterion/pkg/runview"
 	"github.com/arketov/iterion/pkg/store"
 )
 
 func TestDispatchSubbotBundleResourceScope(t *testing.T) {
-	for _, kind := range []string{"bundle", "member", "bare"} {
+	for _, kind := range subbottest.BundleKinds() {
 		t.Run(kind, func(t *testing.T) {
 			f := subbottest.New(t, kind)
 			t.Setenv("ITERION_SANDBOX_DEFAULT", "none")
@@ -27,7 +28,7 @@ func TestDispatchSubbotBundleResourceScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.Assert(t, ctx, st, "parent")
+			f.Assert(t, ctx, st, "parent", runview.CompileBundleWorkflow, runview.SubbotChildBotIdentity)
 		})
 	}
 }

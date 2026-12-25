@@ -82,6 +82,16 @@ case supplies the resolved provider at the pending-state boundary and checks
 the actual callback, provider recheck, grant and team after MFA. External
 provider discovery is outside this fixture.
 
+Emailed codes (ADR-191 slice 6a): a send with no challenge is refused first
+(400 and 410 on the sign-in route anonymously, and on the step-up route with
+a session, which only that route's handler answers), then the platform's allowance is
+refused in Studio while `mfa-idp-trust-armed` is not armed. The fixture's
+`emailOTP` operation reads that step armed through the service's observer
+seam (the step itself ships with slice 6b) and `otp` returns the captured
+code; the full sign-in row is `test.fixme` until slice 6b resolves how
+`/api/auth/me` presents the account-level restriction ADR-191 W01 gives an
+emailed-code sign-in ([#4612](https://github.com/iterion-cloud/iterion/issues/4612)).
+
 Keep credentials and page content out of assertions and reports. The
 status-only reporter rejects attachments. Keep screenshots, video, traces,
 snapshots and uploads off for authentication. To check the negative control,
@@ -197,7 +207,7 @@ Mongo/S3/Valkey. Each had a deterministic front door after all:
 | dsl.node-tool | tool node: direct shell command, no LLM | dsl | covered-deterministic | TestExecutorToolNodeShellCommand (pkg/backend/model/executor_test.go), TestToolNodeShellMaterializesSecret (pkg/backend/model/secrets_materialize_test.go) | the shell path needs the REAL executor: the e2e scenario stub replaces every node — agent and tool alike — so a tool node rerouted through the LLM path would still pass there |
 | dsl.node-compute | compute node: deterministic expression output | dsl | covered-deterministic | TestToolAndComputePublishArtifact (pkg/runtime/engine_test.go) | |
 | dsl.node-human | human node: pause/resume with interaction record | dsl | covered-deterministic | TestCompliance_HumanGate (e2e/e2e_test.go) | |
-| dsl.answerer-controls | answerer controls (`interaction_context`, the three ceilings, `on_ask_channel_missing`): parse, effective value, C362 and C363 | dsl | uncovered | | the feature is specified, not built; planned tests in [its test plan](features/llm-or-human-answerer/spec/test-plan.md) |
+| dsl.answerer-controls | answerer controls (`interaction_context`, the three ceilings, `on_ask_channel_missing`): parse, effective value, C365 and C366 | dsl | uncovered | | the feature is specified, not built; planned tests in [its test plan](features/llm-or-human-answerer/spec/test-plan.md) |
 | dsl.node-subbot | subbot node: nested child run, outputs read back | dsl | covered-deterministic | TestRunSubbotsPersistNestedLineage (pkg/cli/run_subbot_test.go) | |
 | dsl.node-emit-wait | emit/wait: in-bot event pair with mandatory timeout | dsl | covered-deterministic | TestEventsEmitWait (e2e/events_emit_wait_test.go) | |
 | dsl.node-await-answers | await_answers node parks its branch until answers land | dsl | covered-deterministic | TestAwaitAnswersReleasedByAnswer (e2e/async_interaction_test.go) | |

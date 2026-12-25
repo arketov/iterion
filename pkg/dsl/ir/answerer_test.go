@@ -140,7 +140,7 @@ func TestAnswererTimeoutThatIsNoDurationIsC122(t *testing.T) {
 	}
 }
 
-func TestPromptNamingAskUserWithoutInteractionIsC362(t *testing.T) {
+func TestPromptNamingAskUserWithoutInteractionIsC365(t *testing.T) {
 	cases := []struct {
 		name     string
 		kind     string
@@ -163,7 +163,7 @@ func TestPromptNamingAskUserWithoutInteractionIsC362(t *testing.T) {
 		r := compileFile(t, answererWorkflow(c.kind, c.system, c.user, c.node, c.workflow))
 		diags := diagsWithCode(r, DiagAskUserWithoutInteraction)
 		if len(diags) != c.want {
-			t.Errorf("%s: C362 = %v, want %d", c.name, diags, c.want)
+			t.Errorf("%s: C365 = %v, want %d", c.name, diags, c.want)
 			continue
 		}
 		for _, d := range diags {
@@ -183,46 +183,46 @@ func TestPromptNamingAskUserWithoutInteractionIsC362(t *testing.T) {
 
 // A mention that only a `##` comment of the .bot carries is no instruction to
 // the model.
-func TestAskUserInACommentDrawsNoC362(t *testing.T) {
+func TestAskUserInACommentDrawsNoC365(t *testing.T) {
 	src := "## This bot never calls ask_user.\n" + answererWorkflow("agent", "Help.", "Work.", nil, nil)
 	if diags := diagsWithCode(compileFile(t, src), DiagAskUserWithoutInteraction); len(diags) != 0 {
-		t.Errorf("C362 = %v", diags)
+		t.Errorf("C365 = %v", diags)
 	}
 }
 
 // The mention is read in the prompt as compiled: a file pulled in by
 // {{include}} is part of the node's text.
-func TestAskUserInAnIncludedFileIsC362(t *testing.T) {
+func TestAskUserInAnIncludedFileIsC365(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("Use ask_user before you delete."), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := compileAt(t, filepath.Join(dir, "w.bot"), answererWorkflow("agent", `{{include "rules.md"}}`, "Work.", nil, nil))
 	if diags := diagsWithCode(r, DiagAskUserWithoutInteraction); len(diags) != 1 {
-		t.Errorf("C362 = %v, want one", diags)
+		t.Errorf("C365 = %v, want one", diags)
 	}
 }
 
 // Where ask_user is named and interaction is llm on a backend no ask_user
-// tool reaches, C271 says it; C362 is about an effective none only.
-func TestAskUserOnACLIBackendWithInteractionIsNotC362(t *testing.T) {
+// tool reaches, C271 says it; C365 is about an effective none only.
+func TestAskUserOnACLIBackendWithInteractionIsNotC365(t *testing.T) {
 	r := compileFile(t, answererWorkflow("agent", "Help.", "Use ask_user.", lines(`backend: "codex"`, "interaction: llm"), nil))
 	if diags := diagsWithCode(r, DiagAskUserWithoutInteraction); len(diags) != 0 {
-		t.Errorf("C362 = %v", diags)
+		t.Errorf("C365 = %v", diags)
 	}
 	if diags := diagsWithCode(r, DiagSyncInteractionInert); len(diags) == 0 {
 		t.Errorf("no C271: %v", r.Diagnostics)
 	}
 }
 
-// answererUnread lists the C363 diagnostics as "node:property" or
+// answererUnread lists the C366 diagnostics as "node:property" or
 // "workflow:property", sorted.
 func answererUnreadOf(t *testing.T, r *CompileResult) []string {
 	t.Helper()
 	var out []string
 	for _, d := range diagsWithCode(r, DiagAnswererControlUnread) {
 		if d.Severity != SeverityWarning {
-			t.Errorf("C363 is not a warning: %s", d.Error())
+			t.Errorf("C366 is not a warning: %s", d.Error())
 		}
 		scope := d.NodeID
 		if scope == "" {
@@ -235,7 +235,7 @@ func answererUnreadOf(t *testing.T, r *CompileResult) []string {
 	return out
 }
 
-func TestAnswererControlNothingReadsIsC363(t *testing.T) {
+func TestAnswererControlNothingReadsIsC366(t *testing.T) {
 	cases := []struct {
 		name     string
 		node     []string
@@ -255,7 +255,7 @@ func TestAnswererControlNothingReadsIsC363(t *testing.T) {
 	for _, c := range cases {
 		r := compileFile(t, answererWorkflow("agent", "Help.", "Work.", c.node, c.workflow))
 		if got := answererUnreadOf(t, r); !slices.Equal(got, c.want) {
-			t.Errorf("%s: C363 = %v, want %v", c.name, got, c.want)
+			t.Errorf("%s: C366 = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -290,10 +290,10 @@ workflow w:
 	}
 	want := []string{"h:interaction_max_depth", "h:on_ask_channel_missing"}
 	if got := answererUnreadOf(t, compileFile(t, src(""))); !slices.Equal(got, want) {
-		t.Errorf("C363 = %v, want %v", got, want)
+		t.Errorf("C366 = %v, want %v", got, want)
 	}
 	if got := answererUnreadOf(t, compileFile(t, src("  interaction_max_depth: 3\n"))); !slices.Equal(got, want) {
-		t.Errorf("C363 with a workflow value the agent reads = %v, want %v", got, want)
+		t.Errorf("C366 with a workflow value the agent reads = %v, want %v", got, want)
 	}
 }
 
