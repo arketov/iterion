@@ -86,7 +86,7 @@ func TestDigest_AgentAnswerReadsTheNodesTaskAndHistory(t *testing.T) {
 	message := r.oneMessage()
 	want := "<node_task>\n<system>\nBe careful.\n</system>\n<user>\nWork.\n</user>\n</node_task>\n" +
 		"<node_history>\n[user]\nWork.\n\n[assistant]\nI looked at the schema.\n</node_history>\n" +
-		"<questions>\n{\"_ask_user_question\":\"which database?\"}\n</questions>"
+		"<questions>\n{\"ask_user_response\":\"which database?\"}\n</questions>"
 	if message != want {
 		t.Errorf("message:\n%q\nwant:\n%q", message, want)
 	}

@@ -26,7 +26,7 @@ prompt hsys:
   Decide.
 
 prompt ask:
-  Answer this: {{input._ask_user_question}}
+  Answer this: {{input.ask_user_response}}
 
 agent worker:
   backend: claw
@@ -128,7 +128,7 @@ func userMessage(t *testing.T, req api.CreateMessageRequest) string {
 
 const taskOfWorker = "<node_task>\n<system>\nYou are the implementer.\n</system>\n<user>\nFix the failing test.\n</user>\n</node_task>"
 
-const questionsOfWorker = "<questions>\n{\"_ask_user_question\":\"which database?\"}\n</questions>"
+const questionsOfWorker = "<questions>\n{\"ask_user_response\":\"which database?\"}\n</questions>"
 
 func TestDigest_RequestCarriesTaskHistoryAndQuestions(t *testing.T) {
 	s := newDigestStand(t)
@@ -509,9 +509,9 @@ func TestDigest_AgentAndJudgeRequestsHaveOneForm(t *testing.T) {
 func TestDigest_TaskIsShownAsGivenNotRenderedAgain(t *testing.T) {
 	s := newDigestStand(t)
 	req := s.request(nil)
-	req.Task = model.NodeTask{System: "Keep {{input._ask_user_question}} literal.", User: ""}
+	req.Task = model.NodeTask{System: "Keep {{input.ask_user_response}} literal.", User: ""}
 	_, message := s.answer(t, req)
-	if !strings.HasPrefix(message, "<node_task>\n<system>\nKeep {{input._ask_user_question}} literal.\n</system>\n</node_task>\n") {
+	if !strings.HasPrefix(message, "<node_task>\n<system>\nKeep {{input.ask_user_response}} literal.\n</system>\n</node_task>\n") {
 		t.Errorf("message:\n%s", message)
 	}
 }
