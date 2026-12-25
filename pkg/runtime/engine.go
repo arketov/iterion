@@ -704,6 +704,13 @@ type runState struct {
 	// until its spend is booked and its output validated (commitAnswer).
 	// Private to the trunk or to one branch, never persisted.
 	pendingAnswer *answerAttempt
+	// autoAnswers is the carry of this scope's auto-answers: those of the
+	// nodes still in flight (answer_carry.go). Private to the trunk or to one
+	// branch, persisted on its checkpoint.
+	autoAnswers []store.AutoAnswer
+	// resumedPauseNode is the node being run again from its pause, while the
+	// pause's checkpoint is still the one it resumes from.
+	resumedPauseNode string
 	// lastGraceNode/lastGraceDim dedupe the budget_exit_grace event: the
 	// pre-exec check and the post-resource-wait duration gate can route
 	// the SAME overrun through graceOrFailBudget at one node boundary,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 // callers: a question an agent or a judge asked mid-step, and a human node
 // with interaction llm or llm_or_human. It gives the question its key, hands
 // it to the answerer and writes the answer's trace; the answerer itself is
-// behind the model.Answerer seam, and the caller books the spend.
+// behind the model.Answerer seam, and the caller books the spend. A question
+// already answered — its answer carried on the checkpoint (answer_carry.go) —
+// is not put to the answerer again.
 
 // WithAnswererClock sets the clock an auto-answer's requested_at and
 // answered_at are read from; the wall clock otherwise.
@@ -49,6 +52,11 @@ type answerAttempt struct {
 	requestedAt time.Time
 	answeredAt  time.Time
 	result      model.AnswerResult
+	// carried is the answer the checkpoint already holds for the question:
+	// the answerer is not asked, and result carries no bill.
+	carried *store.AutoAnswer
+	// recorded reports a live auto-answer record of the question.
+	recorded bool
 }
 
 // answeredHuman reports whether node is a human node the answerer answers in
@@ -92,6 +100,13 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	a, err := e.identifyQuestion(rs, node, questions, depth)
 	if err != nil {
 		return nil, err
+	}
+	if err := e.findAnswer(rs, a); err != nil {
+		return nil, err
+	}
+	if a.carried != nil {
+		a.result = model.AnswerResult{Outcome: model.AnswerAnswered, Answers: maps.Clone(a.carried.Answers)}
+		return a, nil
 	}
 	settings := a.settings
 	req := model.AnswerRequest{
@@ -175,56 +190,93 @@ func answerError(result model.AnswerResult) error {
 	return fmt.Errorf("the answerer ended with outcome %q", result.Outcome)
 }
 
-// commitAnswer writes the trace of the answer the node just produced, when
-// its execution went through the answerer. output is the node's validated
-// output. The caller books the spend first and continues the node after.
-func (e *Engine) commitAnswer(rs *runState, nodeID string, output map[string]any) error {
+// commitAnswer saves the answer the node just produced and writes its trace,
+// when its execution went through the answerer. output is the node's validated
+// output, save the carry save of the scope the node ran in. The caller books
+// the spend first and continues the node after.
+func (e *Engine) commitAnswer(rs *runState, nodeID string, output map[string]any, save carrySave) error {
 	a := rs.pendingAnswer
 	if a == nil || a.nodeID != nodeID {
 		return nil
 	}
 	rs.pendingAnswer = nil
-	return e.journalAutoAnswer(rs, a, withoutReservedKeys(output))
+	return e.journalAutoAnswer(rs, a, withoutReservedKeys(output), save)
 }
 
-// journalAutoAnswer writes an auto-answer's trace — the record, then the
-// event and its console line — before the node continues. Both are masked;
-// a failed write is the node's failure.
-func (e *Engine) journalAutoAnswer(rs *runState, a *answerAttempt, answers map[string]any) error {
-	notSaved := func(cause error) error {
-		return &answerNotSavedError{
-			message: fmt.Sprintf("node %q interaction answer was not saved: %s", a.nodeID, e.recordedFailureText(cause.Error())),
-			cause:   cause,
+// replayedAnswer reports whether the pending answer of nodeID came from the
+// carry and output bills nothing: the node's execution books nothing again.
+func (rs *runState) replayedAnswer(nodeID string, output map[string]any) bool {
+	a := rs.pendingAnswer
+	return a != nil && a.nodeID == nodeID && a.carried != nil && extractSpend(output).empty()
+}
+
+// journalAutoAnswer saves an auto-answer before the node continues, in this
+// order: the carry on the checkpoint, the record, then the event and its
+// console line. The record and the event are masked, the carry is not. A
+// failed write is the node's failure. A carried answer is not saved again, and
+// only what it lacks of its trace is written.
+func (e *Engine) journalAutoAnswer(rs *runState, a *answerAttempt, answers map[string]any, save carrySave) error {
+	notSaved := func(cause error) error { return e.answerNotSaved(a.nodeID, cause) }
+
+	carried := a.carried
+	if carried == nil {
+		result := a.result
+		carried = &store.AutoAnswer{
+			QuestionKey:        a.key,
+			NodeID:             a.nodeID,
+			Answers:            answers,
+			RequestedAt:        a.requestedAt,
+			AnsweredAt:         a.answeredAt,
+			AnswererModel:      result.Model,
+			AnswerCostUSD:      result.CostUSD(),
+			ContextLevel:       result.Level.String(),
+			DegradedReason:     result.DegradedReason,
+			HistoryTruncated:   result.HistoryTruncated,
+			HistoryUnavailable: result.HistoryUnavailable,
+		}
+		if err := save(withCarried(rs.autoAnswers, *carried)); err != nil {
+			return notSaved(err)
 		}
 	}
-	answers = e.scrubForEvent(answers)
-	result := a.result
-	cost := result.CostUSD()
-	level := result.Level.String()
-	interactionID := rs.runID + "_" + a.nodeID + "_auto_" + a.key[:16]
-	answeredAt := a.answeredAt
-	if err := e.store.WriteInteraction(rs.ctx, &store.Interaction{
-		ID:                 interactionID,
-		RunID:              rs.runID,
-		NodeID:             a.nodeID,
-		Kind:               store.InteractionKindAutoAnswer,
-		RequestedAt:        a.requestedAt,
-		AnsweredAt:         &answeredAt,
-		Questions:          a.questions,
-		Answers:            answers,
-		QuestionKey:        a.key,
-		ChainDepth:         a.depth,
-		AnsweredBy:         store.AnsweredByLLM,
-		AnswererModel:      result.Model,
-		AnswerCostUSD:      cost,
-		ContextLevel:       level,
-		DegradedReason:     result.DegradedReason,
-		HistoryTruncated:   result.HistoryTruncated,
-		HistoryUnavailable: result.HistoryUnavailable,
-	}); err != nil {
-		return notSaved(err)
+
+	answers = e.scrubForEvent(carried.Answers)
+	interactionID := autoAnswerID(rs.runID, a.nodeID, a.key)
+	answeredAt := carried.AnsweredAt
+	// A fresh answer replaces whatever record its question left behind.
+	if a.carried == nil || !a.recorded {
+		if err := e.store.WriteInteraction(rs.ctx, &store.Interaction{
+			ID:                 interactionID,
+			RunID:              rs.runID,
+			NodeID:             a.nodeID,
+			Kind:               store.InteractionKindAutoAnswer,
+			RequestedAt:        carried.RequestedAt,
+			AnsweredAt:         &answeredAt,
+			Questions:          a.questions,
+			Answers:            answers,
+			QuestionKey:        a.key,
+			ChainDepth:         a.depth,
+			AnsweredBy:         store.AnsweredByLLM,
+			AnswererModel:      carried.AnswererModel,
+			AnswerCostUSD:      carried.AnswerCostUSD,
+			ContextLevel:       carried.ContextLevel,
+			DegradedReason:     carried.DegradedReason,
+			HistoryTruncated:   carried.HistoryTruncated,
+			HistoryUnavailable: carried.HistoryUnavailable,
+		}); err != nil {
+			return notSaved(err)
+		}
 	}
 
+	// A question seen before may have its event already: one per question.
+	if a.carried != nil || a.recorded {
+		exists, err := e.answerEventExists(rs, a)
+		if err != nil {
+			return notSaved(err)
+		}
+		if exists {
+			return nil
+		}
+	}
 	data := map[string]any{
 		"interaction_id":  interactionID,
 		"question_key":    a.key,
@@ -232,20 +284,20 @@ func (e *Engine) journalAutoAnswer(rs *runState, a *answerAttempt, answers map[s
 		"iteration":       a.iteration,
 		"questions":       a.questions,
 		"answers":         answers,
-		"answerer_model":  result.Model,
-		"answer_cost_usd": cost,
-		"context_level":   level,
+		"answerer_model":  carried.AnswererModel,
+		"answer_cost_usd": carried.AnswerCostUSD,
+		"context_level":   carried.ContextLevel,
 	}
 	if a.iterationPath != "" {
 		data["iteration_path"] = a.iterationPath
 	}
-	if result.DegradedReason != "" {
-		data["degraded_reason"] = result.DegradedReason
+	if carried.DegradedReason != "" {
+		data["degraded_reason"] = carried.DegradedReason
 	}
-	if result.HistoryTruncated {
+	if carried.HistoryTruncated {
 		data["history_truncated"] = true
 	}
-	if result.HistoryUnavailable {
+	if carried.HistoryUnavailable {
 		data["history_unavailable"] = true
 	}
 	if err := e.emitBranch(rs.ctx, rs.runID, a.branchID, store.EventInteractionAutoAnswered, a.nodeID, data); err != nil {
@@ -254,8 +306,16 @@ func (e *Engine) journalAutoAnswer(rs *runState, a *answerAttempt, answers map[s
 	return nil
 }
 
-// answerNotSavedError is the failure of an auto-answer's record or event
-// write, its text carrying the masked cause.
+// answerNotSaved is the failure of a step that keeps a node's answer.
+func (e *Engine) answerNotSaved(nodeID string, cause error) error {
+	return &answerNotSavedError{
+		message: fmt.Sprintf("node %q interaction answer was not saved: %s", nodeID, e.recordedFailureText(cause.Error())),
+		cause:   cause,
+	}
+}
+
+// answerNotSavedError is the failure of an auto-answer's carry, record or
+// event, its text carrying the masked cause.
 type answerNotSavedError struct {
 	message string
 	cause   error
@@ -264,9 +324,9 @@ type answerNotSavedError struct {
 func (e *answerNotSavedError) Error() string { return e.message }
 func (e *answerNotSavedError) Unwrap() error { return e.cause }
 
-// failAnswerNotSaved ends the run at a node whose answer's trace could not be
-// written — never with a pause: the question has its answer. A write the
-// run's own stop broke is that stop.
+// failAnswerNotSaved ends the run at a node whose answer could not be saved —
+// never with a pause: the question has its answer. A write the run's own stop
+// broke is that stop.
 func (e *Engine) failAnswerNotSaved(ctx context.Context, rs *runState, nodeID string, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
@@ -292,6 +352,10 @@ func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID
 			PendingToolUseID: ni.PendingToolUseID,
 		}, ni.Model)
 	if err != nil {
+		var notSaved *answerNotSavedError
+		if errors.As(err, &notSaved) {
+			return e.failAnswerNotSaved(ctx, rs, nodeID, err)
+		}
 		return e.failRunErrWithCheckpoint(rs, nodeID, wrapNodeFailure(nodeID, err.Error(), err))
 	}
 	result := a.result
@@ -329,7 +393,7 @@ func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID
 			delete(answers, model.SanitizeAnswerKey(k))
 		}
 	}
-	if err := e.journalAutoAnswer(rs, a, answers); err != nil {
+	if err := e.journalAutoAnswer(rs, a, answers, e.saveAnswerCarry(rs, nodeID)); err != nil {
 		return e.failAnswerNotSaved(ctx, rs, nodeID, err)
 	}
 	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, result.Answers, depth+1, nil)

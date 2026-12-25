@@ -1546,6 +1546,7 @@ func (e *Engine) resumeFromPauseWithHostInputs(ctx context.Context, r *store.Run
 			}
 			rs.retrySessionCosts[humanNodeID] = readings
 		}
+		rs.resumedPauseNode = humanNodeID
 		loopErr := e.reInvokeBackend(resumeCtx, rs, humanNodeID, node, ni, answers, 0 /* a person answered: a new chain */, exactClaim)
 		e.evictRunSessions(runID, loopErr)
 		// A delegate-pause resume drives the rest of the graph to a terminal
@@ -2537,6 +2538,7 @@ func (e *Engine) resumeRebuildState(ctx context.Context, r *store.Run, cp *store
 	}
 	rs.sessionLedger = restoreSessionLedger(cp.SessionLedger)
 	rs.pauseSessionRef = cp.BackendSessionStateRef
+	rs.autoAnswers = slices.Clone(cp.AutoAnswers)
 	if cp.Parallel != nil {
 		rs.parallel = newParallelExecutionState(cp.Parallel)
 	}
@@ -3223,6 +3225,7 @@ func (e *Engine) restoreCheckpointState(rs *runState, cp *store.Checkpoint, arti
 	}
 	rs.sessionLedger = restoreSessionLedger(cp.SessionLedger)
 	rs.pauseSessionRef = cp.BackendSessionStateRef
+	rs.autoAnswers = slices.Clone(cp.AutoAnswers)
 	if cp.Parallel != nil {
 		rs.parallel = newParallelExecutionState(cp.Parallel)
 	}
@@ -3531,6 +3534,12 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
+		// An answer the store would not hand back is not a failure of the
+		// helper: the person has nothing to answer that it did not.
+		var notSaved *answerNotSavedError
+		if errors.As(err, &notSaved) {
+			return false, e.failAnswerNotSaved(ctx, rs, nodeID, err)
+		}
 		e.logger.Warn("human node %q: llm half failed (%s) — falling back to a human pause", nodeID, e.recordedFailureText(err.Error()))
 		_ = e.emit(rs.ctx, rs.runID, store.EventNodeRecovery, nodeID, map[string]any{
 			"strategy": "llm_or_human_fallback",
@@ -3573,11 +3582,15 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 	// included in the node's accounting.
 	validatedOutput, validationErr := e.correctAndValidateNodeOutput(ctx, rs, nodeID, node, output)
 	output = validatedOutput
-	budgetErr := e.recordAndCheckBudget(rs, nodeID, output)
+	// A replayed answer was booked when it was first given.
+	var budgetErr error
+	if !rs.replayedAnswer(nodeID, output) {
+		budgetErr = e.recordAndCheckBudget(rs, nodeID, output)
+	}
 	// A paid answer leaves its trace even when its cost stops the run.
 	var journalErr error
 	if validationErr == nil {
-		journalErr = e.commitAnswer(rs, nodeID, output)
+		journalErr = e.commitAnswer(rs, nodeID, output, e.saveAnswerCarry(rs, nodeID))
 	}
 	if budgetErr != nil {
 		return false, budgetErr
@@ -3625,12 +3638,15 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		e.onNodeFinished(rs.ctx, rs.runID, nodeID, output)
 	}
 
-	// Best-effort checkpoint for resume-from-failed (parity with execLoopAfterExec).
-	if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
-		if errors.Is(err, errCorrectionOwnershipLost) {
-			return false, err
+	// Best-effort checkpoint for resume-from-failed (parity with
+	// execLoopAfterExec, its wait for the successor included).
+	if !rs.carriesAnswersOf(nodeID) {
+		if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
+			if errors.Is(err, errCorrectionOwnershipLost) {
+				return false, err
+			}
+			e.logger.Error("failed to save checkpoint after node %q: %v", nodeID, err)
 		}
-		e.logger.Error("failed to save checkpoint after node %q: %v", nodeID, err)
 	}
 	// Per-node snapshot so the Fork API's rewind_code=true mode has an anchor.
 	e.snapshotAtNodeBoundary(rs, nodeID)
@@ -4393,7 +4409,7 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 	// not at the node whose side effects may already have landed. A pending
 	// delegate handoff defers too: its successor checkpoint is committed
 	// atomically by finishResumePauseHandoff below.
-	if claim == nil && !pending && !rs.modelEffectPending() {
+	if claim == nil && !pending && !rs.modelEffectPending() && !rs.carriesAnswersOf(nodeID) {
 		if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
 			if errors.Is(err, errCorrectionOwnershipLost) {
 				return err
@@ -4406,10 +4422,15 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 	if err != nil {
 		return fail(err)
 	}
+	// The node has completed: from here its successor's checkpoint is built,
+	// not the pause's, and without the node's carried answers.
+	rs.resumedPauseNode = ""
 	if !pending && claim == nil {
-		if err := e.commitModelSuccessor(rs, nextNodeID); err != nil {
+		if err := e.commitSuccessor(rs, nodeID, nextNodeID); err != nil {
 			return err
 		}
+	} else {
+		rs.dropCarried(nodeID)
 	}
 	if pending {
 		// Keep the original delegate checkpoint until the successor is durable.

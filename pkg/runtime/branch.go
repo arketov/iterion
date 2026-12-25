@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
@@ -315,15 +316,21 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			}
 			return result
 		}
-		branchRS.outputs[currentNodeID] = output
-
-		overBudget := e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result)
+		// A replayed answer was booked when it was first given.
+		overBudget := false
+		if !branchRS.replayedAnswer(currentNodeID, output) {
+			overBudget = e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result)
+		}
 		if !overBudget && parallel.isRetired() {
+			branchRS.outputs[currentNodeID] = output
 			result.err = e.wrapContextErr(context.Canceled)
 			return result
 		}
-		// A paid answer leaves its trace even when its cost stops the run.
-		journalErr := e.commitAnswer(branchRS, currentNodeID, output)
+		// A paid answer leaves its trace even when its cost stops the run. It
+		// is saved before the node's output joins the branch: the cursor the
+		// save writes still has the node to run.
+		journalErr := e.commitAnswer(branchRS, currentNodeID, output, e.saveBranchAnswerCarry(rs, branchRS, result, currentNodeID, parallel))
+		branchRS.outputs[currentNodeID] = output
 		if overBudget {
 			return result
 		}
@@ -352,6 +359,9 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			return result
 		}
 
+		// The node has completed and its successor is chosen: its carried
+		// answers go, and the cursor moves past it.
+		answered := branchRS.dropCarried(currentNodeID)
 		currentNodeID = selected.To
 		if branchRS.modelEffectPending() {
 			if err := e.commitModelBranch(rs, branchRS, result, currentNodeID, parallel); err != nil {
@@ -366,7 +376,7 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			if result.err != nil {
 				return result
 			}
-		} else if selected.IsBoundedIteration() {
+		} else if selected.IsBoundedIteration() || answered {
 			// A loop/foreach crossing is a restart boundary: persist its private
 			// counters and successor cursor. Linear edges deliberately stay
 			// in-memory; the next gate, iteration boundary, or branch completion
@@ -475,6 +485,7 @@ func newBranchRunState(parent *runState, cp *store.BranchCheckpoint, result *bra
 		local.loopCurrentOutput = copyOutputs(cp.LoopCurrentOutput)
 		restoreLoopBudgetMarks(local, cp.LoopBudgetMarks)
 		restoreLoopBudgetSizes(local, cp.LoopBudgetSizes)
+		local.autoAnswers = slices.Clone(cp.AutoAnswers)
 	}
 	return local
 }
@@ -505,6 +516,7 @@ func branchCheckpointFromState(rs *runState, result *branchResult, currentNodeID
 		LoopCurrentOutput:  copyOutputs(rs.loopCurrentOutput),
 		LoopBudgetMarks:    snapshotLoopBudgetMarks(rs),
 		LoopBudgetSizes:    snapshotLoopBudgetSizes(rs),
+		AutoAnswers:        slices.Clone(rs.autoAnswers),
 		SelectedIncoming:   cloneIncoming(result.selectedIncoming),
 		SettledIncoming:    cloneIncoming(result.settledIncoming),
 		JoinNodeID:         result.joinNodeID,
