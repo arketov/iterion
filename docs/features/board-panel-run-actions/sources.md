@@ -57,3 +57,17 @@ title: Источники ТЗ — прогон и повтор запуска �
 - Нулевая стоимость в `checkpoint` не передаётся и неотличима от отсутствующей -> код: пакет `pkg/store`.
 - Статус записи запуска опрашивается каждый период, кроме `finished`, а 404 не повторяется -> [каркас панели](../board-task-sidebar/screens/task-panel.md), раздел «Статусы запусков», и [вкладка «Activity»](../board-task-sidebar/screens/activity-tab.md), раздел «Статусы запусков в ленте».
 - Тексты значков статуса и формат длительности и стоимости консоли запуска -> код: пакеты `studio/src/components/Runs`, `studio/src/lib`.
+
+## Действия с прогоном (часть 5)
+
+- `POST /api/runs/{id}/pause` и `resume` (поле `force`), роль участника команды прогона -> [cloud REST API](../../cloud-rest-api.md), раздел «The id-addressed routes outside the by-id class»; [openapi.json](../../../openapi.json).
+- `POST /api/v1/pipeline-board/tasks/{id}/ready`, `reset`, `close` -> [native tracker](../../native-tracker.md), раздел «Ticket contract (`bot_args`)».
+- `error_code` `workflow_source_changed` отказа продолжения -> [схема паузы и продолжения](../../diagrams/flow-pause-resume-rewind.md); `artifact_contract_incompatible` -> код: пакет `studio/src/api/runs`.
+- `503` `native_store_busy` и частично выполненные шаги `reset` и `close` -> [контракт занятого хранилища](../board-task-sidebar/contracts/file-store-busy.md), разделы «REST» и «Многошаговые маршруты».
+- Главная кнопка, меню карточки и тексты диалогов `/pipelines`; «Retry» идёт маршрутом `ready` -> код: пакет `studio/src/views/PipelineBoard`.
+- `reset` и `close` отвечают `409`, когда прогон нельзя отменить из этого процесса, а `reset` — и задаче без `bot` -> код: пакет `pkg/server`.
+- Успех `close` несёт `unreachable_runs`, который студия не читает -> код: пакеты `pkg/server`, `studio/src/api`.
+- Смена колонки из панели сегодня идёт переходом доски мимо очереди записей; действие ждёт и её -> код: пакет `studio/src/views/Board`.
+- Доска `/board` не перечитывает список задач периодически: только при смене набора идущих и повторяющихся запусков и по «Refresh» -> [источники панели задачи](../board-task-sidebar/sources.md), раздел «Код».
+- Ширина панели от 320 px -> [требования панели задачи](../board-task-sidebar/requirements/functional.md), ФТ-6.
+- Задача с прогоном `cancelled` или `failed_resumable` в колонке до запуска не получает «Retry from zero» и на `/pipelines` -> код: проекция доски pipelines в `pkg/server`.

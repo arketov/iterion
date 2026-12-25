@@ -270,7 +270,7 @@ sibling planner from the workflow entry:
 | `running` | Hold while the owner process lives (run lock held). A dead owner (SIGKILL, host crash — lock free, past the 2-minute grace window) is promoted by the dispatcher itself: checkpoint → `failed_resumable` (then resumed), none → `failed` (a fresh run becomes legitimate). This works in `--no-server` deployments too, which have no runview orphan reaper. |
 | `queued` | Hold without probing the run lock. Pipeline-queued runs deliberately have no lock owner until a concurrency slot opens; their queue owner advances their state machine. |
 | `failed_resumable` | Resume the **same** run id — unless the resume is refused because the bot source changed: that is a [source-changed hold](#source-changed-hold), not a park. Internal stops (stall reap, external state change, daemon shutdown) cancel the run context with `runtime.ErrRunInterrupted` as the cause, so the engine persists this status — which is what keeps stall/shutdown recovery automatic. |
-| `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (⋯ → *Retry from zero* on the pipeline board, `iterion issue update --clear-last-run` from a terminal). |
+| `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (*Retry from zero* — ⋯ on the pipeline board or a button in the `/board` task panel, offered once the card has left the `backlog`, `inbox`, `ready` and `waiting_deps` columns — or `iterion issue update --clear-last-run` from a terminal). |
 | `finished` | No hold: a fresh run is allowed — dragging the card back to an eligible column **is** the re-queue gesture. The one exception: a card the dispatcher itself returned to its current column after the clean run (`state_reason = run_finished`, see [`completed_state` and eligible columns](#completed_state-and-eligible-columns)) is held until an operator moves it — unless the card now names another bot than the one that finished, which is a hand-off and dispatches. |
 | none, or hard `failed`, and the ticket is explicitly eligible | The only other legitimate fresh run. |
 
@@ -291,8 +291,11 @@ since **before** its run finished is not a re-queue but an unfinished move to
 again — see [terminal-state keys](#terminal-state-keys).) A `failed_resumable` one is not enough — the table above resumes it,
 so the board's **Retry** means *resume* on a dispatcher-owned board even
 though the studio's own admission loop would have minted a fresh run. Drop
-the pointer to make the restart deterministic: ⋯ → **Retry from zero** on the
-pipeline board (it also releases a claim the card still holds), or `iterion issue update --clear-last-run`. Same for a
+the pointer to make the restart deterministic: **Retry from zero** — ⋯ on the
+pipeline board or a button in the `/board`
+[task panel](native-tracker.md#task-panel), offered once the card has left the
+`backlog`, `inbox`, `ready` and `waiting_deps` columns (it also releases a
+claim the card still holds) — or `iterion issue update --clear-last-run`. Same for a
 `cancelled` `last_run`, which holds the ticket (no fresh sibling) but is
 never auto-resumed — resume it explicitly, or drop the pointer.
 
@@ -797,8 +800,9 @@ store drops it on any write in a different state. Since a retry resumes the
 *same* run id, a merely-stale stamp would otherwise revive when a human filed
 the ticket back into that state. Closing a ticket that is already sitting in
 the give-up's state changes nothing, so the three close surfaces — the pipeline
-board's Close, `iterion issue close`, and the board tool `close_issue` — clear
-the stamp explicitly.
+board's Close (offered on `/pipelines` and in the `/board` task panel),
+`iterion issue close`, and the board tool `close_issue` — clear the stamp
+explicitly.
 
 ## Workspace lifecycle
 
