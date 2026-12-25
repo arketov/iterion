@@ -46,6 +46,27 @@ type NodeTask struct {
 	// Instructions is a human node's instructions as the person would read
 	// them.
 	Instructions string
+	// ServedTools are the registry names of the tools an agent's or a
+	// judge's served task offered; nil when none were resolved.
+	ServedTools []string
+	// ProviderHint is the served task's provider hint: the answerer keeps it
+	// while its own model is on the same provider.
+	ProviderHint string
+}
+
+// askingNodeTask is the NodeTask of a step that asked a question: the
+// authored prompts, and what the served task (nil when none was built) gave
+// the node.
+func askingNodeTask(sess *nodeBuildSession, served *delegate.Task) NodeTask {
+	task := NodeTask{System: sess.authorSystem, User: sess.authorUser}
+	if served == nil {
+		return task
+	}
+	task.ProviderHint = served.ProviderHint
+	for _, td := range served.ToolDefs {
+		task.ServedTools = append(task.ServedTools, td.Name)
+	}
+	return task
 }
 
 // WithAnswererModelWindow sets the catalog the answerer reads its model's

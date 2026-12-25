@@ -174,9 +174,10 @@ func TestAnswer_CancellationReturnsPromptly(t *testing.T) {
 	}
 }
 
-func TestAssessFork_NoStrategyForksAConversation(t *testing.T) {
+func TestAssessFork_AQuestionWithoutAConversationIsNoTranscript(t *testing.T) {
 	rig, provider, ex := seam(t)
 	req := midStep(rig, ir.InteractionLLM)
+	req.Session.Backend = delegate.BackendClaw
 	first, second := ex.AssessFork(context.Background(), req), ex.AssessFork(context.Background(), req)
 	if first != second || first.Reason != store.DegradedNoTranscript {
 		t.Errorf("assessment = %+v then %+v", first, second)

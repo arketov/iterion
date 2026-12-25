@@ -48,11 +48,13 @@ of an empty effective tool surface. The Claude roster stays at its existing
 `llm_or_human` question runs at `interaction_context: agent` on a backend
 ([ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
 The engine's dispatcher reads it per answer, for the backend that served the
-question, and compares no backend name. A backend that does not offer it —
-`typed-refused` on the frozen `claude_code`, `inert` on the others, or a name
-the registry does not know — is answered by one `digest` call without tools or
-node history, with `interaction_context_degraded` (`backend_unsupported`):
-never a node error. No built-in cell is `shipped` yet, `claw`'s included.
+question, and compares no backend name. Among the built-in cells `claw`'s is
+`shipped`. A backend that does not offer it — `typed-refused` on the frozen
+`claude_code`, `inert` on the others, or a name the registry does not know — is
+answered by one `digest` call without tools or node history, with
+`interaction_context_degraded` (`backend_unsupported`): never a node error. A
+`shipped` backend's adapter also implements `delegate.AnswerForker`, which the
+dispatcher asks whether this question's conversation can be forked.
 
 `image-presence` is the one cell **derived**, not seeded: it answers "does a
 published image put this backend's executable on PATH?", and

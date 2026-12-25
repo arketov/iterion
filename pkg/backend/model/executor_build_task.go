@@ -1016,7 +1016,7 @@ func (e *ClawExecutor) executeBackend(ctx context.Context, node ir.Node, input m
 				// hand a claw conversation to claude_code.
 				Backend:          servingBackendName,
 				Model:            servingTask.Model,
-				Task:             NodeTask{System: sess.authorSystem, User: sess.authorUser},
+				Task:             askingNodeTask(sess, servingTask),
 				Conversation:     result.PendingConversation,
 				PermissionInput:  result.PendingPermissionInput,
 				PendingToolUseID: result.PendingToolUseID,

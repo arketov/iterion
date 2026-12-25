@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/arketov/iterion/pkg/backend/backendcaps"
 	"github.com/arketov/iterion/pkg/backend/credroute"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/detect"
@@ -38,8 +39,10 @@ const (
 	// node: dispatched only when the node's own chain fails.
 	SiteFallback SiteKind = "fallback"
 	// SiteInteraction is an agent or judge node's interaction generation on
-	// its `interaction_model:` (ExecuteHumanLLMForInteraction): a DIRECT claw
-	// generation, made only when the node's backend asks a question.
+	// its `interaction_model:`, made only when the node's backend asks a
+	// question: a DIRECT claw generation (ExecuteHumanLLMForInteraction) or,
+	// at `interaction_context: agent` on a backend that offers the level, the
+	// answerer's task on that backend (interactionSites).
 	SiteInteraction SiteKind = "interaction"
 	// SiteReviewCompanion is a review gate's companion (ExecuteReviewCompanion):
 	// a DIRECT claw generation on the gate's model, whose failure pauses for
@@ -220,13 +223,12 @@ func nodeCallSites(v RouteView, n ir.Node, backendOf func(ir.Node) string) []Cal
 	case *ir.AgentNode, *ir.JudgeNode:
 		site := v.dispatchSite(id, id, SiteNode, n, backendOf(n))
 		out := []CallSite{site}
+		fallbacks := v.fallbackSites(n, site)
 		inf := n.(interface{ GetInteractionFields() *ir.InteractionFields }).GetInteractionFields()
 		if interactsWithModel(inf.Interaction) {
-			if mdl := v.answererModel(n, inf.InteractionModel); mdl != "" {
-				out = append(out, directSite(id+interactionSiteSuffix, id, SiteInteraction, mdl, true))
-			}
+			out = append(out, v.interactionSites(n, inf.InteractionModel, append([]CallSite{site}, fallbacks...))...)
 		}
-		return append(out, v.fallbackSites(n, site)...)
+		return append(out, fallbacks...)
 	case *ir.RouterNode:
 		if node.RouterMode != ir.RouterLLM {
 			return nil // the deterministic modes call no model
@@ -268,6 +270,61 @@ func nodeCallSites(v RouteView, n ir.Node, backendOf func(ir.Node) string) []Cal
 		return []CallSite{{ID: id, NodeID: id, Kind: SiteUnread, Node: n, Role: credroute.RoleNode}}
 	}
 	return nil
+}
+
+// answererSiteSuffix ends the site of an agent answerer's task on one route of
+// the asking node's chain.
+const answererSiteSuffix = "#answerer"
+
+// interactionSites are the sites an agent's or a judge's question spends on.
+// Below `interaction_context: agent` the direct call on the answerer's model.
+// At agent each route of the node's chain is read: one whose backend offers the
+// level runs the answerer on it, on the answerer's model — with no
+// `interaction_model:` that is the route's own site — and any other route
+// answers by the direct call.
+func (v RouteView) interactionSites(n ir.Node, interactionModel string, routes []CallSite) []CallSite {
+	agent := v.Workflow != nil && v.Workflow.AnswererSettings(n).Context == ir.InteractionContextAgent
+	direct := !agent
+	var out []CallSite
+	if agent {
+		own := strings.TrimSpace(v.field(interactionModel))
+		for _, route := range routes {
+			if !offersAnswererAgent(route.Backend) {
+				direct = true
+				continue
+			}
+			if own == "" {
+				continue
+			}
+			legs := slices.Clone(route.Legs)
+			for i := range legs {
+				if legs[i].Provider != "" && !keepsProviderHint(own, route.LegSpec(i, route.Model)) {
+					legs[i].Provider = ""
+				}
+				legs[i].Model = ""
+			}
+			route.ID += answererSiteSuffix
+			route.Kind, route.Model, route.Legs, route.Rescue = SiteInteraction, own, legs, true
+			out = append(out, route)
+		}
+	}
+	if mdl := v.answererModel(n, interactionModel); direct && mdl != "" {
+		id := n.NodeID()
+		out = append(out, directSite(id+interactionSiteSuffix, id, SiteInteraction, mdl, true))
+	}
+	return out
+}
+
+// offersAnswererAgent reports whether a route on backend answers its node's
+// questions with a task of its own at `interaction_context: agent`.
+func offersAnswererAgent(backend string) bool {
+	return backendcaps.Offers(backend, backendcaps.InteractionAnswererAgent)
+}
+
+// keepsProviderHint reports whether the answerer keeps the provider route that
+// served the node: its model is on the served model's provider.
+func keepsProviderHint(answerer, served string) bool {
+	return providerOfModelSpec(answerer) == providerOfModelSpec(served)
 }
 
 // answererModel is the model the direct call answering an agent's or a

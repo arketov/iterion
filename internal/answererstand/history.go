@@ -12,7 +12,7 @@ import (
 // HistoryBackend is the fake backend with claw's own reader of the question's
 // conversation, counting its reads.
 type HistoryBackend struct {
-	*Backend
+	*answeringBackend
 	reads atomic.Int32
 }
 
@@ -28,7 +28,7 @@ func (h *HistoryBackend) Reads() int { return int(h.reads.Load()) }
 // WithHistory makes the rig's claw backend read the question's conversation as
 // claw does.
 func (r *Rig) WithHistory() *HistoryBackend {
-	h := &HistoryBackend{Backend: r.Backend}
+	h := &HistoryBackend{answeringBackend: r.answering(r.models())}
 	registry := delegate.NewRegistry()
 	registry.Register(delegate.BackendClaw, h)
 	registry.Register(delegate.BackendClaudeCode, r.Backend)

@@ -98,6 +98,8 @@ type AnswerCall struct {
 	// Unreported marks a call whose usage the provider did not report in
 	// full: CostUSD is then a lower bound.
 	Unreported bool
+	// Tokens is the input and output tokens the call reported.
+	Tokens int
 	// AfterReturn marks what became known only once the answer's call had
 	// ended (a stream that died, say): part of the bill, too late to stop.
 	AfterReturn bool
@@ -143,12 +145,6 @@ type ForkAssessment struct {
 	Reason string
 }
 
-// AssessFork reports no_transcript: no strategy of this executor forks a
-// conversation.
-func (e *ClawExecutor) AssessFork(context.Context, AnswerRequest) ForkAssessment {
-	return ForkAssessment{Reason: store.DegradedNoTranscript}
-}
-
 // Answer runs the strategy of the request's level.
 func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResult {
 	var reportedUSD float64
@@ -162,14 +158,22 @@ func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResu
 			req.OnCall(call)
 		})
 	}
-	// Every level is answered by the direct call; the digest adds the node's
-	// task and history to it, and agent has no strategy of its own.
-	var digest *answerDigest
-	if req.RunsDigest() {
-		digest = e.newAnswerDigest(ctx, req)
-		ctx = context.WithValue(ctx, answerDigestKey{}, digest)
+	// The level agent has a strategy of its own on a backend that offers it;
+	// every other rung is the direct call, which the digest adds the node's
+	// task and history to.
+	var (
+		digest *answerDigest
+		result AnswerResult
+	)
+	if req.Level == ir.InteractionContextAgent && req.DegradedReason != store.DegradedBackendUnsupported {
+		result, digest = e.answerAgent(ctx, req)
+	} else {
+		if req.RunsDigest() {
+			digest = e.newAnswerDigest(ctx, req)
+			ctx = context.WithValue(ctx, answerDigestKey{}, digest)
+		}
+		result = e.answerDirect(ctx, req)
 	}
-	result := e.answerDirect(ctx, req)
 	result.Level, result.DegradedReason = req.Level, req.DegradedReason
 	if digest != nil {
 		result.HistoryTruncated, result.HistoryUnavailable = digest.truncated, digest.unavailable

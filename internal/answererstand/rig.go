@@ -16,7 +16,8 @@ import (
 	"github.com/arketov/iterion/pkg/store"
 )
 
-// Backend is the fake backend of the asking node, registered as claw.
+// Backend is the fake backend of the asking node, registered as claw beside
+// claw's own answerer (Rig.Executor).
 type Backend struct {
 	// Script answers the n-th execution (from 1); nil succeeds every time.
 	Script func(n int, task delegate.Task) (delegate.Result, error)
@@ -87,6 +88,9 @@ type Rig struct {
 	// ExecutorOptions and EngineOptions are added to the rig's own.
 	ExecutorOptions []model.ClawExecutorOption
 	EngineOptions   []runtime.EngineOption
+	// Hooks are the executor's and the answerer's claw backend's hooks, beside
+	// the rig's own prompt capture.
+	Hooks model.EventHooks
 
 	dir     string
 	tools   *tool.Registry
@@ -104,8 +108,12 @@ func NewRig(bot, dir string, provider api.APIClient) (*Rig, error) {
 	if err != nil {
 		return nil, err
 	}
-	// claw on an interaction mode grants ask_user from the tool registry.
+	// claw on an interaction mode grants ask_user from the tool registry, and
+	// its answerer reads with the builtins, rooted in the run's directory.
 	tools := tool.NewRegistry()
+	if err := tool.RegisterClawBuiltins(tools, dir); err != nil {
+		return nil, err
+	}
 	if err := tool.RegisterAskUser(tools, nil); err != nil {
 		return nil, err
 	}
@@ -116,24 +124,71 @@ func NewRig(bot, dir string, provider api.APIClient) (*Rig, error) {
 	return &Rig{Workflow: wf, Store: st, Provider: provider, ProviderName: "test", Backend: &Backend{}, dir: dir, tools: tools}, nil
 }
 
-// Executor builds a claw executor over the rig's fakes.
-func (r *Rig) Executor() *model.ClawExecutor {
+// answeringBackend runs a node's scripted tasks on the fake backend and an
+// agent answerer's task on claw's own backend over the fake provider, which it
+// also asks to assess and fork the question's conversation.
+type answeringBackend struct {
+	*Backend
+	claw *model.ClawBackend
+}
+
+// Execute implements delegate.Backend.
+func (b *answeringBackend) Execute(ctx context.Context, task delegate.Task) (delegate.Result, error) {
+	if task.SchemaFinalPass {
+		return b.claw.Execute(ctx, task)
+	}
+	return b.Backend.Execute(ctx, task)
+}
+
+// AssessFork implements delegate.AnswerForker.
+func (b *answeringBackend) AssessFork(src delegate.ForkSource) string { return b.claw.AssessFork(src) }
+
+// ForkConversation implements delegate.AnswerForker.
+func (b *answeringBackend) ForkConversation(ctx context.Context, sessionKey string, src delegate.ForkSource) (func(), error) {
+	return b.claw.ForkConversation(ctx, sessionKey, src)
+}
+
+// hooks are the rig's hooks with its prompt capture.
+func (r *Rig) hooks() model.EventHooks {
+	hooks := r.Hooks
+	next := hooks.OnLLMPrompt
+	hooks.OnLLMPrompt = func(nodeID, system, user string) {
+		r.mu.Lock()
+		r.prompts = append(r.prompts, CapturedPrompt{NodeID: nodeID, System: system, User: user})
+		r.mu.Unlock()
+		if next != nil {
+			next(nodeID, system, user)
+		}
+	}
+	return hooks
+}
+
+// models is a registry answering the rig's provider names.
+func (r *Rig) models() *model.Registry {
 	registry := model.NewRegistry()
 	for _, name := range append([]string{r.ProviderName}, r.MoreProviders...) {
 		registry.Register(name, func(string) (api.APIClient, error) { return r.Provider, nil })
 	}
+	return registry
+}
+
+// answering is the backend registered as claw.
+func (r *Rig) answering(registry *model.Registry) *answeringBackend {
+	claw := model.NewClawBackend(registry, r.hooks(), model.RetryPolicy{MaxAttempts: 1})
+	return &answeringBackend{Backend: r.Backend, claw: claw}
+}
+
+// Executor builds a claw executor over the rig's fakes.
+func (r *Rig) Executor() *model.ClawExecutor {
+	registry := r.models()
 	delegates := delegate.NewRegistry()
-	delegates.Register(delegate.BackendClaw, r.Backend)
+	delegates.Register(delegate.BackendClaw, r.answering(registry))
 	delegates.Register(delegate.BackendClaudeCode, r.Backend)
 	opts := []model.ClawExecutorOption{
 		model.WithBackendRegistry(delegates),
 		model.WithToolRegistry(r.tools),
 		model.WithRetryPolicy(model.RetryPolicy{MaxAttempts: 1}),
-		model.WithEventHooks(model.EventHooks{OnLLMPrompt: func(nodeID, system, user string) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.prompts = append(r.prompts, CapturedPrompt{NodeID: nodeID, System: system, User: user})
-		}}),
+		model.WithEventHooks(r.hooks()),
 	}
 	return model.NewClawExecutor(registry, r.Workflow, append(opts, r.ExecutorOptions...)...)
 }
@@ -148,6 +203,10 @@ func (r *Rig) EngineWith(ex runtime.NodeExecutor) *runtime.Engine {
 	opts := []runtime.EngineOption{runtime.WithWorkDir(r.dir), runtime.WithSandboxOverride("none")}
 	return runtime.New(r.Workflow, r.Store, ex, append(opts, r.EngineOptions...)...)
 }
+
+// Dir is the run's workspace: the root of the reading tools, and where the
+// store lives.
+func (r *Rig) Dir() string { return r.dir }
 
 // Prompts returns the executor's prompt hook calls so far.
 func (r *Rig) Prompts() []CapturedPrompt {

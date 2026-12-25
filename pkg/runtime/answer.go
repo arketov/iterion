@@ -114,22 +114,22 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	}
 	settings := a.settings
 	req := model.AnswerRequest{
-		RunID:          rs.runID,
-		Node:           node,
-		BranchID:       a.branchID,
-		Iteration:      a.iteration,
-		IterationPath:  a.iterationPath,
-		ChainDepth:     depth,
-		Questions:      questions,
-		Mode:           nodeInteraction(node),
-		Level:          settings.Context,
-		DegradedReason: e.answererDegradation(settings.Context, session.Backend),
-		Task:           task,
-		Session:        session,
+		RunID:         rs.runID,
+		Node:          node,
+		BranchID:      a.branchID,
+		Iteration:     a.iteration,
+		IterationPath: a.iterationPath,
+		ChainDepth:    depth,
+		Questions:     questions,
+		Mode:          nodeInteraction(node),
+		Level:         settings.Context,
+		Task:          task,
+		Session:       session,
 	}
 	if human, ok := node.(*ir.HumanNode); ok {
 		req.Model, req.FallbackModel, req.SystemPrompt = human.Model, human.InteractionModel, human.SystemPrompt
-		if req.RunsDigest() {
+		// Every level but none reads the instructions.
+		if settings.Context != ir.InteractionContextNone {
 			text := e.humanInstructions(human.ID, questions, rs)
 			a.instructions, req.Task.Instructions = &text, text
 		}
@@ -142,6 +142,7 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	if settings.Context == ir.InteractionContextAgent {
 		req.MaxCostUSD, req.Timeout = settings.MaxCostUSD, settings.Timeout
 	}
+	req.DegradedReason = e.answererDegradation(ctx, answerer, req)
 	if req.DegradedReason != "" {
 		e.reportDegraded(rs, a, session.Backend, req.DegradedReason)
 	}

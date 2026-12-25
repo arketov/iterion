@@ -349,7 +349,6 @@ func EffectiveProviders(v RouteView, known map[string]bool) ProviderResolution {
 		// backend's forfait-first declaration covers it.
 		if inf, ok := n.(interface{ GetInteractionFields() *ir.InteractionFields }); ok {
 			if f := inf.GetInteractionFields(); f != nil && (f.Interaction == ir.InteractionLLM || f.Interaction == ir.InteractionLLMOrHuman) {
-				acc.backend, acc.backendLate = "", false
 				acc.site = n.NodeID() + interactionSiteSuffix
 				// The node's model after the override cascade, as the
 				// question carries it at dispatch.
@@ -357,7 +356,34 @@ func EffectiveProviders(v RouteView, known map[string]bool) ProviderResolution {
 				if ov.Model != "" {
 					nodeModel = ov.Model
 				}
-				acc.resolveDirect(v.field(f.InteractionModel), v.field(nodeModel))
+				// At `interaction_context: agent` a route of the chain whose
+				// backend offers the level runs the answerer on it: one more
+				// route of the node, on the answerer's model (with no
+				// interaction_model it is the node's own, already read). Any
+				// other route answers by the direct call.
+				direct := wf.AnswererSettings(n).Context != ir.InteractionContextAgent
+				if !direct {
+					own := v.field(f.InteractionModel)
+					for _, route := range answererRoutes(v, gateVars, n, answererRoute{backend: nodeBackend, late: nodeBackendLate, provider: v.field(fields.Provider), model: v.field(nodeModel)}) {
+						if !offersAnswererAgent(route.backend) {
+							direct = true
+							continue
+						}
+						if strings.TrimSpace(own) == "" {
+							continue
+						}
+						hint := route.provider
+						if !keepsProviderHint(own, route.model) {
+							hint = ""
+						}
+						acc.backend, acc.backendLate = route.backend, route.late
+						acc.resolveRoute(hint, own)
+					}
+				}
+				if direct {
+					acc.backend, acc.backendLate = "", false
+					acc.resolveDirect(v.field(f.InteractionModel), v.field(nodeModel))
+				}
 			}
 		}
 		// A `fallbacks:` route (ADR-087) is a path the run may take: a
@@ -624,6 +650,45 @@ func (a *providerAccumulator) result() ProviderResolution {
 	sort.Strings(res.EnvFunded)
 	sort.Strings(res.ForfaitFirst)
 	return res
+}
+
+// answererRoute is one route of a node's chain as the agent answerer may run
+// on it: its backend (and whether dispatch decides it late), its provider hint
+// and its model.
+type answererRoute struct {
+	backend  string
+	late     bool
+	provider string
+	model    string
+}
+
+// answererRoutes are n's primary route and its active `fallbacks:` routes, each
+// on the primary's backend and model where it names none.
+func answererRoutes(v RouteView, gateVars map[string]any, n ir.Node, primary answererRoute) []answererRoute {
+	routes := []answererRoute{primary}
+	gf, ok := n.(interface{ GetFallbacks() []ir.Fallback })
+	if !ok {
+		return routes
+	}
+	for i, fb := range gf.GetFallbacks() {
+		fb = v.Overrides.EffectiveFallback(n.NodeID(), i, fb)
+		if fb.Action == ir.FallbackActionSkip || !FallbackWhenActive(gateVars, v.Values, n.NodeID(), fb, nil) {
+			continue
+		}
+		route := answererRoute{backend: primary.backend, late: primary.late, provider: v.field(fb.Provider), model: v.field(fb.Model)}
+		if strings.TrimSpace(fb.Backend) != "" {
+			backend, fromEnv := resolveRouteBackend("", v.field(fb.Backend), "")
+			if fromEnv {
+				backend = ""
+			}
+			route.backend, route.late = backend, routeBackendLate("", v.field(fb.Backend), "")
+		}
+		if route.model == "" {
+			route.model = primary.model
+		}
+		routes = append(routes, route)
+	}
+	return routes
 }
 
 // sortedSiteSet is a site set's sorted keys, nil when empty.

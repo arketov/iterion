@@ -93,6 +93,16 @@ func (r *answerRig) userMessage() string {
 	return requests[0].Messages[0].Content[0].Text
 }
 
+// toolNames are the names of the tools req offers, sorted.
+func toolNames(req api.CreateMessageRequest) []string {
+	var names []string
+	for _, t := range req.Tools {
+		names = append(names, t.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // assertNoTools checks that the one request carries the answer's schema and
 // nothing the answerer could act with.
 func assertNoTools(t *testing.T, requests []api.CreateMessageRequest) {
@@ -118,7 +128,6 @@ func TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools(t *te
 		{backend: "kimi"},
 		{backend: "grok"},
 		{backend: "opencode"},
-		{backend: "claw"},
 		{backend: "custom_harness"},
 	}
 	for _, tc := range cases {
@@ -185,9 +194,12 @@ func TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools(t *te
 	}
 }
 
+// The cell stands lowered for claw: the rung reads no history even of a backend
+// that could give it.
 func TestAnswererDispatch_TheRungWithoutToolsReadsNoHistory(t *testing.T) {
 	r := newAnswerRig(t, agentBot(levelAgent))
 	history := r.WithHistory()
+	r.EngineOptions = append(r.EngineOptions, runtime.WithAnswererOffered(func(string) bool { return false }))
 	r.Backend.Script = askOnceWith(nodeHistory)
 	if err := r.run(); err != nil {
 		t.Fatal(err)
@@ -198,19 +210,81 @@ func TestAnswererDispatch_TheRungWithoutToolsReadsNoHistory(t *testing.T) {
 	}
 }
 
+// shippedStub is a backend the engine has never heard of, with an answerer of
+// its own: it runs the answerer's task itself and forks the question's
+// conversation under the answerer's key.
+type shippedStub struct {
+	*answererstand.Backend
+	cannotFork string
+
+	forked   []string
+	released int
+	answers  []delegate.Task
+}
+
+func (s *shippedStub) Execute(ctx context.Context, task delegate.Task) (delegate.Result, error) {
+	if !task.SchemaFinalPass {
+		return s.Backend.Execute(ctx, task)
+	}
+	s.answers = append(s.answers, task)
+	return delegate.Result{BackendName: "custom_harness", Output: map[string]any{
+		delegate.AskUserQuestionKey: "postgres", "needs_human_input": false,
+	}}, nil
+}
+
+func (s *shippedStub) AssessFork(delegate.ForkSource) string { return s.cannotFork }
+
+func (s *shippedStub) ForkConversation(_ context.Context, sessionKey string, _ delegate.ForkSource) (func(), error) {
+	s.forked = append(s.forked, sessionKey)
+	return func() { s.released++ }, nil
+}
+
 // A cell that offers the level takes a backend off the ladder with no other
-// change: the dispatcher reads the row, not the name.
+// change: the dispatcher reads the row, not the name, and the answerer runs on
+// that backend's own adapter.
 func TestAnswererDispatch_ABackendWithTheRowIsNotLowered(t *testing.T) {
-	r := newBackendRig(t, onBackend(agentBot(levelAgent), "custom_harness"), "custom_harness")
-	r.EngineOptions = append(r.EngineOptions, runtime.WithAnswererOffered(func(string) bool { return true }))
-	if err := r.run(); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(r.events(store.EventInteractionContextDegraded)); got != 0 {
-		t.Errorf("degraded events = %d", got)
-	}
-	if record := r.interactions()[0]; record.ContextLevel != "agent" || record.DegradedReason != "" {
-		t.Errorf("record = %+v", record)
+	for _, cannotFork := range []string{"", store.DegradedNoTranscript} {
+		t.Run(fmt.Sprintf("assessment=%q", cannotFork), func(t *testing.T) {
+			bot := agentBot(append(slices.Clone(levelAgent), "tools: [read_file]"))
+			r := newBackendRig(t, onBackend(bot, "custom_harness"), "custom_harness")
+			stub := &shippedStub{Backend: r.Backend, cannotFork: cannotFork}
+			registry := delegate.NewRegistry()
+			registry.Register("custom_harness", stub)
+			r.ExecutorOptions = append(r.ExecutorOptions, model.WithBackendRegistry(registry))
+			r.EngineOptions = append(r.EngineOptions, runtime.WithAnswererOffered(func(string) bool { return true }))
+			if err := r.run(); err != nil {
+				t.Fatal(err)
+			}
+			record := r.interactions()[0]
+			if record.ContextLevel != "agent" || record.DegradedReason != cannotFork {
+				t.Errorf("record = %+v", record)
+			}
+			if len(stub.answers) != 1 || !slices.Equal(stub.answers[0].AllowedTools, []string{"read_file"}) {
+				t.Fatalf("answerer tasks = %+v", stub.answers)
+			}
+			// The task holds no grant, no server and no channel to a person.
+			if task := stub.answers[0]; task.Capabilities != nil || task.MCPServers != nil || !task.MCPInheritDisabled ||
+				task.InteractionEnabled || task.PostAsyncQuestion != nil || task.InboxDrain != nil {
+				t.Errorf("answerer task = %+v", task)
+			}
+			if got := len(r.provider.Requests()); got != 0 {
+				t.Errorf("direct calls = %d, want none", got)
+			}
+			// A backend that cannot fork this question is asked for no fork.
+			wantForks := 1
+			if cannotFork != "" {
+				wantForks = 0
+			}
+			if len(stub.forked) != wantForks || stub.released != wantForks {
+				t.Errorf("forks = %v, released = %d, want %d", stub.forked, stub.released, wantForks)
+			}
+			if wantForks == 1 && stub.answers[0].SessionSlot != stub.forked[0] {
+				t.Errorf("task slot = %q, forked under %q", stub.answers[0].SessionSlot, stub.forked[0])
+			}
+			if got := len(r.events(store.EventInteractionContextDegraded)); got != 1-wantForks {
+				t.Errorf("degraded events = %d, want %d", got, 1-wantForks)
+			}
+		})
 	}
 }
 
@@ -395,8 +469,8 @@ func TestAnswererDispatch_TheCeilingsHoldOnTheRungWithoutTools(t *testing.T) {
 }
 
 // The rung follows the backend that served the question, not the one the node
-// writes: here the node's own route fails and its fallback asks. The cell
-// stood in for claw is the one a shipped answerer would declare.
+// writes: here the node's own route fails and its fallback asks. claw's cell
+// is shipped; the last case lowers it, and the serving backend's row decides.
 func TestAnswererDispatch_FollowsTheBackendThatServedTheQuestion(t *testing.T) {
 	// The compiler refuses a literal claw node falling back onto a CLI (C176):
 	// the bot is written one way and the other is set on the compiled node.
@@ -405,15 +479,14 @@ func TestAnswererDispatch_FollowsTheBackendThatServedTheQuestion(t *testing.T) {
 		"backend: claw\n", "backend: claude_code\n", 1)
 	for _, tc := range []struct {
 		primary, serving string
-		// clawOffers stands in a shipped cell for claw.
-		clawOffers, lowered bool
+		// clawLowered stands in a cell that does not offer the level for claw.
+		clawLowered, lowered bool
 	}{
-		{primary: "claude_code", serving: "claw", lowered: true},
+		{primary: "claude_code", serving: "claw"},
 		{primary: "claw", serving: "claude_code", lowered: true},
-		{primary: "claude_code", serving: "claw", clawOffers: true},
-		{primary: "claw", serving: "claude_code", clawOffers: true, lowered: true},
+		{primary: "claude_code", serving: "claw", clawLowered: true, lowered: true},
 	} {
-		t.Run(fmt.Sprintf("%s then %s, claw offers=%v", tc.primary, tc.serving, tc.clawOffers), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s then %s, claw lowered=%v", tc.primary, tc.serving, tc.clawLowered), func(t *testing.T) {
 			r := newAnswerRig(t, bot)
 			worker := r.Workflow.Nodes["worker"].(*ir.AgentNode)
 			worker.Backend, worker.Fallbacks[0].Backend = tc.primary, tc.serving
@@ -422,11 +495,15 @@ func TestAnswererDispatch_FollowsTheBackendThatServedTheQuestion(t *testing.T) {
 			}}
 			registry := delegate.NewRegistry()
 			registry.Register(tc.primary, broken)
-			registry.Register(tc.serving, r.Backend)
+			var serving delegate.Backend = r.Backend
+			if tc.serving == delegate.BackendClaw {
+				serving = &shippedStub{Backend: r.Backend}
+			}
+			registry.Register(tc.serving, serving)
 			r.ExecutorOptions = append(r.ExecutorOptions, model.WithBackendRegistry(registry))
 			r.Backend.Script = askedBy(tc.serving)
-			if tc.clawOffers {
-				r.EngineOptions = append(r.EngineOptions, runtime.WithAnswererOffered(func(backend string) bool { return backend == "claw" }))
+			if tc.clawLowered {
+				r.EngineOptions = append(r.EngineOptions, runtime.WithAnswererOffered(func(string) bool { return false }))
 			}
 			if err := r.run(); err != nil {
 				t.Fatal(err)
@@ -486,7 +563,8 @@ func TestAnswererDispatch_ARefusedDegradedEventDoesNotCostTheAnswer(t *testing.T
 	}
 }
 
-// A human node has no backend: its event names none.
+// A human node has no conversation to fork and no backend: its event names
+// none, and its answerer reads with the whole reading list.
 func TestAnswererDispatch_HumanNodeEventHasNoBackend(t *testing.T) {
 	for _, mode := range []string{"llm", "llm_or_human"} {
 		t.Run(mode, func(t *testing.T) {
@@ -496,22 +574,29 @@ func TestAnswererDispatch_HumanNodeEventHasNoBackend(t *testing.T) {
 			}
 			ev := r.one(store.EventInteractionContextDegraded)
 			wantKeys := []string{"chain_depth", "context_level", "degraded_reason", "iteration", "question_key"}
-			if got := eventKeys(ev.Data); !slices.Equal(got, wantKeys) || ev.NodeID != "gate" || ev.Data["degraded_reason"] != "backend_unsupported" {
+			if got := eventKeys(ev.Data); !slices.Equal(got, wantKeys) || ev.NodeID != "gate" || ev.Data["degraded_reason"] != "human_node" {
 				t.Errorf("degraded event = %s %v", ev.NodeID, ev.Data)
 			}
-			const want = "Answerer context degraded: gate: agent → digest (reason backend_unsupported)"
+			const want = "Answerer context degraded: gate: agent → digest (reason human_node)"
 			if lines := r.consoleLines("Answerer context degraded"); len(lines) != 1 || !strings.HasSuffix(lines[0], want) {
 				t.Errorf("console = %q, want %q", lines, want)
 			}
 			record := r.interactions()[0]
-			if record.ContextLevel != "agent" || record.DegradedReason != "backend_unsupported" ||
+			if record.ContextLevel != "agent" || record.DegradedReason != "human_node" ||
 				record.HistoryUnavailable || record.HistoryTruncated {
 				t.Errorf("record = %+v", record)
 			}
-			// The node's instructions are its task in the digest.
+			// The node's instructions are its task; one turn with the reading
+			// tools, then the structured pass without them.
 			requests := r.provider.Requests()
-			last := requests[len(requests)-1]
-			if text := last.Messages[0].Content[0].Text; !strings.Contains(text, "<instructions>") {
+			if len(requests) != 2 {
+				t.Fatalf("provider calls = %d, want the loop's turn and the final pass", len(requests))
+			}
+			if got := toolNames(requests[0]); !slices.Equal(got, []string{"glob", "grep", "read_file"}) {
+				t.Errorf("tools = %v", got)
+			}
+			assertNoTools(t, requests[1:])
+			if text := requests[0].Messages[0].Content[0].Text; !strings.Contains(text, "<instructions>") {
 				t.Errorf("message:\n%s", text)
 			}
 		})

@@ -421,11 +421,11 @@
           {
             "name": "interaction-answerer-agent",
             "axis": "interaction",
-            "verdict": "inert",
+            "verdict": "shipped",
             "evidence": [
-              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+              "pkg/backend/model/answerer_agent_test.go:TestAnswererAgent_ClawForksTheConversationAndReadsWithTheNodesTools"
             ],
-            "detail": "interaction_context: agent is lowered to digest without tools until the claw answerer ships."
+            "detail": "interaction_context: agent runs: the answerer forks the node's conversation and reads with the node's reading tools under its permission policy, with no channel to a person."
           },
           {
             "name": "interaction-async",

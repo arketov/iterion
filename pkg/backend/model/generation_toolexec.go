@@ -526,6 +526,9 @@ func permissionGateOutcome(ctx context.Context, policy *permission.Policy, tu to
 		if asksDenied(ctx) {
 			return refusalOutcome(permission.UndelegatableAskMessage(tu.Name, hookInput, rule), tu, onToolCall), nil
 		}
+		if policy.AsksRefused() {
+			return refusalOutcome(permission.AnswererAskMessage(tu.Name, hookInput, rule), tu, onToolCall), nil
+		}
 		// The approval channel (announced pre-task by the launcher): the
 		// Ask forwards across the IPC instead of pausing in-process — the
 		// runner blocks on the correlated decision, which carries the real
