@@ -23,7 +23,7 @@ Id текущего прогона панель берёт так:
 | Блок «Current run» | Этот документ |
 | Полоса ожидания ввода и кнопка «Answer» | [Каркас](../../board-task-sidebar/screens/task-panel.md), раздел «Полоса ожидания ввода» |
 | Запись запуска в ленте | [«Activity»](../../board-task-sidebar/screens/activity-tab.md), раздел «Запись запуска вне `runs`» |
-| Актуальность отметки «Dispatcher gave up» | [«Details»](../../board-task-sidebar/screens/details-tab.md), раздел ««Dispatcher gave up»» |
+| Актуальность отметки «Dispatcher gave up» | [Экран «Did not start»](did-not-start.md), раздел «Блок «Dispatcher gave up»» |
 
 ## Что стоит на месте блока
 

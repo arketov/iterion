@@ -206,7 +206,7 @@ flowchart LR
 
 | Статья | Что меняется и в какой части |
 |---|---|
-| `docs/features/board-task-sidebar/screens/task-panel.md` | Шапка (3); полоса «Answer» и статусы запусков (4); строка действий и отказы (5) |
+| `docs/features/board-task-sidebar/screens/task-panel.md` | Шапка (3); полоса «Answer» и статусы запусков (4); строка действий и отказы (5); «Retry launch» в отказах (6) |
 | `docs/features/board-task-sidebar/screens/details-tab.md` | Описание и блок «Bot» (3); блок «Current run» и выбор прогона для «Dispatcher gave up» (4); «Did not start» и «Dispatcher gave up» (6) |
 | `docs/features/board-task-sidebar/open-questions.md` и ветка чужого изменения в `user-flows.md` | Блок «Bot» — исключение из «побеждает последняя запись» (3) |
 | `docs/features/board-task-sidebar/screens/activity-tab.md` | Текущий прогон в ленте (4); «Did not start» (6) |

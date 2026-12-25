@@ -71,3 +71,15 @@ title: Источники ТЗ — прогон и повтор запуска �
 - Доска `/board` не перечитывает список задач периодически: только при смене набора идущих и повторяющихся запусков и по «Refresh» -> [источники панели задачи](../board-task-sidebar/sources.md), раздел «Код».
 - Ширина панели от 320 px -> [требования панели задачи](../board-task-sidebar/requirements/functional.md), ФТ-6.
 - Задача с прогоном `cancelled` или `failed_resumable` в колонке до запуска не получает «Retry from zero» и на `/pipelines` -> код: проекция доски pipelines в `pkg/server`.
+
+## «Did not start» и «Retry launch» (часть 6)
+
+- Поля записи `launch_failures`, предел 20, очистка при следующем запуске и переоткрытии -> [native tracker](../../native-tracker.md), раздел «Storage layout».
+- `launch_refusal`: `attempts`, `last_at`, `not_before`, `last_reason` -> схема `LaunchRefusal` в [openapi.json](../../../openapi.json).
+- `launch_refusal` пишет только облачный диспетчер доски, а сдавшись — `gave_up` с `launch: true` в `blocked` -> [dispatcher](../../dispatcher.md), раздел «Claim selection on the cloud board — what is never claimed».
+- `GET /api/v1/dispatcher/state` (очередь повторов и пауза) и `POST /api/v1/dispatcher/retries/{id}/run-now` -> [dispatcher](../../dispatcher.md), раздел «HTTP / WS surface».
+- Доска `/board` опрашивает состояние диспетчера раз в 2 секунды и только при `dispatcher_enabled`; после сбоя держит прежние значения -> код: пакет `studio/src/views/Board`.
+- Отметка после отказа хука несёт `run_id` несостоявшейся попытки, тот же, что у записи отказа -> код: пакет `pkg/dispatcher`.
+- `ready` переоткрывает задачу только из конечной колонки и тогда очищает `launch_failures` и `launch_refusal`; из неконечной это обычный переход, отметка `gave_up` снимается, записи остаются -> код: пакеты `pkg/server`, `pkg/dispatcher/native`, `pkg/dispatcher/boardmongo`.
+- `agent.failed_state` принимает и неконечную колонку -> код: пакет `pkg/dispatcher`.
+- Описание отказа по хуку и коду выхода, «Show full error», строка «Shell», строка про id попытки -> код: пакеты `studio/src/components/shared`, `studio/src/lib`.
