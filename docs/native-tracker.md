@@ -402,15 +402,31 @@ non-blank, non-quoted line starts with `/` — locally *may launch a bot and mov
 Ready*, in cloud mode *does not launch a bot*). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser (`board.task-panel-width`, apart from the
-`/pipelines` drawer's own key), and `Esc` closes the panel. While it is open
-the panel re-reads the card every 5 s and each run it shows every period unless
-that run is `finished`, so a resume, rewind or pause done outside the studio
-shows without reopening it; the board without a panel asks for no events and no
-runs of single cards. The rules live in
+`/pipelines` drawer's own key), and `Esc` closes the panel (an unsaved field
+edit or the open description editor goes first).
+
+Above the tabs the header shows, read-only, the title, the column, the priority
+(`P<n>`, only above zero), the bot, the assignee and the labels; empty values
+are not shown. The description is rendered Markdown under the same rules as a
+comment — raw HTML shows as text, only `http`, `https`, `mailto` and
+single-slash studio links are live, images are not loaded. **Edit** opens the
+editor; leaving it saves and `Esc` discards, and both return to the rendered
+text (a refused write keeps the editor open with what was typed). When `bot` or
+`bot_args` change on the server while the *Bot* block holds
+unsaved edits, the block warns and **Save** stays disabled until the operator
+picks **Keep mine** (the block's values replace the server's on the next
+**Save**) or **Take new** (the edit is dropped). The check covers what the panel
+has already read; the write itself carries no version precondition.
+
+While it is open the panel re-reads the card every 5 s and each run it shows
+every period unless that run is `finished`, so a resume, rewind or pause done
+outside the studio shows without reopening it; the board without a panel asks
+for no events and no runs of single cards. The rules live in
 [the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
 [the panel frame](features/board-task-sidebar/screens/task-panel.md),
-[the Details tab](features/board-task-sidebar/screens/details-tab.md) and
-[the Activity tab](features/board-task-sidebar/screens/activity-tab.md).
+[the Details tab](features/board-task-sidebar/screens/details-tab.md),
+[the Activity tab](features/board-task-sidebar/screens/activity-tab.md) and
+[the header, the description and the Bot block](features/board-panel-run-actions/screens/header-description-bot.md).
 
 ### Custom fields
 
