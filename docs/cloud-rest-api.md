@@ -1395,6 +1395,9 @@ The board issues join the class too (ADR-141): `/api/v1/native/issues/{id}…`
 and `/api/v1/pipeline-board/tasks/{id}…` are served from the issue's team
 through the issue-tenant resolver — reads for a viewer, mutations for a
 member — with the handlers' store resolution reading the re-scoped stamp.
+The card read `GET /api/v1/pipeline-board/tasks/{id}`
+([Bot, plugin and board-card list reads](#bot-plugin-and-board-card-list-reads))
+is one of those reads.
 ### The id-addressed routes outside the by-id class
 
 Every route the mux serves under an id wildcard is either in the class above
@@ -1515,7 +1518,7 @@ audit row in [pkg/server/audit_helper.go](../pkg/server/audit_helper.go).
 
 ## Bot, plugin and board-card list reads
 
-Three list reads and two board-card routes whose behaviour hangs on a query
+Three list reads and three board-card routes whose behaviour hangs on a query
 parameter, a response field or an author rule a client cannot guess.
 `GET /api/v1/bots` and `GET /api/v1/plugins` are
 in [openapi.json](../openapi.json), with the `include` parameter and the
@@ -1525,6 +1528,8 @@ of this page), so its `refresh` parameter lives here and in
 [native-tracker.md](native-tracker.md). `GET /api/v1/native/issues/{id}/events`
 is registered literally beside the dependency graph and is in the spec;
 `POST /api/v1/native/issues/{id}/comments` is not.
+`GET /api/v1/pipeline-board/tasks/{id}` is in the spec like the rest of the
+pipeline-board family.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
@@ -1533,6 +1538,7 @@ is registered literally beside the dependency graph and is in the spec;
 | `GET` | `/api/v1/native/issues` | session | The native board's cards, filtered by `state` and `label` (both repeatable) and `assignee`. Every list compares the card directory with the index; `?refresh=1` (also `true` or `yes`) first re-reads every card from disk, which is what the Board's refresh button sends, and a failure of that forced re-read is answered `500` instead of being ignored |
 | `GET` | `/api/v1/native/issues/{id}/events` | session (viewer of the card's team) | The card's journal events as `{events:[…]}`, in journal order (by `seq`), unfiltered and unpaged; `[]` for a card with none; a missing or invisible card is the same `404` — see [the events contract](features/board-task-sidebar/contracts/issue-events-api.md) |
 | `POST` | `/api/v1/native/issues/{id}/comments` | session (member of the card's team) | Appends a comment and answers the whole card. The author is the signed-in user's email, else the user id; `author` and `episode` in the body are ignored, and a leading `/command` never launches a bot in the cloud — see [the comments contract](features/board-task-sidebar/contracts/comments-api.md) |
+| `GET` | `/api/v1/pipeline-board/tasks/{id}` | session (viewer of the card's team) | One card's action-rule fields and the id of its current run, as `{card, current_run_id}`, for a card with or without a bot; reads only, and never lists all runs. A missing or invisible card is the same `404` — see [the task card contract](features/board-panel-run-actions/contracts/task-card.md) |
 
 Sources: [pkg/server/bots_routes.go](../pkg/server/bots_routes.go) and
 [pkg/server/bots_sources.go](../pkg/server/bots_sources.go),

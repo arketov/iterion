@@ -142,8 +142,9 @@ Any transaction, cursor or cancellation error discards all collected IDs.
 
 Mongo validates only the candidates selected by those two indexes; it does not
 certify unrelated runs or future payloads in the tenant. The filesystem has no
-projection index and must scan run headers: an unknown or malformed run refuses
-the entire PR view even when it appears unrelated to the requested URL. It also
+projection index for PR URLs and must scan run headers: an unknown or malformed
+run refuses the entire PR view even when it appears unrelated to the requested
+URL. It also
 enumerates directories before loading records, so permission failures cannot
 disappear in a preliminary stat filter. Orphans without a run record remain
 skippable. It returns no partial IDs on read failure or cancellation, including
