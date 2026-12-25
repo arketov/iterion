@@ -46,3 +46,13 @@ title: Источники ТЗ — прогон и повтор запуска �
 - Панель сегодня скрывает только ключи `__iterion_*`: выданные сервером значения старой карточки видны среди аргументов -> код: пакет `studio/src/views/Board`.
 - Неактивная вкладка панели сегодня не отрисовывается, поэтому несохранённое блока «Bot» теряется при переключении вкладок; ТЗ требует его сохранять -> код: пакеты `studio/src/components/ui`, `studio/src/views/Board`.
 - Запись задачи принимается без проверки версии: побеждает последняя -> [открытые вопросы панели задачи](../board-task-sidebar/open-questions.md), ОВ-9.
+
+## Блок «Current run» (часть 4)
+
+- `GET /api/runs/{id}`: `status`, `bundle_display_name`, `bundle_name`, `workflow_name`, `created_at`, `active_duration_ms`, `current_run_start`, `checkpoint.budget_cost_usd`, `checkpoint.cost_usd_total`, `error`, `failure_code` -> [openapi.json](../../../openapi.json).
+- Поля задачи `last_run_id`, `runs`, `last_run_status`, `last_run_error`, `last_run_error_code`, `gave_up` -> схема `Issue` в [openapi.json](../../../openapi.json).
+- Значок запуска на карточке строится только по полям задачи -> [native tracker](../../native-tracker.md), раздел «Storage layout», таблица «Where it shows».
+- У бота без бюджета события не несут активного времени, и `active_duration_ms` складывается только из закрытых окон -> [ADR-054](../../adr/054-monotonic-active-duration-semantic-loop-counting.md), раздел «Consequences».
+- Нулевая стоимость в `checkpoint` не передаётся и неотличима от отсутствующей -> код: пакет `pkg/store`.
+- Статус записи запуска опрашивается каждый период, кроме `finished`, а 404 не повторяется -> [каркас панели](../board-task-sidebar/screens/task-panel.md), раздел «Статусы запусков», и [вкладка «Activity»](../board-task-sidebar/screens/activity-tab.md), раздел «Статусы запусков в ленте».
+- Тексты значков статуса и формат длительности и стоимости консоли запуска -> код: пакеты `studio/src/components/Runs`, `studio/src/lib`.
