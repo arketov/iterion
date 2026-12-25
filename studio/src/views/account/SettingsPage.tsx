@@ -26,7 +26,7 @@ import {
   listProviders,
   listSSOLinks,
   passwordChangedSignIn,
-  ssoLinkStartURL,
+  beginSSOLink,
   unlinkSSO,
   type ProvidersResponse,
   type SSOLink,
@@ -184,7 +184,9 @@ function ConnectedSSOSection({ userEmail }: { userEmail?: string }) {
       tone: "danger",
       text: error === "already_linked"
         ? "That SSO identity is already connected to a different account."
-        : "Couldn't connect that SSO identity. Please try again.",
+        : error === "credential_limit"
+          ? "This account already holds as many authenticators and connected SSO identities as it may. Remove one before connecting another."
+          : "Couldn't connect that SSO identity. Please try again.",
     };
   });
   const { confirm, dialog } = useConfirm();
@@ -288,7 +290,7 @@ function ConnectedSSOSection({ userEmail }: { userEmail?: string }) {
                   variant="secondary"
                   size="sm"
                   onClick={() => {
-                    window.location.href = ssoLinkStartURL(p.name);
+                    void beginSSOLink(p.name).catch(() => setMutErr("Could not start the connection. Review the action again."));
                   }}
                 >
                   Connect {p.display}

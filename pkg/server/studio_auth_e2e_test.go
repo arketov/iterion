@@ -10,9 +10,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,17 +81,43 @@ func studioLegacyCode(t *testing.T, uri string, now time.Time) string {
 	return fmt.Sprintf("%06d", code%1000000)
 }
 
-type studioMail struct{ reset atomic.Pointer[string] }
+type studioMail struct{ reset, code atomic.Pointer[string] }
 
 func (*studioMail) Enabled() bool { return true }
+
+var studioMailedCode = regexp.MustCompile(`^[0-9]{8}$`)
 
 func (m *studioMail) Send(_ context.Context, msg mail.Message) error {
 	for _, field := range strings.Fields(msg.TextBody) {
 		if strings.Contains(field, "/auth/reset?") {
 			m.reset.Store(&field)
 		}
+		if code := strings.TrimRight(field, "."); msg.Confidential && studioMailedCode.MatchString(code) {
+			m.code.Store(&code)
+		}
 	}
 	return nil
+}
+
+// studioPolicy replaces one MFA policy level through the real routes, as
+// the platform super-admin.
+func studioPolicy(t *testing.T, h http.Handler, access, path, raw string) {
+	t.Helper()
+	call := func(method, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+access)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	read := call("GET", "")
+	var view struct{ Revision int64 }
+	if read.Code != http.StatusOK || json.Unmarshal(read.Body.Bytes(), &view) != nil {
+		t.Fatalf("Studio fixture: GET %s answered %d", path, read.Code)
+	}
+	if w := call("PUT", fmt.Sprintf(`{"revision":%d,"policy":%s}`, view.Revision, raw)); w.Code != http.StatusOK {
+		t.Fatalf("Studio fixture: PUT %s answered %d %s", path, w.Code, w.Body.String())
+	}
 }
 
 // TestStudioAuthenticationServer is run by studio/e2e/auth in a fresh test
@@ -119,9 +147,11 @@ func TestStudioAuthenticationServer(t *testing.T) {
 	signer, err := auth.NewJWTSigner(base64.RawStdEncoding.EncodeToString(signing[:]), 15*time.Minute)
 	must(err)
 	users, sessions, pats := identity.NewMemoryStore(), auth.NewMemorySessionStore(), pat.NewMemoryStore()
-	var millis atomic.Int64
-	millis.Store(time.Now().UnixMilli())
-	now := func() time.Time { return time.UnixMilli(millis.Load()).UTC() }
+	// The fixture's clock follows wall time and shifts only when a command
+	// advances it: the auth service stamps a link proof on the wall clock,
+	// and the MFA store judges its freshness on this one.
+	var offset atomic.Int64
+	now := func() time.Time { return time.Now().UTC().Add(time.Duration(offset.Load()) * time.Millisecond) }
 	records, err := auth.NewRecords(mfa.NewMemoryStore(), ring, auth.NewMemoryCredentialActs(nil, ring, 0, 0), auth.Backfill{Sessions: sessions}, mfa.Options{Now: now})
 	must(err)
 	mailbox := new(studioMail)
@@ -132,8 +162,22 @@ func TestStudioAuthenticationServer(t *testing.T) {
 	})
 	must(err)
 	svc.SetPATReader(nil, pats)
-	var enforced atomic.Pointer[time.Time]
+	var enforced, step, idpTrust atomic.Pointer[time.Time]
 	var unknown atomic.Bool
+	// The step mfa-idp-trust-armed ships with slice 6b; the fixture reads
+	// it armed through the service's observer seam, as the route tests do.
+	svc.SetIdPTrustObserver(func() (time.Time, time.Time, bool) {
+		if at := idpTrust.Load(); at != nil {
+			return *at, *at, !unknown.Load()
+		}
+		return time.Time{}, time.Time{}, !unknown.Load()
+	})
+	svc.SetStepUpObserver(func() (time.Time, time.Time, bool) {
+		if at := step.Load(); at != nil {
+			return *at, *at, !unknown.Load()
+		}
+		return time.Time{}, time.Time{}, !unknown.Load()
+	})
 	svc.SetEnforcementObserver(func() (time.Time, time.Time, bool) {
 		if at := enforced.Load(); at != nil {
 			return *at, *at, !unknown.Load()
@@ -180,12 +224,33 @@ func TestStudioAuthenticationServer(t *testing.T) {
 		case "enforce":
 			at := now()
 			enforced.Store(&at)
+		case "step", "stepManager":
+			// Start with an already old proof under a still valid access
+			// credential. Do not advance the browser or authenticator clock.
+			id := member.User.ID
+			if command.Op == "stepManager" {
+				id = owner.ID
+			}
+			rows, err := sessions.ProofRecords(ctx, id)
+			must(err)
+			for _, row := range rows {
+				if row.Assurance == nil {
+					continue
+				}
+				aged := row.Assurance.Clone()
+				for i := range aged.Proofs {
+					aged.Proofs[i].At = aged.Proofs[i].At.Add(-20 * time.Minute)
+				}
+				must(sessions.AnnotateProof(ctx, row, aged, row.ProofStamp))
+			}
+			at := now()
+			step.CompareAndSwap(nil, &at)
 		case "unknown":
 			unknown.Store(true)
 		case "known":
 			unknown.Store(false)
 		case "advance":
-			millis.Add(command.Seconds * 1000)
+			offset.Add(command.Seconds * 1000)
 		case "invalid":
 			// Exclude the whole default acceptance window for both algorithms.
 			accepted := make(map[string]bool)
@@ -239,6 +304,23 @@ func TestStudioAuthenticationServer(t *testing.T) {
 			must(providers.Create(ctx, row))
 			states.orgNext.Store(&row)
 			value = row.TenantID
+		case "emailOTP":
+			// Arm the email OTP's allowance, allow it at the platform with
+			// no enrolment grace and require aal1 of the member's team.
+			at := now()
+			idpTrust.Store(&at)
+			session, err := svc.Login(ctx, owner.Email, adminPassword, "browser", "127.0.0.1")
+			must(err)
+			studioPolicy(t, s.Handler(), session.AccessToken, "/api/admin/mfa/policy",
+				`{"grace_seconds":0,"roles":{"super_admin":{"required":false}},"methods":["totp","recovery","email_otp"]}`)
+			studioPolicy(t, s.Handler(), session.AccessToken, "/api/teams/"+member.ActiveTeamID+"/mfa/policy",
+				`{"roles":{"team:owner":{"required":true,"minimum":"aal1"},"team:member":{"required":true,"minimum":"aal1"}}}`)
+		case "otp":
+			if code := mailbox.code.Swap(nil); code != nil {
+				value = *code
+			} else {
+				t.Fatal("missing email OTP mail")
+			}
 		case "expireSSO":
 			states.expireNext.Store(true)
 		case "invite":

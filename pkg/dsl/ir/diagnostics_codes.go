@@ -584,7 +584,21 @@ const (
 	// change codemode, and a grant can still change the gate.
 	DiagCodemodeRefusedByPermissionGate DiagCode = "C358" // codemode on under a deny/ask permission gate that does not allow the `codemode` tool — every program is refused (deny) or pauses the run (ask) (warning)
 
-	// DiagUnknownMCPServer is C360: a node's `tools:` names an MCP server
+	DiagFallbackProviderShape DiagCode = "C359" // a literal fallbacks: provider uses chain or hint:model syntax where dispatch takes one hint (warning)
+
+	DiagFanOutEachNoConvergence DiagCode = "C361" // an empty array executes the template once without an item binding (warning)
+
+	// An allow row whose scope is a pattern spelling a climb —
+	// `Read(../shared/**)`, the same under an absolute root — can open no
+	// tree: #2918 offers a pattern no path spelling that carries a `..`
+	// segment, and a rule's text is never rewritten, so the grant the author
+	// wrote is silently inert, under whatever arms the gate. The verdict is the
+	// gate's own (permission.RuleScopeClimbs). A warning: the row still
+	// compiles, and a deny or an ask written against the climb itself keeps
+	// biting — the closing side reads every spelling.
+	DiagAllowRuleScopeClimbs DiagCode = "C362" // an allow rule's scope is a pattern spelling a climb — the rule cannot open the tree it names (warning)
+
+	// DiagUnknownMCPServer is C363: a node's `tools:` names an MCP server
 	// (`mcp.<server>.<tool>`, `mcp.<server>.*` or `mcp__<server>__<tool>`) that
 	// no `mcp_server` block, project `.mcp.json` entry or enabled plugin
 	// declares. The compiler cannot know the host's catalog, so `iterion
@@ -598,10 +612,12 @@ const (
 	// merge (C351–C355: permission rules / recovery agent with no tool, codemode quota
 	// and defer), then C356 and C357 until the v7.35.0 merge (C356–C357: the codemode
 	// subagents reserve), then C358 and C359 until the v7.40.2 merge (C358: codemode
-	// refused by the permission gate; C359 is left to upstream's next code).)
-	DiagUnknownMCPServer DiagCode = "C360" // a node's `tools:` names an MCP server that no `mcp_server` block, `.mcp.json` entry or enabled plugin declares (warning)
+	// refused by the permission gate; C359 is left to upstream's next code), then C360
+	// and C361 until the v7.63.0 merge (C360: unchecked contract clause, C361:
+	// fan_out_each with no convergence, C362: a climbing allow rule).)
+	DiagUnknownMCPServer DiagCode = "C363" // a node's `tools:` names an MCP server that no `mcp_server` block, `.mcp.json` entry or enabled plugin declares (warning)
 
-	// DiagUnknownModel is C361: a node (agent, judge, LLM router, or one of its
+	// DiagUnknownModel is C364: a node (agent, judge, LLM router, or one of its
 	// `fallbacks:` routes) names a literal `anthropic/<id>` or `openai/<id>`
 	// model that neither the live model table nor the embedded models.dev
 	// snapshot lists. The compiler cannot consult the registry (pkg/backend/model
@@ -609,5 +625,5 @@ const (
 	// it after Compile via model.UnknownModelDiagnostics; without it a typo reads
 	// "usable" and fails only at the first paid call. A warning: a model newer
 	// than the snapshot, or a custom endpoint, is a false positive.
-	DiagUnknownModel DiagCode = "C361" // a literal anthropic/* or openai/* model that neither the live model table nor the embedded snapshot lists (warning)
+	DiagUnknownModel DiagCode = "C364" // a literal anthropic/* or openai/* model that neither the live model table nor the embedded snapshot lists (warning)
 )

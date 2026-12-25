@@ -77,6 +77,10 @@ var teamScopedCollections = []string{
 	// inbound webhooks (pkg/webhooks)
 	"webhook_configs", "webhook_deliveries", "webhook_quotas",
 	"webhook_deferred_launches",
+	// the label memory of the issue lane (pkg/webhooks): what the issue's
+	// label set was at its last delivery — tenant data that never expires
+	// on its own, so the purge is what removes it
+	"webhook_issue_labels",
 	// native board (pkg/dispatcher/boardmongo)
 	"board_issues", "board_config", "board_events", "trigger_effects",
 	// cloud schedules (pkg/cloudsched)
@@ -141,6 +145,7 @@ var purgedByBespokeFilter = map[string]string{
 	mfa.PolicyFencesCollection: "MFA scope fences by exact key, leaving global coordination rows",
 	mfa.TimelinesCollection:    "remove only this org's deadlines, holds and notices from each surviving account",
 	"run_data_v1_seq":          "tenant encoded in _id.tenant_id, including retired/orphan births",
+	"oauth_pending":            "pending authorizations purged by the team and org owner keys alongside oauth_credentials",
 	"oauth_credentials":        "keyed by an owner in its own namespace (secrets.OrgOwnerKey / OrgTierOwnerKey), not by a tenant id",
 	"llm_routing_policies":     "composite _id (\"team:<id>\" / \"org:<id>\"), ADR-121 delivery 2",
 	"price_feeds":              "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
@@ -178,6 +183,8 @@ var notPurged = map[string]string{
 	"sessions":             "a user's refresh sessions: the user outlives the org",
 	"credential_acts":      "short-lived account mutation records, removed on account erasure",
 	"mfa_factors":          "account authenticators, removed on account erasure",
+	"mfa_devices":          "account remembered devices, removed on account erasure (DeleteByUser)",
+	"mfa_risk_marks":       "account clone-warning and notice marks, removed on account erasure (DeleteByUser)",
 	"mfa_recovery_batches": "account recovery digests, removed on account erasure",
 	"mfa_enrollments":      "pending account enrolments, consumed or expired",
 	"mfa_challenges":       "pending account proofs, consumed or expired",
@@ -189,17 +196,17 @@ var notPurged = map[string]string{
 	"oidc_states":          "in-flight OIDC states, TTL-reaped, carry no tenant",
 	"ws_tickets":           "single-use WebSocket tickets, TTL-reaped",
 	"desktop_sso_tickets":  "single-use desktop SSO tickets, TTL-reaped",
-	"oauth_pending":        "in-flight OAuth authorizations, TTL-reaped; the sealed result lands in oauth_credentials, which IS purged",
 	// Deployment-wide records with no tenant dimension.
-	"leases":             "deployment-wide coordination leases keyed by resource name, expiry-reaped",
-	"usage_windows":      "per-credential provider readings keyed by the credential, not the tenant; the credential itself is purged",
-	"cred_slots":         "the hard run-admission ledger, one row per credential fingerprint or shared capacity subject (gw:<host>, ADR-167), shared across tenants; a deleted org's runs leave its holders as the reconcile pulls a holder whose run document is gone",
-	"ir_copies":          "the platform-wide IR copy ledger keyed by content id (ADR-186), carries no tenant; a deleted org's runs lose their IR objects with the run (DeleteRunIR), and the reaper forgets their records once due",
-	"platform_settings":  "the deployment's own settings record",
-	"sent_notifications": "idempotency claims keyed by notification key, TTL-reaped, carry no tenant",
-	"schema_migrations":  "the platform-wide data-migration ledger, one row per migration step (pkg/migrate), carries no tenant",
-	"secrets_key_checks": "the live servers' key-ring check values, one row per server process, TTL-reaped; carries no tenant (pkg/secrets/keyagreement)",
-	"secrets_key_pins":   "the key id pins, one row per secrets key id, never deleted; carries no tenant (pkg/secrets/keyagreement)",
+	"bot_source_publication_fences": "cross-tier publication counters shared by normalized names. Buckets contain no tenant or bot records",
+	"leases":                        "deployment-wide coordination leases keyed by resource name, expiry-reaped",
+	"usage_windows":                 "per-credential provider readings keyed by the credential, not the tenant; the credential itself is purged",
+	"cred_slots":                    "the hard run-admission ledger, one row per credential fingerprint or shared capacity subject (gw:<host>, ADR-167), shared across tenants; a deleted org's runs leave its holders as the reconcile pulls a holder whose run document is gone",
+	"ir_copies":                     "the platform-wide IR copy ledger keyed by content id (ADR-186), carries no tenant; a deleted org's runs lose their IR objects with the run (DeleteRunIR), and the reaper forgets their records once due",
+	"platform_settings":             "the deployment's own settings record",
+	"sent_notifications":            "idempotency claims keyed by notification key, TTL-reaped, carry no tenant",
+	"schema_migrations":             "the platform-wide data-migration ledger, one row per migration step (pkg/migrate), carries no tenant",
+	"secrets_key_checks":            "the live servers' key-ring check values, one row per server process, TTL-reaped; carries no tenant (pkg/secrets/keyagreement)",
+	"secrets_key_pins":              "the key id pins, one row per secrets key id, never deleted; carries no tenant (pkg/secrets/keyagreement)",
 	// Uploads a launch form staged and no run claimed yet: the staging sweep
 	// of every replica removes the bytes THEN the record within the TTL. A
 	// tenant-filtered purge of the records would orphan the bytes under
@@ -211,8 +218,10 @@ var notPurged = map[string]string{
 // invitations, the org). Satisfied by auth.Service.DeleteOrgCascade.
 type Cascade func(ctx context.Context, orgID string) error
 
-// RunStore is what the purge needs of the run store: enumerate the live runs
-// of the tenant the context carries, read one to judge it deletable
+// RunStore is what the purge needs of the run store: enumerate the runs of
+// the tenant the context carries whose objects may still stand — the live
+// runs, and the deletions whose cleanup is not known complete, a deletion
+// stopped part-way included — read one to judge it deletable
 // (store.RunDeletable), and delete one with every blob it owns (the six S3
 // key spaces keyed by run id — artifacts, attachments, tools, IR and its
 // bundle snapshots, sessions, run files — then its Mongo side tables). The
@@ -266,11 +275,13 @@ type Purger struct {
 	// of the org — before it defers the rest to the next sweep
 	// (ErrPurgeDeferred). A run delete is paginated S3 work, so an org of
 	// many thousands of runs is purged over several nights rather than in
-	// one pass with no bound on its length. Each pass re-lists the live runs
-	// of every team of the org, so a small batch multiplies the listings by
-	// the number of nights the org takes to drain. 0 (the default) is no
-	// bound: the escape hatch when the operator wants the org gone in one
-	// pass. Set from RunBatchEnv by the server.
+	// one pass with no bound on its length. Each pass re-lists, for every
+	// team of the org, the live runs and the deletions whose cleanup has not
+	// completed — a pending or unreadable one stays listed until its cleanup
+	// completes, a completed one is not — so a small batch multiplies the
+	// listings by the number of nights the org takes to drain. 0 (the
+	// default) is no bound: the escape hatch when the operator wants the org
+	// gone in one pass. Set from RunBatchEnv by the server.
 	RunBatch int
 	// ForceSweep names the orgs (by id) whose Mongo sweep goes on even
 	// though some of their runs could not be deleted — a run whose delete
@@ -415,6 +426,7 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	for _, t := range teams {
 		deleted += deleteRows(ctx, secrets.OAuthCollectionName,
 			bson.M{"user_id": secrets.OrgOwnerKey(t.ID)})
+		deleted += deleteRows(ctx, secrets.OAuthPendingCollectionName, bson.M{"owner_key": secrets.OrgOwnerKey(t.ID)})
 	}
 	// The tenant routing policies (ADR-121 delivery 2) are keyed by
 	// COMPOSITE _id ("team:<id>" / "org:<id>"), not by a tenant_id field —
@@ -479,6 +491,7 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 		bson.M{"$or": bson.A{bson.M{"tenant_id": orgTier}, bson.M{"scope_team": orgTier}}})
 	deleted += deleteRows(ctx, secrets.OAuthCollectionName,
 		bson.M{"user_id": secrets.OrgTierOwnerKey(orgID)})
+	deleted += deleteRows(ctx, secrets.OAuthPendingCollectionName, bson.M{"owner_key": secrets.OrgTierOwnerKey(orgID)})
 
 	orgFilter := bson.M{"$or": bson.A{bson.M{"org_id": orgID}, bson.M{"tenant_id": orgID}}}
 	for _, coll := range orgScopedCollections {
@@ -533,8 +546,11 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 // pending until it ends. The org's eligibility is re-read before each run
 // delete, so a restore stops the pass (ErrNoLongerEligible). The batch
 // bound, once reached by the attempts, returns ErrPurgeDeferred — a run
-// already deleted is tombstoned and not listed again, so the next pass
-// resumes with the remaining ones.
+// whose deletion completed is not listed again, so the next pass resumes
+// with the remaining ones. A deletion that stopped part-way is listed again
+// until a pass finishes its cleanup (deleteRun): a cleanup that keeps
+// failing withholds every pass, named, until it succeeds or ForceSweep
+// names the org.
 func (p *Purger) purgeRuns(ctx context.Context, org identity.Org, teams []identity.Team) (int64, error) {
 	var deleted int64
 	var failures []error
@@ -602,13 +618,34 @@ func (p *Purger) purgeRuns(ctx context.Context, org identity.Org, teams []identi
 // through the read door (store.ObserveRunFrom) and deleted under the binding
 // that read observed: the delete removes the run that was judged deletable,
 // and refuses a successor born under the same ID. A run the store reports
-// gone, on either side of the judgment (ErrRunNotFound, ErrRunDeleted), is no
-// failure: the step reports gone=false, nil.
+// gone before the judgment (ErrRunNotFound) is no failure: the step reports
+// gone=false, nil.
+//
+// A run the door reports as deleted (ErrRunDeleted) — a run another
+// authority deleted since the listing, or a deletion the listing names
+// because its cleanup is still pending — is finished by the store's
+// decided-only delete (store.FinishDecidedDeletion), which decides under the
+// store's own locks that the deletion marker still stands: never by
+// DeleteRun under this context, which decides again, unbound and would
+// remove a successor born under the ID (#4479). The step reports a run
+// deleted when it finished a deletion that stopped part-way (the run's
+// objects are gone with it), and nothing when the tombstone was already
+// complete or a prune reaped it meanwhile.
 func (p *Purger) deleteRun(tctx context.Context, id string) (gone bool, err error) {
 	bound, r, err := store.ObserveRunFrom(tctx, p.Runs, id)
 	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) || errors.Is(err, store.ErrRunDeleted) {
+		if errors.Is(err, store.ErrRunNotFound) {
 			return false, nil
+		}
+		if errors.Is(err, store.ErrRunDeleted) {
+			finished, ferr := store.FinishDecidedDeletion(tctx, p.Runs, id)
+			if ferr != nil {
+				if errors.Is(ferr, store.ErrRunNotFound) {
+					return false, nil
+				}
+				return false, ferr
+			}
+			return finished, nil
 		}
 		return false, fmt.Errorf("load: %w", err)
 	}

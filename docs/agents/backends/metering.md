@@ -27,10 +27,13 @@ for the same backend and session ID, so the next pass books only the increment
 over it; a different session ID books its whole total.
 `pkg/runtime/session_persist_spend_test.go` pins this.
 
-Interaction pauses use a separate deferred accounting path in
-`execLoopRunNode`. A backend reporting only the new invocation can lose the
-pre-pause call's spend there; recovery retry accounting does not cover that
-path.
+At an interaction pause the execution collector books claw's incremental
+usage before checkpointing. `execLoopRunNode` leaves a cumulative backend's
+charge to its resumed session total. The [ACP relay](../../acp-turns.md)
+accounts for every decision from the launcher's receipts, including those
+whose delivery failed. The runner's token estimate is replaced once per
+invocation. `TestACPResumeAcrossRunners` checks both checkpoints against
+the price table.
 
 `stampDelegateOutputMeta` owns the reserved `_` output namespace. It removes
 unknown keys and stale metadata, then projects the typed result, including zero

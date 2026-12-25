@@ -2,9 +2,10 @@ package mfa
 
 import "slices"
 
-// Compare considers a loss of feasibility a relaxation too. Callers check
-// the entire affected subtree while holding the policy edit fence.
-func Compare(old, next PolicySpec) (rises []string, proof bool) {
+// Compare considers a loss of feasibility a relaxation too, judged for a
+// requirement bound at scope. Callers check the entire affected subtree
+// while holding the policy edit fence.
+func Compare(scope Scope, old, next PolicySpec) (rises []string, proof bool) {
 	change := func(field string, narrow, wide bool) {
 		if narrow {
 			rises = append(rises, field)
@@ -20,20 +21,27 @@ func Compare(old, next PolicySpec) (rises []string, proof bool) {
 	change("passwordless_algorithms", !subset(old.PasswordlessAlgorithms, next.PasswordlessAlgorithms), !subset(next.PasswordlessAlgorithms, old.PasswordlessAlgorithms))
 	change("require_pq_transport", !*old.RequirePQTransport && *next.RequirePQTransport, *old.RequirePQTransport && !*next.RequirePQTransport)
 	proof = proof || !subset(old.Broken, next.Broken) || !subset(next.Broken, old.Broken) || *next.FloorSeconds > *old.FloorSeconds || *next.GraceSeconds > *old.GraceSeconds
-	if old.RememberSeconds != nil && (next.RememberSeconds == nil || *next.RememberSeconds > *old.RememberSeconds) {
+	// on_risk asks fewer challenges than every_login; removing a risk rule
+	// widens; adding one tightens without a hold.
+	if old.Mode == "every_login" && next.Mode == "on_risk" {
+		proof = true
+	}
+	proof = proof || !subset(old.RiskRules, next.RiskRules)
+	if (old.RememberSeconds == nil && next.RememberSeconds != nil && *next.RememberSeconds > 0) ||
+		(old.RememberSeconds != nil && next.RememberSeconds != nil && *next.RememberSeconds > *old.RememberSeconds) {
 		proof = true
 	}
 	for k, rule := range next.Roles {
 		prev := old.Roles[k]
 		if *prev.Required && (!*rule.Required || rule.Minimum.rank() < prev.Minimum.rank()) ||
-			*rule.Required && !next.CanMeet(rule.Minimum) && (len(rises) > 0 || !*prev.Required || prev.Minimum != rule.Minimum) {
+			*rule.Required && !next.CanMeetAt(scope, rule.Minimum) && (len(rises) > 0 || !*prev.Required || prev.Minimum != rule.Minimum) {
 			proof = true
 		}
 	}
 	for k, rule := range next.Categories {
 		prev := old.Categories[k]
 		if *prev.MaxAgeSeconds > 0 && (*rule.MaxAgeSeconds == 0 || *rule.MaxAgeSeconds > *prev.MaxAgeSeconds) ||
-			rule.Minimum.rank() < prev.Minimum.rank() || rule.Minimum != "" && !next.CanMeet(rule.Minimum) && (len(rises) > 0 || rule.Minimum != prev.Minimum) {
+			rule.Minimum.rank() < prev.Minimum.rank() || rule.Minimum != "" && !next.CanMeetAt(scope, rule.Minimum) && (len(rises) > 0 || rule.Minimum != prev.Minimum) {
 			proof = true
 		}
 	}

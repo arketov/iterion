@@ -49,7 +49,7 @@ func TestAlertRegistrationCoversTheDetachedSeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	awaitObservation(t, svc, runID, true, 5*time.Second)
+	awaitObservation(t, svc, runID, true)
 	// The runner's exit releases through the termination pairing — asserted
 	// BEFORE any service stop, whose ReleaseAll would mask the pairing.
 	pidRaw, err := os.ReadFile(filepath.Join(dir, "runs", runID, ".pid"))
@@ -63,7 +63,7 @@ func TestAlertRegistrationCoversTheDetachedSeam(t *testing.T) {
 	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	awaitObservation(t, svc, runID, false, 15*time.Second)
+	awaitObservation(t, svc, runID, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	svc.Stop(ctx)
@@ -111,10 +111,10 @@ func TestAlertRegistrationCoversTheReattachSeam(t *testing.T) {
 		defer cancel()
 		svc.Stop(ctx)
 	})
-	awaitObservation(t, svc, runID, true, 5*time.Second)
+	awaitObservation(t, svc, runID, true)
 	// The runner exits: the watcher releases through the pairing.
 	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	awaitObservation(t, svc, runID, false, 15*time.Second)
+	awaitObservation(t, svc, runID, false)
 }

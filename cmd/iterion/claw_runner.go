@@ -12,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arketov/iterion/pkg/backend/acp"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
 	"github.com/arketov/iterion/pkg/backend/modelroute"
 	"github.com/arketov/iterion/pkg/backend/permission"
+	"github.com/arketov/iterion/pkg/errtrack"
 	iterlog "github.com/arketov/iterion/pkg/log"
 	"github.com/arketov/iterion/pkg/store"
 	"github.com/spf13/cobra"
@@ -77,6 +79,7 @@ func runClawRunner(ctx context.Context, stdin io.Reader, stdout, stderr io.Write
 		replaySnapshots    [][]byte
 		policyCfg          *permission.PolicyConfig
 		sawGateway         bool
+		sawModelRelay      bool
 		sawApprovalChannel bool
 		sawCodemodeState   bool
 		announcedTrust     *store.RunTrust
@@ -88,6 +91,9 @@ func runClawRunner(ctx context.Context, stdin io.Reader, stdout, stderr io.Write
 		}
 		if env.Type == delegate.EnvelopeTask {
 			if uerr := unmarshalTaskEnvelope(env, &ioTask); uerr != nil {
+				if sawModelRelay {
+					uerr = errors.New("invalid model relay task envelope")
+				}
 				return emitFatal(dispatcher, stderr, &ioTask, uerr)
 			}
 			break
@@ -122,6 +128,13 @@ func runClawRunner(ctx context.Context, stdin io.Reader, stdout, stderr io.Write
 			sawGateway = true
 			continue
 		}
+		if env.Type == delegate.EnvelopeModelRelayV1 {
+			if sawModelRelay || env.ID != "" || len(env.Data) != 0 {
+				return emitFatal(dispatcher, stderr, nil, errors.New("invalid model relay v1 capability marker"))
+			}
+			sawModelRelay = true
+			continue
+		}
 		if env.Type == delegate.EnvelopeCodemodeStateV1 {
 			if sawCodemodeState || env.ID != "" || len(env.Data) != 0 {
 				return emitFatal(dispatcher, stderr, nil, errors.New("invalid codemode state v1 capability marker"))
@@ -153,14 +166,24 @@ func runClawRunner(ctx context.Context, stdin io.Reader, stdout, stderr io.Write
 			policyCfg = &cfg
 			continue
 		}
+		if sawModelRelay {
+			return emitFatal(dispatcher, stderr, nil, errors.New("unexpected envelope before model relay task"))
+		}
 		return emitFatal(dispatcher, stderr, nil, fmt.Errorf("unexpected envelope %q before task", env.Type))
+	}
+
+	route := modelroute.Parse(ioTask.Model)
+	if sawModelRelay != (route.Provider == modelroute.ACP) ||
+		(sawModelRelay && (sawGateway || len(ioTask.CredentialFunds) != 0 ||
+			strings.TrimSpace(ioTask.ProviderHint) != "" || !ioTask.WorkspaceTrust.Trusted())) {
+		return emitFatal(dispatcher, stderr, &ioTask, errors.New("model relay v1 capability marker and task disagree"))
 	}
 
 	// The runner-side twin of the fail-closed position: a gateway task
 	// that arrives WITHOUT the marker comes from a host that predates the
 	// gateway — its registry would have no gateway factory either, and the
 	// failure would be an opaque unknown-provider. Name the skew instead.
-	if modelroute.Parse(ioTask.Model).Gateway() && !sawGateway {
+	if route.Gateway() && !sawGateway {
 		return emitFatal(dispatcher, stderr, &ioTask, fmt.Errorf("gateway task %q received without the gateway capability marker — the host binary predates gateway support; upgrade the host", ioTask.Model))
 	}
 
@@ -255,6 +278,12 @@ func runClawRunner(ctx context.Context, stdin io.Reader, stdout, stderr io.Write
 	// composed (ADR-161 decision 8: the keys are written by the process
 	// that built the call; the launcher relays them).
 	registry := model.NewSandboxRunnerRegistry(ioTask.CredentialFunds)
+	if sawModelRelay {
+		client := acp.NewRelayClient(route.Wire, dispatcher.callModel)
+		if err := registry.BindModelRelay(ioTask.Model, client); err != nil {
+			return emitFatal(dispatcher, stderr, &ioTask, errors.New("invalid model relay binding"))
+		}
+	}
 	relayHooks := relayEventHooks(dispatcher, stderr)
 	// The scratch read roots (#2650, narrowed by #2869): the ordered list
 	// when the launcher pushes one (run family's subtree first, the shared
@@ -548,12 +577,16 @@ func emitFatal(dispatcher *proxyDispatcher, stderr io.Writer, task *delegate.IOT
 	return err
 }
 
-// clawRunnerResult preserves the provider cause beside the diagnostic string.
-// Older launchers still read Error; newer ones never infer a refusal from it.
+// clawRunnerResult preserves the typed causes the launcher reads — an
+// undecided effect, a refused run fork replay, a provider refusal — beside the
+// diagnostic string. Older launchers still read Error; newer ones never infer
+// a refusal from it.
 func clawRunnerResult(result delegate.Result, err error) delegate.IOResult {
 	ioRes := delegate.ToIOResult(result)
 	if err != nil {
 		ioRes.Error = err.Error()
+		ioRes.AmbiguousEffect = errtrack.IsAmbiguousEffect(err)
+		ioRes.ForkReplayRefusal = string(model.ForkReplayRefusalKindOf(err))
 		var provider *api.APIError
 		if errors.As(err, &provider) {
 			ioRes.ProviderError = provider

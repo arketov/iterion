@@ -492,7 +492,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	// publishes, so the engine floor counts every live server. Joined in
 	// the claim callback below, left at exit.
 	serverHost, _ := os.Hostname()
-	presence, err := natsConn.NewPresence(queue.FleetRoleServer, serverHost, "", compiledEpoch().Capabilities...)
+	presence, err := natsConn.NewPresence(queue.FleetRoleServer, serverHost, "", advertisedCapabilities()...)
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
@@ -558,9 +558,8 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		return migrate.LoadRoles(ctx, st.DB(), snapshotID)
 	})
 	migrationLedger := mongostore.NewSchemaMigrations(st.DB())
-	enforcement, observe := enforcementArm(&records, cfg.Auth.PasswordHash.ArmPoll, migrationLedger)
-	authStack.authSvc.SetEnforcementObserver(observe)
-	if _, err := startPasswordSealingArming(rootCtx, migrationLedger, sealingArmed, cfg.Auth.PasswordHash.ArmPoll, logger, keyChecks.divergent, records, enforcement); err != nil {
+	arms := mfaObservers(authStack.authSvc, records, cfg.Auth.PasswordHash.ArmPoll, migrationLedger)
+	if _, err := startPasswordSealingArming(rootCtx, migrationLedger, sealingArmed, cfg.Auth.PasswordHash.ArmPoll, logger, keyChecks.divergent, arms...); err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
 
@@ -1042,6 +1041,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		WebhookDeliveries:           stores.webhooks.Deliveries,
 		WebhookCounter:              stores.webhooks.Counter,
 		WebhookDeferred:             stores.webhooks.Deferred,
+		WebhookIssueLabels:          stores.webhooks.IssueLabels,
 		ConnectorIntakes:            intake.NewMongoStore(st.DB()),
 		ConnectorPollers:            poller.NewMongoStore(st.DB()),
 		ConnectorIntakeRetention:    intakeRetention,
@@ -1593,6 +1593,7 @@ func cloudAuthConfig(cfg iterconfig.Config, a *authStack, stores *cloudStores, m
 		GitHubUngrantedPolicy:    iterauth.GitHubUngrantedPolicy(cfg.Auth.OIDC.GitHubUngrantedPolicy),
 		RefreshTTL:               cfg.Auth.RefreshTTL,
 		RefreshReuseGrace:        &cfg.Auth.RefreshReuseGrace,
+		MaxAccountCredentials:    cfg.Auth.MaxAccountCredentials,
 		Logger:                   logger,
 		Resets:                   a.resetStore,
 		EmailChanges:             a.emailChanges,

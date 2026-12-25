@@ -431,7 +431,10 @@ anchors, its writers and its removers.
     an algorithm and an enrolment transport, armed, that can meet it, a class a rise withdrew, and
     a primary credential, a method, an algorithm or a transport it narrowed, counting as refused
     from the rise (§4): the account level counts methods and classes by the platform policy
-    (Rule 7).
+    (Rule 7). The email OTP alone is the exception: an import that its withdrawal, at the setting
+    level or above it, would drop stays while the account's mailbox still counts at the setting
+    level under that withdrawal's hold, for the minimum level it met there before (Rule 7), and
+    goes at the hold date.
 
   A level's requirements bind an account that meets them, and one that fails them once the
   account's deadline at that setting level has passed or, inside a take-back window, for a failure
@@ -446,7 +449,15 @@ anchors, its writers and its removers.
   - if the account holds credentials — its mailbox included, where the level allows the email
     OTP — whose proofs, Rule 5 applied between them, would meet it, the gate asks for them: a
     challenge at sign-in, which opens nothing until answered, and `step_up_required` afterwards;
-    a personal access token is refused;
+    a personal access token is refused. The gate offers an answer only when the ceremony
+    completes with it within `MaxFurtherAnswers` = 3 answers beyond the proofs already
+    verified, the longest chain the methods need: a fresh primary, a held factor and the
+    mailbox. A requirement that only a longer chain meets gets no offer: afterwards the request
+    is refused `step_up_required` with no challenge, and the session is neither restricted nor
+    offered an enrolment for it; at sign-in, the challenge leaves out an answer, a held factor
+    included, whose every ceremony is longer, and offers the others, and a sign-in left with no
+    answer to offer is refused `403 mfa_policy_not_met` with no challenge (an SSO sign-in lands
+    on `sso_error=policy_not_met`);
   - otherwise the request reaches only the restricted credential (§4), and the gate offers the
     enrolment of a factor that would count there, or says why none can: every primary credential
     carries an anchor that level does not trust, or that level accepts no method the account can
@@ -848,7 +859,7 @@ hold for every mutating request:
   *Raises*; W2401, W2500). A token's mint, regeneration and re-enabling read the standing again and
   record the floors they read instead (§8, *Outside the transaction*). A write outside the store —
   a forge hook — reads the standing again once made and undoes itself for a credential that no
-  longer stands. For a manually requested refresh of an existing platform OAuth credential, the act commits the actor's authority, the exact connection's exclusive claim and the request id together before any exchange. After majority acknowledgement the service, as for a scheduled refresh, may finish that rotation alone despite a later revocation. Never repeat an uncertain exchange, overwrite a replacement, or expose a result without rechecking authority. Only four irreversible operator dispatches have a second, closed exception. These are replay and discard of a dead-letter message, retry of a failed webhook delivery, and manual sync of an already authorized platform exec price feed. Bind the actor, operation, exact target and its version or attempt to one request id in a majority-committed standing transaction. Recheck standing before dispatch and cancel a refused, unsent operation. Fence competing callers and restarts. Never dispatch inside a retryable transaction. After dispatch the service may finish only that operation and its necessary bookkeeping. Audit authorization, attempted dispatch, known completion and uncertainty by safe identifiers. Never automatically repeat an uncertain effect. Check authority again before disclosing a result. Reversible effects (including plugin file changes) still require compensation. A write a flow's
+  longer stands. For a manually requested refresh of an existing platform, personal, team or organization OAuth subscription, authorize the exact owner, connection, kind and rank, check the connection version, and bind them and the request id to an exclusive reservation in the standing transaction. Once a majority acknowledges that reservation, the service may finish that rotation alone despite a later revocation. Never exchange inside a retryable transaction, repeat an uncertain exchange, overwrite a replacement, or disclose a result without rechecking authority. Only four irreversible operator dispatches have a second, closed exception. These are replay and discard of a dead-letter message, retry of a failed webhook delivery, and manual sync of an already authorized platform exec price feed. Bind the actor, operation, exact target and its version or attempt to one request id in a majority-committed standing transaction. Recheck standing before dispatch and cancel a refused, unsent operation. Fence competing callers and restarts. Never dispatch inside a retryable transaction. After dispatch the service may finish only that operation and its necessary bookkeeping. Audit authorization, attempted dispatch, known completion and uncertainty by safe identifiers. Never automatically repeat an uncertain effect. Check authority again before disclosing a result. Reversible effects (including plugin file changes) still require compensation. Separately, a human request using the platform override may dispatch one repository creation, one supported bot avatar upload, one custom trigger event or one run launch or resume, under the following rule. A bot avatar application performed by a gated connection creation or by the provisioning of a newly created project bot follows the same rule with the authority that admitted that creation. Require the exact acting credential and authority, action, destination, effect identity, version or attempt and request id in a majority-committed standing transaction. Recheck authority and target immediately before sending. Cancel an unsent operation if refused. Once sent, the operation may finish and the service may record its outcome only for that reservation. Do not replay an uncertain effect, grant further authority or disclose a protected result after loss of authority. Audit by safe identifiers. These are the only additional dispatches. A reversible write still requires compensation. A write a flow's
   public callback makes carries no bearer and lands up to its state's ten minutes
   (`newValkeyForgeStateStore`, `pkg/server/server.go:1251`) after the gated request that started
   it: a forge connection's connect or re-authorisation (`handleForgeOAuthCallback`,
@@ -873,7 +884,7 @@ hold for every mutating request:
   org refusing none of its flows (W3000), and an App the manifest created on the forge before a
   refused callback is named for deletion, as an App the callback could not record is
   (`forge_github_manifest_routes.go:158`). An address change's confirmation, a door its request
-  opened, writes through the helper on the lineage that request came from (§2, the writers' table).
+  opened, writes through the helper on the lineage that request came from (§2, the writers' table). Once step-ups are armed, an account's address change must meet the current `account_security` policy at both request and confirmation. The request also verifies the current password. In the confirmation transaction, check the original lineage and the current category before consuming the pending change. A public confirmation takes no proof from the browser. If the original lineage no longer qualifies, refuse without changing the address or consuming the link, and require a new request after fresh proof. A replay of an already committed act retains its existing receipt semantics.
   The body read first bounds the wait and makes no guard redundant: this read closes the handler's
   own time — its hashes, its TOTP check, its store reads —, which no body bound shortens (W2200 to
   W2203, W2209, W2300, W2302, W2401).
@@ -2033,7 +2044,8 @@ proof authorized took, on that identity's fresh proof (below).
     `idp_satisfies_mfa`, which makes no proof multi-factor before it.
 
   - one step per later slice that adds a protection source, a factor kind or a primary kind —
-    `mfa-idp-trust-armed` (capability `mfa-idp-trust-v1`) for slice 6, turning a flag on;
+    `mfa-idp-trust-armed` (capability `mfa-idp-trust-v1`) for slice 6, turning a flag on and the
+    platform's allowance of email OTP;
     `mfa-webauthn-armed` (`mfa-webauthn-v1`) for slice 7; `mfa-passkey-armed` (`mfa-passkey-v1`)
     for slice 8 —, each after `mfa-step-up-armed`, under the same fleet check and with the floor at
     its claim: until a pod reads its apply record, the new act is refused, and a binary reads a

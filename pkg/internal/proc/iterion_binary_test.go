@@ -3,7 +3,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"testing"
 )
 
@@ -19,7 +19,7 @@ import (
 // resolver returns the bare relative name.
 func TestLocateIterionBinary_AbsolutisesARelativeITERIONBIN(t *testing.T) {
 	dir := t.TempDir()
-	name := iterionBinaryName(runtime.GOOS)
+	name := iterionBinaryName(goruntime.GOOS)
 	bin := filepath.Join(dir, name)
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestLocateIterionBinary_AbsolutisesARelativeITERIONBIN(t *testing.T) {
 // lookup consults, and the restore hands the decision back to the host.
 func TestSetInstallPathCandidatesPinsTheFixedTier(t *testing.T) {
 	dir := t.TempDir()
-	fake := filepath.Join(dir, iterionBinaryName(runtime.GOOS))
+	fake := filepath.Join(dir, iterionBinaryName(goruntime.GOOS))
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -80,54 +80,6 @@ func TestInstallTierYieldsToTheEnvOverride(t *testing.T) {
 	}
 }
 
-// On Windows Go reports no execute bits for any file, so "executable" means
-// a regular file with an .exe extension.
-func TestIsExecutableFileFor_WindowsUsesExeExtension(t *testing.T) {
-	dir := t.TempDir()
-	exe := filepath.Join(dir, "iterion.exe")
-	bare := filepath.Join(dir, "iterion")
-	for _, p := range []string{exe, bare} {
-		if err := os.WriteFile(p, []byte("MZ"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exeDir := filepath.Join(dir, "x.exe")
-	if err := os.Mkdir(exeDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if !isExecutableFileFor("windows", exe) {
-		t.Error("a regular .exe file must be executable on windows")
-	}
-	if isExecutableFileFor("windows", bare) {
-		t.Error("a file without .exe must not be executable on windows")
-	}
-	if isExecutableFileFor("windows", exeDir) {
-		t.Error("a directory named x.exe must not be executable")
-	}
-	if isExecutableFileFor("windows", filepath.Join(dir, "missing.exe")) {
-		t.Error("a missing path must not be executable")
-	}
-
-	if runtime.GOOS == "windows" {
-		return // permission bits are meaningless here
-	}
-	x := filepath.Join(dir, "x")
-	nx := filepath.Join(dir, "nx")
-	if err := os.WriteFile(x, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(nx, []byte("#!/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !isExecutableFileFor("linux", x) {
-		t.Error("a 0755 file must be executable on linux")
-	}
-	if isExecutableFileFor("linux", nx) {
-		t.Error("a 0644 file must not be executable on linux")
-	}
-}
-
 func TestIterionBinaryName(t *testing.T) {
 	for goos, want := range map[string]string{
 		"windows": "iterion.exe",
@@ -155,7 +107,7 @@ func TestIsVolatileBuildPath_BackslashPaths(t *testing.T) {
 
 // exeSuffix is the extension the lookup requires on this host's binaries.
 func exeSuffix() string {
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		return ".exe"
 	}
 	return ""
@@ -197,7 +149,7 @@ func TestLocateBoardMCPBinary_SelfServes(t *testing.T) {
 // An explicit ITERION_BIN keeps priority over self-serving: the operator's
 // choice is never silently replaced.
 func TestLocateBoardMCPBinary_ITERIONBINBeatsSelfServing(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		t.Skip("the executable-bit lookup of ITERION_BIN does not resolve on Windows")
 	}
 	bin := filepath.Join(t.TempDir(), "iterion")
@@ -210,5 +162,85 @@ func TestLocateBoardMCPBinary_ITERIONBINBeatsSelfServing(t *testing.T) {
 
 	if got := LocateBoardMCPBinary(); got != bin {
 		t.Fatalf("LocateBoardMCPBinary() = %q, want the ITERION_BIN override %q", got, bin)
+	}
+}
+
+// isExecutableFileOn decides, per platform, which file the resolver hands to a
+// subprocess spawn. Windows reports no permission bits, so there the extension
+// decides — and only a binary image (.exe, .com) qualifies, whatever PATHEXT
+// lists: a .bat or .cmd runs through cmd.exe, which re-parses the MCP or studio
+// client's arguments by its own quoting rules. Linux and darwin read the
+// execute bits.
+//
+// Mutations seen red: the Windows branch replaced by the permission-bit test
+// (the .exe/.EXE/.com rows read false, the 0755 .bat and .cmd rows true); ".cmd"
+// added to windowsBinaryImageExtensions (the .cmd rows read true).
+func TestIsExecutableFileOn(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, mode os.FileMode) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("stub\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil { // umask-proof
+			t.Fatal(err)
+		}
+		return p
+	}
+	exe := write("iterion.exe", 0o644)
+	exeUpper := write("upper.EXE", 0o644)
+	com := write("iterion.com", 0o644)
+	bat := write("iterion.bat", 0o755)
+	cmd := write("iterion.cmd", 0o755)
+	cmdUpper := write("upper.CMD", 0o755)
+	bare := write("iterion", 0o755)
+	plain := write("iterion-plain", 0o644)
+	folder := filepath.Join(dir, "folder.exe")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.exe")
+
+	for _, tc := range []struct {
+		goos, pathext, path string
+		want                bool
+	}{
+		// Windows, default PATHEXT (.COM;.EXE;.BAT;.CMD): binary images only.
+		{"windows", "", exe, true},
+		{"windows", "", exeUpper, true},
+		{"windows", "", com, true},
+		{"windows", "", bat, false},
+		{"windows", "", cmd, false},
+		{"windows", "", cmdUpper, false},
+		{"windows", "", bare, false},
+		{"windows", "", folder, false},
+		{"windows", "", missing, false},
+		// A custom PATHEXT is honoured, and still limited to .exe/.com.
+		{"windows", ".EXE", exe, true},
+		{"windows", ".EXE", com, false},
+		{"windows", "exe;.Com", com, true},
+		{"windows", ".CMD;.BAT", cmd, false},
+		{"windows", ".CMD;.BAT", bat, false},
+		{"windows", ".CMD;.EXE", cmdUpper, false},
+		{"windows", ".CMD;.EXE", exe, true},
+		// Linux and darwin: the execute bits decide, the extension does not.
+		{"linux", "", bare, true},
+		{"linux", "", cmd, true},
+		{"linux", "", exe, false},
+		{"linux", "", plain, false},
+		{"linux", "", folder, false},
+		{"linux", "", missing, false},
+		{"darwin", "", bare, true},
+		{"darwin", "", exe, false},
+		{"darwin", "", folder, false},
+	} {
+		if tc.goos != "windows" && goruntime.GOOS == "windows" {
+			continue // this host reports no execute bits to read
+		}
+		got := isExecutableFileOn(tc.goos, tc.pathext, tc.path)
+		if got != tc.want {
+			t.Errorf("isExecutableFileOn(%q, %q, %s) = %v, want %v", tc.goos, tc.pathext, filepath.Base(tc.path), got, tc.want)
+		}
 	}
 }

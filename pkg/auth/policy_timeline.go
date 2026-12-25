@@ -111,8 +111,9 @@ func (s *Service) loadPolicy(tx context.Context, u identity.User, a mfa.Account,
 	// Departures do not erase a debt. Consume edits on those setters
 	// before advancing the shared revision cursor past their changes.
 	// An earned hold survives departure, but reopening its filter
-	// cancels it even while the member is absent.
-	for _, award := range state.current.Awards {
+	// cancels it even while the member is absent, a hold whose date passed
+	// (Ended) included.
+	for _, award := range slices.Concat(state.current.Awards, state.current.Ended) {
 		if !slices.Contains(keys, award.Setter) {
 			keys = append(keys, award.Setter)
 		}
@@ -194,7 +195,14 @@ func (s *Service) resolvePolicy(tx context.Context, u identity.User, r *mfa.Requ
 		return mfa.Guidance{}, err
 	}
 	var info mfa.Guidance
+	r.StepUpArmed = s.StepUpArmed()
 	r.Policy, info = st.snapshot.ResolveFor(&st.current, st.facts, r.Scope, r.Category, st.now, st.armedAt)
+	if !r.RiskFixed {
+		r.Risk = r.RiskFailed || r.Signals.Matches(r.Policy.RiskRules)
+	}
+	if !r.StepUpArmed || r.Use == mfa.Enroll {
+		r.Policy.Minimum = ""
+	}
 	if len(info.Warnings) > 0 && s.listPAT != nil {
 		for _, w := range info.Warnings {
 			if slices.ContainsFunc(st.current.Warnings, func(n mfa.Notice) bool { return n.Scope == w.Scope && n.Deadline.Equal(w.Deadline) }) {

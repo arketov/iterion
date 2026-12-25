@@ -1646,6 +1646,12 @@ iterion sandbox doctor                 # report driver + capabilities
 - `ITERION_SANDBOX_POST_CREATE_TIMEOUT` — budget of the `post_create`
   snippet on BOTH drivers. Unset → 30 min. Raise it for a devcontainer
   that installs a large toolchain.
+- `ITERION_SANDBOX_SWEEP_ATTEMPT_TIMEOUT` — time allowed for each attempt
+  to stop a sandboxed tool command's remaining processes. Set a positive
+  Go duration such as `90s` in the runner or CLI environment. Each sweep
+  reads it once, ignoring a project `.env`. An empty value selects `60s`.
+  Invalid or non-positive values use the same default and warn once per
+  process. This leaves the retry budget and claw's session sweep unchanged.
 - `ITERION_SANDBOX_K8S_APPLY_TIMEOUT` — budget of one `kubectl` control
   call on the kubernetes driver (every `apply`, every `delete`), enforced
   by killing the process; never passed as kubectl's `--request-timeout`,
@@ -2867,7 +2873,9 @@ Running claw's own MCP servers inside the container — parity with
 | `noop`       | always constructible, isolates nothing. Never selected FOR an active mode — `DriverForSpec` refuses instead, and the runtime then degrades `auto` / parks `inline`. Its role is to be the always-available last entry of the preference walk, which is how "this host cannot isolate" is detected; a run reaches it only from a caller that pins it (`FactoryOptions.PreferredDriver`). The spec's seeded env (`ITERION_TREE_NOISE` pathspecs, the default locale) is folded into its commands like a real driver's, so an engine-compiled script pinned to `noop` still reads what the compiler seeded — key by key, the host passthrough keeps a non-empty value the operator's own environment already carries (an empty ambient export is not a claim — the seed fills the gaps) | ✅ |
 
 `iterion sandbox doctor` reports which driver is selected on the
-current host and what capabilities it advertises.
+current host and what capabilities it advertises, and the host
+`iterion` binary a claw run would bind-mount — with a `not mounted`
+line when that file is not an ELF executable the container can exec.
 
 ### Strict pre-flight (`--strict`)
 
@@ -2959,19 +2967,20 @@ Architecture:
   Every command the sandbox runs for a tool node therefore leads its own
   session and prints a completion line on stdout after its own output: a
   random nonce and its exit status. The engine strips the line and judges by
-  it. A missing line sweeps the command's node session in the pod — tried
-  again, within three minutes (ten seconds once the node is cancelled), while
-  its exec cannot reach the pod; a sweep whose program proved it runs in the
-  pod (its running line reached the engine, at the latest two seconds past
-  that budget) is never cut by the budget, only by its own bound of one
-  minute per attempt, since cutting it may leave what it already signalled
-  unaccounted for; the proof is the line's arrival, so a line slower than
-  that does not lift the cut — and
-  fails the node with `ExecStatusUnknownError`; when no sweep settles it, the
+  it. A missing line triggers a sweep of the command's node session in the
+  pod. While the exec cannot reach the pod, the engine retries for up to
+  three minutes (ten seconds if the node was already cancelled). Each
+  attempt gets its own timeout from its start, one minute by default
+  (`ITERION_SANDBOX_SWEEP_ATTEMPT_TIMEOUT`). If the sweep's running line
+  has not reached the engine two seconds past the retry budget, the engine
+  cuts the attempt even if its own timeout is longer. Once the line arrives
+  in time, only the attempt timeout applies. The sweep can then account for
+  processes it has already signalled.
+  The node fails with `ExecStatusUnknownError`. When no sweep settles it, the
   failure is recorded as `AMBIGUOUS_EFFECT`, which recovery never retries and
-  the runner never redelivers. A sweep that starts on a cancelled node can
-  so take 72 s (ten seconds, one minute, two for its client) after its
-  command's client has gone, 74 s after the cancel; one that started on a
+  the runner never redelivers. At the defaults, a sweep that starts on a
+  cancelled node can take 72 s (ten seconds, one minute, two for its client)
+  after its command's client has gone, 74 s after the cancel. One started on a
   live node keeps its three-minute budget past a later cancel. Either is
   longer than the server's run drain, two thirds of
   `ITERION_SHUTDOWN_TEARDOWN` (20 s at cloud's 30 s default). A run whose
@@ -2980,9 +2989,10 @@ Architecture:
   proof before the engine recorded its verdict, is recorded
   `AMBIGUOUS_EFFECT` by the drain, never `INTERRUPTED`. An
   `ITERION_SHUTDOWN_TEARDOWN` of `2m` lets a sweep that starts after the
-  cancel settle (at the default `ITERION_PROC_WAIT_DELAY`, which raises its
-  two-second bounds) and record its own verdict, once
-  `server.terminationGracePeriodSeconds` covers the preStop delay,
+  cancel settle and record its own verdict at the default attempt timeout
+  and `ITERION_PROC_WAIT_DELAY`. If you raise either, allow more time in
+  the run drain and the pod's termination grace period. In all cases,
+  `server.terminationGracePeriodSeconds` must cover the preStop delay,
   `ITERION_SHUTDOWN_DELAY` and that teardown: 125 s with the chart's
   defaults. The classification survives parent and branch
   cancellation in every fan-out form, a child read from its run document, and
@@ -3520,11 +3530,15 @@ Sandboxed `claw` calls are executed by running the hidden
 `iterion __claw-runner` command inside the container. The runtime emits
 `sandbox_claw_routed_via_runner` when this path is used and, on local
 hosts, tries to bind-mount a discovered host `iterion` binary at
-`/usr/local/bin/iterion`. If the container still cannot find `iterion`,
+`/usr/local/bin/iterion`. Only an ELF file is mounted: a host binary the
+Linux container cannot exec (a Windows `iterion.exe`, a macOS Mach-O) or
+cannot read is skipped with a warning naming its path, and the image's
+own `iterion` runs — `iterion sandbox doctor` prints the same reason on
+its `not mounted` line. If the container still cannot find `iterion`,
 use an iterion sandbox image that includes the binary, add it to your
-custom image, set `ITERION_BIN` so the host can mount it, or add an
-explicit read-only mount that places a compatible `iterion` binary on
-the container PATH. A Windows host never mounts its `iterion.exe` (a PE file
+custom image, set `ITERION_BIN` to a Linux build so the host can mount
+it, or add an explicit read-only mount that places a compatible
+`iterion` binary on the container PATH. A Windows host never mounts its `iterion.exe` (a PE file
 cannot run in the Linux container), so the image must ship its own `iterion`.
 
 The bind and the `sandbox_claw_routed_via_runner` event are decided on

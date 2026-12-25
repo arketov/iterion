@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,9 +18,11 @@ import (
 var (
 	ErrMFARequired       = errors.New("mfa_required: sign in from an interactive terminal to complete verification")
 	ErrRestricted        = errors.New("restricted session: use iterion remote mfa enroll to finish setting up your account")
+	ErrPATRefused        = errors.New("mfa_pat_refused: a personal access token cannot answer a challenge")
 	ErrStepUp            = errors.New("step_up_required: sign in again interactively with the required factor")
 	ErrNotDurable        = errors.New("credential_not_durable: the outcome is unknown")
 	ErrRemovalNotDurable = errors.New("durable: false — access removed on the primary only; contact the operator for replay")
+	ErrDispatchReceipt   = errors.New("dispatch receipt only. Check the original operation before continuing")
 	ErrActMismatch       = errors.New("idempotency_key_mismatch: this id belongs to a different operation")
 )
 
@@ -59,7 +62,7 @@ func (e *endedAct) Error() string {
 // resumed here. The authentication itself gets new ids. Its response is
 // used solely to retry the exact original path and body, once.
 func (c *RemoteClient) sessionAct(ctx context.Context, email, path string, body []byte, bearer string) (int, []byte, error) {
-	status, data, err := c.do(ctx, http.MethodPost, path, body, bearer)
+	status, data, _, err := c.sessionPost(ctx, path, body, bearer)
 	var ended *endedAct
 	if c.reauthenticate == nil || !errors.As(err, &ended) {
 		return status, data, err
@@ -76,17 +79,28 @@ func (c *RemoteClient) sessionAct(ctx context.Context, email, path string, body 
 	return retry.do(ctx, http.MethodPost, path, body, fresh)
 }
 
+// These routes can return only the phase of a previous dispatch. Its
+// receipt cannot stand in for the one-time launch or provider response.
+var humanDispatch = regexp.MustCompile(`/api/(?:runs(?:/[^/]+/resume)?|v1/triggers/emit|v1/pipeline-board/tasks/[^/]+/launch|teams/[^/]+/(?:config-editor/shares/[^/]+/editorial|forge/(?:repos|connections/[^/]+/avatar)))$`)
+var oauthExchange = regexp.MustCompile(`/api/(?:admin/llm|me|(?:orgs|teams)/[^/]+)/oauth/[^/]+/refresh$`)
+
 type actResponse struct {
+	Dispatch  string `json:"dispatch"`
+	Accepted  bool   `json:"request_accepted"`
 	ID        string `json:"act_id"`
 	ErrorCode string `json:"error_code"`
 	Durable   *bool  `json:"durable"`
 }
 
-func (c *RemoteClient) sendAct(req *http.Request, body []byte) (int, []byte, error) {
+func (c *RemoteClient) sendAct(req *http.Request, body []byte, download io.Writer) (int, []byte, error) {
 	if c.resumeAct != "" && req.Method == http.MethodPost {
 		req.Header.Set(mfaclient.ActHeader, c.resumeAct)
 	}
 	id := mfaclient.Stamp(req)
+	if c.step != nil && c.step.verifying && id != "" {
+		// Keep the reference even if no complete reply is delivered.
+		c.step.id = id
+	}
 	// Idempotency-Key can enable implicit transport retries. Keep explicit
 	// control of request bodies, including across redirect responses.
 	if id != "" {
@@ -106,6 +120,27 @@ func (c *RemoteClient) sendAct(req *http.Request, body []byte) (int, []byte, err
 			}
 			return 0, nil, err
 		}
+		// Only successful binary GETs bypass the JSON response limit.
+		// A refused download still goes through the normal error handling.
+		if download != nil && req.Method == http.MethodGet && resp.StatusCode/100 == 2 {
+			if len(resp.Header.Values("Content-Range")) != 0 {
+				resp.Body.Close()
+				return resp.StatusCode, nil, errors.New("download: unexpected Content-Range on a full download")
+			}
+			if resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				return resp.StatusCode, nil, fmt.Errorf("download: expected a complete response, got HTTP %d", resp.StatusCode)
+			}
+			n, err := io.Copy(download, resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				return resp.StatusCode, nil, fmt.Errorf("download interrupted after %d bytes: %w", n, err)
+			}
+			if n == 0 {
+				return resp.StatusCode, nil, fmt.Errorf("download: empty response: %w", io.ErrUnexpectedEOF)
+			}
+			return resp.StatusCode, nil, nil
+		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 		status := resp.StatusCode
@@ -119,7 +154,48 @@ func (c *RemoteClient) sendAct(req *http.Request, body []byte) (int, []byte, err
 			return status, nil, &endedAct{id: id}
 		}
 		var a actResponse
-		if id == "" || json.Unmarshal(data, &a) != nil {
+		if json.Unmarshal(data, &a) != nil {
+			return status, data, nil
+		}
+		if c.step != nil && id != "" {
+			for _, key := range []string{mfaclient.ActHeader, "act_id"} {
+				if echo := resp.Header.Get(key); echo != "" && echo != id {
+					return status, nil, ErrActMismatch
+				}
+			}
+		}
+		if status == http.StatusForbidden && a.ErrorCode == "mfa_pat_refused" {
+			return status, nil, fmt.Errorf("%w. This action requires an interactive session", ErrPATRefused)
+		}
+		if status == http.StatusForbidden && a.ErrorCode == "step_up_required" {
+			if attempt > 0 {
+				return status, nil, fmt.Errorf("%w (act_id=%s)", ErrNotDurable, id)
+			}
+			if c.step != nil && id != "" {
+				c.step.id = id
+				return status, data, nil
+			}
+			if c.cfg.Token == "" {
+				return status, nil, ErrStepUp
+			}
+			return status, nil, fmt.Errorf("%w. A personal access token cannot answer a challenge", ErrStepUp)
+		}
+		if id == "" {
+			return status, data, nil
+		}
+		if req.Method == http.MethodPost && ((humanDispatch.MatchString(req.URL.Path) && a.Dispatch != "") ||
+			(oauthExchange.MatchString(req.URL.Path) && status == http.StatusAccepted && a.Accepted)) {
+			if a.ID != id {
+				return status, nil, ErrActMismatch
+			}
+			return status, nil, fmt.Errorf("%w (act_id=%s)", ErrDispatchReceipt, id)
+		}
+		if c.step != nil && c.step.verifying {
+			// A refused or lost proof may have already consumed a code.
+			// Never present it again or install a receipt as a session.
+			if a.ErrorCode == "credential_not_durable" {
+				return status, nil, fmt.Errorf("%w (act_id=%s)", ErrNotDurable, id)
+			}
 			return status, data, nil
 		}
 		switch {
@@ -130,6 +206,9 @@ func (c *RemoteClient) sendAct(req *http.Request, body []byte) (int, []byte, err
 			// A replay confirms this specific operation only.
 			return status, nil, fmt.Errorf("%w (act_id=%s)", ErrNotDurable, id)
 		case status == http.StatusServiceUnavailable && (a.ErrorCode == "credential_not_durable" || a.ErrorCode == "password_hashing_busy"):
+			if req.Method == http.MethodPost && (humanDispatch.MatchString(req.URL.Path) || oauthExchange.MatchString(req.URL.Path)) {
+				return status, nil, fmt.Errorf("%w (act_id=%s)", ErrNotDurable, id)
+			}
 			// Only the server's explicit retry answers authorize the second send.
 			// In particular a lost answer on an older instance is never a reason
 			// to repeat an arbitrary mutation.
@@ -144,12 +223,8 @@ func (c *RemoteClient) sendAct(req *http.Request, body []byte) (int, []byte, err
 			return status, nil, ErrActMismatch
 		case status == http.StatusForbidden && a.ErrorCode == "restricted_session":
 			return status, nil, ErrRestricted
-		case status == http.StatusForbidden && (a.ErrorCode == "step_up_required" || a.ErrorCode == "mfa_required" && strings.Contains(req.URL.Path, "/admin/")):
-			if strings.Contains(req.URL.Path, "/admin/") {
-				return status, nil, errors.New("step_up_required: a personal access token cannot perform this action; use an interactive platform session or the operator's offline reset")
-			}
-			return status, nil, ErrStepUp
-
+		case status == http.StatusForbidden && a.ErrorCode == "mfa_required" && strings.Contains(req.URL.Path, "/admin/"):
+			return status, nil, fmt.Errorf("%w. Use an interactive platform session or the operator's offline reset", ErrStepUp)
 		}
 		return status, data, nil
 	}
@@ -201,8 +276,20 @@ func (c *RemoteClient) authenticate(ctx context.Context, email, password string,
 			return "", status, err
 		}
 		if challenge == nil && status/100 != 2 {
+			if refusal, ok := policyNotMet(status, body); ok {
+				return "", status, fmt.Errorf("login refused: %s", refusal)
+			}
+			if refusal, ok := retryLater(status, body); ok {
+				return "", status, fmt.Errorf("verification refused: %s", refusal)
+			}
+			if refusal, ok := codedConflict(status, body); ok {
+				return "", status, fmt.Errorf("verification refused: %s", refusal)
+			}
 			return "", status, fmt.Errorf("verification refused (HTTP %d); sign in again", status)
 		}
+	}
+	if refusal, ok := policyNotMet(status, body); ok {
+		return "", status, fmt.Errorf("login refused: %s", refusal)
 	}
 	if status/100 != 2 {
 		return "", status, fmt.Errorf("login failed (HTTP %d): %s", status, describeErrorBody(body))
@@ -220,6 +307,68 @@ func (c *RemoteClient) authenticate(ctx context.Context, email, password string,
 	return result.AccessToken, status, nil
 }
 
+// credentialLimitCode is the error_code of an enrolment refused because the
+// account holds its cap of second factors and SSO links: signing in again
+// does not lift it, removing one does.
+const credentialLimitCode = "credential_limit_reached"
+
+// credentialLimit describes a 409 credential_limit_reached answer: the
+// server's message and the HTTP status.
+func credentialLimit(status int, body []byte) (string, bool) {
+	var b errorBody
+	if status != http.StatusConflict || json.Unmarshal(body, &b) != nil || b.ErrorCode != credentialLimitCode {
+		return "", false
+	}
+	return fmt.Sprintf("%s (HTTP %d)", describeErrorBody(body), status), true
+}
+
+// credentialChangeBusyCode is the error_code of a credential change refused
+// because another change of the same account is in progress.
+const credentialChangeBusyCode = "credential_change_busy"
+
+// retryLater describes an answer that signing in again does not change: a
+// rate limit (429), or another credential change of the account in
+// progress (409 credential_change_busy). It names the cause, what to do,
+// the server's message and the HTTP status.
+func retryLater(status int, body []byte) (string, bool) {
+	var b errorBody
+	switch {
+	case status == http.StatusTooManyRequests:
+		return fmt.Sprintf("too many attempts, retry later: %s (HTTP %d)", describeErrorBody(body), status), true
+	case status == http.StatusConflict && json.Unmarshal(body, &b) == nil && b.ErrorCode == credentialChangeBusyCode:
+		return fmt.Sprintf("another change of this account's credentials is in progress, retry once it ends: %s (HTTP %d)", describeErrorBody(body), status), true
+	}
+	return "", false
+}
+
+// codedConflict describes any other coded 409 refusal, such as
+// mfa_last_code_cannot_continue or mfa_ambiguous_code: signing in again
+// does not change it, so it carries the server's message and the HTTP
+// status instead of "sign in again".
+func codedConflict(status int, body []byte) (string, bool) {
+	var b errorBody
+	if status != http.StatusConflict || json.Unmarshal(body, &b) != nil || b.ErrorCode == "" {
+		return "", false
+	}
+	return fmt.Sprintf("%s (HTTP %d)", describeErrorBody(body), status), true
+}
+
+// policyNotMetCode is the error_code of a sign-in the MFA policy asks a
+// further proof of when no method the account holds can be offered after
+// it: the same sign-in refuses again until the account or the policy
+// changes.
+const policyNotMetCode = "mfa_policy_not_met"
+
+// policyNotMet describes a 403 mfa_policy_not_met sign-in refusal: what it
+// means, what to do, the server's message and the HTTP status.
+func policyNotMet(status int, body []byte) (string, bool) {
+	var b errorBody
+	if status != http.StatusForbidden || json.Unmarshal(body, &b) != nil || b.ErrorCode != policyNotMetCode {
+		return "", false
+	}
+	return fmt.Sprintf("the MFA policy asks this sign-in for a further proof that none of the account's methods can give after it; sign in another way, such as the web sign-in with an SSO identity connected to the account, or ask an administrator: %s (HTTP %d)", describeErrorBody(body), status), true
+}
+
 // EnrollTOTP uses a fresh interactive session even when a personal access
 // token is configured. The confirmation prompt is the URI's only consumer.
 func (c *RemoteClient) EnrollTOTP(ctx context.Context, email, password string, confirm func(uri string) (string, error)) ([]string, error) {
@@ -227,7 +376,7 @@ func (c *RemoteClient) EnrollTOTP(ctx context.Context, email, password string, c
 	if err != nil {
 		return nil, err
 	}
-	status, body, err := c.do(ctx, http.MethodPost, "/api/me/mfa/totp/begin", []byte("{}"), bearer)
+	status, body, bearer, err := c.sessionPost(ctx, "/api/me/mfa/totp/begin", []byte("{}"), bearer)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +385,15 @@ func (c *RemoteClient) EnrollTOTP(ctx context.Context, email, password string, c
 		ID      string `json:"id"`
 		Ticket  string `json:"ticket"`
 		URI     string `json:"uri"`
+	}
+	if refusal, ok := credentialLimit(status, body); ok {
+		return nil, fmt.Errorf("could not start enrollment: %s", refusal)
+	}
+	if refusal, ok := retryLater(status, body); ok {
+		return nil, fmt.Errorf("could not start enrollment: %s", refusal)
+	}
+	if refusal, ok := codedConflict(status, body); ok {
+		return nil, fmt.Errorf("could not start enrollment: %s", refusal)
 	}
 	if status/100 != 2 || json.Unmarshal(body, &begin) != nil || begin.ID == "" || begin.Ticket == "" || !strings.HasPrefix(begin.URI, "otpauth://totp/") {
 		return nil, fmt.Errorf("could not start enrollment (HTTP %d)", status)
@@ -264,6 +422,15 @@ func (c *RemoteClient) issueCodes(ctx context.Context, email, path string, data 
 	status, body, err := c.sessionAct(ctx, email, path, data, bearer)
 	if err != nil {
 		return nil, err
+	}
+	if refusal, ok := credentialLimit(status, body); ok {
+		return nil, fmt.Errorf("MFA change refused: %s", refusal)
+	}
+	if refusal, ok := retryLater(status, body); ok {
+		return nil, fmt.Errorf("MFA change refused: %s", refusal)
+	}
+	if refusal, ok := codedConflict(status, body); ok {
+		return nil, fmt.Errorf("MFA change refused: %s", refusal)
 	}
 	if status/100 != 2 {
 		return nil, fmt.Errorf("MFA change refused (HTTP %d); sign in again", status)

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -136,6 +137,11 @@ func (s *Service) facts(ctx context.Context, u identity.User) (identity.User, mf
 		return identity.User{}, mfa.Account{}, err
 	}
 	a.Credentials = append(a.Credentials, factors...)
+	if row.Email != "" && s.EmailEnabled() {
+		// The mailbox is read, never stored: the gate counts it only where
+		// a policy allows the email OTP, and no inventory lists it.
+		a.Credentials = append(a.Credentials, mfa.MailboxCredential(row.CredentialVersion))
+	}
 	return row, a, nil
 }
 
@@ -179,6 +185,27 @@ func (s *Service) opening(ctx context.Context, lc loginContext, root SessionRoot
 	var req mfa.Request
 	var decision mfa.Decision
 	original := lc
+	// The adaptive signals are read once per attempt, outside the posting
+	// transaction; a failed read counts every signal (fail closed).
+	signals := mfa.RiskSignals(0)
+	riskFailed := false
+	if s.riskEval != nil {
+		in := riskInputsFrom(ctx)
+		in.AccountID = lc.user.ID
+		if in.Now.IsZero() {
+			in.Now = s.now()
+		}
+		got, err := s.riskEval.Signals(ctx, in)
+		if err != nil {
+			signals = mfa.AllSignals()
+			riskFailed = true
+			if s.logger != nil {
+				s.logger.Warn("auth: risk signals for account %s unavailable, keeping the held-factor challenge: %v", lc.user.ID, err)
+			}
+		} else {
+			signals = got
+		}
+	}
 	err := s.policyRead(ctx, func(ctx context.Context) error {
 		lc = original
 		row, a, err := s.facts(ctx, lc.user)
@@ -199,7 +226,7 @@ func (s *Service) opening(ctx context.Context, lc loginContext, root SessionRoot
 			lc = resolved
 		}
 		lc.user = row
-		req = mfa.Request{AccountID: row.ID, Root: root.ID, Generation: root.Generation, Use: mfa.Open, Scope: lc.scope(), Account: a, Verified: []mfa.Proof{primary}, Now: s.now().UTC(), RecordsArmed: s.records.Armed()}
+		req = mfa.Request{AccountID: row.ID, Root: root.ID, Generation: root.Generation, Use: mfa.Open, Scope: lc.scope(), Account: a, Verified: []mfa.Proof{primary}, Now: s.now().UTC(), RecordsArmed: s.records.Armed(), Signals: signals, RiskFailed: riskFailed}
 		decision, err = s.policyDecision(ctx, row, &req)
 		return err
 	})
@@ -257,13 +284,23 @@ func (s *Service) challenge(ctx context.Context, r mfa.Request, d mfa.Decision) 
 		if fresh.Outcome != d.Outcome {
 			return ErrCredentialConflict
 		}
+		b := mfa.Binding{UserID: r.AccountID, Root: r.Root, Generation: r.Generation, Primary: r.Verified[0], Use: r.Use, Scope: r.Scope, Category: r.Category, Act: r.Act, Risk: r.Risk, RiskKnown: true}
+		// The ticket offers what it would accept: an answer that completes
+		// the sign-in or continues it (mfa.Answerable).
+		ids, _ := s.records.factors.Answerable(b, r)
+		if len(ids) == 0 {
+			// The gate asks and no answer completes the sign-in or
+			// continues it within the offer's bound (mfa.MaxFurtherAnswers):
+			// the sign-in is refused, and no ticket that accepts nothing is
+			// issued.
+			return fmt.Errorf("%w: the sign-in asks a second answer and none can be offered", ErrPolicyNotMet)
+		}
 		var candidates []mfa.Credential
 		for _, c := range current.Credentials {
-			if slices.Contains(fresh.Candidates, c.ID) {
+			if slices.Contains(ids, c.ID) {
 				candidates = append(candidates, c)
 			}
 		}
-		b := mfa.Binding{UserID: r.AccountID, Root: r.Root, Generation: r.Generation, Primary: r.Verified[0], Use: r.Use, Scope: r.Scope, Category: r.Category, Act: r.Act}
 		prompt, err = s.records.factors.Challenge(tx, b, candidates)
 		if err != nil {
 			return err
@@ -329,17 +366,25 @@ func (s *Service) carriedSession(session Session) mfa.Assurance {
 }
 
 func (s *Service) carry(ctx context.Context, u identity.User, a mfa.Account, root SessionRoot, carried mfa.Assurance, use mfa.Use, scope mfa.Scope, pat bool) (mfa.Verdict, error) {
-	d, err := s.policyDecision(ctx, u, &mfa.Request{AccountID: u.ID, Root: root.ID, Generation: root.Generation, Use: use, Scope: scope, Account: a, Carried: carried, Now: s.now().UTC(), RecordsArmed: s.records.Armed(), PAT: pat})
+	return s.evaluatePresentation(ctx, u, mfa.Request{AccountID: u.ID, Root: root.ID, Generation: root.Generation, Use: use, Scope: scope, Account: a, Carried: carried, Now: s.now().UTC(), RecordsArmed: s.records.Armed(), PAT: pat})
+}
+
+func (s *Service) evaluatePresentation(ctx context.Context, u identity.User, r mfa.Request) (mfa.Verdict, error) {
+	d, err := s.policyDecision(ctx, u, &r)
 	if err != nil {
 		return mfa.Verdict{}, err
 	}
-	if pat && d.Outcome == mfa.Refused {
+	if r.PAT && d.Outcome == mfa.Refused {
 		return mfa.Verdict{}, ErrPATPolicy
 	}
 	if d.Outcome == mfa.StepUpRequired {
+		if !r.PAT && (r.Use == mfa.Check || r.Use == mfa.Rescope) {
+			g := u.Grants(r.Scope.OrgID, r.Scope.TeamID)
+			return mfa.Verdict{}, proofNeeded{mfa.Action{Operation: mfa.MeetBinding, Target: u.ID, Scope: r.Scope, Destination: r.Scope, Authority: "use", Use: mfa.StepUp, AuthorityVersion: u.AuthorityVersion, TeamVersion: g.Team, OrgVersion: g.Org}}
+		}
 		return mfa.Verdict{}, ErrStepUp
 	}
-	if !d.Verdict.ValidFor(u.ID, root.ID, use, scope) || !d.Verdict.ValidGeneration(root.Generation) {
+	if !d.Verdict.ValidFor(u.ID, r.Root, r.Use, r.Scope) || !d.Verdict.ValidGeneration(r.Generation) {
 		return mfa.Verdict{}, ErrTokenRevoked
 	}
 	return d.Verdict, nil
