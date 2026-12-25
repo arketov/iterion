@@ -285,7 +285,7 @@ func TestAutoAnswer_AgentQuestionIsJournalledBeforeTheNodeRunsAgain(t *testing.T
 	}
 }
 
-func TestAutoAnswer_ConfiguredLevelIsRecordedWhileNoneAnswers(t *testing.T) {
+func TestAutoAnswer_ConfiguredLevelIsRecorded(t *testing.T) {
 	r := newAnswerRig(t, agentBot(append(slices.Clone(answeredAgent), "interaction_context: digest")))
 	r.Backend.Script = answererstand.AskOnce(question)
 	if err := r.run(); err != nil {
