@@ -8,6 +8,8 @@ title: Панель задачи — прогон, повтор запуска, 
 
 - `requirements` — требования фичи и состояние цикла их сбора
 - `project.md` — проектирование: ключевые инженерные решения фичи
+- `contracts/` — контракты HTTP, которые вводит фича
+- `architecture.md` — взаимодействие компонентов: как сервер находит прогоны задачи и индекс прогонов в памяти
 - `glossary.md` — термины фичи
 - `open-questions.md` — вопросы этапа ТЗ и решения по умолчанию
 - `sources.md` — на чём основаны утверждения ТЗ о сегодняшнем продукте
@@ -210,5 +212,6 @@ flowchart LR
 | `docs/native-tracker.md` | «Task panel» (3–6); «Pipeline board» (5); «Why a dispatch did not start» (6); таблица «Where it shows» (4) |
 | `docs/dispatcher.md` | «Retry from zero» и «Close», названные только для доски pipeline (5); «Hook failure» (6) |
 | `docs/cloud-rest-api.md` | Маршрут карточки, роль и класс маршрутов по id (2) |
+| `docs/agents/engine/run-value-formats.md` | Отсутствие индекса файлового хранилища — только для поиска по PR (2) |
 | `docs/studio-overview.md` | Описанное там поведение панели, если оно меняется (3, 4, 6) |
 | `docs/howto-board-bot.md` | «Did not start» панели (6) |

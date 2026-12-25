@@ -19,3 +19,16 @@ title: Источники ТЗ — прогон и повтор запуска �
 - `POST /api/runs/{id}/pause` и `resume`; пауза только у прогона в процессе сервера (`pausable`) -> [cloud REST API](../../cloud-rest-api.md), раздел «The id-addressed routes outside the by-id class».
 - Доска `/pipelines` при пустом указателе берёт прогон из истории `runs` — поэтому маршрут карточки отличается от неё в этом случае -> код: проекция доски pipelines в `pkg/server`.
 - При непустом указателе `/pipelines` считает текущим не только более новый идущий прогон, но и более новое ответвление, которое уже выполнялось и завершилось -> код: проекция доски pipelines в `pkg/server`.
+
+## Маршрут карточки и поиск прогонов (часть 2)
+
+- Поля карточки доски — схема `PipelineBoardCard` маршрута `GET /api/v1/pipeline-board` -> [openapi.json](../../../openapi.json).
+- Адресация задачи полным id, uuid или префиксом, `400` на неоднозначный префикс и текст `issue not found` -> [контракт событий задачи](../board-task-sidebar/contracts/issue-events-api.md), разделы «Маршрут и запрос» и «Ошибки».
+- Маршруты задач по id обслуживаются от команды задачи, чтение доступно наблюдателю -> [cloud REST API](../../cloud-rest-api.md), раздел «Runs surface».
+- Формы тела `4xx` и `5xx` -> [отказы HTTP](../../agents/engine/http-failures.md).
+- Чтение хранилища задач не ждёт блокировку и не отказывает по занятости -> [контракт занятого хранилища](../board-task-sidebar/contracts/file-store-busy.md), раздел «Когда возникает».
+- Поля записи прогона `source.issue_id`, `parent_run_id`, `forked_from` -> [persisted formats](../../persisted-formats.md), раздел `run.json`.
+- Облачные индексы `tenant_source_issue_created` и `tenant_parent_run_created` -> код: пакет `pkg/store/mongo`.
+- Доска молча пропускает запись прогона, которую не может прочитать -> код: пакет `pkg/runview`.
+- Неизвестный `GET` под `/api/` сервер с интерфейсом студии отвечает `404` в JSON, а не страницей студии -> код: пакет `pkg/server`.
+- Замеры полного чтения списка прогонов и сверки файлов `run.json` -> [проектирование](project.md), раздел «Исходные факты».
