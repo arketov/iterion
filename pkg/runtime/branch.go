@@ -721,7 +721,7 @@ func (e *Engine) pauseBranchAtHuman(parent, branchRS *runState, branchID, nodeID
 	if err := e.store.WriteInteraction(parent.ctx, interaction); err != nil {
 		return fmt.Errorf("runtime: write branch interaction: %w", err)
 	}
-	eventData := e.pauseEventData(interactionID, questions, e.humanPauseExtra(nodeID, questions, branchRS))
+	eventData := e.pauseEventData(interactionID, questions, e.humanPauseExtra(nodeID, questions, nil, branchRS))
 	if err := e.emitBranch(parent.ctx, parent.runID, branchID, store.EventHumanInputRequested, nodeID, eventData); err != nil {
 		return err
 	}

@@ -605,6 +605,11 @@ type nodeBuildSession struct {
 	// trusts to say what ran.
 	lastPrompt  string
 	lastBackend string
+	// authorSystem and authorUser are the node's declared prompts as rendered,
+	// before anything the engine adds around them (NodeTask). Every element of
+	// a chain renders the same two.
+	authorSystem string
+	authorUser   string
 	// ignoredFrontmatter names the command frontmatter keys this run
 	// dropped for THIS node. Keyed per node, not per command file: a second
 	// node invoking the same command with a broader `tools:` set is a
@@ -1011,6 +1016,7 @@ func (e *ClawExecutor) executeBackend(ctx context.Context, node ir.Node, input m
 				// hand a claw conversation to claude_code.
 				Backend:          servingBackendName,
 				Model:            servingTask.Model,
+				Task:             NodeTask{System: sess.authorSystem, User: sess.authorUser},
 				Conversation:     result.PendingConversation,
 				PermissionInput:  result.PendingPermissionInput,
 				PendingToolUseID: result.PendingToolUseID,
@@ -1486,6 +1492,9 @@ func (e *ClawExecutor) buildTask(ctx context.Context, node ir.Node, f backendFie
 
 	systemText := e.resolveSystemPrompt(f.systemPrompt, input, td)
 	userText, userContent := e.buildUserPromptParts(ctx, f, input, td, backendName, sess)
+	if sess != nil {
+		sess.authorSystem = systemText
+	}
 
 	// Emit prompt content for observability — once per node execution,
 	// not once per chain element (see nodeBuildSession).
@@ -2033,6 +2042,9 @@ func (e *ClawExecutor) resolveSystemPrompt(promptName string, input map[string]a
 // persisted.
 func (e *ClawExecutor) buildUserPromptParts(ctx context.Context, f backendFields, input map[string]any, td *TemplateData, backendName string, sess *nodeBuildSession) (string, []delegate.ContentBlock) {
 	userText := e.buildUserMessage(f.userPrompt, input, td)
+	if sess != nil {
+		sess.authorUser = userText
+	}
 	// And the multimodal variant when this backend supports it AND the
 	// resolved prompt references at least one image attachment.
 	var userContent []delegate.ContentBlock

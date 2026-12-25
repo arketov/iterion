@@ -66,9 +66,8 @@ type AnswerRequest struct {
 	// SystemPrompt names the answerer's prompt: interaction_prompt mid-step,
 	// system on a human node.
 	SystemPrompt string
-	// TaskInput is the asking node's input, from which a strategy that reads
-	// the node's task renders it.
-	TaskInput map[string]any
+	// Task is the asking node's task, rendered by whoever ran the node.
+	Task NodeTask
 	// Session is the asking node's conversation; zero on a human node.
 	Session AnswerSession
 	// MaxCostUSD and Timeout are the ceilings of this one answer; 0 is none.
@@ -157,10 +156,18 @@ func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResu
 			req.OnCall(call)
 		})
 	}
-	// Every level is answered by the direct call: digest and agent have no
-	// strategy of their own.
+	// Every level is answered by the direct call; digest adds the node's task
+	// and history to it, and agent has no strategy of its own.
+	var digest *answerDigest
+	if req.Level == ir.InteractionContextDigest {
+		digest = e.newAnswerDigest(ctx, req)
+		ctx = context.WithValue(ctx, answerDigestKey{}, digest)
+	}
 	result := e.answerDirect(ctx, req)
 	result.Level, result.DegradedReason = req.Level, req.DegradedReason
+	if digest != nil {
+		result.HistoryTruncated, result.HistoryUnavailable = digest.truncated, digest.unavailable
+	}
 	if result.Outcome == AnswerFailed {
 		result.HandoffReason = store.HandoffAnswererFailed
 	}
@@ -176,8 +183,9 @@ func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResu
 	return result
 }
 
-// answerDirect is the level none: one structured call to the answerer's model
-// with the questions and the system prompt — no tools, no history.
+// answerDirect is one structured call to the answerer's model with the
+// questions and the system prompt, without tools: the level none as it stands,
+// the level digest with the message ctx's digest composes.
 func (e *ClawExecutor) answerDirect(ctx context.Context, req AnswerRequest) AnswerResult {
 	mdl := req.Model
 	if strings.TrimSpace(e.resolveRoutingField(mdl)) == "" {

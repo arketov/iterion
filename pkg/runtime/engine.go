@@ -171,6 +171,9 @@ type varsUnderSetter interface {
 // Engine executes workflows. It supports sequential execution and
 // parallel fan-out via bounded branch scheduling.
 type Engine struct {
+	// onHumanInstructions, set by tests, sees each rendering of a human
+	// node's instructions.
+	onHumanInstructions func()
 	// answererClock times the auto-answer records; nil is the wall clock.
 	answererClock func() time.Time
 	// answererTimer enforces interaction_timeout; nil is the process timer.

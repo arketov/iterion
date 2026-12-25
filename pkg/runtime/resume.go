@@ -3688,14 +3688,21 @@ func (e *Engine) persistPause(rs *runState, nodeID string) error {
 		artifacts: rs.artifacts,
 		rs:        rs,
 	})
-	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, rs), pauseInfo{Handoff: rs.takeHandoff(nodeID)})
+	handoff := rs.takeHandoff(nodeID)
+	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, handoff, rs), pauseInfo{Handoff: handoff})
 }
 
 // humanPauseExtra assembles everything the studio needs on the pause
 // payload: the author's instructions, plus the review range this gate
-// covers.
-func (e *Engine) humanPauseExtra(nodeID string, questions map[string]any, rs *runState) map[string]any {
-	extra := e.humanInstructionsExtra(nodeID, questions, rs)
+// covers. A question the answerer handed over keeps the instructions already
+// rendered for it.
+func (e *Engine) humanPauseExtra(nodeID string, questions map[string]any, handoff *answerHandoff, rs *runState) map[string]any {
+	var extra map[string]any
+	if handoff != nil && handoff.attempt.instructions != nil {
+		extra = instructionsExtra(*handoff.attempt.instructions)
+	} else {
+		extra = e.humanInstructionsExtra(nodeID, questions, rs)
+	}
 	scope := e.markReviewGate(rs, nodeID)
 	if len(scope) == 0 {
 		return extra
@@ -3844,23 +3851,32 @@ func nextReviewGateSeq(workDir, runID string) int {
 // events.jsonl, so both the live WS path and a page reload (event refetch)
 // surface it.
 func (e *Engine) humanInstructionsExtra(nodeID string, questions map[string]any, rs *runState) map[string]any {
-	node, ok := e.workflow.Nodes[nodeID]
-	if !ok {
-		return nil
-	}
-	hn, ok := node.(*ir.HumanNode)
-	if !ok || hn.Instructions == "" {
-		return nil
-	}
-	p := e.workflow.Prompts[hn.Instructions]
-	if p == nil {
-		return nil
-	}
-	text := e.renderHumanInstructions(p, questions, rs)
-	if strings.TrimSpace(text) == "" {
+	return instructionsExtra(e.humanInstructions(nodeID, questions, rs))
+}
+
+func instructionsExtra(text string) map[string]any {
+	if text == "" {
 		return nil
 	}
 	return map[string]any{"instructions": text}
+}
+
+// humanInstructions is a human node's rendered `instructions:`, "" when the
+// node has none or they render blank.
+func (e *Engine) humanInstructions(nodeID string, questions map[string]any, rs *runState) string {
+	hn, ok := e.workflow.Nodes[nodeID].(*ir.HumanNode)
+	if !ok || hn.Instructions == "" {
+		return ""
+	}
+	p := e.workflow.Prompts[hn.Instructions]
+	if p == nil {
+		return ""
+	}
+	text := e.renderHumanInstructions(p, questions, rs)
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text
 }
 
 // renderHumanInstructions substitutes a prompt body's {{...}} references
@@ -3871,6 +3887,9 @@ func (e *Engine) humanInstructionsExtra(nodeID string, questions map[string]any,
 func (e *Engine) renderHumanInstructions(p *ir.Prompt, questions map[string]any, rs *runState) string {
 	if p == nil {
 		return ""
+	}
+	if e.onHumanInstructions != nil {
+		e.onHumanInstructions()
 	}
 	if len(p.TemplateRefs) == 0 {
 		return p.Body

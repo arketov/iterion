@@ -439,6 +439,10 @@ type ClawExecutor struct {
 	// placeholders at tool/shell exec (Layer 1). Nil disables it.
 	secretGuard *secretguard.Guard
 
+	// answererModelWindow is the input window of an answerer's model
+	// (WithAnswererModelWindow); nil reads the model catalogs.
+	answererModelWindow func(modelSpec string) int
+
 	// extraClosers are auxiliary resources opened during executor
 	// construction (e.g. the native board store, whose fsnotify watcher runs
 	// a goroutine + holds an inotify instance) that must be released on

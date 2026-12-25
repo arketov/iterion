@@ -57,6 +57,9 @@ type answerAttempt struct {
 	carried *store.AutoAnswer
 	// recorded reports a live auto-answer record of the question.
 	recorded bool
+	// instructions is a human node's instructions when they were rendered for
+	// the answerer; the pause that follows shows the same text.
+	instructions *string
 }
 
 // answeredHuman reports whether node is a human node the answerer answers in
@@ -94,9 +97,10 @@ func (e *Engine) identifyQuestion(rs *runState, node ir.Node, questions map[stri
 }
 
 // answerQuestion gives the question its key and runs the answerer on it, under
-// the node's cost and time ceilings. servingModel is the model the asking step
-// ran with; empty on a human node.
-func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer model.Answerer, node ir.Node, questions, taskInput map[string]any, depth int, session model.AnswerSession, servingModel string) (*answerAttempt, error) {
+// the node's cost and time ceilings. task and servingModel are the prompts and
+// the model the asking step ran with; both empty on a human node, whose
+// instructions are rendered here when the answerer reads them.
+func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer model.Answerer, node ir.Node, questions map[string]any, task model.NodeTask, depth int, session model.AnswerSession, servingModel string) (*answerAttempt, error) {
 	a, err := e.identifyQuestion(rs, node, questions, depth)
 	if err != nil {
 		return nil, err
@@ -119,11 +123,15 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 		Questions:     questions,
 		Mode:          nodeInteraction(node),
 		Level:         settings.Context,
-		TaskInput:     taskInput,
+		Task:          task,
 		Session:       session,
 	}
 	if human, ok := node.(*ir.HumanNode); ok {
 		req.Model, req.FallbackModel, req.SystemPrompt = human.Model, human.InteractionModel, human.SystemPrompt
+		if settings.Context == ir.InteractionContextDigest {
+			text := e.humanInstructions(human.ID, questions, rs)
+			a.instructions, req.Task.Instructions = &text, text
+		}
 	} else {
 		fields := interactionFields(node)
 		req.Model, req.FallbackModel, req.SystemPrompt = fields.InteractionModel, servingModel, fields.InteractionPrompt
@@ -147,7 +155,7 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 // the question to a person, until the pause is written (takeHandoff).
 func (e *Engine) answerHumanNode(ctx context.Context, rs *runState, answerer model.Answerer, node *ir.HumanNode, input map[string]any) (map[string]any, error) {
 	rs.pendingAnswer, rs.pendingHandoff = nil, nil
-	a, err := e.answerQuestion(ctx, rs, answerer, node, input, input, 0, model.AnswerSession{}, "")
+	a, err := e.answerQuestion(ctx, rs, answerer, node, input, model.NodeTask{}, 0, model.AnswerSession{}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +351,7 @@ func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID
 		// An executor that cannot answer leaves the question to a person.
 		return e.pauseForBackendInteraction(rs, nodeID, ni)
 	}
-	a, err := e.answerQuestion(ctx, rs, answerer, node, ni.Questions, e.buildNodeInputRS(nodeID, rs.scope()), depth,
+	a, err := e.answerQuestion(ctx, rs, answerer, node, ni.Questions, ni.Task, depth,
 		model.AnswerSession{
 			Backend:          ni.Backend,
 			SessionID:        ni.SessionID,
