@@ -8,15 +8,21 @@ import (
 const (
 	RecordsStep     = "mfa-records-armed"
 	EnforcementStep = "mfa-enforcement-armed"
+	StepUpStep      = "mfa-step-up-armed"
+	// IdPTrustStep arms turning a provider's flag on and the platform's
+	// allowance of the email OTP. Slice 6's writer stamps add it once the
+	// step is registered.
+	IdPTrustStep = "mfa-idp-trust-armed"
 )
 
-func WriterSteps() []string { return []string{RecordsStep, EnforcementStep} }
+func WriterSteps() []string { return []string{RecordsStep, EnforcementStep, StepUpStep} }
 
 // PolicySpec is the editable level. Null inherits. An explicitly empty
 // list allows nothing, so list fields must survive JSON and BSON round trips.
 type PolicySpec struct {
 	Roles                  map[string]RoleRule       `json:"roles,omitempty" bson:"roles,omitempty"`
 	Mode                   string                    `json:"mode,omitempty" bson:"mode,omitempty"`
+	RiskRules              []RiskRule                `json:"risk_rules" bson:"risk_rules"`
 	Primaries              []Kind                    `json:"primaries" bson:"primaries"`
 	Methods                []Kind                    `json:"methods" bson:"methods"`
 	Classes                []Class                   `json:"classes" bson:"classes"`
@@ -87,6 +93,7 @@ type Guidance struct {
 	UserID             string    `json:"user_id"`
 	Lineage            string    `json:"lineage"`
 	Armed              bool      `json:"armed"`
+	Mode               string    `json:"mode,omitempty"`
 	Warnings           []Warning `json:"warnings,omitempty"`
 	Reason             string    `json:"reason,omitempty"`
 	TOTPRequiresPQ     []string  `json:"totp_requires_pq,omitempty"`

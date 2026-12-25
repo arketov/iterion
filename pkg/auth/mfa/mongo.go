@@ -11,6 +11,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+
+	"github.com/arketov/iterion/pkg/internal/credentialtx"
 )
 
 const (
@@ -23,7 +25,11 @@ const (
 type MongoStore struct {
 	policies, revisions, timelines, policyFences *mongo.Collection
 	factors, batches, challenges, enrollments    *mongo.Collection
+	devices, risk                                *mongo.Collection
 }
+
+var _ DeviceStore = (*MongoStore)(nil)
+var _ RiskStore = (*MongoStore)(nil)
 
 var _ Store = (*MongoStore)(nil)
 
@@ -38,6 +44,8 @@ func NewMongoStore(db *mongo.Database) *MongoStore {
 		batches:     db.Collection(RecoveryCollection, opts),
 		challenges:  db.Collection(ChallengesCollection, opts),
 		enrollments: db.Collection(EnrollmentsCollection, opts),
+		devices:     db.Collection(DevicesCollection, opts),
+		risk:        db.Collection(RiskMarksCollection, opts),
 	}
 }
 
@@ -56,10 +64,14 @@ func (m *MongoStore) EnsureSchema(ctx context.Context) error {
 		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "levels.key", Value: 1}}, Options: options.Index().SetSparse(true)}},
 		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "awards.setter", Value: 1}}, Options: options.Index().SetSparse(true)}},
 		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "awards.at", Value: 1}}, Options: options.Index().SetSparse(true)}},
+		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "ended.setter", Value: 1}}, Options: options.Index().SetSparse(true)}},
+		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "ended.at", Value: 1}}, Options: options.Index().SetSparse(true)}},
 		{m.timelines, mongo.IndexModel{Keys: bson.D{{Key: "warnings.scope", Value: 1}}, Options: options.Index().SetSparse(true)}},
 		{m.policyFences, mongo.IndexModel{Keys: bson.D{{Key: "touch", Value: 1}}}},
 		{m.factors, mongo.IndexModel{Keys: bson.D{{Key: "user_id", Value: 1}}}},
 		{m.batches, mongo.IndexModel{Keys: bson.D{{Key: "batch_id", Value: 1}}, Options: options.Index().SetUnique(true)}},
+		{m.devices, mongo.IndexModel{Keys: bson.D{{Key: "user_id", Value: 1}}}},
+		{m.devices, mongo.IndexModel{Keys: bson.D{{Key: "user_id", Value: 1}, {Key: "key_id", Value: 1}, {Key: "digest", Value: 1}}}},
 	} {
 		if _, err := index.coll.Indexes().CreateOne(ctx, index.model); err != nil {
 			return fmt.Errorf("mfa: index %s: %w", index.coll.Name(), err)
@@ -200,8 +212,72 @@ func (m *MongoStore) getFlow(ctx context.Context, id string, enrollment, attempt
 	}
 	return f, err
 }
-func (m *MongoStore) consumeFlow(ctx context.Context, f flow, now time.Time) error {
-	return removeRecord(ctx, m.flowCollection(f.Pending != nil), bson.M{"_id": f.ID, "binding": f.Binding, "expires_at": bson.M{"$gt": now}}, ErrExpiredChallenge)
+func (m *MongoStore) consumeFlow(ctx context.Context, f flow, now time.Time, mailed bool) error {
+	filter := bson.M{"_id": f.ID, "binding": f.Binding, "expires_at": bson.M{"$gt": now}}
+	if mailed {
+		if f.Mailed == nil {
+			return ErrExpiredChallenge
+		}
+		filter["mailed.revision"] = f.Mailed.Revision
+	}
+	return removeRecord(ctx, m.flowCollection(f.Pending != nil), filter, ErrExpiredChallenge)
+}
+
+// mailedRevision matches the mailed code revision a caller read: none yet,
+// or that exact revision.
+func mailedRevision(c *mailedCode) bson.M {
+	if c == nil {
+		return bson.M{"mailed": bson.M{"$exists": false}}
+	}
+	return bson.M{"mailed.revision": c.Revision}
+}
+
+func (m *MongoStore) putMailed(ctx context.Context, f flow, next mailedCode, expires, now time.Time) error {
+	if err := inAct(ctx); err != nil {
+		return err
+	}
+	live := bson.M{"_id": f.ID, "binding": f.Binding, "expires_at": bson.M{"$gt": now}}
+	filter := bson.M{"$and": bson.A{live, mailedRevision(f.Mailed)}}
+	result, err := m.challenges.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"mailed": next, "expires_at": expires}})
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount == 1 {
+		return nil
+	}
+	if n, err := m.challenges.CountDocuments(ctx, live); err != nil {
+		return err
+	} else if n == 1 {
+		return credentialtx.ErrConflict
+	}
+	return ErrExpiredChallenge
+}
+func (m *MongoStore) endMailed(ctx context.Context, userID string) error {
+	if err := inAct(ctx); err != nil {
+		return err
+	}
+	_, err := m.challenges.UpdateMany(ctx, bson.M{"binding.user_id": userID, "mailed.digest": bson.M{"$exists": true}},
+		bson.M{"$unset": bson.M{"mailed.key_id": "", "mailed.digest": "", "mailed.address": ""}, "$inc": bson.M{"mailed.revision": 1}})
+	return err
+}
+
+// claimMailedCode reads and rewrites the account's risk mark inside the
+// caller's transaction: a concurrent claim conflicts and retries.
+func (m *MongoStore) claimMailedCode(ctx context.Context, userID string, now time.Time) (time.Duration, error) {
+	if err := inAct(ctx); err != nil {
+		return 0, err
+	}
+	var r riskMark
+	err := m.risk.FindOne(ctx, bson.M{"_id": userID}).Decode(&r)
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return 0, err
+	}
+	kept, wait := mailedWindow(r.MailedCodes, now)
+	if wait > 0 {
+		return wait, nil
+	}
+	_, err = m.risk.UpdateOne(ctx, bson.M{"_id": userID}, bson.M{"$set": bson.M{"mailed_codes": append(kept, now)}}, options.UpdateOne().SetUpsert(true))
+	return 0, err
 }
 func (m *MongoStore) Invalidate(ctx context.Context, userID string, belowGeneration int64) error {
 	if err := inAct(ctx); err != nil {
@@ -222,7 +298,7 @@ func (m *MongoStore) DeleteByUser(ctx context.Context, userID string) error {
 		coll  *mongo.Collection
 		owner string
 	}{
-		{m.challenges, "binding.user_id"}, {m.enrollments, "binding.user_id"}, {m.factors, "user_id"}, {m.batches, "_id"},
+		{m.challenges, "binding.user_id"}, {m.enrollments, "binding.user_id"}, {m.factors, "user_id"}, {m.batches, "_id"}, {m.devices, "user_id"}, {m.risk, "_id"},
 	} {
 		if _, err := target.coll.DeleteMany(ctx, bson.M{target.owner: userID}); err != nil {
 			return err

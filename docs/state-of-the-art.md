@@ -107,7 +107,7 @@ default** — implemented and documented, not proven in production.
 | `review-pr` | **Revi** | 🟡 | `revi/review` is a required check on `iterion` **and** `buildkit-operator`. The last 25 merged iterion PRs (#1342→#1392) are **25/25 SUCCESS**. On the `mesure-impact` binding: **10 runs / 30 days, 0 failures**, p50 552 s, p95 884 s, **$13.68** total (~$1.37 a review) |
 | `feed-watch` | **Vigie** | 🟠 | **10 schedules** armed on the Ministères-Sociaux tenant, last *dispatched* today at 05:00Z. But a schedule record carries no run id, status or error ([#1426](https://github.com/iterion-cloud/iterion/issues/1426)), and the runs API ignores `team_id` ([#1419](https://github.com/iterion-cloud/iterion/issues/1419)) — **nothing here proves a run happened**. On the operator's host the same bot family is the top error source over two months ([#1425](https://github.com/iterion-cloud/iterion/issues/1425)) |
 | `vuln-watch` | **Senti** | 🟠 | hourly (`25 * * * *`), last *dispatched* 2026-09-18T10:25Z — same caveat as Vigie: dispatch is not outcome |
-| `prod-watch` | **Argus** | ⚪ | slice A landed 2026-09-23 (the deterministic, zero-LLM watch tick + its hermetic harness, [#1696](https://github.com/iterion-cloud/iterion/issues/1696)); **not wired to any deployment yet** — tracked under [the bot catalogue](https://github.com/iterion-cloud/iterion/issues/1399) since 2026-11-23 |
+| `prod-watch` | **Argus** | 🔴 | slice A landed 2026-09-23 (the deterministic, zero-LLM watch tick + its hermetic harness, [#1696](https://github.com/iterion-cloud/iterion/issues/1696)); **never ran with full access** — blocked on a Grafana read token for its target, which the hosting platform grants, and the iterion.cloud wiring ([#1704](https://github.com/iterion-cloud/iterion/issues/1704)) is still open — tracked under [the bot catalogue](https://github.com/iterion-cloud/iterion/issues/1399) since 2026-11-23; positioning against the open-source landscape and the integration plan: [the landscape study](references/prod-watch-landscape.md) (2026-12-23) |
 | `docs-refresh` | **Doki** | 🟡 | weekly against this repo (Monday 04:00Z), opens its own MR; last fire 2026-09-14 |
 | `sec-audit-source` | **Seki** | 🟡 | reaching the cloud; **5 open findings sit untriaged in Inbox** (#1322 #1323 #1324 #1328 #1333) |
 | `branch-improve-loop` | **Billy** | 🟠 | proven in the gate loop, then **paused on iterion** since 2026-09-15 (`auto_fix_on_gate_failure` off — cost). `/billy` still answers on demand |
@@ -190,7 +190,7 @@ closes.
 
 ## The chantier map
 
-The 24 open epics, their mark, and where the detail lives. Counts are board
+The 25 open epics, their mark, and where the detail lives. Counts are board
 items (closed + open) carrying the epic's `Epic` value, the epic issue
 excluded, as of 2026-11-23 — the day the board went from 34 epics to 23; a
 closed epic's items keep its option and are not counted here. An epic opened
@@ -198,6 +198,7 @@ since then is counted on the day it opened, which its row names.
 
 | epic | mark | items | what it is |
 |---|---|---|---|
+| 🔗 [ACP parity](https://github.com/iterion-cloud/iterion/issues/4149) | 🟠 | 3 (2026-12-19) | [ACP turns through claw](acp-turns.md), Claude and Codex with scripted providers, isolated Docker/Kubernetes guests and tenant funding; production qualification pending |
 | 🔀 [Adaptive routing](https://github.com/iterion-cloud/iterion/issues/2000) | 🟠 | 45 | on claw, the model / provider / credential route chosen and switched under an explicit policy — allowed destinations, payer, budgets, resume conditions |
 | 🔌 [Backends](https://github.com/iterion-cloud/iterion/issues/1404) | 🟠 | 111 | claw: a reliable, efficient and modular execution |
 | 🌱 [Bots prometteurs](https://github.com/iterion-cloud/iterion/issues/3526) | 🟠 | 11 | Vetty, Doki, Seki, Appy from demonstrator to product: a real consumer, a measured cost, on claw — absorbed Seki, auto-maintenance and Doki × TPE |

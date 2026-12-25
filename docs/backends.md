@@ -408,7 +408,33 @@ The citations, per cell that is not self-evident from the table:
   (`task test:live:feat:permission-ask`). Run fork — a RUN fork, not a
   session fork: `TestLive_Feat_Fork` forks a finished claw run at a
   node/turn through `runview.Service.Fork` (what `iterion fork` drives) and
-  asserts a distinct, resumable child run (`task test:live:feat:fork`).
+  asserts a distinct child run (`task test:live:feat:fork`), without
+  resuming it. The child's resume is witnessed at $0, not live:
+  `TestACPRunForkHandsOffFullConversation` (`pkg/runview`) forks at a tool
+  round and resumes the child, whose first request is the pinned
+  conversation as it stands, under the tool choice the parent's decision
+  had there; `TestACPRunForkAtTheLastToolRoundAnswersAtOnce` forks at the
+  last round, and the child answers at once and finishes. That
+  conversation names no pending tool_use ID; claw replays it only when it
+  closes on a completed tool round, nothing in it waits for a result and
+  the request's tool pairing leaves it unchanged, and frees the child from
+  the forced first tool call (`TestClawBackend_ForkReplay*`). A node that
+  holds the `command` tool is refused, since the fork does not carry the
+  workspace command narrowing
+  (`TestACPRunForkOfANodeHoldingTheCommandToolIsRefused`). A refused
+  replay, a `session: persist` node's included, stays refused
+  (`TestACPRunForkRefusal*`): the refusal is typed
+  (`model.ForkReplayRefusal`, its kind carried across the sandbox runner by
+  `IOResult.ForkReplayRefusal`) and the child ends `failed_resumable` under
+  the deterministic `RESUME_INVALID` code, so no recipe retries it in the
+  run, neither `--auto-resume` nor the cloud runner's redelivery resumes
+  it, and a node's `fallbacks:` chain does not walk: the node's first
+  execution spent the pinned conversation, and any of those would re-run
+  the node from its prompt. One residual: a `session: persist` refusal
+  raised while building a claw fallback route, behind a first route on
+  another backend, still walks the chain. The failure checkpoint keeps no pinned
+  conversation, so a manual resume re-runs the node from its prompt and
+  repeats the parent's effects before the fork point.
   Tool events:
   `TestLive_ClawToolCoverage` (`task test:live:coverage`). Cost: the
   metered figure crosses a $0.0001 cap and fires `budget_exceeded`
@@ -1016,6 +1042,13 @@ Routes are **named**, and the name is not decoration: it is the id the
 try order. Both surfaces compose — the `provider:` hints are walked
 first, then each route.
 
+On a named route, dispatch uses the entire `provider:` value as **one
+hint**. For example, write `provider: "anthropic"` and `model: "anthropic/claude-opus-5"` on
+separate lines. Give each additional hint its own route under `fallbacks:`.
+**C359** warns when a literal route provider contains a comma (even a
+trailing one) or a colon. Fields containing `${…}` or `{{…}}` resolve at
+dispatch and skip this check.
+
 ### When a route is taken
 
 `on:` filters which failure may route to an element:
@@ -1254,7 +1287,12 @@ before calling the model, and emits `node_recovery` events with
 in-process generic recovery does not repeat the business prompt without
 feedback. Cloud redelivery can still re-execute a failed node within its
 delivery limit; the invocation's persisted correction allowance does not reset.
-An unchanged invalid answer stops the loop early. Malformed budget values emit
+An unchanged invalid answer stops that route's correction loop early.
+When the executor validates inside a fallback chain, a later route can
+still use the remaining allowance. With runtime-owned correction the chain
+has already selected its serving route when correction begins. Resuming
+an unchanged episode requires a budget increase to allow more corrections.
+Malformed budget values emit
 `OUTPUT_CORRECTION_BUDGET_INVALID` before using the default. Each offending
 enum value is capped at 2048 bytes before quoting; escaping can enlarge its
 rendered quotation. Each parse diagnostic is capped at 2048 bytes. These caps
@@ -1265,7 +1303,12 @@ text, including across the sandbox boundary; extraction reads only answer text.
 How the re-ask continues the model's work depends on what the backend can
 continue. The mode rides the `delegate_retry` event (`reask`) and the
 re-ask's own `delegate_started` / `delegate_finished` / `delegate_error`,
-marked with their attempt number (the first re-ask is `attempt: 2`):
+marked with their attempt number. For schema feedback, the first
+`delegate_retry` announces the re-ask at `attempt: 1`. Its start and
+outcome carry `attempt: 2`. The next pairs are 2 and 3, then 3 and 4.
+Transport retries within a turn also carry `reask` and count separately.
+A separate extraction spends allowance without advancing the feedback
+turn number.
 
 | Backend | `reask` | What the model is sent |
 |---|---|---|
@@ -1959,9 +2002,10 @@ run to the runner** — the operator table stays the floor.
   travel as a price entry — it can never shadow a priced operator or
   catalog entry with an unpriced one; a declared one answers unpriced
   only where nothing prices the id (below). When a fresh
-  feed and the operator table disagree on price, the sync says so: one
-  line per drifting id per refresh, naming both values; the cache-read
-  price drifts only when both sides state one. A fetched
+  feed and the operator table disagree on price, the sync reports both
+  values once per id per refresh. A feed that changes or omits a cache-read
+  price set by the operator also triggers a warning. A missing rate appears
+  as zero in the warning and cached tokens cost the full input rate. A fetched
   price that is not a finite number — a `litellm` per-token cost
   scaled past what a number holds — fails its refresh, naming the id
   and the field; one a state already holds is left out of the fold,
@@ -3393,7 +3437,7 @@ unknown name there is dead config, not a failure — and it never touches
 qualified MCP references (`mcp.<server>.<tool>`, the `mcp__server__tool`
 alias form, wildcards), which are resolved when the server connects. One
 host-side check does read them: `iterion validate` and `POST /api/validate`
-warn (`C360`) when such a reference names a server that no `mcp_server`
+warn (`C363`) when such a reference names a server that no `mcp_server`
 block, project `.mcp.json` entry or enabled plugin declares.
 
 What it lets through, and why. iterion's own board and watch tools are

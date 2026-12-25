@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/arketov/iterion/pkg/auth/mfa"
@@ -15,6 +16,10 @@ var (
 	ErrPolicyConflict = errors.New("auth: MFA policy revision changed")
 	ErrPolicyNotMet   = errors.New("auth: MFA policy cannot be met")
 	ErrPATPolicy      = errors.New("auth: this personal access token does not meet the MFA policy")
+	// ErrEmailOTPNotArmed refuses a platform policy write that allows the
+	// email OTP before this pod reads the apply record of the step that
+	// proves every pod of the fleet counts it (ADR-191 §9).
+	ErrEmailOTPNotArmed = errors.New("auth: allowing the email OTP awaits the migration step " + mfa.IdPTrustStep)
 )
 
 type enforcementObserver func() (claim, armedAt time.Time, known bool)
@@ -26,22 +31,81 @@ func (s *Service) SetEnforcementObserver(observe func() (time.Time, time.Time, b
 	s.enforcement.Store(&f)
 }
 
-func (s *Service) enforcementState() (time.Time, time.Time, error) {
-	if f := s.enforcement.Load(); f != nil {
-		if *f != nil {
-			claim, armed, known := (*f)()
-			if known && claim.IsZero() == armed.IsZero() && (armed.IsZero() || s.RecordsArmed()) {
-				return claim, armed, nil
-			}
-		}
-		return time.Time{}, time.Time{}, ErrMFAUnknown
+// SetStepUpObserver supplies the independent claim and freshness of the
+// step-up arm. This step starts no grace period, so its two dates coincide.
+func (s *Service) SetStepUpObserver(observe func() (time.Time, time.Time, bool)) {
+	f := enforcementObserver(observe)
+	s.stepUpObserver.Store(&f)
+}
+
+// SetIdPTrustObserver supplies the claim and freshness of the step
+// mfa.IdPTrustStep. Until it reads the step's apply record, the platform
+// policy never starts allowing the email OTP; a service with no observer
+// reads the step unarmed.
+func (s *Service) SetIdPTrustObserver(observe func() (time.Time, time.Time, bool)) {
+	f := enforcementObserver(observe)
+	s.idpTrustObserver.Store(&f)
+}
+
+// emailOTPAllowance refuses a platform policy that starts allowing the
+// email OTP while mfa.IdPTrustStep is not read armed: until the step's
+// fleet check passed, a pod of an earlier slice, which does not know the
+// method, may still serve.
+func (s *Service) emailOTPAllowance(prior, proposed mfa.PolicySpec) error {
+	if slices.Contains(prior.Methods, mfa.KindEmailOTP) || !slices.Contains(proposed.Methods, mfa.KindEmailOTP) {
+		return nil
 	}
-	// Embedded services have no cloud migration ledger.
-	return time.Time{}, time.Time{}, nil
+	_, armed, known := s.idpTrustObserver.Load().read()
+	if !known {
+		return ErrMFAUnknown
+	}
+	if armed.IsZero() {
+		return ErrEmailOTPNotArmed
+	}
+	return nil
+}
+
+func (f *enforcementObserver) read() (claim, armedAt time.Time, known bool) {
+	if f == nil {
+		// Embedded services have no cloud migration ledger.
+		return time.Time{}, time.Time{}, true
+	}
+	if *f == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	claim, armedAt, known = (*f)()
+	return claim, armedAt, known && claim.IsZero() == armedAt.IsZero()
+}
+
+// StepUpArmed reports the latch even during an outage. Admission still
+// requires MFAAvailable so unknown state cannot be treated as dormant.
+func (s *Service) StepUpArmed() bool {
+	_, armed, _ := s.stepUpObserver.Load().read()
+	return !armed.IsZero()
+}
+
+type mfaArms struct {
+	enforcementClaim, enforcementStart, stepUpClaim time.Time
+}
+
+// Read the later step first. Seeing it armed requires a known, armed
+// predecessor, even if they were polled on opposite sides of a claim.
+func (s *Service) observedArms() (mfaArms, error) {
+	step, _, stepKnown := s.stepUpObserver.Load().read()
+	claim, armed, known := s.enforcement.Load().read()
+	if !stepKnown || !known || (!step.IsZero() && armed.IsZero()) || (!armed.IsZero() && !s.RecordsArmed()) {
+		return mfaArms{}, ErrMFAUnknown
+	}
+	return mfaArms{enforcementClaim: claim, enforcementStart: armed, stepUpClaim: step}, nil
+}
+
+func (s *Service) enforcementState() (time.Time, time.Time, error) {
+	arms, err := s.observedArms()
+	return arms.enforcementClaim, arms.enforcementStart, err
 }
 
 func (s *Service) MFAAvailable() bool {
-	_, _, err := s.enforcementState()
+	_, err := s.observedArms()
 	return err == nil
 }
 
@@ -121,7 +185,7 @@ func (s *Service) StandingAt(ctx context.Context, id Identity, scope mfa.Scope, 
 	if !scope.Valid() {
 		return identity.User{}, mfa.Verdict{}, ErrNotDerivable
 	}
-	u, v, err := s.presentation(ctx, id, scope, mfa.Check)
+	u, v, err := s.presentOperation(ctx, id, scope, mfa.Check, op)
 	if err != nil {
 		return identity.User{}, mfa.Verdict{}, err
 	}

@@ -27,12 +27,18 @@ func platformReplicasWithDeclaration(t *testing.T, declaredEmail string, pats au
 }
 
 type platformTestConfig struct {
+	users     *identity.MemoryStore
+	apiKeys   secrets.ApiKeyStore
 	authOnly  bool
 	providers orgsso.Store
 	evidence  auth.ProvenanceEvidence
 	ring      *interleavedActRing
 	now       func() time.Time
 	sessions  *exchangeSessionStore
+	configure []func(*auth.Config)
+	// factors wraps the shared memory factor store, to inject store
+	// failures under the real auth service.
+	factors func(*mfa.MemoryStore) mfa.Store
 }
 
 func platformTestPods(t *testing.T, declaredEmail string, pats auth.ProofStore, options platformTestConfig) (a, b *Server, admin auth.Identity, demote func()) {
@@ -41,7 +47,10 @@ func platformTestPods(t *testing.T, declaredEmail string, pats auth.ProofStore, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, oauth := identity.NewMemoryStore(), secrets.NewMemoryOAuthStore()
+	users, oauth := options.users, secrets.NewMemoryOAuthStore()
+	if users == nil {
+		users = identity.NewMemoryStore()
+	}
 	sessions := options.sessions
 	if sessions == nil {
 		sessions = &exchangeSessionStore{MemorySessionStore: auth.NewMemorySessionStore()}
@@ -51,14 +60,27 @@ func platformTestPods(t *testing.T, declaredEmail string, pats auth.ProofStore, 
 		hook.ActKeyRing = ring
 		bindings = hook
 	}
-	factors, acts := mfa.NewMemoryStore(), auth.NewMemoryCredentialActs(nil, bindings, 0, 0)
+	memory, acts := mfa.NewMemoryStore(), auth.NewMemoryCredentialActs(nil, bindings, 0, 0)
+	var factors mfa.Store = memory
+	if options.factors != nil {
+		factors = options.factors(memory)
+	}
 	signer := mustSigner(t)
 	pod := func(bootstrapEmail string) *Server {
 		rec, err := auth.NewRecords(factors, ring, acts, auth.Backfill{Sessions: sessions, PATs: pats, Evidence: options.evidence}, mfa.Options{Now: options.now})
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc, err := auth.NewService(auth.Config{OrgSSO: options.providers, BootstrapAdminEmail: bootstrapEmail, Store: users, Sessions: sessions, Signer: signer, SignupMode: auth.SignupOpen, Records: rec, RefreshTTL: time.Hour})
+		cfg := auth.Config{OrgSSO: options.providers, BootstrapAdminEmail: bootstrapEmail, Store: users, Sessions: sessions, Signer: signer, SignupMode: auth.SignupOpen, Records: rec, RefreshTTL: time.Hour,
+			Risk: auth.RiskFunc(func(context.Context, auth.RiskInputs) (mfa.RiskSignals, error) { return 0, nil })}
+		if options.authOnly && options.users != nil {
+			cfg.Mailer = &recordingMailer{}
+			cfg.PublicURL = "https://iterion.example"
+		}
+		for _, apply := range options.configure {
+			apply(&cfg)
+		}
+		svc, err := auth.NewService(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +92,7 @@ func platformTestPods(t *testing.T, declaredEmail string, pats auth.ProofStore, 
 			s.mux.HandleFunc("GET /api/runs", s.handleListRuns)
 			return s
 		}
-		return New(Config{AuthService: svc, AuthSigner: signer, OAuthForfait: oauth, Sealer: ring, WorkDir: t.TempDir(), SkipProjectRegistration: true}, iterlog.New(iterlog.LevelError, nil))
+		return New(Config{AuthService: svc, AuthSigner: signer, ApiKeys: options.apiKeys, OAuthForfait: oauth, Sealer: ring, WorkDir: t.TempDir(), SkipProjectRegistration: true}, iterlog.New(iterlog.LevelError, nil))
 	}
 	a, b = pod(""), pod(declaredEmail)
 	ctx := t.Context()
@@ -110,6 +132,7 @@ func TestPlatformRefreshBoundary(t *testing.T) {
 			}
 			const kind = secrets.OAuthKindCodex
 			const user = secrets.PlatformOwnerKey
+			slot := oauthSlot{user, kind, 0}
 			rec := secrets.OAuthRecord{ID: secrets.OAuthRecordID(user, kind, 0), Kind: kind, UserID: user, SealedPayload: []byte("synthetic")}
 			if err = a.oauthStore.Upsert(ctx, rec); err != nil {
 				t.Fatal(err)
@@ -148,7 +171,7 @@ func TestPlatformRefreshBoundary(t *testing.T) {
 						t.Fatal(err)
 					}
 					w := httptest.NewRecorder()
-					b.refreshPlatformConnection(w, req.WithContext(other), rec, once)
+					b.refreshOAuthConnection(w, req.WithContext(other), slot, once)
 					if w.Code != http.StatusConflict {
 						t.Fatalf("concurrent renewal status %d", w.Code)
 					}
@@ -157,7 +180,7 @@ func TestPlatformRefreshBoundary(t *testing.T) {
 				return nil
 			}
 			response := httptest.NewRecorder()
-			a.refreshPlatformConnection(response, req, rec, exchange)
+			a.refreshOAuthConnection(response, req, slot, exchange)
 			got, err := b.oauthStore.GetByID(ctx, rec.ID)
 			if scenario == "delete" {
 				if !errors.Is(err, secrets.ErrOAuthNotFound) || response.Code < 400 {
@@ -193,7 +216,7 @@ func TestPlatformRefreshBoundary(t *testing.T) {
 			}
 			if scenario == "replay" || scenario == "lost" {
 				w := httptest.NewRecorder()
-				b.refreshPlatformConnection(w, req, got, once)
+				b.refreshOAuthConnection(w, req, slot, once)
 				if w.Code != http.StatusAccepted {
 					t.Fatalf("replayed intent status %d", w.Code)
 				}

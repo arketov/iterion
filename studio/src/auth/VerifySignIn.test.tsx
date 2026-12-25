@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useSyncExternalStore } from "react";
+import { recordSessionIdentity } from "@/api/signOutMachine";
 import { ApiError } from "@/api/auth";
 import { expectNoViolationsStrict, setupMatchMedia } from "@/__tests__/a11y/axeHelpers";
 import { continueChallenge, consumeStudioChallenge, currentSignIn, forgetSignIn, subscribeSignIn, safeDestination } from "./signInAttempt";
@@ -9,12 +10,13 @@ import { consumeProofReturn, freshLoginURL } from "./freshProof";
 import VerifySignIn from "./VerifySignIn";
 
 const deps = vi.hoisted(() => ({
-  send: vi.fn(), signIn: vi.fn(), signedOut: vi.fn(), navigate: vi.fn(),
+  adopt: vi.fn(), send: vi.fn(), signIn: vi.fn(), signedOut: vi.fn(), navigate: vi.fn(),
 }));
 
 vi.mock("@/api/auth", async (original) => ({ ...await original<object>(), sendAuth: deps.send }));
 vi.mock("./AuthContext", () => ({
-  useAuth: () => ({ completeSignIn: deps.signIn, credentialSignedOut: deps.signedOut }),
+  useAuth: () => ({ completeSignIn: deps.signIn, credentialSignedOut: deps.signedOut,
+    user: { id: "owner" }, sessionLineage: "first", adoptStepUp: deps.adopt }),
 }));
 vi.mock("wouter", () => ({ useLocation: () => ["/login", deps.navigate] }));
 setupMatchMedia();
@@ -22,6 +24,7 @@ afterEach(() => {
   cleanup();
   forgetSignIn();
   sessionStorage.clear();
+  vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.resetAllMocks();
@@ -180,4 +183,97 @@ it.each([
   expect(JSON.stringify(sessionStorage)).not.toContain("discard");
   expect(consumeProofReturn("actor", destination.search)).toEqual(expected);
   expect(consumeProofReturn("actor", destination.search)).toBeNull();
+});
+
+it.each(["owner", "other"])("continues a linked step-up only in its original tab for %s", async actor => {
+  const login = new URL(freshLoginURL(actor, "/studio/admin/users"), location.origin);
+  const next = login.searchParams.get("next");
+  const script = document.createElement("script");
+  script.id = "iterion-sign-in";
+  script.type = "application/json";
+  script.textContent = JSON.stringify({ challenge: prompt(), next, step_up: {
+    act_id: "a".repeat(32), category: "account_security", scope: { kind: "account" }, proof_kind: "held",
+    maximum_age_seconds: 900, minimum: "aal2",
+  } });
+  document.head.append(script);
+  consumeStudioChallenge();
+  recordSessionIdentity({ account: "owner", lineage: "first" });
+  deps.adopt.mockResolvedValue(true);
+  const verify = vi.fn(async (path: string, init: RequestInit) => {
+    expect(path).toBe("/api/me/mfa/step-up/verify");
+    const id = new Headers(init.headers).get("Idempotency-Key");
+    return Response.json({ act_id: id, user: { id: "owner" }, session_lineage: "second" });
+  });
+  vi.stubGlobal("fetch", verify);
+  render(<Gate />);
+  submit("Authenticator code", "fixture");
+  if (actor === "owner") {
+    await waitFor(() => expect(deps.navigate).toHaveBeenCalledWith(next, { replace: true }));
+    expect(deps.adopt).toHaveBeenCalledOnce();
+    expect(verify).toHaveBeenCalledOnce();
+    expect(consumeProofReturn(actor, new URL(next ?? "", location.origin).search)).toBe("/studio/admin/users");
+  } else {
+    await screen.findByText(/Verification not confirmed/);
+    expect(verify).not.toHaveBeenCalled();
+    expect(deps.adopt).not.toHaveBeenCalled();
+    expect(deps.navigate).not.toHaveBeenCalled();
+  }
+  expect(deps.send).not.toHaveBeenCalled();
+  expect(deps.signIn).not.toHaveBeenCalled();
+});
+
+it("emails a code for a sign-in challenge, keeps it past the first expiry and answers with it", async () => {
+  vi.useFakeTimers();
+  continueChallenge(required("email_otp"), "/studio");
+  const mail = vi.fn(async (_path: string, _init: RequestInit) =>
+    Response.json({ expires_at: new Date(Date.now() + 600_000).toISOString() }, { status: 202 }));
+  vi.stubGlobal("fetch", mail);
+  deps.send.mockResolvedValueOnce({ user: { id: "owner" } });
+  render(<Gate />);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send code" })); });
+  expect(mail).toHaveBeenCalledOnce();
+  expect(mail.mock.calls[0]![0]).toBe("/api/auth/mfa/email-otp");
+  expect(JSON.parse(mail.mock.calls[0]![1].body as string)).toEqual({ ticket: "one" });
+  act(() => vi.advanceTimersByTime(61_000));
+  expect(currentSignIn()?.prompt).not.toBeNull();
+  fireEvent.change(screen.getByLabelText("Emailed code"), { target: { value: "12345678" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Verify" })); });
+  expect(JSON.parse(sent(0).body)).toEqual({ ticket: "one", method: "email_otp", factor_id: "first", code: "12345678" });
+  expect(deps.signIn).toHaveBeenCalledOnce();
+});
+
+it("keeps the challenge open when the last recovery code cannot complete it", async () => {
+  continueChallenge(required("recovery"), "/studio");
+  deps.send.mockRejectedValueOnce(new ApiError("refused", 409, { error_code: "mfa_last_code_cannot_continue" }));
+  render(<Gate />);
+  submit("One-time recovery code", "last-code");
+  await screen.findByText("Your last recovery code cannot complete this sign-in and was not used. Choose another method.");
+  expect(currentSignIn()?.prompt).not.toBeNull();
+  expect(deps.signIn).not.toHaveBeenCalled();
+});
+
+it("keeps a step-up open when the last recovery code cannot complete it", async () => {
+  const login = new URL(freshLoginURL("owner", "/studio/admin/users"), location.origin);
+  const script = document.createElement("script");
+  script.id = "iterion-sign-in";
+  script.type = "application/json";
+  script.textContent = JSON.stringify({ challenge: prompt("recovery"), next: login.searchParams.get("next"), step_up: {
+    act_id: "a".repeat(32), category: "account_security", scope: { kind: "account" }, proof_kind: "held",
+    maximum_age_seconds: 900, minimum: "aal2",
+  } });
+  document.head.append(script);
+  consumeStudioChallenge();
+  recordSessionIdentity({ account: "owner", lineage: "first" });
+  const verify = vi.fn(async (_path: string, init: RequestInit) => {
+    const id = new Headers(init.headers).get("Idempotency-Key") ?? "";
+    return Response.json({ act_id: id, error_code: "mfa_last_code_cannot_continue" }, { status: 409, headers: { "Idempotency-Key": id } });
+  });
+  vi.stubGlobal("fetch", verify);
+  render(<Gate />);
+  submit("One-time recovery code", "last-code");
+  await screen.findByText("Your last recovery code cannot complete this verification and was not used. Choose another method.");
+  expect(verify).toHaveBeenCalledOnce();
+  expect(currentSignIn()?.prompt).not.toBeNull();
+  expect(deps.adopt).not.toHaveBeenCalled();
+  expect(deps.navigate).not.toHaveBeenCalled();
 });
