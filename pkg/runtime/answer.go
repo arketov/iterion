@@ -114,21 +114,22 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 	}
 	settings := a.settings
 	req := model.AnswerRequest{
-		RunID:         rs.runID,
-		Node:          node,
-		BranchID:      a.branchID,
-		Iteration:     a.iteration,
-		IterationPath: a.iterationPath,
-		ChainDepth:    depth,
-		Questions:     questions,
-		Mode:          nodeInteraction(node),
-		Level:         settings.Context,
-		Task:          task,
-		Session:       session,
+		RunID:          rs.runID,
+		Node:           node,
+		BranchID:       a.branchID,
+		Iteration:      a.iteration,
+		IterationPath:  a.iterationPath,
+		ChainDepth:     depth,
+		Questions:      questions,
+		Mode:           nodeInteraction(node),
+		Level:          settings.Context,
+		DegradedReason: e.answererDegradation(settings.Context, session.Backend),
+		Task:           task,
+		Session:        session,
 	}
 	if human, ok := node.(*ir.HumanNode); ok {
 		req.Model, req.FallbackModel, req.SystemPrompt = human.Model, human.InteractionModel, human.SystemPrompt
-		if settings.Context == ir.InteractionContextDigest {
+		if req.RunsDigest() {
 			text := e.humanInstructions(human.ID, questions, rs)
 			a.instructions, req.Task.Instructions = &text, text
 		}
@@ -136,10 +137,13 @@ func (e *Engine) answerQuestion(ctx context.Context, rs *runState, answerer mode
 		fields := interactionFields(node)
 		req.Model, req.FallbackModel, req.SystemPrompt = fields.InteractionModel, servingModel, fields.InteractionPrompt
 	}
-	// The ceilings bound the answerer that works on its own; the direct call
-	// of the other levels has none.
+	// The ceilings bound the level agent on every rung of its ladder; the
+	// other levels have none.
 	if settings.Context == ir.InteractionContextAgent {
 		req.MaxCostUSD, req.Timeout = settings.MaxCostUSD, settings.Timeout
+	}
+	if req.DegradedReason != "" {
+		e.reportDegraded(rs, a, session.Backend, req.DegradedReason)
 	}
 
 	a.requestedAt = e.answererNow()

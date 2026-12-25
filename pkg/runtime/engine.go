@@ -177,7 +177,10 @@ type Engine struct {
 	// answererClock times the auto-answer records; nil is the wall clock.
 	answererClock func() time.Time
 	// answererTimer enforces interaction_timeout; nil is the process timer.
-	answererTimer           AnswererTimer
+	answererTimer AnswererTimer
+	// answererOffered, set by tests, stands in for the capability registry's
+	// interaction-answerer-agent cells; nil reads the registry.
+	answererOffered         func(backend string) bool
 	terminationWriteTimeout time.Duration
 	resourceScope           *runResourceScope
 	workflow                *ir.Workflow

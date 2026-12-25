@@ -9,6 +9,7 @@ import (
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/dsl/ir"
+	"github.com/arketov/iterion/pkg/store"
 )
 
 // The level digest: the one call of the level none, with the asking node's task
@@ -82,6 +83,11 @@ func (e *ClawExecutor) newAnswerDigest(ctx context.Context, req AnswerRequest) *
 	}
 	d.taskBlock = taskBlock(e.taskTag("system", req.Task.System), e.taskTag("user", req.Task.User))
 	d.hasHistory = true
+	// The rung below agent without tools has no history of the node either:
+	// it is not read, and the message says it is unavailable.
+	if req.DegradedReason == store.DegradedBackendUnsupported {
+		return d
+	}
 	history, available := e.questionHistory(req.Session)
 	d.available = available
 	for _, message := range history {

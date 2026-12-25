@@ -29,8 +29,29 @@ var eventLines = map[store.EventType]eventLine{
 		channelCase, _ := data["channel_case"].(string)
 		return delegate.AskChannelUnavailableLine(prefix, backend, delegate.AskChannelCase(channelCase))
 	}},
-	store.EventInteractionAutoAnswered:  {level: iterlog.LevelInfo, icon: "🤖 ", text: autoAnsweredLine},
-	store.EventInteractionLimitExceeded: {level: iterlog.LevelWarn, icon: "⚠️ ", text: limitExceededLine},
+	store.EventInteractionAutoAnswered:    {level: iterlog.LevelInfo, icon: "🤖 ", text: autoAnsweredLine},
+	store.EventInteractionContextDegraded: {level: iterlog.LevelWarn, icon: "⚠️ ", text: contextDegradedLine},
+	store.EventInteractionLimitExceeded:   {level: iterlog.LevelWarn, icon: "⚠️ ", text: limitExceededLine},
+}
+
+// contextDegradedLine names the node, the level the answerer was lowered from,
+// why, and the backend when the node has one.
+func contextDegradedLine(prefix string, data map[string]any) string {
+	line := "Answerer context degraded: " + prefix
+	if level, ok := data["context_level"].(string); ok && level != "" {
+		line += ": " + level + " → digest"
+	}
+	var details []string
+	if reason, ok := data["degraded_reason"].(string); ok && reason != "" {
+		details = append(details, "reason "+reason)
+	}
+	if backend, ok := data["backend"].(string); ok && backend != "" {
+		details = append(details, "backend "+backend)
+	}
+	if len(details) > 0 {
+		line += " (" + strings.Join(details, ", ") + ")"
+	}
+	return line
 }
 
 // limitExceededLine names the node, the ceiling and what follows.

@@ -77,6 +77,12 @@ type AnswerRequest struct {
 	OnCall func(AnswerCall)
 }
 
+// RunsDigest reports that the request is answered by the call of the level
+// digest: at that level, and below agent on a backend that does not serve it.
+func (r AnswerRequest) RunsDigest() bool {
+	return r.Level == ir.InteractionContextDigest || r.DegradedReason == store.DegradedBackendUnsupported
+}
+
 // AnswerSession refers to the conversation the question was asked from.
 type AnswerSession struct {
 	Backend          string
@@ -156,10 +162,10 @@ func (e *ClawExecutor) Answer(ctx context.Context, req AnswerRequest) AnswerResu
 			req.OnCall(call)
 		})
 	}
-	// Every level is answered by the direct call; digest adds the node's task
-	// and history to it, and agent has no strategy of its own.
+	// Every level is answered by the direct call; the digest adds the node's
+	// task and history to it, and agent has no strategy of its own.
 	var digest *answerDigest
-	if req.Level == ir.InteractionContextDigest {
+	if req.RunsDigest() {
 		digest = e.newAnswerDigest(ctx, req)
 		ctx = context.WithValue(ctx, answerDigestKey{}, digest)
 	}

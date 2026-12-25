@@ -41,6 +41,11 @@ const (
 	AutoMemory             = "auto-memory"
 	AutoMemoryPrompt       = "auto-memory-prompt"
 
+	// InteractionAnswererAgent is "does the answerer at interaction_context:
+	// agent run on this backend". A backend that does not offer it gets the
+	// digest without tools, never a failed node.
+	InteractionAnswererAgent = "interaction-answerer-agent"
+
 	// Codemode is "does a node on this backend get the codemode tool"
 	// (ADR-165): the one extra tool whose input is a program, run in a
 	// confined child that holds no credential and can only call the node's
