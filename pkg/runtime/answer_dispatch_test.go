@@ -64,15 +64,21 @@ func newBackendRig(t *testing.T, bot, backend string) *answerRig {
 	return r
 }
 
-// runIn runs the rig's bot, its executor marked as sandboxed when asked.
-func (r *answerRig) runIn(sandboxed bool) error {
-	r.t.Helper()
+// engineIn builds the rig's engine, its executor marked as sandboxed when
+// asked.
+func (r *answerRig) engineIn(sandboxed bool) *runtime.Engine {
 	if !sandboxed {
-		return r.run()
+		return r.Engine()
 	}
 	ex := r.Executor()
 	ex.SetSandbox(askChannelSandbox{})
-	return r.EngineWith(pinnedSandboxExecutor{ex}).Run(context.Background(), "run", nil)
+	return r.EngineWith(pinnedSandboxExecutor{ex})
+}
+
+// runIn runs the rig's bot under engineIn.
+func (r *answerRig) runIn(sandboxed bool) error {
+	r.t.Helper()
+	return r.engineIn(sandboxed).Run(context.Background(), "run", nil)
 }
 
 func (r *answerRig) userMessage() string {
@@ -260,39 +266,49 @@ func TestAnswererDispatch_DigestOnClaudeCodeIsMarkedUnavailableWithoutAWarning(t
 // The answerer starts no CLI and reads or writes no session file: the node runs
 // as often, and on the same session, as when a person answers.
 func TestAnswererDispatch_ClaudeCodeSessionIsLeftAlone(t *testing.T) {
-	sessions := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", sessions)
-	marker := filepath.Join(sessions, "projects", "node", "sess-node.jsonl")
-	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, []byte("the node's own turns\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := filesUnder(t, sessions)
+	for _, sandboxed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sandboxed=%v", sandboxed), func(t *testing.T) {
+			sessions := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", sessions)
+			marker := filepath.Join(sessions, "projects", "node", "sess-node.jsonl")
+			if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(marker, []byte("the node's own turns\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := filesUnder(t, sessions)
 
-	person := newBackendRig(t, onClaudeCode(agentBot([]string{"interaction: human"})), "claude_code")
-	if err := person.run(); !errors.Is(err, runtime.ErrRunPaused) {
-		t.Fatalf("run = %v, want a pause", err)
-	}
-	if err := person.Engine().Resume(context.Background(), "run", map[string]any{delegate.AskUserQuestionKey: "postgres"}); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
-	answerer := newBackendRig(t, onClaudeCode(agentBot(levelAgent)), "claude_code")
-	if err := answerer.run(); err != nil {
-		t.Fatal(err)
-	}
+			person := newBackendRig(t, onClaudeCode(agentBot([]string{"interaction: human"})), "claude_code")
+			if err := person.runIn(sandboxed); !errors.Is(err, runtime.ErrRunPaused) {
+				t.Fatalf("run = %v, want a pause", err)
+			}
+			answers := map[string]any{delegate.AskUserQuestionKey: "postgres"}
+			if err := person.engineIn(sandboxed).Resume(context.Background(), "run", answers); err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+			answerer := newBackendRig(t, onClaudeCode(agentBot(levelAgent)), "claude_code")
+			if err := answerer.runIn(sandboxed); err != nil {
+				t.Fatal(err)
+			}
 
-	asked, without := answerer.Backend.Tasks(), person.Backend.Tasks()
-	if len(asked) != 2 || len(without) != 2 {
-		t.Fatalf("executions = %d with the answerer, %d without, want 2 and 2", len(asked), len(without))
-	}
-	if asked[1].SessionID != without[1].SessionID || asked[1].ForkSession != without[1].ForkSession {
-		t.Errorf("continuation session = %q fork=%v, without the answerer %q fork=%v",
-			asked[1].SessionID, asked[1].ForkSession, without[1].SessionID, without[1].ForkSession)
-	}
-	if after := filesUnder(t, sessions); !maps.Equal(before, after) {
-		t.Errorf("session directory changed: %v, was %v", after, before)
+			asked, without := answerer.Backend.Tasks(), person.Backend.Tasks()
+			if len(asked) != 2 || len(without) != 2 {
+				t.Fatalf("executions = %d with the answerer, %d without, want 2 and 2", len(asked), len(without))
+			}
+			for _, task := range append(slices.Clone(asked), without...) {
+				if (task.Sandbox != nil) != sandboxed {
+					t.Errorf("task sandboxed = %v, want %v", task.Sandbox != nil, sandboxed)
+				}
+			}
+			if asked[1].SessionID != without[1].SessionID || asked[1].ForkSession != without[1].ForkSession {
+				t.Errorf("continuation session = %q fork=%v, without the answerer %q fork=%v",
+					asked[1].SessionID, asked[1].ForkSession, without[1].SessionID, without[1].ForkSession)
+			}
+			if after := filesUnder(t, sessions); !maps.Equal(before, after) {
+				t.Errorf("session directory changed: %v, was %v", after, before)
+			}
+		})
 	}
 }
 
