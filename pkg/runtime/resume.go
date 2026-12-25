@@ -1514,7 +1514,7 @@ func (e *Engine) resumeFromPauseWithHostInputs(ctx context.Context, r *store.Run
 			}
 			rs.retrySessionCosts[humanNodeID] = readings
 		}
-		loopErr := e.reInvokeBackend(resumeCtx, rs, humanNodeID, node, ni, answers, 0, exactClaim)
+		loopErr := e.reInvokeBackend(resumeCtx, rs, humanNodeID, node, ni, answers, 0 /* a person answered: a new chain */, exactClaim)
 		e.evictRunSessions(runID, loopErr)
 		// A delegate-pause resume drives the rest of the graph to a terminal
 		// node here, so it needs the SAME worktree finalization the normal
@@ -3722,9 +3722,10 @@ var errInteractionHandledInline = errors.New("interaction handled inline")
 //   - InteractionLLMOrHuman: the answerer answers or hands over to a person
 //
 // depth tracks the number of consecutive auto-respond cycles for the
-// current node. External callers pass 0; the recursive callsite in
-// reInvokeBackend forwards depth+1. The node's interaction_max_depth bounds
-// it, so that a backend that keeps re-asking does not run on to the budget.
+// current node: 0 on the visit's first question and again after a person's
+// answer, one more after each auto-answer (reInvokeBackend's nextDepth). The
+// node's interaction_max_depth bounds it, so that a backend that keeps
+// re-asking does not run on to the budget.
 func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
 	if ceiling := e.workflow.AnswererSettings(node).MaxDepth; ceiling > 0 && depth > ceiling {
 		return e.refuseBeyondDepth(rs, node, ni, depth, ceiling)
@@ -3772,7 +3773,7 @@ func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeI
 // framing; arbitrary `_interaction_questions` maps need the same continuity,
 // otherwise their answers exist in the checkpoint/input but are invisible to
 // a prompt that did not explicitly reference the model-chosen field names.
-func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, answers map[string]any, depth int, claim *store.ToolApprovalClaim) error {
+func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, answers map[string]any, nextDepth int, claim *store.ToolApprovalClaim) error {
 	run := rs.delegateHandoffRun
 	pending := run != nil && run.ResumePauseHandoff != nil
 
@@ -3973,10 +3974,10 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 		if errors.Is(err, ErrResumeSuperseded) {
 			return err
 		}
-		// Check for another interaction request (recursive). depth+1
-		// so the interaction_max_depth ceiling in handleNeedsInteraction
-		// fires before a runaway LLM chains escalations to budget
-		// exhaustion.
+		// Check for another interaction request (recursive). nextDepth
+		// counts the answers of the chain, so that the
+		// interaction_max_depth ceiling in handleNeedsInteraction fires
+		// before a runaway LLM chains escalations to budget exhaustion.
 		var needsInput *model.ErrNeedsInteraction
 		if errors.As(err, &needsInput) {
 			// Still not booked: the call parks again and the NEXT
@@ -3985,7 +3986,7 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 			if claim != nil {
 				return e.pauseForBackendInteraction(rs, nodeID, needsInput, claim)
 			}
-			return e.handleNeedsInteraction(ctx, rs, nodeID, node, needsInput, depth+1)
+			return e.handleNeedsInteraction(ctx, rs, nodeID, node, needsInput, nextDepth)
 		}
 		// Terminal, and the end of the chain the main loop's interaction exit
 		// defers to: the call that raised ErrNeedsInteraction was deliberately

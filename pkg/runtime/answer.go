@@ -332,7 +332,7 @@ func (e *Engine) answerMidStepQuestion(ctx context.Context, rs *runState, nodeID
 	if err := e.journalAutoAnswer(rs, a, answers); err != nil {
 		return e.failAnswerNotSaved(ctx, rs, nodeID, err)
 	}
-	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, result.Answers, depth, nil)
+	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, result.Answers, depth+1, nil)
 }
 
 // withoutReservedKeys is m without the engine's `_` namespace.

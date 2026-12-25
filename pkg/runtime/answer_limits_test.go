@@ -879,3 +879,38 @@ func TestAnswerer_ResumesRunsParkedBefore(t *testing.T) {
 		}
 	})
 }
+
+// A person's answer to the question the depth ceiling handed over starts the
+// chain again: the next question is at depth 0, and the ceiling counts anew.
+func TestInteractionMaxDepth_APersonsAnswerStartsANewChain(t *testing.T) {
+	r := newAnswerRig(t, agentBot(agentMode("llm_or_human", "interaction_max_depth: 1")))
+	// Every question differs, so no two share a key.
+	r.Backend.Script = func(n int, _ delegate.Task) (delegate.Result, error) {
+		return answererstand.Ask(map[string]any{delegate.AskUserQuestionKey: fmt.Sprintf("question %d?", n)}), nil
+	}
+	depths := func(typ store.EventType) []float64 {
+		var out []float64
+		for _, ev := range r.events(typ) {
+			depth, _ := ev.Data["chain_depth"].(float64)
+			out = append(out, depth)
+		}
+		return out
+	}
+	if err := r.run(); !errors.Is(err, runtime.ErrRunPaused) {
+		t.Fatalf("run = %v, want a pause", err)
+	}
+	if got := depths(store.EventInteractionAutoAnswered); !slices.Equal(got, []float64{0, 1}) {
+		t.Fatalf("auto-answer depths = %v", got)
+	}
+
+	err := r.Engine().Resume(context.Background(), "run", map[string]any{delegate.AskUserQuestionKey: "postgres"})
+	if !errors.Is(err, runtime.ErrRunPaused) {
+		t.Fatalf("resume = %v, want the second chain's pause", err)
+	}
+	if got := depths(store.EventInteractionAutoAnswered); !slices.Equal(got, []float64{0, 1, 0, 1}) {
+		t.Errorf("auto-answer depths = %v, want a chain from 0 after the person's answer", got)
+	}
+	if got := depths(store.EventInteractionLimitExceeded); !slices.Equal(got, []float64{2, 2}) {
+		t.Errorf("refused depths = %v", got)
+	}
+}
