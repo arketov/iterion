@@ -340,6 +340,15 @@ The engine journals every question the answerer takes:
 - `interaction_context_degraded`, `interaction_limit_exceeded` and
   `ask_channel_unavailable` each have an event and a console line.
 
+An auto-answer is kept before the node uses it: first in the checkpoint, then
+in the record, then in the event. A resume, a retry or another replica that
+re-runs the node and meets the same question takes the kept answer — no
+answerer call, no spend — and writes a missing record or event, so one question
+has one record and one event. If the store refuses one of these writes, or the
+record cannot be looked up, the node fails with
+`interaction answer was not saved`; it never pauses, and `iterion resume` runs
+it again ([what the checkpoint preserves](resume.md#what-the-checkpoint-preserves)).
+
 The fields are listed in [persisted formats](persisted-formats.md#interactions),
 and `iterion inspect --run-id <id> --events` shows the events. The studio's
 event log lists them by type and node, and a question handed to a person is

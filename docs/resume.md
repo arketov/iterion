@@ -508,9 +508,11 @@ Current checkpoints include:
 `interaction: llm` and `llm_or_human`, a resume — or another replica — that
 re-runs the node and meets the same question gets the saved answer, without
 calling or paying the [answerer](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)
-again. A stop between the answer and that save calls it again. The saved
-answers are not masked, like node outputs, and leave the checkpoint when the
-node completes. A replica of an older version ignores the field and drops it
+again, and a record or event the stop cut short is written then, once. A stop
+between the answer and that save calls the answerer again. The saved answers
+are not masked, like node outputs, and leave the checkpoint when the node
+completes. A rewind that replays the node drops them, so the answerer is asked
+afresh. A replica of an older version ignores the field and drops it
 when it rewrites the checkpoint, so the answerer is then called again.
 
 Budget accounting therefore **does not reset on resume**. Legacy checkpoints

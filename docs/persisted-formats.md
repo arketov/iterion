@@ -312,17 +312,22 @@ takes the answer from the checkpoint instead of asking — and paying — again.
 node inside a parallel branch keeps its elements on that branch's entry
 (`parallel.branches.<id>.auto_answers`). There is at most one element per
 `question_key`; `node_id` is the node that asked; `answers` is the map as the
-answerer returned it, without the reserved `_` keys, and is **not masked** (like
-the node outputs beside it). The attempt fields (`answerer_model`,
+answerer returned it — on a `human` node, the validated node output — without
+the reserved `_` keys, and is **not masked** (like the node outputs beside it).
+The attempt fields (`answerer_model`,
 `answer_cost_usd`, `context_level`, `degraded_reason`, `history_truncated`,
 `history_unavailable`) have the names, types and values of the
 [interaction record](#answerer-fields-auto-answers-and-escalations). An element
 holds no question text, chain depth, session reference or error message. It
 lives until its node completes: a node failure or a pause keeps it, a rewind
 drops the elements of the nodes it replays (and the whole `parallel` block), and
-a fork starts without any. The field is additive: it is never written empty, a
-checkpoint without it reads as none, and an older replica ignores it (and drops
-it when it rewrites the checkpoint, which costs one more answerer call).
+a fork starts without any. A node that completed on such answers leaves the
+checkpoint anchored on it, carry included, until its successor is chosen; the
+checkpoint then moves to the successor without it. A node run again from its
+pause adds its elements to the pause's checkpoint, which otherwise stays as it
+was. The field is additive: it is never written empty, a checkpoint without it
+reads as none, and an older replica ignores it (and drops it when it rewrites
+the checkpoint, which costs one more answerer call).
 
 `node_sessions` keys default to the node id. A `session: persist` node may
 declare `session_slot: <name>` so serial nodes share one durable conversation;
