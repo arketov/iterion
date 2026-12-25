@@ -3,7 +3,6 @@
 # The list only shrinks: delete the function, then its line (task deadcode:prune).
 # A new dead function is never added here.
 github.com/arketov/iterion/internal/clawfold	RewriteFile
-github.com/arketov/iterion/pkg/backend/cost	EstimateUSDWithKnown
 github.com/arketov/iterion/pkg/backend/credroute	Carries
 github.com/arketov/iterion/pkg/backend/model	SlashCommandMaxBytes
 github.com/arketov/iterion/pkg/backend/tool	HostCapabilitiesFrom

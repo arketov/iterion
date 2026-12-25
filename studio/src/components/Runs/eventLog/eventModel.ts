@@ -1,4 +1,5 @@
 import type { RunEvent } from "@/api/runs";
+import { formatCredentialFingerprint } from "@/lib/format";
 
 // Per-event-type accent styles for the row badge. Keys mirror the
 // runtime event taxonomy emitted into events.jsonl.
@@ -132,12 +133,22 @@ export function previewData(data: Record<string, unknown> | undefined): string {
     "error",
     "input_tokens",
     "output_tokens",
+    // Credential provenance stamped by credroute.PutEventKeys: which slot
+    // paid for the step and its audit fingerprint (never the secret itself).
+    "credential_channel",
+    "credential_slot",
+    "credential_fingerprint",
   ];
   const parts: string[] = [];
   for (const k of interesting) {
     if (data[k] === undefined) continue;
-    const text = k === "attempt" && isPlainObject(data[k]) ? formatAttempt(data[k]) : formatValue(data[k]);
-    parts.push(`${k}=${text}`);
+    const value =
+      k === "attempt" && isPlainObject(data[k])
+        ? formatAttempt(data[k])
+        : k === "credential_fingerprint" && typeof data[k] === "string"
+          ? formatCredentialFingerprint(data[k], 8)
+          : formatValue(data[k]);
+    parts.push(`${k}=${value}`);
   }
   return parts.join(" ");
 }

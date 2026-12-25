@@ -28,6 +28,11 @@ func (s *Service) challengeAccount(ctx context.Context, b mfa.Binding) (identity
 		return identity.User{}, mfa.Account{}, ErrSessionRevoked
 	}
 	u, a, err := s.facts(ctx, identity.User{ID: b.UserID})
+	if errors.Is(err, identity.ErrNotFound) {
+		// facts reads an erased account as absent: the account the
+		// challenge names may no longer sign in.
+		return identity.User{}, mfa.Account{}, ErrAccountErased
+	}
 	if err != nil {
 		return identity.User{}, mfa.Account{}, err
 	}
@@ -40,9 +45,27 @@ type signInAnswer struct {
 	original      identity.User
 	result        LoginResult
 	next          *ChallengeError
+	actor         *Identity
+	stepNext      *StepContinuation
+	// verified are the proofs the committing evaluation counted for the
+	// session it published: every answer the ticket verified, then this one.
+	verified []mfa.Proof
 }
 
 func (s *Service) VerifySecondFactor(ctx context.Context, ticket string, kind mfa.Kind, factorID, code, ua, ip string) (LoginResult, error) {
+	return s.verifyAnswer(ctx, nil, ticket, kind, factorID, code, ua, ip)
+}
+
+func (s *Service) readAnswer(ctx context.Context, actor *Identity, b mfa.Binding) (identity.User, mfa.Account, mfa.Request, error) {
+	if actor != nil {
+		u, r, err := s.stepSnapshot(ctx, *actor, b)
+		return u, r.Account, r, err
+	}
+	u, a, err := s.challengeAccount(ctx, b)
+	return u, a, mfa.Request{}, err
+}
+
+func (s *Service) verifyAnswer(ctx context.Context, actor *Identity, ticket string, kind mfa.Kind, factorID, code, ua, ip string) (LoginResult, error) {
 	if s.records == nil || code == "" {
 		return LoginResult{}, mfa.ErrExpiredChallenge
 	}
@@ -51,7 +74,7 @@ func (s *Service) VerifySecondFactor(ctx context.Context, ticket string, kind mf
 	if ActID(ctx) != "" && (errors.Is(err, mfa.ErrExpiredChallenge) || err == nil && kind == mfa.KindRecovery) {
 		// A second, still-valid ticket might name the same batch. Check an
 		// existing id before the absence of the consumed batch masks a mismatch.
-		result, receiptErr := s.replayFinalCode(ctx, ticket, kind, factorID)
+		result, receiptErr := s.replayFinalCode(ctx, actor, ticket, kind, factorID)
 		if receiptErr != nil || result.Replayed {
 			return result, receiptErr
 		}
@@ -59,12 +82,13 @@ func (s *Service) VerifySecondFactor(ctx context.Context, ticket string, kind mf
 	if err != nil {
 		return LoginResult{}, err
 	}
-	u, a, err := s.challengeAccount(ctx, b)
+	u, a, _, err := s.readAnswer(ctx, actor, b)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	answer := signInAnswer{original: u, userAgent: ua, ip: ip}
-	if kind == mfa.KindPassword {
+	answer := signInAnswer{original: u, actor: actor, userAgent: ua, ip: ip}
+	switch kind {
+	case mfa.KindPassword:
 		answer.proof, err = factors.PreparePassword(ctx, ticket, factorID, func(bound mfa.Binding, choice mfa.Choice) (mfa.Proof, error) {
 			c, err := findCredential(a, choice.ID)
 			if err != nil || c.Version != choice.Version || c.Method != mfa.KindPassword || c.Unusable || !reflect.DeepEqual(bound, b) {
@@ -81,7 +105,12 @@ func (s *Service) VerifySecondFactor(ctx context.Context, ticket string, kind mf
 			}
 			return c.Proof(s.now().UTC().Truncate(time.Millisecond)), nil
 		})
-	} else {
+	case mfa.KindEmailOTP:
+		// Checked against the mailbox this read sees: an absent one still
+		// spends the attempt and refuses the answer.
+		box, _ := mailboxOf(u, a)
+		answer.proof, err = factors.PrepareMailedCode(ctx, ticket, factorID, code, box)
+	default:
 		answer.proof, err = factors.PrepareVerify(ctx, ticket, kind, factorID, code)
 	}
 	if err != nil {
@@ -138,7 +167,7 @@ func (s *Service) FinishLinkAnswer(ctx context.Context, pending oidc.LinkAnswer,
 		if err != nil || c.Provider != ext.Provider || c.Unusable {
 			return mfa.Proof{}, mfa.ErrExpiredChallenge
 		}
-		return c.Proof(s.now().UTC().Truncate(time.Millisecond)), nil
+		return verifiedLinkProof(c, ext, s.now())
 	})
 	if err != nil {
 		return LoginResult{}, err
@@ -155,21 +184,46 @@ func (s *Service) finishAnswer(ctx context.Context, answer signInAnswer) (LoginR
 	if err != nil {
 		return LoginResult{}, err
 	}
+	if answer.stepNext != nil {
+		return LoginResult{}, answer.stepNext
+	}
 	if answer.next != nil {
 		return LoginResult{}, answer.next
+	}
+	if answer.proof != nil {
+		s.settleCloneWarning(ctx, answer.result.Restricted, answer.verified, answer.proof.Binding().UserID)
 	}
 	return answer.result, nil
 }
 
-func finalCodeBinding(userID, ticket string, kind mfa.Kind, factorID string) actBinding {
-	return actBinding{actor: userID, target: userID, kind: "mfa.consume_last_code", inputs: []string{mfa.ChallengeID(ticket), string(kind), factorID}}
+// settleCloneWarning clears the clone warning after a full sign-in that
+// proved a held factor (mfa.StrongProof) among the proofs it verified,
+// whichever answer it was: never after a restricted one, nor on primary
+// credentials' proofs or an email OTP alone, which stands beside the
+// factors.
+func (s *Service) settleCloneWarning(ctx context.Context, restricted bool, verified []mfa.Proof, userID string) {
+	if !restricted && slices.ContainsFunc(verified, mfa.StrongProof) {
+		s.ClearCloneWarning(ctx, userID)
+	}
+}
+
+// The receipt binds the account, the ticket, the kind, the factor and
+// whether a step-up or an opening consumed the code. It never binds the
+// lineage: a step-up ends the caller's lineage itself, so the retry from
+// its successor or from a new sign-in must still find the record.
+func finalCodeBinding(actor *Identity, userID, ticket string, kind mfa.Kind, factorID string) actBinding {
+	b := actBinding{actor: userID, target: userID, kind: "mfa.consume_last_code", inputs: []string{mfa.ChallengeID(ticket), string(kind), factorID}}
+	if actor != nil {
+		b.inputs = append(b.inputs, "step-up", actor.UserID)
+	}
+	return b
 }
 
 // Once committed neither the ticket nor the batch exists. The opaque
 // ticket contains an independent random public id. A retry must match the
 // keyed binding of that id for this account, method and factor. A receipt
 // discloses no identity or session. A local-only record never answers done.
-func (s *Service) replayFinalCode(ctx context.Context, ticket string, kind mfa.Kind, factorID string) (LoginResult, error) {
+func (s *Service) replayFinalCode(ctx context.Context, actor *Identity, ticket string, kind mfa.Kind, factorID string) (LoginResult, error) {
 	if mfa.ChallengeID(ticket) == "" {
 		return LoginResult{}, mfa.ErrExpiredChallenge
 	}
@@ -184,7 +238,7 @@ func (s *Service) replayFinalCode(ctx context.Context, ticket string, kind mfa.K
 			if !found {
 				continue
 			}
-			if err = acts.validateBinding(record, ActID(attempt), finalCodeBinding(record.UserID, ticket, kind, factorID)); err != nil {
+			if err = acts.validateBinding(record, ActID(attempt), finalCodeBinding(actor, record.UserID, ticket, kind, factorID)); err != nil {
 				return err
 			}
 			if !majority {
@@ -213,10 +267,10 @@ func (s *Service) consumeFinalCode(ctx context.Context, answer *signInAnswer, ti
 		return LoginResult{}, err
 	}
 	defer release()
-	binding := finalCodeBinding(b.UserID, ticket, mfa.KindRecovery, factorID)
+	binding := finalCodeBinding(answer.actor, b.UserID, ticket, mfa.KindRecovery, factorID)
 	first := true
 	replayed, err := s.records.acts.run(ctx, func(attempt context.Context) (actBinding, prepareAct, error) {
-		u, a, err := s.challengeAccount(attempt, b)
+		u, a, _, err := s.readAnswer(attempt, answer.actor, b)
 		if err != nil {
 			return binding, nil, err
 		}
@@ -246,14 +300,15 @@ func (s *Service) consumeFinalCode(ctx context.Context, answer *signInAnswer, ti
 	if err != nil || replayed {
 		return LoginResult{Replayed: replayed}, err
 	}
+	s.settleCloneWarning(ctx, answer.result.Restricted, answer.verified, b.UserID)
 	return answer.result, nil
 }
 
 func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *finalCodeAdmission) error {
-	answer.result, answer.next = LoginResult{}, nil
+	answer.result, answer.next, answer.stepNext, answer.verified = LoginResult{}, nil, nil, nil
 	p := answer.proof
 	b := p.Binding()
-	u, a, err := s.challengeAccount(tx, b)
+	u, a, step, err := s.readAnswer(tx, answer.actor, b)
 	if err != nil {
 		return err
 	}
@@ -268,6 +323,9 @@ func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *
 	if proof.Method == mfa.KindPassword && (u.CredentialVersion != answer.original.CredentialVersion || u.PasswordHash != answer.original.PasswordHash || !reflect.DeepEqual(u.Provenance, answer.original.Provenance) || passwordProofLocked(s.now(), u)) {
 		return mfa.ErrExpiredChallenge
 	}
+	if answer.actor != nil {
+		return s.commitStep(tx, answer, final, u, step)
+	}
 	lc, err := s.prepareLogin(tx, u, b.Scope.TeamID)
 	if err != nil {
 		return err
@@ -275,27 +333,21 @@ func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *
 	if lc.scope() != b.Scope {
 		return mfa.ErrExpiredChallenge
 	}
-	req := mfa.Request{AccountID: u.ID, Root: b.Root, Generation: b.Generation, Scope: b.Scope, Use: mfa.Open, Account: a, Verified: []mfa.Proof{b.Primary}, Now: s.now(), RecordsArmed: s.records.Armed()}
-	if b.Password != nil {
-		req.Verified = append(req.Verified, *b.Password)
-	}
-	offered, err := s.policyDecision(tx, u, &req)
-	if err != nil {
+	req := signInRequest(u, a, b, s.now(), s.records.Armed())
+	if _, err := s.policyDecision(tx, u, &req); err != nil {
 		return err
 	}
-	if offered.Outcome != mfa.ChallengeRequired || !slices.Contains(offered.Candidates, proof.FactorID) {
+	// A ticket whose evaluation no longer asks accepts nothing (no ids).
+	if ids, _ := s.records.factors.Answerable(b, req); !slices.Contains(ids, proof.FactorID) {
 		return mfa.ErrExpiredChallenge
 	}
 	req.Verified = append(req.Verified, proof)
 	d := mfa.Evaluate(req)
-	if d.Outcome == mfa.ChallengeRequired && proof.Method == mfa.KindPassword {
-		var candidates []mfa.Credential
-		for _, c := range a.Credentials {
-			if slices.Contains(d.Candidates, c.ID) {
-				candidates = append(candidates, c)
-			}
-		}
-		next, err := p.Continue(tx, b, candidates)
+	if d.Outcome == mfa.ChallengeRequired {
+		// The answer is one the ticket accepts and the gate still asks for
+		// more: the sign-in continues on a ticket that carries it (ADR-191
+		// Rule 10, a challenge at sign-in; Rule 11, the held factor first).
+		next, err := p.Continue(tx, b, req)
 		if err != nil {
 			return err
 		}
@@ -304,26 +356,8 @@ func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *
 		if !d.Verdict.ValidFor(u.ID, b.Root, mfa.Open, b.Scope) || proof.Method == mfa.KindRecovery && !slices.Contains(d.Consume, proof.FactorID) {
 			return mfa.ErrBadCode
 		}
-		var prior policyState
-		if len(d.Changes) > 0 || p.LastCode() {
-			prior, err = s.beforeFactsChange(tx, u, a, b.Scope)
-			if err != nil {
-				return err
-			}
-		}
-		if err = p.Commit(tx, b, d.Verdict); err != nil {
+		if err = s.commitProof(tx, u, a, p, d, final); err != nil {
 			return err
-		}
-		if err = s.applyProofChanges(tx, u, a, d, p, final); err != nil {
-			return err
-		}
-		if len(d.Changes) > 0 || p.LastCode() {
-			if err = s.afterChange(tx, prior, mfa.ProvedRemoval); err != nil {
-				return err
-			}
-			if err := s.reportRecovery(tx, u, a); err != nil {
-				return err
-			}
 		}
 		lc, err = s.signLogin(lc, SessionRoot{ID: b.Root, Generation: b.Generation}, d.Verdict, mfa.Open)
 		if err != nil {
@@ -333,6 +367,7 @@ func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *
 		if err != nil {
 			return err
 		}
+		answer.verified = slices.Clone(req.Verified)
 		// Consumption can leave the declared account without any factor
 		// and mark it in this transaction. Report what the first use sees.
 		if p.LastCode() {
@@ -352,9 +387,20 @@ func (s *Service) commitAnswer(tx context.Context, answer *signInAnswer, final *
 	return err
 }
 
+// signInRequest is the committing evaluation's request for a sign-in
+// ticket: its pinned root, generation, scope and risk, beside every proof
+// the ticket verified.
+func signInRequest(u identity.User, a mfa.Account, b mfa.Binding, now time.Time, armed bool) mfa.Request {
+	return mfa.Request{AccountID: u.ID, Root: b.Root, Generation: b.Generation, Scope: b.Scope, Use: mfa.Open, Account: a,
+		Verified: b.Verified(), Now: now, RecordsArmed: armed, Risk: b.Risk, RiskFixed: b.RiskKnown}
+}
+
 func (s *Service) applyProofChanges(tx context.Context, u identity.User, a mfa.Account, decision mfa.Decision, prepared *mfa.PreparedVerification, final *finalCodeAdmission) error {
 	p := u.Provenance.Clone()
 	changed := false
+	if decision.ClearSticky {
+		p.Sticky, changed = false, true
+	}
 	for _, ch := range decision.Changes {
 		c, err := findCredential(a, ch.ID)
 		if err != nil {
@@ -406,7 +452,7 @@ func (s *Service) applyProofChanges(tx context.Context, u identity.User, a mfa.A
 		if err != nil {
 			return err
 		}
-		// Consumption is authorized by the proofs of this sign-in, after Rule 5.
+		// Consumption is authorized by this challenge's proofs, after Rule 5.
 		// A previous source of sticky protection is never cleared here.
 		after := a.AfterRemoval(c, mfa.Authority{Met: true, Proofs: decision.Verdict.Assurance().Latest()})
 		p.Sticky = after.Sticky
@@ -427,4 +473,33 @@ func (s *Service) applyProofChanges(tx context.Context, u identity.User, a mfa.A
 		return ErrCredentialConflict
 	}
 	return err
+}
+
+// commitProof couples the single use and every resulting provenance
+// change to the same transaction that publishes a session.
+func (s *Service) commitProof(tx context.Context, u identity.User, a mfa.Account, p *mfa.PreparedVerification, d mfa.Decision, final *finalCodeAdmission) error {
+	b := p.Binding()
+	var err error
+	var prior policyState
+	if len(d.Changes) > 0 || p.LastCode() || d.ClearSticky {
+		prior, err = s.beforeFactsChange(tx, u, a, b.Scope)
+		if err != nil {
+			return err
+		}
+	}
+	if err = p.Commit(tx, b, d.Verdict); err != nil {
+		return err
+	}
+	if err = s.applyProofChanges(tx, u, a, d, p, final); err != nil {
+		return err
+	}
+	if len(d.Changes) > 0 || p.LastCode() || d.ClearSticky {
+		if err = s.afterChange(tx, prior, mfa.ProvedRemoval); err != nil {
+			return err
+		}
+		if err := s.reportRecovery(tx, u, a); err != nil {
+			return err
+		}
+	}
+	return nil
 }

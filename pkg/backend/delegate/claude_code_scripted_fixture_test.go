@@ -5,7 +5,8 @@ import "encoding/json"
 // fakeClaudeScripted is a stand-in `claude` CLI that plays a script: every
 // line of FAKE_CLAUDE_SCRIPT is a stream-json line to emit, or a directive —
 // `@sleep <seconds>`, `@wait <substring>` (read stdin, logging each line to
-// FAKE_CLAUDE_STDIN_LOG, until one contains the substring), `@drain` (log
+// FAKE_CLAUDE_STDIN_LOG, until one contains the substring), `@await <name>`
+// (wait for a test marker beside that log), `@drain` (log
 // stdin until iterion closes it, then exit). It first consumes stdin up to the
 // prompt (the initialize control request precedes it when hooks are set).
 //
@@ -31,9 +32,36 @@ import "encoding/json"
 //     budget is pinned far past the sleep.
 const fakeClaudeScripted = `#!/bin/sh
 log="${FAKE_CLAUDE_STDIN_LOG:-/dev/null}"
+# Record only the flags and signal states the two spawn tests inspect.
 if [ -n "$FAKE_CLAUDE_SPAWN_LOG" ]; then
-  printf 'ARGV %s\n' "$*" > "$FAKE_CLAUDE_SPAWN_LOG"
-  env | grep '^CLAUDE_CODE_' >> "$FAKE_CLAUDE_SPAWN_LOG"
+  {
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --replay-user-messages) echo --replay-user-messages ;;
+        --replay-user-messages=*) echo --replay-user-messages=other ;;
+        --add-dir)
+          if [ -n "$2" ] && [ "$2" = "$FAKE_CLAUDE_EXPECT_DIR" ]; then
+            echo --add-dir=expected
+          else
+            echo --add-dir=unexpected
+          fi ;;
+        --add-dir=*) echo --add-dir=unexpected ;;
+      esac
+      shift
+    done
+    if [ "$CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS" = 1 ]; then
+      echo CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1
+    elif [ "${CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS+x}" ]; then
+      echo CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=other
+    fi
+    case "$CLAUDE_CODE_BG_TASKS_REPORT_RUNNING" in
+      1) echo CLAUDE_CODE_BG_TASKS_REPORT_RUNNING=1 ;;
+      false) echo CLAUDE_CODE_BG_TASKS_REPORT_RUNNING=false ;;
+    esac
+    if [ "$CLAUDE_CODE_EXIT_AFTER_STOP_DELAY" = 300 ]; then
+      echo CLAUDE_CODE_EXIT_AFTER_STOP_DELAY=300
+    fi
+  } > "$FAKE_CLAUDE_SPAWN_LOG"
 fi
 exec 3<&0
 while IFS= read -r line <&3; do
@@ -43,6 +71,8 @@ done
 while IFS= read -r step; do
   case "$step" in
     '@sleep '*) sleep "${step#@sleep }" ;;
+    '@await '*)
+      while [ ! -f "$log.${step#@await }" ]; do sleep 0.01; done ;;
     '@wait '*)
       pat="${step#@wait }"
       while IFS= read -r l <&3; do

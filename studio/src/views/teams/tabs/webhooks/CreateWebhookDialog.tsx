@@ -20,7 +20,7 @@ import {
   type WizardStepDef,
 } from "@/views/integrations/wizard/StepIndicator";
 
-import { Field } from "./Field";
+import { Field, FieldGroup } from "./Field";
 import { NoBotsHint } from "@/components/shared/NoBotsHint";
 
 const PROVIDERS: Array<{ id: WebhookProvider; label: string; available: boolean }> = [
@@ -34,7 +34,8 @@ const PROVIDERS: Array<{ id: WebhookProvider; label: string; available: boolean 
 // mirrors the webhooks.MatchEvent call sites in pkg/server:
 //   gitlab  → merge_request, note, issues   (webhooks_gitlab.go)
 //   github  → pull_request, issue_comment, issues (webhooks_github.go + webhooks_prforge.go)
-//   forgejo → pull_request, issue_comment   (webhooks_forgejo.go)
+//   forgejo → pull_request, issue_comment, issues (webhooks_forgejo.go; a
+//              label change arrives under the same "issues" header value)
 //   generic → no event filtering (kind is always "generic")
 // These seed the event allowlist when a provider is picked; an empty list
 // means "provider defaults" server-side, so pre-filling is equivalent but
@@ -42,7 +43,7 @@ const PROVIDERS: Array<{ id: WebhookProvider; label: string; available: boolean 
 const PROVIDER_EVENT_DEFAULTS: Record<WebhookProvider, string[]> = {
   gitlab: ["merge_request", "note", "issues"],
   github: ["pull_request", "issue_comment", "issues"],
-  forgejo: ["pull_request", "issue_comment"],
+  forgejo: ["pull_request", "issue_comment", "issues"],
   generic: [],
   // Not offered by this wizard: a connector ingress is created against a
   // connection, and its package declares the events it reads.
@@ -206,7 +207,7 @@ export function CreateWebhookDialog({
               />
             </Field>
 
-            <Field label="Provider">
+            <FieldGroup label="Provider" role="radiogroup">
               <div className="flex flex-wrap gap-2">
                 {PROVIDERS.map((p) => (
                   <label
@@ -229,7 +230,7 @@ export function CreateWebhookDialog({
                   </label>
                 ))}
               </div>
-            </Field>
+            </FieldGroup>
 
             {provider === "gitlab" && (
               <Field label="Forge base URL (optional)">
@@ -249,7 +250,7 @@ export function CreateWebhookDialog({
         )}
 
         {step === "bots" && (
-          <Field label="Bot scope">
+          <FieldGroup label="Bot scope">
             <div className="space-y-2">
               <label className="inline-flex items-center gap-2 text-xs">
                 <Checkbox
@@ -313,7 +314,7 @@ export function CreateWebhookDialog({
                 </div>
               )}
             </div>
-          </Field>
+          </FieldGroup>
         )}
 
         {step === "filters" && (

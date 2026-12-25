@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestTheFormattingPassRecordsTheWorkItLost(t *testing.T) {
 }
 
 // The wiring witness: an armed task's spawn really carries --add-dir, and a
-// disarmed one does not. The scripted fake CLI records its argv.
+// disarmed one does not. The scripted fake CLI records the --add-dir flag.
 func TestClaudeCodeSpawnCarriesTheSkillChannelRoot(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("POSIX shell fixture")
@@ -102,6 +103,7 @@ func TestClaudeCodeSpawnCarriesTheSkillChannelRoot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spawnLog := filepath.Join(dir, fmt.Sprintf("spawn-%d.log", i))
 			t.Setenv("FAKE_CLAUDE_SPAWN_LOG", spawnLog)
+			t.Setenv("FAKE_CLAUDE_EXPECT_DIR", tc.root)
 			b := &ClaudeCodeBackend{Logger: iterlog.Nop()}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -113,12 +115,12 @@ func TestClaudeCodeSpawnCarriesTheSkillChannelRoot(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the fake CLI recorded nothing: %v", err)
 			}
-			got := strings.Contains(string(raw), "--add-dir "+tc.root)
+			got := slices.Contains(strings.Split(string(raw), "\n"), "--add-dir=expected")
 			if tc.want && !got {
-				t.Errorf("the spawn argv lacks --add-dir %s:\n%s", tc.root, raw)
+				t.Errorf("the spawn argv lacks --add-dir %s", tc.root)
 			}
 			if !tc.want && strings.Contains(string(raw), "--add-dir") {
-				t.Errorf("a disarmed task still spawned with --add-dir:\n%s", raw)
+				t.Error("a disarmed task still spawned with --add-dir")
 			}
 		})
 	}

@@ -59,14 +59,14 @@ func (s *Service) policyAuthority(ctx context.Context, id Identity, scope mfa.Sc
 		}
 		granted = granted || err == nil && g.Role.AtLeast(identity.OrgRoleAdmin)
 	}
-	actual, cat := scope, mfa.SignInConfig
+	actual := scope
 	if !granted {
 		if !id.IsSuperAdmin {
 			return ErrNotDerivable
 		}
-		actual, cat = mfa.PlatformScope(), mfa.Platform
+		actual = mfa.PlatformScope()
 	}
-	u, v, err := s.StandingAt(ctx, id, actual, "")
+	u, _, err := s.StandingAt(ctx, id, actual, "")
 	if err != nil {
 		return err
 	}
@@ -80,21 +80,13 @@ func (s *Service) policyAuthority(ctx context.Context, id Identity, scope mfa.Sc
 		return nil
 	}
 	if id.Credential != CredentialAccessToken {
+		cat := mfa.SignInConfig
+		if actual == mfa.PlatformScope() {
+			cat = mfa.Platform
+		}
 		return categoryError{cat}
 	}
-	_, a, err := s.facts(ctx, u)
-	if err != nil {
-		return err
-	}
-	r := mfa.Request{AccountID: u.ID, Root: id.SessionLineage, Generation: id.SessionGeneration, Scope: actual, Use: mfa.StepUp, Category: cat, Carried: v.Assurance(), Account: a, Now: s.now(), RecordsArmed: s.RecordsArmed()}
-	d, err := s.policyDecision(ctx, u, &r)
-	if err != nil {
-		return err
-	}
-	if !d.Verdict.ValidFor(u.ID, r.Root, mfa.StepUp, actual) || !d.Verdict.ValidGeneration(r.Generation) || !d.Verdict.Authority().Met {
-		return categoryError{cat}
-	}
-	return nil
+	return s.authorizePolicyWrite(ctx, id, scope, "policy-relaxation", scope.PolicyKey(), true)
 }
 
 func scopeKeys(scope mfa.Scope) []string {
@@ -164,7 +156,7 @@ func (s *Service) policyAct(ctx context.Context, id Identity, scope mfa.Scope, t
 	}
 	b := actBinding{actor: actor, target: target, kind: kind, inputs: []string{scope.PolicyKey(), string(body)}}
 	return s.records.acts.run(ctx, func(attempt context.Context) (actBinding, prepareAct, error) {
-		if err := s.policyAuthority(attempt, id, scope, false); err != nil {
+		if err := s.authorizePolicyWrite(attempt, id, scope, kind, target, false); err != nil {
 			return b, nil, err
 		}
 		return b, func(context.Context) (func(context.Context) error, error) {
@@ -172,7 +164,7 @@ func (s *Service) policyAct(ctx context.Context, id Identity, scope mfa.Scope, t
 				if err := s.records.store.FencePolicy(tx, append(scopeKeys(scope), "policy-edit")); err != nil {
 					return err
 				}
-				if err := s.policyAuthority(tx, id, scope, false); err != nil {
+				if err := s.authorizePolicyWrite(tx, id, scope, kind, target, false); err != nil {
 					return err
 				}
 				now, err := s.sessions.Now(tx)
@@ -187,9 +179,6 @@ func (s *Service) policyAct(ctx context.Context, id Identity, scope mfa.Scope, t
 				}
 				if !id.ExpiresAt.IsZero() && !s.now().Before(id.ExpiresAt) {
 					return ErrTokenExpired
-				}
-				if !s.MFAAvailable() {
-					return ErrMFAUnknown
 				}
 				return s.touch(tx, id, identity.CredentialWrite{})
 			}, nil
@@ -232,11 +221,17 @@ func (s *Service) changePolicy(ctx context.Context, id Identity, scope mfa.Scope
 		if err = change.Policy.Validate(scope, parent); err != nil {
 			return fmt.Errorf("%w: %w", ErrPolicyInvalid, err)
 		}
-		next := mfa.Snapshot{Current: maps.Clone(snap.Current)}
+		// The path's history: a method an ancestor refused under a running
+		// hold still counts below it, so refusing it there is a rise.
+		history, err := s.records.store.PolicySnapshot(tx, scopeKeys(scope), 0)
+		if err != nil {
+			return err
+		}
+		next := mfa.Snapshot{Current: maps.Clone(snap.Current), Changes: history.Changes}
 		r := mfa.Revision{Key: key, Scope: scope, Revision: before.Revision + 1, Before: before.Policy, Policy: *change.Policy, At: now, Act: ActID(tx), Actor: actor}
 		next.Current[key] = r
 		prior, proposed := snap.Effective(scope), next.Effective(scope)
-		r.Fields, r.Relaxation = mfa.CompareAt(snap, next, scope)
+		r.Fields, r.Relaxation = mfa.CompareAt(snap, next, scope, now)
 		if len(r.Fields) > 0 {
 			r.HoldUntil = now.Add(snap.Effective(mfa.PlatformScope()).Grace())
 		}
@@ -253,6 +248,9 @@ func (s *Service) changePolicy(ctx context.Context, id Identity, scope mfa.Scope
 			} else if !proposed.AdminFeasible() {
 				return ErrPolicyNotMet
 			}
+			if err = s.emailOTPAllowance(prior, proposed); err != nil {
+				return err
+			}
 			if !slices.Equal(prior.Primaries, proposed.Primaries) && !mfa.AllowsAll(proposed.Primaries, prior.Primaries) {
 				if err = s.adminPrimaries(tx, proposed); err != nil {
 					return err
@@ -263,7 +261,7 @@ func (s *Service) changePolicy(ctx context.Context, id Identity, scope mfa.Scope
 			if child.Key == key || !slices.Contains(scopeKeys(child.Scope), key) {
 				continue
 			}
-			_, needsProof := mfa.CompareAt(snap, next, child.Scope)
+			_, needsProof := mfa.CompareAt(snap, next, child.Scope, now)
 			r.Relaxation = r.Relaxation || needsProof
 		}
 		if r.Relaxation {
@@ -423,4 +421,22 @@ func (s *Service) PutMFAExemption(ctx context.Context, id Identity, target strin
 	}
 	v.Replayed = replay
 	return v, err
+}
+
+func (s *Service) authorizePolicyWrite(ctx context.Context, id Identity, scope mfa.Scope, kind, target string, mandatory bool) error {
+	if !mandatory || s.offline {
+		// Retain the policy endpoint's admitted credential version and exact
+		// parent check even for ordinary edits. A receipt can predate a new
+		// policy revision, never the loss of the authority used for the edit.
+		if err := s.policyAuthority(ctx, id, scope, false); err != nil || s.offline {
+			return err
+		}
+	}
+	action := mfa.Action{Operation: kind, Target: target, Scope: scope, Category: mfa.SignInConfig, Grant: mfa.Manage, Always: mandatory}
+	if scope == mfa.PlatformScope() {
+		action.Category = mfa.Platform
+		action.Grant = ""
+	}
+	_, _, err := s.authorizeAction(ctx, id, action)
+	return err
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 
 	"github.com/arketov/iterion/pkg/auth/mfa"
@@ -50,7 +51,7 @@ func (s *Service) FactorDisplay(ctx context.Context, id Identity) ([]mfa.Credent
 	return s.factorView().FactorDisplay(ctx, id.UserID)
 }
 
-func (s *Service) factorAuthority(ctx context.Context, id Identity, act mfa.Act) (factorAdmission, error) {
+func (s *Service) factorAuthority(ctx context.Context, id Identity, act mfa.Act, targets ...string) (factorAdmission, error) {
 	var f factorAdmission
 	if s.records == nil || (!s.records.Armed() && act != mfa.RemoveFactor) {
 		return f, mfa.ErrRecordsDormant
@@ -58,34 +59,128 @@ func (s *Service) factorAuthority(ctx context.Context, id Identity, act mfa.Act)
 	if id.Credential != CredentialAccessToken {
 		return f, ErrNotDerivable
 	}
-	u, v, err := s.presentation(ctx, id, mfa.AccountScope(), mfa.Check)
-	if err != nil {
-		return f, err
-	}
-	if v.Restricted() && act != "" {
-		return f, ErrRestricted
-	}
-	u, a, err := s.facts(ctx, u)
-	if err != nil {
-		return f, err
-	}
-	carried := v.Assurance()
-	if len(carried.Proofs) == 0 {
-		return f, ErrStepUp
-	}
-	use := mfa.StepUp
+	use, kind := mfa.StepUp, string(act)
 	if act == "" {
-		use = mfa.Enroll
+		use, kind = mfa.Enroll, "enroll-totp"
 	}
-	r := mfa.Request{AccountID: id.UserID, Root: id.SessionLineage, Generation: id.SessionGeneration, Scope: mfa.AccountScope(), Carried: carried, Account: a, Use: use, Category: mfa.AccountSecurity, Act: act, RecordsArmed: s.records.Armed(), Now: s.now()}
-	d, err := s.policyDecision(ctx, u, &r)
+	target := id.UserID
+	if len(targets) > 0 {
+		target = targets[0]
+	}
+	action := mfa.Action{Operation: kind, Target: target, Scope: mfa.AccountScope(), Category: mfa.AccountSecurity, Use: use, Act: act}
+	err := s.policyRead(ctx, func(tx context.Context) error {
+		u, r, _, _, err := s.actionRequest(tx, id, action)
+		if err != nil {
+			return err
+		}
+		if len(r.Carried.Proofs) == 0 {
+			return ErrStepUp
+		}
+		v, err := evaluateAction(r)
+		if err != nil {
+			return err
+		}
+		f = factorAdmission{policy: r.Policy, user: u, account: r.Account, verdict: v, binding: mfa.Binding{UserID: u.ID, Root: r.Root, Generation: r.Generation, Primary: r.Carried.Proofs[0], Scope: r.Scope, Use: r.Use, Category: r.Category, Act: r.Act}}
+		return nil
+	})
+	return f, err
+}
+
+// cappedCredentials counts the credentials of account a that the cap bounds
+// (Config.MaxAccountCredentials): its second factors and its SSO links.
+// The password, the recovery batch and the mailbox, at most one each,
+// stand beside them.
+func cappedCredentials(a mfa.Account) int {
+	n := 0
+	for _, c := range a.Credentials {
+		switch c.Method {
+		case mfa.KindPassword, mfa.KindRecovery, mfa.KindEmailOTP, mfa.KindStandIn:
+		default:
+			n++
+		}
+	}
+	return n
+}
+
+// credentialRoom refuses one more second factor or SSO link on a, which
+// already holds the cap (ErrCredentialLimit). It never removes one: an
+// account above the cap keeps every credential it holds.
+func (s *Service) credentialRoom(a mfa.Account) error {
+	if n := cappedCredentials(a); n >= s.maxCredentials {
+		return fmt.Errorf("%w (%d held, cap %d)", ErrCredentialLimit, n, s.maxCredentials)
+	}
+	return nil
+}
+
+// exemptRoom is credentialRoom for a write the cap exempts: it passes while
+// a holds at most the cap plus over, so the exempt write leaves the account
+// at most over+1 past the cap, however often the exemption's own predicate
+// holds.
+func (s *Service) exemptRoom(a mfa.Account, over int) error {
+	if n := cappedCredentials(a); n > s.maxCredentials+over {
+		return fmt.Errorf("%w (%d held, cap %d)", ErrCredentialLimit, n, s.maxCredentials)
+	}
+	return nil
+}
+
+// enrolmentRoom is credentialRoom for a second-factor enrolment through
+// id's session. A session that may only enrol can neither remove a factor
+// nor disconnect a link, so the cap would leave it no way out: the session
+// is restricted, and Policy.Restriction reads "enrol" under the policy of
+// the scope it lands on, whose requirement restricts it. Its enrolment
+// passes while the account holds at most one past the cap, the one place a
+// restricted relink may already have taken (exemptRoom), so the account
+// passes the cap by two at most; and, whatever it holds, while the account
+// is not enrolled. The first enrolment ends that condition, so an account
+// that held more before the cap applied passes what it held by one.
+func (s *Service) enrolmentRoom(ctx context.Context, id Identity, f factorAdmission) error {
+	capErr := s.credentialRoom(f.account)
+	if capErr == nil {
+		return nil
+	}
+	_, v, err := s.StandingFor(ctx, id, mfa.EnrollFactor)
 	if err != nil {
-		return f, err
+		return err
 	}
-	if !d.Verdict.ValidFor(u.ID, r.Root, use, r.Scope) || !d.Verdict.ValidGeneration(r.Generation) || !d.Verdict.Authority().Met {
-		return f, ErrStepUp
+	if !v.Restricted() {
+		return capErr
 	}
-	return factorAdmission{policy: r.Policy, user: u, account: a, verdict: d.Verdict, binding: mfa.Binding{UserID: u.ID, Root: r.Root, Generation: r.Generation, Primary: carried.Proofs[0], Scope: r.Scope, Use: r.Use, Category: r.Category, Act: r.Act}}, nil
+	r := mfa.Request{Account: f.account, Scope: resolvedLanding(ctx, id)}
+	if _, err := s.resolvePolicy(ctx, f.user, &r); err != nil {
+		return err
+	}
+	if r.Policy.Restriction(f.account) != "enrol" {
+		return capErr
+	}
+	if !f.account.Enrolled() {
+		return nil
+	}
+	return s.exemptRoom(f.account, 1)
+}
+
+// CheckCredentialRoom answers ErrCredentialLimit when the account of id
+// already holds its cap of second factors and SSO links: the link start
+// refuses before it sends the browser to the identity provider. The one
+// link a restricted session may start (MayProveRemovedLink) passes while
+// the account holds at most its cap: it restores an identity a removal
+// took, and the callback's write admits it on that identity's proof only
+// (restrictedRelink), under the same bound.
+func (s *Service) CheckCredentialRoom(ctx context.Context, id Identity, provider string) error {
+	if s.records == nil {
+		return nil
+	}
+	u, err := s.store.GetUser(ctx, id.UserID)
+	if err != nil {
+		return err
+	}
+	_, a, err := s.facts(ctx, u)
+	if err != nil {
+		return err
+	}
+	if s.MayProveRemovedLink(ctx, id, provider) {
+		return s.exemptRoom(a, 0)
+	}
+	return s.credentialRoom(a)
 }
 
 func (s *Service) BeginTOTP(ctx context.Context, actor Identity, transport mfa.Transport) (mfa.Enrollment, error) {
@@ -97,6 +192,9 @@ func (s *Service) BeginTOTP(ctx context.Context, actor Identity, transport mfa.T
 		return s.records.acts.runner.Run(attempt, func(tx context.Context) error {
 			f, err := s.factorAuthority(tx, actor, "")
 			if err != nil {
+				return err
+			}
+			if err := s.enrolmentRoom(tx, actor, f); err != nil {
 				return err
 			}
 			if !f.policy.TOTPAllowed(mfa.SHA512, transport) && !f.policy.TOTPAllowed(mfa.SHA1, transport) {
@@ -140,7 +238,11 @@ func (s *Service) changeFactor(ctx context.Context, id Identity, m factorMutatio
 	initial, fromRequest := ctx.Value(admissionKey{}).(admission)
 	replayed, err := s.records.acts.run(ctx, func(attempt context.Context) (actBinding, prepareAct, error) {
 		b := actBinding{actor: id.UserID, target: id.UserID, kind: m.kind, inputs: m.inputs}
-		u, _, err := s.StandingFor(attempt, id, mfa.EnrollFactor)
+		var operation mfa.Operation
+		if m.act == "" {
+			operation = mfa.EnrollFactor
+		}
+		u, _, err := s.StandingFor(attempt, id, operation)
 		if err != nil {
 			return b, nil, err
 		}
@@ -153,7 +255,7 @@ func (s *Service) changeFactor(ctx context.Context, id Identity, m factorMutatio
 			version = initial.version
 		}
 		return b, func(pre context.Context) (func(context.Context) error, error) {
-			f, err := s.factorAuthority(pre, id, m.act)
+			f, err := s.factorAuthority(pre, id, m.act, m.inputs...)
 			if err != nil {
 				return nil, err
 			}
@@ -165,7 +267,7 @@ func (s *Service) changeFactor(ctx context.Context, id Identity, m factorMutatio
 				return nil, err
 			}
 			return func(tx context.Context) error {
-				live, err := s.factorAuthority(tx, id, m.act)
+				live, err := s.factorAuthority(tx, id, m.act, m.inputs...)
 				if err != nil {
 					return err
 				}
@@ -225,6 +327,9 @@ func (s *Service) FinishTOTP(ctx context.Context, id Identity, pendingID, ticket
 			return nil, mfa.ErrExpiredChallenge
 		}
 		return func(tx context.Context, live factorAdmission) (FactorResult, error) {
+			if err := s.enrolmentRoom(tx, id, live); err != nil {
+				return FactorResult{}, err
+			}
 			if !live.policy.CanEnrol(p.Proof()) || (first && !live.policy.CanEnrol(recoveryProfile(transport))) {
 				return FactorResult{}, ErrPolicyNotMet
 			}

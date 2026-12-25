@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { listProviders } from "@/api/auth";
-import { request } from "@/api/client";
+import { beginSSOLink, listProviders } from "@/api/auth";
 import { disableMyToken, purgeMyToken, revokeMyToken } from "@/api/pats";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/Button";
@@ -14,6 +13,7 @@ import { isScopedPane, STUDIO_BASE, studioRoute } from "@/lib/scope";
 import { LegalLinks } from "@/views/Legal/LegalLinks";
 import SecurityPanel from "./SecurityPanel";
 import SignOutEverywhereSection from "./SignOutEverywhereSection";
+import RecognisedDevices from "./RecognisedDevices";
 
 // Mounted outside the normal account tabs. A limited role may still have
 // full access to its own account. A restricted session cannot list factors,
@@ -64,6 +64,7 @@ export default function SecurityPage({ restricted = false }: { restricted?: bool
           </div>
         )}
         <SignOutEverywhereSection restricted={limited} />
+        {!limited && <RecognisedDevices />}
         <LegalLinks />
       </div>
     </main>
@@ -87,14 +88,7 @@ function RestoreIdentity() {
     setFailed(false);
     setBusy(true);
     try {
-      // Only the server knows whether a previously removed link is eligible.
-      // Request the address first so refusal stays on this page.
-      const res = await request<{ authorize_url: string }>(
-        "/me/sso/" + encodeURIComponent(provider) + "/link/start?format=json",
-      );
-      const target = new URL(res.authorize_url);
-      if (target.protocol !== "https:" && target.protocol !== "http:") throw new Error();
-      window.location.assign(target.href);
+      await beginSSOLink(provider);
     } catch {
       setBusy(false);
       setFailed(true);

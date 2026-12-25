@@ -11,6 +11,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `ci/arc-runner/smoke` | — | — |
 | `cmd/corpus-reading` | Command corpus-reading checks, or rewrites, the committed corpus reading internal/mdcode's witness pins. | — |
 | `cmd/iterion` | Command iterion is the CLI for the iterion workflow engine. | — |
+| `cmd/iterion-acp-guest` | Command iterion-acp-guest is the entrypoint of the isolated ACP image. | — |
 | `cmd/iterion-desktop` | the Iterion Desktop binary. | — |
 | `cmd/iterion-desktop/updatesig` | verifies the desktop updater's signature. | — |
 | `cmd/iterion-execenv-guest` | — | — |
@@ -32,6 +33,9 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `e2e/fixtures/review-pr-mix/storage` | reads/writes job payloads from a directory tree. | — |
 | `e2e/fixtures/review-pr-mix/worker` | pulls jobs off a queue.Queue and runs them. | — |
 | `examples/mcp_test_server` | Tiny MCP stdio server used by the live tests. | — |
+| `internal/acpbridge` | connects a launcher's ACP stream and private HTTP handler to one networkless guest over the container's attached stdio. | — |
+| `internal/acprunnertest` | hosts the networkless Docker runner for ACP tests. | — |
+| `internal/acptest` | supplies an in-memory v2 peer for end-to-end workflow tests. | — |
 | `internal/adr191model` | holds the executable model of ADR-191 (a session carries its assurance and every session mint passes the second-factor gate) as a frozen… | — |
 | `internal/astexpr` | reads the few go/ast expression shapes the source sweeps compare by spelling: the dotted text of a qualified name and the name a call resolves to by… | — |
 | `internal/automaintguard` | holds the acceptance witness of scripts/auto-maintenance-check.sh — the preflight that decides whether a repository's dependency loop is safe to… | — |
@@ -62,6 +66,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `internal/modtypes` | type-checks this module's packages as the compiler sees them, for the guard tests that hold a rule over the whole tree: which code references a door,… | — |
 | `internal/orgmove` | tests scripts/org-move/rename-module.sh, the script that moves the module and repository path to github.com/arketov/iterion… | — |
 | `internal/pathredact` | reduces the absolute filesystem paths in a message to their last element, so a text written for an operator's log can be shown to an API caller… | — |
+| `internal/picdeliver` | tests scripts/pic/deliver.sh, the script that delivers main to the PIC GitLab with each new commit re-signed by the operator (docs/pic-delivery.md). | — |
 | `internal/pricingtest` | isolates a test binary from the host's live model prices. | — |
 | `internal/proctest` | checks OS resources owned by a test binary. | — |
 | `internal/rendergate` | judges a rendered Kubernetes manifest stream — the output of `helm template`, `kustomize build` or an Argo CD manifest dump — for selectors that… | — |
@@ -101,14 +106,16 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/askusermcp` | holds the ask-user MCP tool surface shared by the two transports that expose it to a claude_code session: - the stdio server (`iterion`… | — |
 | `pkg/assistantmission` | persists bounded, host-authorized control loops between a conversational assistant and one target run. | `Store` |
 | `pkg/audit` | persists control-plane mutations into a queryable, tenant-scoped log. | `Store` |
-| `pkg/auth` | implements the multitenant authentication core: password hashing, JWT issuance/verification, refresh token rotation, and the per-request Identity… | `ActKeyRing`, `EmailChangeStore`, `JWTDenylist`, `PATRemover`, `PATRevoker`, `PATWriter`, `PasswordResetStore`, `ProofStore`, `ProvenanceEvidence`, `SessionStore` |
+| `pkg/auth` | implements the multitenant authentication core: password hashing, JWT issuance/verification, refresh token rotation, and the per-request Identity… | `ActKeyRing`, `EmailChangeStore`, `JWTDenylist`, `PATRemover`, `PATRevoker`, `PATWriter`, `PasswordResetStore`, `ProofStore`, `ProvenanceEvidence`, `RiskEvaluator`, `SessionStore` |
 | `pkg/auth/desktopsso` | holds the single-use, TTL-bounded ticket store that carries a DEFERRED login between the OIDC callback (which MINTS a ticket for a desktop SSO flow)… | `Store` |
-| `pkg/auth/mfa` | evaluates the assurance of human credentials under ADR-191. | `KeyRing`, `Method`, `PolicyStore`, `Store` |
-| `pkg/auth/oidc` | owns the SSO connectors: Google, GitHub, and a generic OIDC discovery-based provider. | `Connector`, `StateStore` |
+| `pkg/auth/mfa` | evaluates the assurance of human credentials under ADR-191. | `Beside`, `DeviceStore`, `KeyRing`, `Method`, `PolicyStore`, `RiskStore`, `Store` |
+| `pkg/auth/oidc` | owns the SSO connectors: Google, GitHub, and a generic OIDC discovery-based provider. | `Connector`, `FreshConnector`, `StateStore` |
 | `pkg/auth/orgsso` | owns the per-tenant (per-org) SSO provider configuration: the rows an iterion org admin self-serves to enable login via their own Keycloak (a… | `DomainStore`, `Store` |
 | `pkg/auth/passwordseal` | the password-hash-sealing data migration: every account password hash still stored as a bare Argon2id PHC string is sealed under the secrets key… | — |
 | `pkg/auth/wsticket` | holds the single-use, short-TTL ticket store that lets a client open an authenticated WebSocket without carrying a long-lived access JWT in the URL… | `Store` |
 | `pkg/authoringlock` | owns the lock that serializes the writers of one stored bot file: its identity (where it lives and what it is called), its exclusive take, and the… | — |
+| `pkg/backend/acp` | implements the pinned ACP v2 client transport and a conservative qualification read model. | — |
+| `pkg/backend/acp/isolated` | places a single ACP decision outside both the launcher and the tool workspace. | — |
 | `pkg/backend/ambient` | iterion's switch for what an agent node inherits from its surroundings besides its prompt (ADR-119). | — |
 | `pkg/backend/automemory` | iterion's switch for the backends' native auto-memory: the MEMORY.md an agent maintains across runs to carry what it learned. | — |
 | `pkg/backend/auxllm` | the ONE credential channel a server-side auxiliary LLM surface resolves through: the merge-conflict resolver (pkg/runview/conflict_agent.go), a… | — |
@@ -125,7 +132,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/backend/forfait` | implements a best-effort Anthropic "forfait" (Claude Code OAuth subscription) usage-cap check used by the LAYER-2 run-level auto-resume loop. | `Doer` |
 | `pkg/backend/llmtypes` | defines iterion-owned types for the LLM generation layer. | `FatalToolError` |
 | `pkg/backend/mcp` | — | `BrowserRegistry`, `ChromiumRunner` |
-| `pkg/backend/model` | provides the ModelRegistry and claw-based NodeExecutor for resolving "provider/model-id" specs and executing LLM nodes. | `ActionTransport`, `AsyncAskBinder`, `AsyncAskHook`, `AttachmentLister`, `AttachmentWriter`, `CodemodeState`, `ConnectorResolver`, `EventEmitter`, `InboxBinder`, `InboxHook`, `NodeServedRecorder`, `PlanWriter`, `SecretRefResolver`, `SessionCaptureSink`, `SinkSecretRefResolver`, `ToolBlobWriter`, `ToolContractViolation`, `TurnWriter` |
+| `pkg/backend/model` | provides the ModelRegistry and claw-based NodeExecutor for resolving "provider/model-id" specs and executing LLM nodes. | `ACPHost`, `ActionTransport`, `AsyncAskBinder`, `AsyncAskHook`, `AttachmentLister`, `AttachmentWriter`, `CodemodeState`, `ConnectorResolver`, `EventEmitter`, `InboxBinder`, `InboxHook`, `NodeServedRecorder`, `PlanWriter`, `SecretRefResolver`, `SessionCaptureSink`, `SinkSecretRefResolver`, `ToolBlobWriter`, `ToolContractViolation`, `TurnWriter` |
 | `pkg/backend/modelroute` | the one reading of a model spec: which provider routes it, which id goes on the wire, and which id names its capabilities. | — |
 | `pkg/backend/modelspecs` | the dynamic model-spec registry: model metadata (context window, max output tokens, pricing, and the reasoning/tool_call/temperature flags) fetched… | — |
 | `pkg/backend/permission` | implements iterion's tool-permission gate — the anti-hypnosis / anti-prompt-injection boundary shared by every backend with an enforcement seam. | — |
@@ -173,7 +180,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/claw/internal/apikit` | provides API transport infrastructure: telemetry, error classification, retry logic, context-window preflight checks, proxy support, and prompt… | `TelemetrySink` |
 | `pkg/claw/internal/apikit/telemetry/otlpgrpc` | implements an OTLP/gRPC exporter for apikit.TelemetryEvent using the official OpenTelemetry SDK (sdk/log + otlploggrpc). | — |
 | `pkg/claw/internal/auth` | reads the Codex CLI's credentials for claw's OpenAI provider. | — |
-| `pkg/claw/internal/commands` | — | `ConfigSwitcher`, `PluginManagerProvider`, `SessionDirProvider`, `SessionManager`, `UsageTracker` |
+| `pkg/claw/internal/commands` | — | — |
 | `pkg/claw/internal/config` | — | `DiagnosticKind` |
 | `pkg/claw/internal/context` | — | — |
 | `pkg/claw/internal/hooks` | provides an in-process programmatic hook system for the claw-code-go runtime. | — |
@@ -267,9 +274,10 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/dsl/unit/unittest` | how a test outside pkg/dsl/unit takes a loader's two answers as one unit: the whole load. | — |
 | `pkg/dsl/unparse` | converts an ast.File back into .bot DSL text. | — |
 | `pkg/dsl/workflowfile` | the single source of truth for which file extensions iterion recognises as workflow source files. | — |
+| `pkg/envspec` | classifies every ITERION_ environment name the engine spells: one typed row per name, or per family a prefix composes, saying who the name binds,… | — |
 | `pkg/errtrack` | iterion's optional error-tracking seam. | `AmbiguousEffect` |
 | `pkg/eventbus` | the internal publish/subscribe spine that carries trigger.Event values from producers (native board, run completion, forge webhooks, schedule ticks,… | `Bus` |
-| `pkg/forge` | iterion's OUTBOUND forge-integration layer: it connects a team to a GitLab / GitHub / Forgejo account (OAuth or PAT), lists that account's repos, and… | `Admin`, `AutoMergeArmer`, `AutoMergeDisarmer`, `AvatarReader`, `AvatarSetter`, `BoardBindingStore`, `BoardClient`, `ClosingIssuesReader`, `CommitStatusClient`, `CommitStatusLister`, `FileClient`, `GateHistoryReader`, `IssueClient`, `MergeApprover`, `MergeabilityReader`, `OAuthAppProvisioner`, `OAuthAppStore`, `OAuthExchanger`, `PermissionClient`, `ProjectBotMinter`, `ProvisionApprovalStore`, `PullClient`, `PullMergeQueuer`, `PullMergeStateReader`, `PullMergerNow`, `PullOpener`, `PullReviewerSetter`, `PullThreadReader`, `PullThreadReplier`, `RepoCreator`, `RepoIntegrationStore`, `ReviewClient`, `ReviewRequestWithdrawer`, `ReviewerAssigner`, `SecurityAlertClient`, `SelfRotator`, `SubscriptionProjector`, `TokenInspector`, `TokenRefresher`, `WorkflowDispatcher` |
+| `pkg/forge` | iterion's OUTBOUND forge-integration layer: it connects a team to a GitLab / GitHub / Forgejo account (OAuth or PAT), lists that account's repos, and… | `Admin`, `AutoMergeArmer`, `AutoMergeDisarmer`, `AvatarReader`, `AvatarSetter`, `BoardBindingStore`, `BoardClient`, `ClosingIssuesReader`, `CommitStatusClient`, `CommitStatusLister`, `FileClient`, `GateHistoryReader`, `IssueClient`, `MergeApprover`, `MergeabilityReader`, `OAuthAppProvisioner`, `OAuthAppStore`, `OAuthExchanger`, `PermissionClient`, `ProjectBotMinter`, `ProvisionApprovalStore`, `ProvisionAuthority`, `PullClient`, `PullMergeQueuer`, `PullMergeStateReader`, `PullMergerNow`, `PullOpener`, `PullReviewerSetter`, `PullThreadReader`, `PullThreadReplier`, `RepoCreator`, `RepoIntegrationStore`, `ReviewClient`, `ReviewRequestWithdrawer`, `ReviewerAssigner`, `SecurityAlertClient`, `SelfRotator`, `SubscriptionProjector`, `TokenInspector`, `TokenRefresher`, `WorkflowDispatcher` |
 | `pkg/forge/forgejo` | the Forgejo/Gitea implementation of forge.Admin. | — |
 | `pkg/forge/github` | the GitHub implementation of forge.Admin: the outbound write-side client the orchestrator uses to list repos and create/update/delete the iterion… | — |
 | `pkg/forge/gitlab` | the GitLab implementation of forge.Admin: the OUTBOUND write-side client the orchestrator uses to list a connection's projects and… | — |
@@ -309,7 +317,10 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/migrate/steps/dslv8` | the migration step that rewrites the bot sources the cloud store holds (pkg/botsource) with the remedies of `iterion fix --to v8` (pkg/dsl/fix): v8… | — |
 | `pkg/migrate/steps/mfaenforcement` | arms the scoped MFA requirements of ADR-191 §9. | — |
 | `pkg/migrate/steps/mfarecords` | implements the explicit provenance backfill and first-claim role snapshot of ADR-191 §2 and §9. | `Backfill` |
+| `pkg/migrate/steps/mfastepup` | arms the action categories of ADR-191 §9. | — |
 | `pkg/migrate/steps/pairorder` | the migration step that rewrites the routing pair orders the cloud store holds from the codex harness to claw, before the codex pairs are refused:… | — |
+| `pkg/mimesniff` | names the content type of an attachment from its bytes. | — |
+| `pkg/mimesniff/mimesnifftest` | builds minimal files of every type mimesniff.Detect names, for the tests of Detect and of the sites that label attachments with it. | — |
 | `pkg/modelcatalog` | crosses the four sources that together answer "which models can I actually use here": 	model.KnownModelSpecs() — what iterion knows about (curated… | — |
 | `pkg/modelprefs` | persists an operator's chosen model/backend/effort for a long-lived surface, so the choice survives the surface rather than being re-made every time… | `Store` |
 | `pkg/notify` | delivers run-completion webhooks — a generic "this run reached a terminal state, here is its final answer" callback POSTed to a URL supplied at… | — |
@@ -367,7 +378,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/server/projects` | manages the studio's per-user project registry. | — |
 | `pkg/sessionboard` | models the per-run "Session board": a small, declarative dashboard the studio renders on a run's Tasks tab. | `Emitter`, `Evaluator`, `Observer`, `Store` |
 | `pkg/skilllib` | implements iterion's first-class skill library: a standalone, operator-curated store of Claude-Code-style SKILL.md skills, stored globally… | — |
-| `pkg/store` | implements the file-backed persistence layer for iterion runs. | `AliveCapacityLister`, `AttemptStore`, `BackendSessionStore`, `BirthPolicyStore`, `BoundObservationStore`, `CapacityParker`, `CapacityTransitStore`, `CodemodeQuotaResumeClaimer`, `CodemodeScratchStore`, `ContextIdentityStore`, `ContextPIDStore`, `CredSlotHoldersReader`, `CredSlotStore`, `EventAppender`, `EventObservationSelection`, `FilesystemStreamSelection`, `FilesystemStreamStore`, `FrozenProgramWriter`, `IRBlobStore`, `IRCopyAdopter`, `IRCopyLedger`, `IRCopyObjects`, `InteractionAnswerCAS`, `ObservedEventProducer`, `ObservedExecutionStore`, `ObservedFilesystemEventDecoder`, `OutputCorrectionCASStore`, `OutputCorrectionStore`, `PIDStore`, `ParentedRunCreator`, `PlanStore`, `PreEngineRefusalRecorder`, `PresignedAttachmentReader`, `QueuedAttemptClaimer`, `QueuedAttemptStore`, `QueuedFlipper`, `QueuedInboxVersioner`, `QueuedMessageInsertOnceStore`, `QueuedResumeReleaser`, `QueuedRunCreator`, `ResumePauseHandoffStore`, `RetryCircuitStore`, `RevisionQueuedFlipper`, `RouteDecisionStore`, `RunBirthReservation`, `RunBirthStore`, `RunBudgetOverridesPatcher`, `RunDataHeaderStore`, `RunDiffBlobStore`, `RunExecutionStore`, `RunFilesGrant`, `RunFilesGrantStore`, `RunFilesGrantUploader`, `RunFilesStore`, `RunFilesUploader`, `RunGitMetaStore`, `RunInvocationPreparation`, `RunLaunchBirth`, `RunLaunchCompleter`, `RunLaunchCompletion`, `RunLaunchCreator`, `RunLaunchReservation`, `RunListingStore`, `RunLock`, `RunLogStore`, `RunNoteStore`, `RunOutcomeCASStore`, `RunProbeAnswerStore`, `RunRetryStore`, `RunStore`, `RunTagStore`, `RunValueFormatCreator`, `RunWindowObservingStore`, `ScopedQueuedInboxVersioner`, `ScratchBankStore`, `SpendStore`, `StagingStore`, `TeamAliveRunsReader`, `ToolApprovalSpender`, `ToolBlobStore`, `TurnStore`, `Unwrapper`, `WarmHoldStore`, `WatcherCursorStore` |
+| `pkg/store` | implements the file-backed persistence layer for iterion runs. | `AliveCapacityLister`, `AttemptStore`, `BackendSessionStore`, `BirthPolicyStore`, `BoundObservationStore`, `CapacityParker`, `CapacityTransitStore`, `CodemodeQuotaResumeClaimer`, `CodemodeScratchStore`, `ContextIdentityStore`, `ContextPIDStore`, `CredSlotHoldersReader`, `CredSlotStore`, `DecidedRunDeleter`, `EventAppender`, `EventObservationSelection`, `FilesystemStreamSelection`, `FilesystemStreamStore`, `FrozenProgramWriter`, `IRBlobStore`, `IRCopyAdopter`, `IRCopyLedger`, `IRCopyObjects`, `InteractionAnswerCAS`, `ModelEffectStore`, `ObservedEventProducer`, `ObservedExecutionStore`, `ObservedFilesystemEventDecoder`, `OutputCorrectionCASStore`, `OutputCorrectionStore`, `PIDStore`, `ParentedRunCreator`, `PlanStore`, `PreEngineRefusalRecorder`, `PresignedAttachmentReader`, `QueuedAttemptClaimer`, `QueuedAttemptStore`, `QueuedFlipper`, `QueuedInboxVersioner`, `QueuedMessageInsertOnceStore`, `QueuedResumeReleaser`, `QueuedRunCreator`, `ResumePauseHandoffStore`, `RetryCircuitStore`, `RevisionQueuedFlipper`, `RouteDecisionStore`, `RunBirthReservation`, `RunBirthStore`, `RunBudgetOverridesPatcher`, `RunDataHeaderStore`, `RunDiffBlobStore`, `RunExecutionStore`, `RunFilesGrant`, `RunFilesGrantStore`, `RunFilesGrantUploader`, `RunFilesStore`, `RunFilesUploader`, `RunGitMetaStore`, `RunInvocationPreparation`, `RunLaunchBirth`, `RunLaunchCompleter`, `RunLaunchCompletion`, `RunLaunchCreator`, `RunLaunchReservation`, `RunListingStore`, `RunLock`, `RunLogStore`, `RunNoteStore`, `RunOutcomeCASStore`, `RunProbeAnswerStore`, `RunRetryStore`, `RunStore`, `RunTagStore`, `RunValueFormatCreator`, `RunWindowObservingStore`, `ScopedQueuedInboxVersioner`, `ScratchBankStore`, `SpendStore`, `StagingStore`, `TeamAliveRunsReader`, `ToolApprovalSpender`, `ToolBlobStore`, `TurnStore`, `Unwrapper`, `WarmHoldStore`, `WatcherCursorStore` |
 | `pkg/store/blob` | defines the artifact-blob interface implemented by S3 (cloud) and (potentially) a local filesystem variant for testing. | `ArtifactObjects`, `Client`, `IRBlobLister`, `IRObjects`, `IncarnationArtifacts`, `IncarnationIR`, `IncarnationRunObjects`, `RunObjects`, `ScratchBanker`, `ValueFormatArtifacts`, `ValueFormatRunObjects` |
 | `pkg/store/mongo` | implements the cloud-mode RunStore on top of MongoDB for run metadata + events + interactions, paired with an external blob.Client (S3) for artifact… | `LockProvider` |
 | `pkg/store/storetest` | exposes the conformance suite that every store.RunStore backend must satisfy. | — |
@@ -383,7 +394,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/usernotify/webpush` | the Web Push (RFC 8030 + VAPID) usernotify.Sink: it delivers a Notification to every browser PushSubscription registered by each recipient, via the… | `SubscriptionStore` |
 | `pkg/valkey` | wraps a go-redis client used to share ephemeral server state across replicas (forge OAuth/CSRF state, board-MCP run tokens, auth rate-limit buckets). | — |
 | `pkg/valuecodec` | preserves structured values across explicitly versioned transports. | — |
-| `pkg/webhooks` | iterion's inbound-webhook spine: long-lived, per-org webhook tokens that authenticate an external caller (a forge, CI, a script) and authorize it to… | `CommandDiscovery`, `ConfigStore`, `Counter`, `DeferredLaunchStore`, `DeliveryStore` |
+| `pkg/webhooks` | iterion's inbound-webhook spine: long-lived, per-org webhook tokens that authenticate an external caller (a forge, CI, a script) and authorize it to… | `CommandDiscovery`, `ConfigStore`, `Counter`, `DeferredLaunchStore`, `DeliveryStore`, `IssueLabelStore` |
 | `pkg/webhooks/generic` | decodes the bot-agnostic JSON shape iterion accepts on /api/webhooks/generic/{id}. | — |
 | `pkg/webhooks/gitlab` | decodes GitLab webhook payloads into the narrow, normalized shape iterion's inbound handler consumes. | — |
 | `pkg/webhooks/prforge` | decodes pull_request webhook payloads from PR-over-forge providers — GitHub and Forgejo/Gitea — which share the same wire shape for the… | — |

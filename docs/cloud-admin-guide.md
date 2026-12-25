@@ -186,6 +186,39 @@ repeat that removal after restoring the majority. Verify memberships and
 accepted invitations created in the interval before the replay. A later
 removal cannot undo work already accepted by a different primary.
 
+An account holds at most 14 second factors and SSO links together
+(`ITERION_AUTH_MAX_ACCOUNT_CREDENTIALS`, 0 keeps the default; a negative value
+is refused at boot, and above 14 the server warns at boot). Past the cap, a
+TOTP enrollment and an SSO connection are refused with 409
+`credential_limit_reached`, the SSO link callback returns to the account
+settings with `sso_link_error=credential_limit`, and an SSO sign-in that would
+connect a new identity returns to the sign-in page with
+`sso_error=credential_limit`. Two additions pass the cap, each by a bounded
+amount: a restricted session's relink of an identity a removal took, which
+restores it, passes while the account holds at most the cap; and the TOTP
+enrollment of a restricted session that may only enroll (it can neither remove
+a factor nor disconnect a link, so the cap would leave it no way out) passes
+while the account holds at most one past the cap, or, whatever it holds,
+while it has no second factor or recovery codes yet. Together they take an
+account at most two past the cap; an account that held more before the cap
+applied passes what it held by one at most; it re-enrolls that way after
+removing all its factors. Every request of a session that owes a step-up runs
+an offer search whose cost grows with the cube of the account's distinct
+credentials, which is what the cap bounds; copies of a credential that differ
+in nothing the policy reads add work in proportion to their number only. The
+search offers an answer only when at most three answers beyond those already
+verified complete the ceremony; a requirement that only a longer chain meets
+is refused `403 step_up_required` with no challenge, and a sign-in left with
+no answer to offer is refused `403 mfa_policy_not_met` with no challenge (an
+SSO sign-in returns to the sign-in page with `sso_error=policy_not_met`). An
+account already above the cap, through credentials it held before the cap
+applied or a raised `ITERION_AUTH_MAX_ACCOUNT_CREDENTIALS`, keeps every
+credential it holds and pays a dearer search: with 28 TOTPs, twice the default
+cap, a requirement step-up's offer search runs 4,001 evaluations, against 565
+with 14; a sign-in for an account holding 96 copies of an SSO link and 96
+TOTPs, eight copies each of twelve, runs 140 evaluations, as many as with one
+copy of that link.
+
 #### Plan and verify MFA policy
 
 Use Studio's platform settings for the defaults, the organization's
@@ -236,11 +269,97 @@ Enforcement is independent of delivery.
 
 Ship compatible clients and follow the [activation procedure](#activate-mfa-policy-enforcement)
 for `mfa-enforcement-armed` after `mfa-records-armed`. This step governs
-role requirements. General category step-ups have a separate rollout.
+role requirements. [Category step-ups](#activate-action-step-ups) follow separately.
 An authenticated request that reports `503 mfa_state_unknown` needs a
 fresh committed ledger observation. Check the registry and database
 majority, then retry with the same operation id when appropriate. Keep
 the previous ledger and its original claims intact.
+
+##### Emailed codes (email OTP)
+
+An emailed code is a one-time code sent to the account's address
+([ADR-191](adr/191-a-session-carries-its-assurance-and-every-session-mint-passes-the-second-factor-gate.md) §1).
+It is level `aal1`, needs no enrollment and is never a held factor. It
+counts only where an organization or a team requires `aal1`, never for a
+platform requirement or a step-up category, and never beside another proof
+that carries mail (a password set through a mailed reset, for instance).
+Only the platform can allow it, by adding `email_otp` to the platform's
+second methods; an organization or a team can only refuse it again.
+
+The method is dormant in this release. A platform policy that starts
+allowing `email_otp` answers `403 email_otp_not_armed` until the migration
+step `mfa-idp-trust-armed` is read armed, and that step ships with the
+next slice: its fleet check guarantees that no server of an earlier
+release, which does not know the method, still serves. Until then no
+challenge offers the mailbox.
+
+Once allowed, Studio's sign-in form offers "Emailed code" with a
+"Send code" button (`POST /api/auth/mfa/email-otp`, the requirement
+step-up uses `POST /api/me/mfa/step-up/email-otp`). The limits are fixed:
+
+- a code has 8 digits and is valid 10 minutes, never past its challenge;
+- every challenge allows 5 wrong answers in total, shared by every method
+  and never refunded;
+- a challenge emails at most 3 codes, at least 60 seconds apart, and each
+  new code replaces the previous one; once the last is sent the route
+  answers `429 email_otp_sends_exhausted` without `Retry-After`, and that
+  code still answers until it expires;
+- an account receives at most 10 codes per rolling hour, whatever the
+  challenge; an early request answers `429 email_otp_throttled` with
+  `Retry-After`.
+
+A send counts before the mail leaves: a mailer failure answers
+`503 email_otp_unavailable` and refunds nothing. Check
+[SMTP](#19-smtp-configuration) before allowing the method; the code is
+never written by the log mailer.
+
+Codes in flight end when the address changes, by the user or by an
+administrator, and when an administrator reset or an erasure removes the
+account's credentials. An administrator's address change is audited
+(`user.email_changed`). It ends the mailed codes, but it ends neither a
+time-limited hold on the mailbox nor an emailed-code proof a session
+already carries: the mailbox counts whichever address the account holds.
+Change an address under a hold only after verifying the owner.
+
+The account's last recovery code is refused by name when the challenge
+would still ask for another answer after it (`409
+mfa_last_code_cannot_continue`): it is not spent, and the user answers
+with another method.
+
+The code and the address are stored only as HMAC-SHA-384 digests keyed
+with a pepper derived from the server key ring (`ITERION_SECRETS_KEY`, or
+the current key of `ITERION_SECRETS_KEYS`) under the label
+`iterion/email-otp/v1`. Nothing new is provisioned: the pepper follows the
+ring's [rotation rules](cloud-deployment.md#auth-bundle-and-access-tokens).
+Keep a retired key in the ring for at least the 10-minute lifetime of a
+code: a code whose key left the ring no longer verifies.
+
+##### Adaptive sign-in signals
+
+The platform policy may set `mode: on_risk`: the held-factor challenge is
+then asked only on a risk signal — a new device, a changed network or
+user agent, recent failed sign-ins, a refresh-reuse clone warning, a
+stale strong proof or a classical TLS transport — and never for a
+primary that does not count at the account level or an unproven link.
+`risk_rules` selects the signals (all by default); lower levels can only
+add a rule, and only the platform removes one or switches `mode`, both
+relaxations that ask fresh proof. A session that skipped the held factor
+owes it before landing where a role requires enrolment. `remember_seconds`
+bounds the hashed, revocable remember-device cookie issued after a full
+sign-in that proved a held factor: it clears signals, never a proof, and
+password changes, resets, sign-out everywhere and a rotation of the active
+sealing key retire it. Shortening or disabling the duration stops
+remembering a device at the next sign-in while the browser stays recognised
+for the new-device notice; a later authorised raise lets a still-live row
+follow the new duration. Sign-ins from
+unrecognised devices send at most one notice per account per day when mail
+is enabled, whatever the remember duration or outcome. Accounts can review
+remembered devices in Studio; revoking one or all requires a fresh
+account-security proof. The list shows the client and a coarsened network.
+The `classical_transport` rule also fires when the transport class cannot
+be observed (plain HTTP or a TLS-terminating trusted proxy), so such a
+deployment removes that rule or terminates TLS at the server. Personal
+access tokens never carry a device cookie.
 
 #### Activate MFA policy enforcement
 
@@ -248,7 +367,7 @@ Only an operator arms MFA after a complete rollout. Run the
 [migration command](agents/ops/migration-runner.md#running-it) in the
 target server pod with `ITERION_MODE=cloud`. Name the step explicitly
 on each census, apply, resume and verification. An unnamed invocation
-omits both MFA steps. First verify `mfa-records-armed`, which establishes
+omits every MFA step. First verify `mfa-records-armed`, which establishes
 provenance and voluntary enrolment. Once every server and runner supports
 enforcement, run the census below. Check that the report names the
 intended database and the `mongo` backend before proceeding to apply.
@@ -264,7 +383,8 @@ store can return success with `not-applicable` and leave MFA dormant.
 The runner checks for a majority-visible records apply at enforcement
 census and again before the enforcement claim. Each step needs at least
 one live server and its own capability on every live server and runner
-(`mfa-records-v1` for records, `mfa-v1` for enforcement).
+(`mfa-records-v1` for records, `mfa-v1` for enforcement and
+`mfa-step-up-v1` for action step-ups).
 
 A failed fleet watch before the claim leaves the ledger unchanged.
 The watch lasts twice the clock-skew bound. The first claim raises the
@@ -273,7 +393,7 @@ After an interruption, wait for the previous process to stop before using
 `--resume --step mfa-enforcement-armed`. An acknowledged claim requires
 one blocking fleet check before the write. Otherwise the watch repeats.
 Read any `fleet after claim` notes. They report the subsequent observation
-and cannot undo the claim. Neither step supports abort.
+and cannot undo the claim. No MFA step supports abort.
 
 The first claim on the store clock dates writer compatibility. A separate
 activation time governs withdrawal holds. The first acknowledgement or an
@@ -286,6 +406,48 @@ when the last committed read is older than three periods. This applies
 before the enforcement step and with the floor override. A primary-only
 fallback can latch an acknowledged arm and cannot renew freshness. A
 committed read restores availability once prerequisites are ready.
+
+#### Activate action step-ups
+
+First verify `mfa-enforcement-armed`. Roll out compatible servers, runners
+and clients, including independently managed runner pools. Check the
+`migrate_epoch` capabilities reported by `iterion contracts`. Review
+automation that uses personal access tokens. A token cannot answer a
+challenge. Even a new token cannot perform an action with a maximum proof
+age. Lifting that age still leaves the proof kind, minimum level, scope,
+grant and permanent token restrictions in force. Arrange an interactive
+session for operations that require one. Finish pending external connections
+before activation or restart them with the updated client. A callback
+without a verifiable starter can no longer complete after activation.
+
+In the same cloud environment, run the census and confirm the intended
+Mongo database. This step changes no account data. Its census and its
+pre-claim check both require a committed enforcement claim. The fleet
+watch needs ten uninterrupted minutes of compatibility before the claim.
+
+```
+iterion migrate epoch --census --step mfa-step-up-armed
+iterion migrate epoch --apply --step mfa-step-up-armed
+iterion migrate epoch --verify --step mfa-step-up-armed
+```
+
+Require `verified` on `mongo`. Review `fleet after claim` and server
+reports for late arrivals. Update or drain any incompatible members.
+The first apply claim raises the boot floor immediately. Rollback to an
+incompatible binary is unsupported. If acknowledgement was lost, restore
+the database majority, confirm the prior process has stopped and run
+`iterion migrate epoch --resume --step mfa-step-up-armed`, then verify
+again. A claim without acknowledgement repeats the full watch. Preserve
+the original ledger. Repeated census or resume keeps the first claim
+time, and step-up leaves the enforcement grace clock unchanged.
+
+Servers follow this step on the same poller as enforcement. Each needs
+its own recent majority observation, even when dormant. A local fallback
+can latch a previously acknowledged claim but cannot restore authenticated
+service. On `503 mfa_state_unknown`, check majority reads for both steps.
+The floor override cannot restore freshness. Use the existing
+[offline recovery procedure](cloud-cli.md#recover-platform-mfa-policy)
+only for the account or policy recovery it authorizes.
 
 #### When an operator command loses its response
 

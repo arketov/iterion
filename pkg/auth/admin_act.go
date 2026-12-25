@@ -80,36 +80,27 @@ func (s *Service) adminAuthority(ctx context.Context, actor Identity, target ide
 	if !u.IsSuperAdmin || v.Restricted() {
 		return ErrNotDerivable
 	}
-	if act == "" {
+	if target.ID == "" {
 		return nil
-	}
-	enrolled := false
-	if act == mfa.AdminReset && s.records.Armed() {
+	} // Access-only PAT removal.
+	if act == mfa.AdminReset && !target.IsSuperAdmin {
 		held, err := s.factorView().Credentials(ctx, target.ID)
 		if err != nil {
 			return err
 		}
-		enrolled = len(held) > 0
+		if !s.RecordsArmed() || len(held) == 0 {
+			act = ""
+		}
 	}
-	if act == mfa.AdminReset && !target.IsSuperAdmin && !enrolled {
-		return nil
-	}
-	if actor.Credential != CredentialAccessToken {
+	if act != "" && actor.Credential != CredentialAccessToken {
 		return ErrStepUp
 	}
-	_, a, err := s.facts(ctx, u)
-	if err != nil {
-		return err
+	kind := "admin-account"
+	if act != "" {
+		kind = string(act)
 	}
-	r := mfa.Request{AccountID: u.ID, Root: actor.SessionLineage, Generation: actor.SessionGeneration, Use: mfa.StepUp, Scope: mfa.PlatformScope(), Category: mfa.Platform, Act: act, TargetAdmin: target.IsSuperAdmin, TargetEnrolled: enrolled, Carried: v.Assurance(), Account: a, RecordsArmed: s.records.Armed(), Now: s.now()}
-	d, err := s.policyDecision(ctx, u, &r)
-	if err != nil {
-		return err
-	}
-	if !d.Verdict.ValidFor(u.ID, r.Root, r.Use, r.Scope) || !d.Verdict.ValidGeneration(r.Generation) || !d.Verdict.Authority().Met {
-		return ErrStepUp
-	}
-	return nil
+	_, _, err = s.authorizeAction(ctx, actor, mfa.Action{Operation: kind, Target: target.ID, Category: mfa.Platform, Scope: mfa.PlatformScope(), Act: act})
+	return err
 }
 
 func (s *Service) effectiveTarget(u identity.User) identity.User {
@@ -344,6 +335,12 @@ func (s *Service) ChangeAccount(ctx context.Context, actor Identity, target iden
 			if patch.Email != nil {
 				moved, err := s.PrepareEmailChangeByAdmin(tx, u, *patch.Email)
 				if err != nil {
+					return err
+				}
+				// A code mailed to the address left is dead; a hold on the
+				// mailbox and a carried mailbox proof are not (ADR-191 §2,
+				// "whichever address the account holds").
+				if err = s.endMailedCodes(tx, u.ID); err != nil {
 					return err
 				}
 				q.Email, q.IfEmail = moved.Email, moved.IfEmail
