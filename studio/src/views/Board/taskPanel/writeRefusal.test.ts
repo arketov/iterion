@@ -61,6 +61,43 @@ describe("describeWriteRefusal — the one table for a refused write", () => {
   });
 });
 
+// screens/run-actions.md, "Отказы": where a run action differs from a write.
+describe("describeWriteRefusal — a run action", () => {
+  const busy = refusal(503, "x", "native_store_busy");
+
+  it.each([
+    [
+      "404 on a route that names the run",
+      refusal(404, "run not found"),
+      "run",
+      "This run could not be found. It may have been deleted.",
+    ],
+    ["404 on a task route, with the server's text", refusal(404, "no such ticket"), "task", "no such ticket"],
+    [
+      "404 on a task route without text",
+      refusal(404),
+      "task",
+      "Could not save: the server rejected the request (HTTP 404).",
+    ],
+    [
+      "busy storage on a run route",
+      busy,
+      "run",
+      "The board storage is busy. Part of the action may already be done — check the task and try again.",
+    ],
+    [
+      "busy storage on a task route",
+      busy,
+      "task",
+      "The board storage is busy. Part of the action may already be done — check the task and try again.",
+    ],
+    ["403 as the server said it", refusal(403, "viewers cannot write"), "task", "viewers cannot write"],
+    ["409 as the server said it", refusal(409, "run is still active"), "task", "run is still active"],
+  ] as const)("%s, never the deleted state", (_name, err, action, message) => {
+    expect(describeWriteRefusal(err, { action })).toEqual({ kind: "message", message });
+  });
+});
+
 describe("loadErrorText", () => {
   it("quotes the server's text, else the HTTP status", () => {
     expect(loadErrorText(refusal(500, "disk full"))).toBe("disk full");
