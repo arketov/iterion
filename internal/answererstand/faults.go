@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -121,21 +125,70 @@ func (refusingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, errors.New("answererstand: the stand has no network: " + req.URL.Host)
 }
 
-// NoNetwork keeps a test off the network and off the operator's credentials:
-// the default HTTP transport refuses, the provider keys are unset and the home
-// directory is an empty one. The test cannot run in parallel.
+// isolated holds the tests NoNetwork already applies to.
+var isolated sync.Map
+
+// NoNetwork keeps a test off the network, off the operator's credentials and
+// away from the real claude CLI:
+//
+//   - the default HTTP transport refuses;
+//   - the providers' keys, tokens and config directories are unset and the
+//     home directory is an empty one;
+//   - the providers' addresses name a loopback endpoint that serves nothing
+//     and fails the test when anything calls it. claw's provider clients build
+//     their own transport, so the default one does not reach them;
+//   - a claude that only exits with an error stands first on PATH.
+//
+// A second call for the same test does nothing, so what the test set after the
+// first one stands. The test cannot run in parallel.
 func NoNetwork(t testing.TB) {
 	t.Helper()
+	if _, done := isolated.LoadOrStore(t, true); done {
+		return
+	}
+	t.Cleanup(func() { isolated.Delete(t) })
 	for _, name := range []string{
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-		"CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_BASE_URL",
-		"OPENROUTER_API_KEY", "ZAI_API_KEY", "GEMINI_API_KEY",
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"OPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "OPENROUTER_API_KEY",
+		"ZAI_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "MOONSHOT_API_KEY",
+		"CLAUDE_CONFIG_DIR", "CODEX_HOME",
 	} {
 		t.Setenv(name, "")
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+
+	var mu sync.Mutex
+	var calls []string
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		http.Error(w, "answererstand: the stand has no network", http.StatusForbidden)
+	}))
+	t.Cleanup(func() {
+		sink.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(calls) != 0 {
+			t.Errorf("answererstand: a provider was called past the fake: %v", calls)
+		}
+	})
+	for _, name := range []string{"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"} {
+		t.Setenv(name, sink.URL)
+	}
+
+	bin := t.TempDir()
+	name, script := "claude", "#!/bin/sh\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		name, script = "claude.cmd", "@exit /b 1\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+		t.Fatalf("answererstand: write the claude stand-in: %v", err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	transport := http.DefaultTransport
 	http.DefaultTransport = refusingTransport{}
 	t.Cleanup(func() { http.DefaultTransport = transport })

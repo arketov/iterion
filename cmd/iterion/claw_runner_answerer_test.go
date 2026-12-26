@@ -109,6 +109,8 @@ type answererEndpoint struct {
 	reply map[string]any
 	turns []modelTurn
 	ids   int
+	// onTurn, when set, runs as each request arrives, before it is answered.
+	onTurn func()
 }
 
 func (e *answererEndpoint) script(calls []answererstand.Call, reply map[string]any) {
@@ -180,6 +182,9 @@ func (e *answererEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if e.onTurn != nil {
+		e.onTurn()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.turns = append(e.turns, turn)
@@ -247,6 +252,9 @@ func (e *answererEndpoint) stream(w http.ResponseWriter, calls []answererstand.C
 // bot.
 func answererStand(t *testing.T) (*answererEndpoint, []string, *answererstand.Rig) {
 	t.Helper()
+	// The stand's isolation first: the loopback endpoint below is then the one
+	// address the placements are given.
+	answererstand.NoNetwork(t)
 	endpoint := &answererEndpoint{t: t}
 	server := httptest.NewServer(endpoint)
 	t.Cleanup(server.Close)

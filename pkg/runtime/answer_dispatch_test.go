@@ -342,6 +342,9 @@ func TestAnswererDispatch_DigestOnClaudeCodeIsMarkedUnavailableWithoutAWarning(t
 func TestAnswererDispatch_ClaudeCodeSessionIsLeftAlone(t *testing.T) {
 	for _, sandboxed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sandboxed=%v", sandboxed), func(t *testing.T) {
+			// Isolated before the session directory is named: the rigs below
+			// keep it.
+			answererstand.NoNetwork(t)
 			sessions := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", sessions)
 			marker := filepath.Join(sessions, "projects", "node", "sess-node.jsonl")

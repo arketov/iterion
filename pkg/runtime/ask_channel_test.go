@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arketov/iterion/internal/answererstand"
 	"github.com/arketov/iterion/internal/enginefixture"
 	"github.com/arketov/iterion/pkg/backend/delegate"
 	"github.com/arketov/iterion/pkg/backend/model"
@@ -149,6 +150,7 @@ type askChannelRig struct {
 // where claude_code finds no iterion binary.
 func newAskChannelRig(t *testing.T, src string) *askChannelRig {
 	t.Helper()
+	answererstand.NoNetwork(t)
 	t.Cleanup(proc.SetInstallPathCandidates(func() []string { return nil }))
 	t.Setenv("ITERION_BIN", "")
 	r := &askChannelRig{
