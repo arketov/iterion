@@ -843,6 +843,8 @@ func routeSchemas() map[string]routeOp {
 			request:  pipelineBoardTaskRequest{},
 			response: native.Issue{},
 		},
+		// One task's card and current run id (the /board task panel).
+		"GET /api/v1/pipeline-board/tasks/{id}": {response: PipelineTaskCardResponse{}},
 		"POST /api/v1/pipeline-board/tasks/{id}/ready": {
 			request:  pipelineBoardReadyRequest{},
 			response: native.Issue{},

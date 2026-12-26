@@ -4562,6 +4562,100 @@
         ],
         "type": "object"
       },
+      "PipelineTaskCard": {
+        "properties": {
+          "blocking": {
+            "items": {
+              "$ref": "#/components/schemas/BlockingInfo"
+            },
+            "type": "array"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "column_id": {
+            "type": "string"
+          },
+          "failed": {
+            "type": "boolean"
+          },
+          "issue_id": {
+            "type": "string"
+          },
+          "issue_state": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "launch_blocked_reason": {
+            "type": "string"
+          },
+          "open_blocker_count": {
+            "type": "integer"
+          },
+          "pausable": {
+            "type": "boolean"
+          },
+          "pending_reviews": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineTaskReviewRef"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reserves_slot": {
+            "type": "boolean"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "column_id",
+          "issue_id"
+        ],
+        "type": "object"
+      },
+      "PipelineTaskCardResponse": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/PipelineTaskCard"
+          },
+          "current_run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "card",
+          "current_run_id"
+        ],
+        "type": "object"
+      },
+      "PipelineTaskReviewRef": {
+        "properties": {
+          "interaction_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "node_id"
+        ],
+        "type": "object"
+      },
       "PlatformCredentials": {
         "properties": {
           "enforce": {
@@ -28547,6 +28641,25 @@
           }
         },
         "summary": "DELETE /api/v1/pipeline-board/tasks/{id}",
+        "tags": [
+          "pipeline-board"
+        ]
+      },
+      "get": {
+        "operationId": "getV1PipelineBoardTasksById",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineTaskCardResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/v1/pipeline-board/tasks/{id}",
         "tags": [
           "pipeline-board"
         ]

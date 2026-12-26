@@ -94,6 +94,11 @@ type pipelineProjectionBuilder struct {
 	eventScans map[string]*runEventScan
 	cards      []PipelineBoardCard
 
+	// omitOutput leaves a finished run's Output unresolved, for a card that
+	// does not carry it: resolving reads artifacts under the run's write lock,
+	// and a request cancelled midway would memoize an empty output.
+	omitOutput bool
+
 	// finalOutputMemo caches finished runs' resolved output across polls so a
 	// DONE card's output isn't re-probed from artifacts every tick (PR #193
 	// M1). Server-owned so it survives per-poll builder recreation.
@@ -130,44 +135,12 @@ func (s *Server) buildPipelineBoard(ctx context.Context, boardStore native.Board
 	if runs != nil {
 		response.Concurrency = runs.PipelineConcurrency()
 	}
-	builder := &pipelineProjectionBuilder{
-		ctx:             ctx,
-		boardStore:      boardStore,
-		runs:            map[string]*store.Run{},
-		children:        map[string][]*store.Run{},
-		terminalStates:  map[string]struct{}{},
-		includedRuns:    map[string]struct{}{},
-		issueOwnedRuns:  map[string]struct{}{},
-		nodeCountCache:  map[string]int{},
-		queuePositions:  map[string]int{},
-		since:           since,
-		finalOutputMemo: &s.finalOutputMemo,
-		chatBot: func(teamID, botID, filePath string) bool {
-			return s.botIsChat(ctx, teamID, botID, filePath)
-		},
-		chatBots: map[string]bool{},
-	}
-	if runs != nil {
-		builder.rs = runs.RunStore()
-		builder.pausable = runs.Pausable
-	}
-	board, err := boardStore.Board()
+	builder, err := s.newPipelineProjectionBuilder(ctx, boardStore, runs)
 	if err != nil {
-		return PipelineBoardResponse{}, fmt.Errorf("read native board: %w", err)
+		return PipelineBoardResponse{}, err
 	}
-	if board != nil {
-		for _, state := range board.States {
-			if state.Terminal {
-				builder.terminalStates[state.Name] = struct{}{}
-			}
-		}
-	}
-
-	allIssues, err := boardStore.List(native.ListFilter{})
-	if err != nil {
-		return PipelineBoardResponse{}, fmt.Errorf("list native tasks: %w", err)
-	}
-	builder.allIssues = allIssues
+	builder.since = since
+	allIssues := builder.allIssues
 	// Global board: keep every issue that names a bot (any bot). Issues
 	// with no bot belong to the shared backlog (/board), not to pipelines.
 	issues := make([]*native.Issue, 0, len(allIssues))
@@ -195,23 +168,7 @@ func (s *Server) buildPipelineBoard(ctx context.Context, boardStore native.Board
 		return lessIssueByPriorityThenAge(issues[i], issues[j])
 	})
 	for _, issue := range issues {
-		root := builder.currentRunForIssue(issue)
-		if root == nil {
-			builder.addTaskCard(issue, nil)
-			continue
-		}
-		// Restaged for relaunch: ticket is back in Opened (ready / inbox /
-		// waiting_deps / …) while LastRunID still points at a terminal
-		// failed/cancelled attempt. Project the TICKET card — not the old
-		// Closed run — so Ready stays visible and the admission queue can
-		// be understood. Without this, Retry/reset leaves the card stuck
-		// behind its cancelled run in Closed (episode "invisible but not
-		// lost"). History remains on Attempts.
-		if pipelineIssueRestagedForRelaunch(issue, root) {
-			builder.addTaskCard(issue, root)
-			continue
-		}
-		builder.addRootCard(root, issue)
+		builder.addIssueCard(issue, builder.currentRunForIssue(issue))
 	}
 
 	// Standalone roots: manual/API/scheduled/queued runs with no native
@@ -274,6 +231,70 @@ func (s *Server) buildPipelineBoard(ctx context.Context, boardStore native.Board
 		response.HiddenClosedCount = builder.hiddenBySince
 	}
 	return response, nil
+}
+
+// newPipelineProjectionBuilder prepares the builder that turns tasks and runs
+// into cards, for the whole board and for one task's card: it reads the
+// board's terminal columns and every task (a card names the tasks it blocks,
+// which only the whole list answers). Its run set starts empty.
+func (s *Server) newPipelineProjectionBuilder(ctx context.Context, boardStore native.BoardStore, runs *runview.Service) (*pipelineProjectionBuilder, error) {
+	builder := &pipelineProjectionBuilder{
+		ctx:             ctx,
+		boardStore:      boardStore,
+		runs:            map[string]*store.Run{},
+		children:        map[string][]*store.Run{},
+		terminalStates:  map[string]struct{}{},
+		includedRuns:    map[string]struct{}{},
+		issueOwnedRuns:  map[string]struct{}{},
+		nodeCountCache:  map[string]int{},
+		queuePositions:  map[string]int{},
+		finalOutputMemo: &s.finalOutputMemo,
+		chatBot: func(teamID, botID, filePath string) bool {
+			return s.botIsChat(ctx, teamID, botID, filePath)
+		},
+		chatBots: map[string]bool{},
+	}
+	if runs != nil {
+		builder.rs = runs.RunStore()
+		builder.pausable = runs.Pausable
+	}
+	board, err := boardStore.Board()
+	if err != nil {
+		return nil, fmt.Errorf("read native board: %w", err)
+	}
+	if board != nil {
+		for _, state := range board.States {
+			if state.Terminal {
+				builder.terminalStates[state.Name] = struct{}{}
+			}
+		}
+	}
+	builder.allIssues, err = boardStore.List(native.ListFilter{})
+	if err != nil {
+		return nil, fmt.Errorf("list native tasks: %w", err)
+	}
+	return builder, nil
+}
+
+// addIssueCard emits the one card of a task whose current run is root (nil
+// when it has none): the run's card, or the task's own.
+func (b *pipelineProjectionBuilder) addIssueCard(issue *native.Issue, root *store.Run) {
+	if root == nil {
+		b.addTaskCard(issue, nil)
+		return
+	}
+	// Restaged for relaunch: ticket is back in Opened (ready / inbox /
+	// waiting_deps / …) while LastRunID still points at a terminal
+	// failed/cancelled attempt. Project the TICKET card — not the old
+	// Closed run — so Ready stays visible and the admission queue can
+	// be understood. Without this, Retry/reset leaves the card stuck
+	// behind its cancelled run in Closed (episode "invisible but not
+	// lost"). History remains on Attempts.
+	if pipelineIssueRestagedForRelaunch(issue, root) {
+		b.addTaskCard(issue, root)
+		return
+	}
+	b.addRootCard(root, issue)
 }
 
 // hiddenByCutoff reports whether the `?since=` filter is active AND the given
@@ -763,7 +784,7 @@ func (b *pipelineProjectionBuilder) addRootCard(root *store.Run, issue *native.I
 	} else if len(root.Inputs) > 0 {
 		card.EntryInput = store.RedactLaunchVars(cloneAnyMap(root.Inputs))
 	}
-	if root.Status == store.RunStatusFinished {
+	if root.Status == store.RunStatusFinished && !b.omitOutput {
 		card.Output = b.cachedFinalOutput(root)
 	}
 	if issue != nil {

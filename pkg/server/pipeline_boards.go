@@ -71,6 +71,8 @@ func (s *Server) registerPipelineBoardRoutes() {
 	s.mux.Handle("POST /api/v1/pipeline-board/tasks", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskCreate)))
 	s.mux.Handle("POST /api/v1/pipeline-board/tasks/{id}/ready", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskReady)))
 	s.mux.Handle("PATCH /api/v1/pipeline-board/tasks/{id}", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskUpdate)))
+	// One task's card for the /board task panel's run actions: a read.
+	s.mux.Handle("GET /api/v1/pipeline-board/tasks/{id}", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskCard)))
 	// Ticket lifecycle beyond the ready toggle.
 	s.mux.Handle("DELETE /api/v1/pipeline-board/tasks/{id}", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskDelete)))
 	s.mux.Handle("POST /api/v1/pipeline-board/tasks/{id}/reset", s.boardWriteAuth(http.HandlerFunc(s.handlePipelineBoardTaskReset)))
