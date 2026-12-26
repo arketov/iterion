@@ -1,5 +1,3 @@
-import type { PipelineBoardCard } from "@/api/pipelineBoards";
-
 import {
   canCloseCard,
   canDeleteTicket,
@@ -12,7 +10,7 @@ import {
   canUnmarkReady,
   isTicketEditable,
 } from "./cardCapabilities";
-import { cardBlocked } from "./cardPredicates";
+import { cardBlocked, type ActionRulesCard } from "./cardPredicates";
 
 export type PrimaryKind =
   | "mark_ready"
@@ -51,7 +49,7 @@ export interface MenuItem {
   danger?: boolean;
 }
 
-export function resolvePrimaryAction(card: PipelineBoardCard): PrimaryAction {
+export function resolvePrimaryAction(card: ActionRulesCard): PrimaryAction {
   if (card.column_id === "opened") {
     if (cardBlocked(card)) {
       return { kind: "view_deps", label: "View deps" };
@@ -101,7 +99,7 @@ export function resolvePrimaryAction(card: PipelineBoardCard): PrimaryAction {
 
 /** Secondary actions for the ⋯ menu (excludes the primary kind). */
 export function resolveMenuItems(
-  card: PipelineBoardCard,
+  card: ActionRulesCard,
   primary: PrimaryKind,
 ): MenuItem[] {
   const items: MenuItem[] = [];
@@ -186,6 +184,51 @@ export function resolveMenuItems(
   return items;
 }
 
-export function isCardSelectable(card: PipelineBoardCard): boolean {
+export type PanelActionKind =
+  | "pause"
+  | "resume"
+  | "retry"
+  | "retry_fresh"
+  | "reset"
+  | "close";
+
+export interface PanelAction {
+  kind: PanelActionKind;
+  label: string;
+  danger?: boolean;
+}
+
+// The seven run actions of the task panel, in the order it shows them. Listed
+// by label: "Resume from checkpoint" is a "resume" with a place of its own.
+const PANEL_ACTIONS: readonly string[] = [
+  "Pause",
+  "Resume",
+  "Retry",
+  "Retry from zero",
+  "Resume from checkpoint",
+  "Reset",
+  "Close",
+];
+
+/**
+ * The task panel's set: the card's primary button and ⋯ menu, narrowed to the
+ * run actions. It holds no rule of its own about lanes or statuses. A task
+ * with no bot cannot be restaged from zero, so it gets neither "Reset" nor
+ * "Retry from zero"; `hasBot` is the task's, not the card's `bot_id`.
+ */
+export function resolvePanelActions(
+  card: ActionRulesCard,
+  hasBot: boolean,
+): PanelAction[] {
+  const primary = resolvePrimaryAction(card);
+  return [primary, ...resolveMenuItems(card, primary.kind)]
+    .filter((a): a is PanelAction => PANEL_ACTIONS.includes(a.label))
+    .filter((a) => hasBot || (a.kind !== "reset" && a.kind !== "retry_fresh"))
+    .sort(
+      (a, b) => PANEL_ACTIONS.indexOf(a.label) - PANEL_ACTIONS.indexOf(b.label),
+    );
+}
+
+export function isCardSelectable(card: ActionRulesCard): boolean {
   return card.column_id === "opened" && !!card.issue_id && card.kind === "task";
 }
