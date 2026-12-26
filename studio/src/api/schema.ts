@@ -7775,7 +7775,8 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** GET /api/v1/pipeline-board/tasks/{id} */
+        get: operations["getV1PipelineBoardTasksById"];
         put?: never;
         post?: never;
         /** DELETE /api/v1/pipeline-board/tasks/{id} */
@@ -9817,6 +9818,32 @@ export interface components {
             max: number;
             reserved: number;
             waiting: number;
+        };
+        PipelineTaskCard: {
+            blocking?: components["schemas"]["BlockingInfo"][];
+            bot_id?: string;
+            column_id: string;
+            failed?: boolean;
+            issue_id: string;
+            issue_state?: string;
+            kind: string;
+            launch_blocked_reason?: string;
+            open_blocker_count?: number;
+            pausable?: boolean;
+            pending_reviews?: components["schemas"]["PipelineTaskReviewRef"][];
+            ready?: boolean;
+            reserves_slot?: boolean;
+            run_id?: string;
+            status?: string;
+        };
+        PipelineTaskCardResponse: {
+            card: components["schemas"]["PipelineTaskCard"];
+            current_run_id: string;
+        };
+        PipelineTaskReviewRef: {
+            interaction_id?: string;
+            node_id: string;
+            run_id: string;
         };
         PlatformCredentials: {
             enforce?: boolean;
@@ -27031,6 +27058,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Issue"];
+                };
+            };
+        };
+    };
+    getV1PipelineBoardTasksById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineTaskCardResponse"];
                 };
             };
         };

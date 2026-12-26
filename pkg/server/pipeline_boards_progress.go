@@ -51,6 +51,9 @@ func (c *finalOutputCache) put(runID, out string) {
 // runs clamp to 100% with no event scan; queued runs report 0/total; other
 // statuses count distinct node_started events (clamped to total).
 func (b *pipelineProjectionBuilder) runProgress(run *store.Run) (executed, total int) {
+	if b.omitProgress {
+		return 0, 0
+	}
 	total = b.totalNodes(run.FilePath)
 	switch run.Status {
 	case store.RunStatusFinished:

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
+import { is404 } from "@/api/client";
+import type { RetryView } from "@/api/dispatcher";
 import {
   commentIssue,
   patchIssue,
@@ -22,11 +24,16 @@ import { isDispatchable } from "../board/boardSort";
 import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
+import { currentRunIdOf } from "./currentRunRules";
 import { DetailsTab } from "./DetailsTab";
+import type { LaunchControls } from "./DidNotStart";
+import { useOpenLogs, useQueuedRetryNotice } from "./didNotStartState";
 import { commentComposer } from "./commentDrafts";
+import { HeaderFacts } from "./HeaderFacts";
+import { IssueDraftsProvider } from "./IssueDraftsProvider";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
-import { lastRunIdOf } from "./RunState";
+import { RunActions } from "./RunActions";
 import {
   TASK_PANEL_WIDTH_DEFAULT,
   TASK_PANEL_WIDTH_STEP,
@@ -37,6 +44,8 @@ import {
   viewportWidth,
   writeTaskPanelWidth,
 } from "./taskPanelWidth";
+import { useRunActions } from "./useRunActions";
+import { useTaskCard } from "./useTaskCard";
 import { useTaskPanelIssue, type UnavailableReason } from "./useTaskPanelIssue";
 import { describeWriteRefusal, refusalText } from "./writeRefusal";
 
@@ -81,6 +90,12 @@ export interface TaskPanelProps {
   /** A write made when leaving a field was refused after the panel had
    *  already moved to another issue: said by the board, not by a field. */
   onStaleWriteFailed: (message: string) => void;
+  /** A run action was answered, or not at all: the board re-reads its list. */
+  onRunActionSettled?: () => void;
+  /** The dispatcher's retry queue and pause, from the poll the board runs; the
+   *  panel polls neither. Empty and false where there is no dispatcher. */
+  retryingByIssue?: ReadonlyMap<string, RetryView>;
+  dispatcherPaused?: boolean;
   /** The same transition as a drag: optimistic card, undo history. */
   transition: (
     id: string,
@@ -110,15 +125,23 @@ export default function TaskPanel(props: TaskPanelProps) {
     onOpenIssue,
     onIssueWritten,
     onStaleWriteFailed,
+    onRunActionSettled,
+    retryingByIssue,
+    dispatcherPaused = false,
     transition,
     dispatchIssue,
     deleteIssue,
   } = props;
 
   const state = useTaskPanelIssue({ id: issueId, seed });
-  const { issue, phase, accept, markDeleted, refreshNow } = state;
+  const { issue, phase, accept, markDeleted, refreshNow, rereadAfterAction } = state;
   const deleted = phase === "deleted";
   const addToast = useUIStore((s) => s.addToast);
+  const { card, cardRunId, refreshCard } = useTaskCard(issue?.id ?? "", { stopped: deleted });
+  const refreshAll = useCallback(() => {
+    refreshNow();
+    void refreshCard();
+  }, [refreshNow, refreshCard]);
 
   // ----- identity ---------------------------------------------------------
   const asideRef = useRef<HTMLElement | null>(null);
@@ -148,8 +171,8 @@ export default function TaskPanel(props: TaskPanelProps) {
   useEffect(() => {
     if (seenRefresh.current === refreshSignal + reloadSignal) return;
     seenRefresh.current = refreshSignal + reloadSignal;
-    refreshNow();
-  }, [refreshSignal, reloadSignal, refreshNow]);
+    refreshAll();
+  }, [refreshSignal, reloadSignal, refreshAll]);
 
   // ----- width ------------------------------------------------------------
   const [width, setWidth] = useState(() => readTaskPanelWidth());
@@ -196,19 +219,28 @@ export default function TaskPanel(props: TaskPanelProps) {
 
   // ----- tabs -------------------------------------------------------------
   const [tab, setTabState] = useState<PanelTab>(rememberedTab);
-  const setTab = (next: PanelTab) => {
+  const setTab = useCallback((next: PanelTab) => {
     rememberedTab = next;
     setTabState(next);
-  };
+  }, []);
   const [focusAnswer, setFocusAnswer] = useState(false);
   const answerFocused = useCallback(() => setFocusAnswer(false), []);
+  const [focusFeed, setFocusFeed] = useState(false);
+  const feedFocused = useCallback(() => setFocusFeed(false), []);
+  const showActivity = useCallback(() => {
+    setTab("activity");
+    setFocusFeed(true);
+  }, [setTab]);
 
-  // ----- the last run, read once for every reader --------------------------
-  const lastRunId = issue ? lastRunIdOf(issue) : "";
-  const runQuery = useBoardRun(lastRunId, { stopped: deleted });
+  // ----- the current run, read once for every reader -----------------------
+  const currentRunId = issue ? currentRunIdOf(issue, cardRunId) : "";
+  const runQuery = useBoardRun(currentRunId, { stopped: deleted });
+  const currentRunMissing = is404(runQuery.error);
   const runRecord = runQuery.data?.run;
-  const lastRun = runRecord && runRecord.id === lastRunId ? runRecord : null;
-  const waiting = lastRun?.status === "paused_waiting_human";
+  const currentRun =
+    !currentRunMissing && runRecord && runRecord.id === currentRunId ? runRecord : null;
+  const currentRunReadAt = runQuery.dataUpdatedAt;
+  const waiting = currentRun?.status === "paused_waiting_human";
 
   // ----- writes -----------------------------------------------------------
   // Records of one panel go out one at a time, in the order of the events: an
@@ -226,13 +258,31 @@ export default function TaskPanel(props: TaskPanelProps) {
     );
     return queued;
   }, []);
+  // The writes not yet answered, the comment aside: a run action pressed now
+  // waits for those of its issue and is not sent if one of them fails.
+  const unanswered = useRef(new Set<{ forId: string; saved: Promise<boolean> }>());
+  const track = useCallback((forId: string, saved: Promise<boolean>) => {
+    const entry = { forId, saved };
+    unanswered.current.add(entry);
+    void saved.then(() => unanswered.current.delete(entry));
+  }, []);
+  const pendingWrites = useCallback(
+    (forId: string) =>
+      [...unanswered.current].filter((w) => w.forId === forId).map((w) => w.saved),
+    [],
+  );
   const enqueue = useCallback(
-    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> =>
-      runQueued(async () => {
+    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> => {
+      let saved = false;
+      const job = runQueued(async () => {
         try {
           const written = await patchIssue(forId, patch);
+          saved = true;
           onIssueWritten(written);
-          if (currentIdRef.current === written.id) accept(written);
+          if (currentIdRef.current === written.id) {
+            accept(written);
+            void refreshCard();
+          }
           return written;
         } catch (e) {
           const refusal = describeWriteRefusal(e);
@@ -243,8 +293,17 @@ export default function TaskPanel(props: TaskPanelProps) {
           if (refusal.kind === "deleted") markDeleted();
           throw e;
         }
-      }),
-    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, runQueued],
+      });
+      track(
+        forId,
+        job.then(
+          () => saved,
+          () => false,
+        ),
+      );
+      return job;
+    },
+    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, refreshCard, runQueued, track],
   );
 
   // The comment (activity-tab.md, "Поле комментария"): one request with the
@@ -268,7 +327,10 @@ export default function TaskPanel(props: TaskPanelProps) {
             const written = await commentIssue(forId, body);
             onIssueWritten(written);
             commentComposer.clearDraft(forId);
-            if (currentIdRef.current === written.id) accept(written);
+            if (currentIdRef.current === written.id) {
+              accept(written);
+              void refreshCard();
+            }
           } catch (e) {
             const refusal = describeWriteRefusal(e, { comment: true });
             if (currentIdRef.current !== forId) {
@@ -278,7 +340,7 @@ export default function TaskPanel(props: TaskPanelProps) {
             if (refusal.kind === "deleted") markDeleted();
             else {
               commentComposer.setError(forId, refusal.message);
-              refreshNow();
+              refreshAll();
             }
           }
         });
@@ -286,7 +348,16 @@ export default function TaskPanel(props: TaskPanelProps) {
         commentComposer.endSend(forId);
       }
     },
-    [accept, issue?.title, markDeleted, onIssueWritten, onStaleWriteFailed, refreshNow, runQueued],
+    [
+      accept,
+      issue?.title,
+      markDeleted,
+      onIssueWritten,
+      onStaleWriteFailed,
+      refreshAll,
+      refreshCard,
+      runQueued,
+    ],
   );
 
   // The refusal under the comment field belongs to the opening of the issue:
@@ -316,6 +387,40 @@ export default function TaskPanel(props: TaskPanelProps) {
   );
   const approveError =
     approveErrorState && approveErrorState.forId === issue?.id ? approveErrorState.msg : null;
+
+  // ----- run actions ------------------------------------------------------
+  const queuedRetry = !!issue && !!retryingByIssue?.has(issue.id);
+  const openLogs = useOpenLogs(issue?.id ?? null);
+  const pauseNotice = useQueuedRetryNotice(issue?.id ?? null, queuedRetry, dispatcherPaused);
+  const runActions = useRunActions({
+    issue,
+    card,
+    deleted,
+    busy: acting,
+    setBusy: setActing,
+    panelRef: asideRef,
+    currentIdRef,
+    currentRunId,
+    runQueued,
+    pendingWrites,
+    setActionError,
+    onStaleWriteFailed,
+    onRunActionSettled,
+    rereadIssue: rereadAfterAction,
+    refreshCard,
+    onRetryQueuedWhilePaused: pauseNotice.show,
+  });
+  // The "Did not start" block repeats "Retry from zero" of the set of actions.
+  const fromZero = runActions.actions.find((a) => a.kind === "retry_fresh");
+  const launch: LaunchControls = {
+    queued: queuedRetry,
+    disabled: acting || deleted,
+    pauseNotice: pauseNotice.shown,
+    onRetryLaunch: runActions.retryLaunch,
+    onRetryFromZero: fromZero ? () => runActions.press(fromZero) : null,
+    openLogs: openLogs.open,
+    onToggleLog: openLogs.toggle,
+  };
 
   const reportError = useCallback(
     (e: unknown) => {
@@ -377,19 +482,32 @@ export default function TaskPanel(props: TaskPanelProps) {
       },
       setActionError,
       openIssue: onOpenIssue,
-      lastRun,
+      card,
+      cardRunId,
+      currentRunId,
+      currentRun,
+      currentRunMissing,
+      currentRunReadAt,
+      showActivity,
       refreshSignal,
       changeColumn: async (to) => {
         setActionError(null);
         // The board re-reads the issue once the transition is done (reloadSignal).
-        const ok = await transition(issue.id, to, reportError);
+        // While a run action is under way it waits its turn behind it.
+        const go = () => transition(issue.id, to, reportError);
+        const move = runActions.running.current ? runQueued(go) : go();
+        track(
+          issue.id,
+          move.catch(() => false),
+        );
+        const ok = await move;
         if (ok) setActionError(null);
         return ok;
       },
       events: state.events,
       eventsLoaded: state.eventsLoaded,
       eventsFailed: state.eventsFailed,
-      refreshNow,
+      refreshNow: refreshAll,
       resolveRelated,
       watchRelated,
       feedMemory,
@@ -405,17 +523,26 @@ export default function TaskPanel(props: TaskPanelProps) {
     enqueue,
     setActionError,
     onOpenIssue,
-    lastRun,
+    card,
+    cardRunId,
+    currentRunId,
+    currentRun,
+    currentRunMissing,
+    currentRunReadAt,
+    showActivity,
     refreshSignal,
     transition,
     reportError,
     state.events,
     state.eventsLoaded,
     state.eventsFailed,
-    refreshNow,
+    refreshAll,
     resolveRelated,
     watchRelated,
     sendComment,
+    runActions.running,
+    runQueued,
+    track,
   ]);
 
   const letsGo = async () => {
@@ -460,11 +587,9 @@ export default function TaskPanel(props: TaskPanelProps) {
   };
 
   // ----- render -----------------------------------------------------------
-  const title = issue?.title ?? seed?.title ?? null;
-  const columnState = issue?.state ?? seed?.state ?? null;
-  const columnText = columnState
-    ? (board.states.find((s) => s.name === columnState)?.display ?? columnState)
-    : null;
+  // Until the server answers, the header shows the board list's copy.
+  const headerIssue = issue ?? seed;
+  const title = headerIssue?.title ?? null;
 
   return (
     <aside
@@ -506,21 +631,18 @@ export default function TaskPanel(props: TaskPanelProps) {
       />
 
       <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-default px-4 py-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {title ? (
             <h2 className="text-sm font-semibold text-fg-default" title={title}>
-              <ClampText text={title} focusable={false} />
+              {/* "block": an inline box is never clipped. */}
+              <ClampText text={title} focusable={false} className="block" />
             </h2>
           ) : (
             <h2 className="text-sm font-semibold text-fg-subtle" aria-busy="true">
               Loading issue…
             </h2>
           )}
-          {columnText && (
-            <p className="mt-0.5 text-xs text-fg-subtle">
-              <ClampText text={columnText} focusable={false} />
-            </p>
-          )}
+          {headerIssue && <HeaderFacts issue={headerIssue} board={board} />}
         </div>
         <IconButton label="Close panel" size="sm" variant="ghost" onClick={onClose}>
           <X className="h-4 w-4" aria-hidden="true" />
@@ -636,30 +758,51 @@ export default function TaskPanel(props: TaskPanelProps) {
 
       {ctx && (
         <PanelContext.Provider value={ctx}>
-          <Tabs<PanelTab>
+          <IssueDraftsProvider
             key={ctx.issue.id}
-            value={tab}
-            onValueChange={setTab}
-            className="mt-2 min-h-0 flex-1"
-            items={[
-              { value: "details", label: "Details" },
-              { value: "activity", label: "Activity" },
-            ]}
-            panels={{
-              details: (
-                <div className="h-full overflow-y-auto px-4 py-3">
-                  <DetailsTab />
-                </div>
-              ),
-              activity: (
-                <div className="h-full min-h-0">
-                  <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
-                </div>
-              ),
-            }}
-          />
+            issue={ctx.issue}
+            deleted={deleted}
+            save={(patch) => enqueue(ctx.issue.id, ctx.issue.title, patch)}
+          >
+            <Tabs<PanelTab>
+              value={tab}
+              onValueChange={setTab}
+              className="mt-2 min-h-0 flex-1"
+              items={[
+                { value: "details", label: "Details" },
+                { value: "activity", label: "Activity" },
+              ]}
+              panels={{
+                details: (
+                  <div className="h-full overflow-y-auto px-4 py-3">
+                    <DetailsTab
+                      launch={launch}
+                      runActions={
+                        <RunActions
+                          actions={runActions.actions}
+                          disabled={acting || deleted}
+                          onPress={runActions.press}
+                        />
+                      }
+                    />
+                  </div>
+                ),
+                activity: (
+                  <div className="h-full min-h-0">
+                    <ActivityTab
+                      focusAnswer={focusAnswer}
+                      onAnswerFocused={answerFocused}
+                      focusFeed={focusFeed}
+                      onFeedFocused={feedFocused}
+                    />
+                  </div>
+                ),
+              }}
+            />
+          </IssueDraftsProvider>
         </PanelContext.Provider>
       )}
+      {runActions.dialog}
     </aside>
   );
 }

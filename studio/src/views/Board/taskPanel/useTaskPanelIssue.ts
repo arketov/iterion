@@ -51,6 +51,9 @@ export interface UseTaskPanelIssueResult {
   accept: (issue: NativeIssue) => void;
   /** Re-read now; the next poll is one period after it. */
   refreshNow: () => void;
+  /** A run action was answered, or not at all: what was asked for before is
+   *  dropped, and the issue and its events are read at once. */
+  rereadAfterAction: () => void;
   /** The issue is gone (a write answered 404, or it was deleted from this tab). */
   markDeleted: () => void;
   retry: () => void;
@@ -292,6 +295,17 @@ export function useTaskPanelIssue({
     run(idRef.current);
   }, [clearTimer, run]);
 
+  // Unlike refreshNow it also runs while the first load is still in flight (the
+  // panel left the issue and came back): that answer is older than the outcome.
+  const rereadAfterAction = useCallback(() => {
+    const phase = stateRef.current.phase;
+    if (phase === "deleted" || phase === "unavailable") return;
+    lastWriteSeq.current = ++clock.current;
+    eventsAcceptedSeq.current = lastWriteSeq.current;
+    clearTimer();
+    run(idRef.current);
+  }, [clearTimer, run]);
+
   const markDeleted = useCallback(() => {
     clearTimer();
     stateRef.current = { ...stateRef.current, phase: "deleted" };
@@ -320,6 +334,7 @@ export function useTaskPanelIssue({
     eventsFailed: view.eventsFailing,
     accept,
     refreshNow,
+    rereadAfterAction,
     markDeleted,
     retry,
   };

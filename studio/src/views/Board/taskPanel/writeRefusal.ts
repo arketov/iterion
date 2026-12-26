@@ -2,9 +2,9 @@ import { ApiError } from "@/api/client";
 
 // The task panel's ONE table for showing a refused write (task-panel.md,
 // "Показ отказов записи"): field edits, the bot block, blockers, the column,
-// "Let's go", "Delete", "Approve & triage" and the comment all read their
-// refusal through describeWriteRefusal, so the same server answer never says
-// two different things on two controls. The first matching row wins, specific
+// "Let's go", "Delete", "Approve & triage", the comment and the run actions all
+// read their refusal through describeWriteRefusal, so the same server answer
+// never says two different things on two controls. The first matching row wins, specific
 // statuses and codes before the general rows. A 401 is not handled here: the
 // session machinery of the api client owns it. The pull-request block is the
 // one exception by design — it shows the server's own text (a forge refusal
@@ -22,13 +22,18 @@ function serverText(err: ApiError): string {
   return (err.detail ?? "").trim();
 }
 
+// A run action is a write too, but its 404 never says the issue is gone: on a
+// route that names a run it says the run is missing, on the retry queue's that
+// the task left it, on a task route it reads like any other 4xx. Whether the
+// issue was deleted is its own re-read's to say.
+export type RunActionRoute = "run" | "task" | "queue";
+
 // describeWriteRefusal maps whatever a write threw to what the panel shows.
-// `comment` selects the busy-storage wording for the comment route: it writes
-// several steps and the comment is always the first, so "nothing was saved"
-// would be false for it.
+// `comment` and `action` select the busy-storage wording of the routes that
+// write several steps, where "nothing was saved" would be false.
 export function describeWriteRefusal(
   err: unknown,
-  opts: { comment?: boolean } = {},
+  opts: { comment?: boolean; action?: RunActionRoute } = {},
 ): WriteRefusal {
   if (!(err instanceof ApiError)) {
     return { kind: "message", message: "Could not reach the server." };
@@ -41,14 +46,29 @@ export function describeWriteRefusal(
       message: text || "You do not have permission to change this issue.",
     };
   }
-  if (status === 404) return { kind: "deleted", message: DELETED_MESSAGE };
+  if (status === 404) {
+    if (!opts.action) return { kind: "deleted", message: DELETED_MESSAGE };
+    if (opts.action === "run") {
+      return { kind: "message", message: "This run could not be found. It may have been deleted." };
+    }
+    if (opts.action === "queue") {
+      return {
+        kind: "message",
+        message:
+          "This issue is no longer in the retry queue. Check its current state before retrying.",
+      };
+    }
+  }
   if (status === 503 && err.errorCode === NATIVE_STORE_BUSY) {
-    return {
-      kind: "message",
-      message: opts.comment
-        ? "The board storage is busy. The comment may have been saved — check the feed before sending again."
-        : "The board storage is busy. Nothing was saved — try again.",
-    };
+    let message = "The board storage is busy. Nothing was saved — try again.";
+    if (opts.comment) {
+      message =
+        "The board storage is busy. The comment may have been saved — check the feed before sending again.";
+    } else if (opts.action) {
+      message =
+        "The board storage is busy. Part of the action may already be done — check the task and try again.";
+    }
+    return { kind: "message", message };
   }
   if (status >= 500) {
     return { kind: "message", message: "Could not save: server error." };

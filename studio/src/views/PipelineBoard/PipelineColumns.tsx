@@ -11,13 +11,9 @@ import { DotsHorizontalIcon } from "@radix-ui/react-icons";
 import {
   bulkDeletePipelineTasks,
   bulkReadyPipelineTasks,
-  closePipelineTask,
-  deletePipelineTask,
   launchPipelineTask,
   markPipelineTaskReady,
-  resetPipelineTask,
 } from "@/api/pipelineBoards";
-import { cancelRun, pauseRun } from "@/api/runs";
 import type { UnifiedStatus } from "@/components/Runs/runStatusClasses";
 import {
   Badge,
@@ -69,7 +65,7 @@ import {
 import { QueueBanner } from "./QueueBanner";
 import { faceTags } from "./cardTags";
 import { formatChildrenSummary } from "./planGroups";
-import { resumePipelineRun } from "./resumePipelineRun";
+import { useCardActions, type CardActions } from "./useCardActions";
 
 // Re-export capabilities for existing tests.
 export {
@@ -182,17 +178,6 @@ export function botEditorPath(
   return `${entry.rel_path}/main.bot`;
 }
 
-// PipelineCardActions bundles run controls + ticket lifecycle.
-export interface PipelineCardActions {
-  onPause: (card: PipelineBoardCardDTO) => void;
-  onResume: (card: PipelineBoardCardDTO) => void;
-  onStop: (card: PipelineBoardCardDTO) => void;
-  onReset: (card: PipelineBoardCardDTO) => void;
-  onRetryFromZero: (card: PipelineBoardCardDTO) => void;
-  onDelete: (card: PipelineBoardCardDTO) => void;
-  onClose: (card: PipelineBoardCardDTO) => void;
-}
-
 export function PipelineColumns({
   board,
   onRefetch,
@@ -247,138 +232,10 @@ export function PipelineColumns({
     }
   };
 
-  const actions: PipelineCardActions = {
-    // Pause / Resume are reversible — no confirm friction.
-    onPause: (card) => void runAction(() => pauseRun(card.run_id as string)),
-    onResume: (card) =>
-      void runAction(() =>
-        resumePipelineRun(card.run_id as string, () =>
-          confirm({
-            title: "Workflow changed since this run started",
-            message:
-              "Resume from the saved checkpoint using the current workflow source?",
-            confirmLabel: "Resume with updated workflow",
-          }),
-        ),
-      ),
-    onStop: async (card) => {
-      if (
-        !(await confirm({
-          title: "Stop this pipeline?",
-          message:
-            "The run is cancelled at the next safe boundary and lands in Closed as failed, with its partial work preserved.",
-          confirmLabel: "Stop",
-          confirmVariant: "danger",
-        }))
-      )
-        return;
-      await runAction(() => cancelRun(card.run_id as string));
-    },
-    onReset: async (card) => {
-      if (
-        !(await confirm({
-          title: "Reset this ticket?",
-          message:
-            "The current run (and its sub-runs) are cancelled, then the ticket is restaged to Ready and starts over from zero.",
-          confirmLabel: "Reset",
-          confirmVariant: "danger",
-        }))
-      )
-        return;
-      await runAction(() => resetPipelineTask(card.issue_id as string));
-    },
-    // Retry from zero DISCARDS a run: say so before doing it, and name the
-    // run being dropped. Its checkpoint survives in the run store — only the
-    // ticket's pointer to it goes — so the honest wording is "this ticket
-    // stops resuming it", not "the run is deleted".
-    onRetryFromZero: async (card) => {
-      if (
-        !(await confirm({
-          title: "Retry from zero?",
-          message: (
-            <div className="space-y-2">
-              <p>
-                The ticket stops pointing at{" "}
-                {card.run_id ? <code>{card.run_id}</code> : "its last run"}, so
-                the next launch starts from the beginning instead of resuming
-                that checkpoint — whichever process picks the ticket up.
-              </p>
-              <p>
-                The run itself is kept: its history, artifacts and logs stay
-                readable in the run console. Use{" "}
-                <em>Resume from checkpoint</em> instead to continue it.
-              </p>
-            </div>
-          ),
-          confirmLabel: "Retry from zero",
-          confirmVariant: "danger",
-        }))
-      )
-        return;
-      await runAction(() =>
-        resetPipelineTask(card.issue_id as string, { fresh: true }),
-      );
-    },
-    onDelete: async (card) => {
-      if (
-        !(await confirm({
-          title: "Delete this ticket?",
-          message: "This removes it from the board and cannot be undone.",
-          confirmLabel: "Delete",
-          confirmVariant: "danger",
-        }))
-      )
-        return;
-      await runAction(() => deletePipelineTask(card.issue_id as string));
-    },
-    onClose: async (card) => {
-      // Naming the dependents is the whole point of this dialog. Closing
-      // files the ticket as ABANDONED, which deliberately does NOT satisfy
-      // anything waiting on it — so an operator who closes a card three
-      // others depend on must see that they stay parked, here, before
-      // confirming rather than a day later on a board that stopped moving.
-      const blocking = card.blocking ?? [];
-      if (
-        !(await confirm({
-          title: "Close this pipeline?",
-          message: (
-            <div className="space-y-2">
-              <p>
-                Any run still alive under it is cancelled, and the ticket is
-                filed as abandoned.
-                {card.reserves_slot
-                  ? " The concurrency slot it holds is released."
-                  : ""}
-              </p>
-              {blocking.length > 0 && (
-                <div>
-                  <p className="font-medium">
-                    {blocking.length === 1
-                      ? "1 card was waiting on this one. It will stay waiting:"
-                      : `${blocking.length} cards were waiting on this one. They will stay waiting:`}
-                  </p>
-                  <ul className="mt-1 list-disc pl-5">
-                    {blocking.slice(0, 5).map((b) => (
-                      <li key={b.id} className="truncate">
-                        {b.title || b.id}
-                      </li>
-                    ))}
-                    {blocking.length > 5 && (
-                      <li>…and {blocking.length - 5} more</li>
-                    )}
-                  </ul>
-                </div>
-              )}
-            </div>
-          ),
-          confirmLabel: "Close",
-          confirmVariant: "danger",
-        }))
-      )
-        return;
-      await runAction(() => closePipelineTask(card.issue_id as string));
-    },
-  };
+  const actions = useCardActions({
+    confirm,
+    execute: (action) => runAction(() => action((request) => request())),
+  });
 
   const onLaunchNow = async (issueId: string) => {
     setDropActive(false);
@@ -742,7 +599,7 @@ function CardGrid({
 }: {
   cards: PipelineBoardCardDTO[];
   onMoveTicket: (issueId: string, ready: boolean) => void;
-  actions?: PipelineCardActions;
+  actions?: CardActions;
   onEditTask?: (card: PipelineBoardCardDTO) => void;
   onOpenCard?: (card: PipelineBoardCardDTO, focus?: OpenCardFocus) => void;
   selectedIds?: Set<string>;
@@ -783,7 +640,7 @@ function CardGrid({
 interface CardProps {
   card: PipelineBoardCardDTO;
   onMoveTicket: (issueId: string, ready: boolean) => void;
-  actions?: PipelineCardActions;
+  actions?: CardActions;
   onEditTask?: (card: PipelineBoardCardDTO) => void;
   onOpenCard?: (card: PipelineBoardCardDTO, focus?: OpenCardFocus) => void;
   selected?: boolean;
@@ -819,8 +676,10 @@ export function PipelineCard({
   const runAction = (kind: PrimaryKind | MenuItemKind) => {
     switch (kind) {
       case "mark_ready":
-      case "retry":
         if (card.issue_id) void onMoveTicket(card.issue_id, true);
+        break;
+      case "retry":
+        actions?.onRetry(card);
         break;
       case "unmark_ready":
         if (card.issue_id) void onMoveTicket(card.issue_id, false);

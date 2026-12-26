@@ -1,71 +1,33 @@
+import type { ReactNode } from "react";
 import { GitBranch } from "lucide-react";
 
 import { forgeTeamRepoKey } from "@/api/forgeConnections";
 import type { NativeIssue } from "@/api/native";
-import LastRunOutcome, { type RunOutcomeRecord } from "@/components/shared/LastRunOutcome";
-import { LaunchFailureDetails } from "@/components/shared/LaunchFailureDetails";
 import { Select } from "@/components/ui/Select";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
+import { latestLaunchFailure } from "@/lib/launchFailure";
 
+import { CurrentRunBlock } from "./CurrentRun";
+import { DidNotStartBlock, LaunchButtons, type LaunchControls } from "./DidNotStart";
+import { launchRows, nextAttemptAt, retryLaunchMode } from "./didNotStartRules";
 import { BlockHeading, FieldShell, useInstantWrite } from "./fields";
 import { usePanel } from "./panelContext";
 
 // The run-state blocks of the Details tab, in the order of details-tab.md,
-// "Состояние запусков": "Last run result", "Dispatcher gave up", "Did not
-// start", "Claimed by"; each shows only when it has data. Plus the repository
-// block of the cloud mode.
-
-const TERMINAL = new Set(["finished", "failed", "failed_resumable", "cancelled"]);
-
-// The issue's last run: the pointer, else the newest entry of its history.
-export function lastRunIdOf(issue: NativeIssue): string {
-  if (issue.last_run_id) return issue.last_run_id;
-  const runs = issue.runs ?? [];
-  return runs.length > 0 ? (runs[runs.length - 1]?.run_id ?? "") : "";
-}
-
-// lastRunRecord is the "Last run result" source (FT-9). The issue's own
-// `last_run_status` fields win (the card badge reads the same); only without
-// them — local issues older than the local outcome write — the block is built
-// from the last run's record, and only for a terminal status. A record read as
-// NOT terminal (the run was resumed, is queued or paused) removes the block in
-// both cases: the result it would show is no longer the run's state. A record
-// that failed to load leaves the issue's fields as the source.
-export function lastRunRecord(
-  issue: NativeIssue,
-  run: { id: string; status: string; error?: string; failure_code?: string; finished_at?: string } | null,
-): RunOutcomeRecord | null {
-  const runId = lastRunIdOf(issue);
-  const rec = run && run.id === runId ? run : null;
-  if (rec && !TERMINAL.has(rec.status)) return null;
-  if (issue.last_run_status?.trim()) {
-    return {
-      last_run_id: runId || undefined,
-      last_run_status: issue.last_run_status,
-      last_run_error: issue.last_run_error,
-      last_run_error_code: issue.last_run_error_code,
-      last_run_at: issue.last_run_at,
-    };
-  }
-  if (rec) {
-    return {
-      last_run_id: rec.id,
-      last_run_status: rec.status,
-      last_run_error: rec.error,
-      last_run_error_code: rec.failure_code,
-      last_run_at: rec.finished_at,
-    };
-  }
-  return null;
-}
+// "Состояние запусков": "Current run" / "No current run", "Dispatcher gave up",
+// "Did not start", "Claimed by"; each shows only when it has data. Plus the
+// repository block of the cloud mode.
 
 // The give-up stamp is current while the card sits in the column it wrote and
-// either it was made before any run (`launch`) or it names the last run.
-export function gaveUpCurrent(issue: NativeIssue): boolean {
+// either it was made before any run (`launch`), or it names the current run or
+// the attempt of the newest hook refusal.
+export function gaveUpCurrent(issue: NativeIssue, currentRunId: string): boolean {
   const g = issue.gave_up;
   if (!g) return false;
   if (g.state !== issue.state) return false;
-  return !!g.launch || g.run_id === lastRunIdOf(issue);
+  if (g.launch) return true;
+  const newestAttempt = latestLaunchFailure(issue)?.run_id;
+  return !!g.run_id && (g.run_id === currentRunId || g.run_id === newestAttempt);
 }
 
 // The first line of the "Dispatcher gave up" block, shared with the Activity
@@ -74,19 +36,21 @@ export function gaveUpSentence(attempts?: number): string {
   return `The dispatcher gave up on this issue${attempts ? ` after ${attempts} attempts` : ""}.`;
 }
 
-export function RunStateBlocks() {
-  const { issue, lastRun } = usePanel();
-  const outcome = lastRunRecord(issue, lastRun);
-  const failures = issue.launch_failures ?? [];
+export function RunStateBlocks({
+  runActions,
+  launch,
+}: {
+  runActions?: ReactNode;
+  launch: LaunchControls;
+}) {
+  const { issue, currentRunId } = usePanel();
+  const gaveUp = gaveUpCurrent(issue, currentRunId);
+  const rows = launchRows(issue);
+  const mode = retryLaunchMode(launch.queued, gaveUp);
   return (
     <>
-      {outcome && (
-        <div className="space-y-1" data-testid="last-run-result">
-          <BlockHeading>Last run result</BlockHeading>
-          <LastRunOutcome record={outcome} />
-        </div>
-      )}
-      {gaveUpCurrent(issue) && issue.gave_up && (
+      <CurrentRunBlock actions={runActions} />
+      {gaveUp && issue.gave_up && (
         <div
           className="space-y-1 rounded border border-warning/40 bg-warning-soft p-2"
           data-testid="gave-up"
@@ -96,23 +60,21 @@ export function RunStateBlocks() {
           {issue.gave_up.reason && (
             <p className="text-xs text-fg-muted">Reason: {issue.gave_up.reason}</p>
           )}
+          {/* With no "Did not start" block, a give-up made before any run is
+              retried from here. */}
+          {rows.length === 0 && issue.gave_up.launch && (
+            <LaunchButtons mode={mode} onRetryFromZero={null} launch={launch} />
+          )}
         </div>
       )}
-      {failures.length > 0 && (
-        <div
-          className="space-y-2 rounded border border-danger/40 bg-danger-soft p-2"
-          data-testid="launch-failures-section"
-        >
-          <BlockHeading tone="danger">Did not start</BlockHeading>
-          {[...failures].reverse().map((f, i) => (
-            <div
-              key={`${f.at}-${f.run_id ?? ""}-${i}`}
-              className={i > 0 ? "border-t border-danger/20 pt-2" : undefined}
-            >
-              <LaunchFailureDetails failure={f} />
-            </div>
-          ))}
-        </div>
+      {rows.length > 0 && (
+        <DidNotStartBlock
+          rows={rows}
+          // Judged at every refresh of the panel: no ticker of its own.
+          nextAttempt={nextAttemptAt(issue, gaveUp, Date.now())}
+          mode={mode}
+          launch={launch}
+        />
       )}
       {issue.claim && (
         <p

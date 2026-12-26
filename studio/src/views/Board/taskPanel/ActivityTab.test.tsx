@@ -68,6 +68,7 @@ const comment = (id: string, body: string, over: Partial<IssueComment> = {}): Is
 });
 
 function panelValue(over: Partial<PanelContextValue> = {}): PanelContextValue {
+  const shown = over.issue ?? baseIssue();
   return {
     issue: baseIssue(),
     board,
@@ -77,7 +78,13 @@ function panelValue(over: Partial<PanelContextValue> = {}): PanelContextValue {
     write: vi.fn(),
     setActionError: vi.fn(),
     openIssue: vi.fn(),
-    lastRun: null,
+    card: null,
+    cardRunId: null,
+    currentRunId: shown.last_run_id ?? "",
+    currentRun: null,
+    currentRunMissing: false,
+    currentRunReadAt: 0,
+    showActivity: vi.fn(),
     refreshSignal: 0,
     changeColumn: vi.fn(),
     events: [],

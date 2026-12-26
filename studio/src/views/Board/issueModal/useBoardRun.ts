@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { is404 } from "@/api/client";
 import { getRun } from "@/api/runs";
@@ -13,9 +13,18 @@ function settled(state: { data?: { run?: { status?: string } }; error: unknown }
   return state.data?.run?.status === "finished" || is404(state.error);
 }
 
+const boardRunKey = (runID: string) => ["board-last-run", runID];
+
+// rereadBoardRun reads one run's record again at once, dropping an answer asked
+// for before this call.
+export function rereadBoardRun(queryClient: QueryClient, runID: string): void {
+  const filter = { queryKey: boardRunKey(runID), exact: true };
+  void queryClient.cancelQueries(filter).then(() => queryClient.refetchQueries(filter));
+}
+
 // useBoardRun reads one run's record — the ONE status mechanism of the panel
 // (task-panel.md, "Статусы запусков"): every reader of a run's status — the
-// waiting-for-input strip, the "Last run result" block, the run entry and its
+// waiting-for-input strip, the "Current run" block, the run entry and its
 // answer form — shares this query key, so one request per run feeds them all.
 //
 // The rule: `finished` is the only status polled once per opening (a finished
@@ -34,7 +43,7 @@ function settled(state: { data?: { run?: { status?: string } }; error: unknown }
 export function useBoardRun(runID: string, opts: { stopped?: boolean } = {}) {
   const stopped = opts.stopped === true;
   return useQuery({
-    queryKey: ["board-last-run", runID],
+    queryKey: boardRunKey(runID),
     queryFn: ({ signal }) => getRun(runID, { signal }),
     // A run that does not exist will not appear by asking again.
     enabled: runID !== "",

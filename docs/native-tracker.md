@@ -253,7 +253,7 @@ dispatched and worked. Where it shows:
 | `iterion issue show` | `Last run` / `Last run result` (status · code · instant) / `Last run error` |
 | `iterion remote issues list` | a `LAST RUN` column (status · code · instant) |
 | studio board grid | the `↪ last run` chip names the status and turns to the warning tone; the cause rides its title |
-| studio task panel, Details tab | the last run result: status, time, link, code, error text; for a card with no `last_run_status` the status is read from the last run's record |
+| studio task panel, Details tab | the card's current run: status, bot, start, duration, cost, code, error text, link; status and error come from the card's fields only while they describe that run and it has ended or its record is not loaded ([current run](features/board-panel-run-actions/screens/current-run.md)) |
 | `GET /api/v1/native/issues`, the pipeline-board routes | the fields themselves (the `Issue` schema in [openapi.json](../openapi.json)) |
 
 The same tuple is on a cloud schedule ([scheduling](scheduling.md)) and on a
@@ -294,7 +294,11 @@ operator reopens the card. Both stores (files and Mongo) carry it (in Mongo a
 record is one atomic append, so concurrent attempts are not lost),
 `UpdatedAt` is not bumped (it orders dispatching), and the studio renders it on
 the board card, in the Details tab of the card's task panel, and in the *Did not start* panel of
-the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue).
+the Runs and Dispatcher pages. See [dispatcher](dispatcher.md#retry-queue). The
+cloud board dispatcher records a launch the run service refused separately, as
+`launch_refusal`
+([dispatcher](dispatcher.md#claim-selection-on-the-cloud-board--what-is-never-claimed));
+of these three views only the task panel shows it.
 
 **A history entry is a run that exists.** The dispatcher stamps a run into
 `runs` / `last_run_id` only once its lifecycle hooks (`after_create`,
@@ -382,8 +386,8 @@ Clicking a card on `/board` opens a non-modal task panel on the right
 instead of an *Edit issue* dialog; creating a card stays the *New issue*
 dialog. The panel has two tabs: *Details* (the card's fields, each saved as
 you leave it; the *Bot* block saves with its own **Save**; the column picker,
-blockers and the card's links, the last run result and the *Did not start*
-attempts, and the linked pull requests (cloud)) and *Activity* (the card's
+blockers and the card's links, the current run, the dispatcher's give-up and
+*Did not start*, and the linked pull requests (cloud)) and *Activity* (the card's
 history in one feed — creation, column moves, runs (with their status, the
 console link, *View diff* and the answer form of a run waiting for input),
 comments including the automatic ones iterion writes after each run outcome,
@@ -402,15 +406,79 @@ non-blank, non-quoted line starts with `/` — locally *may launch a bot and mov
 Ready*, in cloud mode *does not launch a bot*). The
 open card is in the address as `/board?issue=<id>`, the panel width is
 remembered in the browser (`board.task-panel-width`, apart from the
-`/pipelines` drawer's own key), and `Esc` closes the panel. While it is open
-the panel re-reads the card every 5 s and each run it shows every period unless
-that run is `finished`, so a resume, rewind or pause done outside the studio
-shows without reopening it; the board without a panel asks for no events and no
-runs of single cards. The rules live in
+`/pipelines` drawer's own key), and `Esc` closes the panel (an unsaved field
+edit or the open description editor goes first).
+
+Above the tabs the header shows, read-only, the title, the column, the priority
+(`P<n>`, only above zero), the bot, the assignee and the labels; empty values
+are not shown. The description is rendered Markdown under the same rules as a
+comment — raw HTML shows as text, only `http`, `https`, `mailto` and
+single-slash studio links are live, images are not loaded. **Edit** opens the
+editor; leaving it saves and `Esc` discards, and both return to the rendered
+text (a refused write keeps the editor open with what was typed). Unsaved
+description text and unsaved *Bot* edits survive a switch to *Activity* and
+back; moving to another card drops the unsaved *Bot* edit (the description is
+saved as you leave its editor). When `bot` or `bot_args` change on the server
+while the *Bot* block holds unsaved edits, the block warns and **Save** stays
+disabled until the operator picks **Keep mine** (the block's values replace the
+server's on the next **Save**) or **Take new** (the edit is dropped). The check
+covers what the panel has already read; the write itself carries no version
+precondition.
+
+The *Current run* block shows the status, bot, start, duration without
+pauses, cost (`—` when the run record carries none), error and a *View run*
+link of one run. Its id is `current_run_id` from
+`GET /api/v1/pipeline-board/tasks/{id}`, or `last_run_id` when that answer is
+empty or has not arrived; the panel never picks a run from the card's `runs`
+history. A card whose pointer was reset and that has no unfinished run reads
+*No current run* with *Runs in history: N*, which opens *Activity*. The
+*Answer* strip and the dispatcher's give-up mark follow the same run, and a
+current run missing from `runs` gets its own entry at the end of the feed.
+
+Under that block stand the run actions: *Pause*, *Resume*, *Retry*, *Retry
+from zero*, *Resume from checkpoint*, *Reset* and *Close*. Which of them a card
+gets, and the confirmations of *Reset*, *Retry from zero* and *Close*, are the
+[pipeline board's](#pipeline-board-the-second-board), from the same rules and
+texts; a card with no `bot` gets no *Reset* and no *Retry from zero*. The panel
+sends one action at a time, after the field and column saves not yet answered
+(it is not sent when one of them fails), keeps *Let's go* and *Delete* disabled
+meanwhile, and after any outcome re-reads the card, its events and its current
+run while the board re-reads its list. A refusal shows in the panel, or on the
+board once the panel has moved to another card: a `404` does not mark the card
+deleted, and a busy file store does not claim that nothing was saved. An open
+confirmation is dropped, and nothing sent, when the panel moves to another card,
+closes or the card turns out deleted.
+
+*Did not start* shows what the dispatcher recorded when no run was created.
+Hook failures with the same hook, exit code and error are one row: the attempt
+count over the stored records, the last time, the shell and the last three lines
+of stderr (without stderr, the first three of the error). A launch refusal of
+the run service (cloud) is one more row, *The launch was refused*, with its
+attempt count, time, reason and, while the card waits in `ready` to be tried
+again, *Next attempt not before*. **Open log** unfolds the full text in the
+panel and `log_path` can be copied; the log file itself is never served.
+**Retry launch** makes a queued retry due at once (attempt count kept; while the
+dispatcher is paused the panel says it runs after *Resume*; a `404` says the
+card has left the queue) or, for a card the dispatcher gave up on, moves it to
+Ready, or to `waiting_deps` while blockers are open (out of a terminal column
+that reopens it with a fresh attempt budget). The button stands in *Did not start*, or,
+for a launch give-up without any recorded failure, in *Dispatcher gave up*.
+*Did not start* also carries **Retry from zero** when the card has that run
+action. *Dispatcher gave up* also recognizes a
+give-up that names the newest failed launch.
+
+While it is open the panel re-reads the card and its current run id every 5 s,
+and each run it shows every period unless that run is `finished`, so a resume,
+rewind or pause done outside the studio shows without reopening it; the board
+without a panel asks for no events and no runs of single cards. The rules live in
 [the board with the panel](features/board-task-sidebar/screens/board-with-panel.md),
 [the panel frame](features/board-task-sidebar/screens/task-panel.md),
-[the Details tab](features/board-task-sidebar/screens/details-tab.md) and
-[the Activity tab](features/board-task-sidebar/screens/activity-tab.md).
+[the Details tab](features/board-task-sidebar/screens/details-tab.md),
+[the Activity tab](features/board-task-sidebar/screens/activity-tab.md),
+[the current run](features/board-panel-run-actions/screens/current-run.md),
+[the run actions](features/board-panel-run-actions/screens/run-actions.md),
+[Did not start](features/board-panel-run-actions/screens/did-not-start.md) and
+[the header, the description and the Bot block](features/board-panel-run-actions/screens/header-description-bot.md).
 
 ### Custom fields
 
@@ -696,8 +764,9 @@ Lane semantics — the board is **task-centric**:
   and — crucially — **holds one concurrency slot open** so the operator's fix
   restarts into it instead of queueing behind whatever grabbed it. Nothing
   runs against a held slot: no goroutine, no LLM budget. The card offers
-  **Retry** (primary — restages to Ready), **Resume from checkpoint** (menu,
-  only for `failed_resumable`), **Reset**, and **Close**. A run the operator
+  **Retry** (primary — restages to Ready), **Retry from zero** (menu),
+  **Resume from checkpoint** (menu, only for `failed_resumable`), **Reset**,
+  and **Close**. A run the operator
   **cancelled** is a decision rather than an anomaly and goes to Closed
   without reserving — otherwise Stop would punish the operator who pressed
   it, and Close would retain the very slot it exists to release. Failures
@@ -709,8 +778,20 @@ Lane semantics — the board is **task-centric**:
   operator. A per-card **Success** / **Stopped** badge distinguishes the
   outcome; a successful card's output shows in the details sidebar, a stopped
   one shows the **reason** and (ticket-backed) offers **Retry** (restages to
-  Ready) + Edit. A header control filters the lane by **All / Success /
-  Stopped**.
+  Ready), **Retry from zero** + Edit. A header control filters the lane by
+  **All / Success / Stopped**.
+
+**The same run actions on `/board`.** The `/board`
+[task panel](#task-panel) offers *Pause*, *Resume*, *Retry*, *Retry from
+zero*, *Resume from checkpoint*, *Reset* and *Close* from the very rules and
+confirmation texts of these cards — one home for both boards, so a change to a
+rule changes both. It does not compute a lane of its own: it reads one card
+and the current run id from
+[`GET /api/v1/pipeline-board/tasks/{id}`](features/board-panel-run-actions/contracts/task-card.md),
+built by the same projection, also for a card with no `bot` (which gets no
+*Reset* and no *Retry from zero*). Every other card action stays on
+`/pipelines`. The set per lane and status:
+[the run actions](features/board-panel-run-actions/screens/run-actions.md).
 
 **A dispatcher give-up is not a filing.** When `iterion dispatch` exhausts
 `agent.max_attempts` on a ticket it files it into `agent.failed_state`
@@ -739,8 +820,9 @@ unattended give-up.
 The one case no write hook can catch is filing a ticket into the state it is
 **already** in — the give-up's target and every close target are the same
 state. So the three closes clear the stamp explicitly: the pipeline board's
-**Close**, `iterion issue close`, and the board tool `close_issue`. That is
-what makes closing the acknowledgement the give-up never got.
+**Close** (the same route from `/pipelines` and the `/board` task panel),
+`iterion issue close`, and the board tool `close_issue`. That is what makes
+closing the acknowledgement the give-up never got.
 
 A given-up card renders in the lane but **reserves no slot**: it is terminal,
 nothing will relaunch it until the operator acts, and holding capacity for it
@@ -756,9 +838,11 @@ mints a fresh run; a live `iterion dispatch` resumes the dead one).
 Two surfaces drop the pointer, and both keep the run *history*
 (`Issue.runs`) — those runs happened, and their consoles are the evidence:
 
-- **⋯ → Retry from zero** on the card (`POST
+- **Retry from zero** — ⋯ on the `/pipelines` card, or a button in the
+  `/board` [task panel](#task-panel) (`POST
   /api/v1/pipeline-board/tasks/{id}/reset` with `{"fresh": true}`) — the
-  board answer, offered wherever Retry is once the run has settled. It
+  board answer, offered wherever Retry is once the run has settled, to a card
+  with a `bot`. It
   cancels the tree, drops the pointer, then restages, so both launch
   authorities can only mint a new run. It then releases a claim the card
   still holds (a run that paused on a human node leaves one), which a
@@ -879,10 +963,11 @@ perform an N+1 traversal over issues, checkpoints and child runs:
 |----------|--------|---------|
 | `/api/v1/pipeline-board` | GET | Global projection: 4 fixed lanes (Opened, In progress, Needs attention, Closed) + one folded card per root pipeline (progress, pending reviews, deps, contract args, output, concurrency). Optional `?since=<duration\|RFC3339>` prunes CLOSED cards last changed before the cutoff (live pipelines are never pruned) so a long-lived store escapes the ≤500-card truncation banner; the prune is reported via `hidden_closed_count` / `hidden_closed_before` |
 | `/api/v1/pipeline-board/tasks` | POST | Create a ticket; `bot` required; optional `blockers`, `upsert`; `{start:true}` → ready when deps OK else `waiting_deps` |
+| `/api/v1/pipeline-board/tasks/{id}` | GET | One card for the `/board` task panel: `{card, current_run_id}`; read-only ([contract](features/board-panel-run-actions/contracts/task-card.md)) |
 | `/api/v1/pipeline-board/tasks/{id}/ready` | POST | `{ready}` stages Ready when hard deps are done, else parks in `waiting_deps` (or 409); unstage → backlog |
 | `/api/v1/pipeline-board/tasks/{id}` | PATCH | Edit a not-yet-run ticket (title, body, labels, priority, bot, bot_args, blockers) |
 | `/api/v1/pipeline-board/tasks/{id}` | DELETE | Delete a ticket (issue only, never a run); 409 while any run in its tree is active |
-| `/api/v1/pipeline-board/tasks/{id}/reset` | POST | Cancel every active run in the ticket's tree, then restage it to Ready. Optional body `{"fresh": true}` (⋯ → *Retry from zero*) also drops `last_run_id` before restaging, so no launch authority can resume the discarded run, and releases a claim the card still holds so the dispatcher can take it; refused with 409 — before the sweep, nothing touched — while any run in the tree is non-terminal |
+| `/api/v1/pipeline-board/tasks/{id}/reset` | POST | Cancel every active run in the ticket's tree, then restage it to Ready. Optional body `{"fresh": true}` (*Retry from zero*: ⋯ on `/pipelines`, a button in the `/board` task panel) also drops `last_run_id` before restaging, so no launch authority can resume the discarded run, and releases a claim the card still holds so the dispatcher can take it; refused with 409 — before the sweep, nothing touched — while any run in the tree is non-terminal |
 | `/api/v1/pipeline-board/tasks/{id}/close` | POST | Cancel the ticket's tree and file it terminal (`blocked`, never `done`); also clears a dispatcher give-up stamp — Close is the acknowledgement |
 | `/api/v1/pipeline-board/tasks/{id}/dependency-graph` | GET | Limited-depth hard-dep graph (also `GET /api/v1/native/issues/{id}/dependency-graph`) |
 | `/api/v1/pipeline-board/bulk/ready` | POST | `{ids?\|family_id?\|pipeline_kind?}` stage many tickets Ready (skip open blockers by default) |

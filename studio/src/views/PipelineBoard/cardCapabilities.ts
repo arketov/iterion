@@ -1,6 +1,4 @@
-import type { PipelineBoardCard } from "@/api/pipelineBoards";
-
-import { cardReady } from "./cardPredicates";
+import { cardReady, type ActionRulesCard } from "./cardPredicates";
 
 // Ticket movement is BUTTON-driven — there is no drag & drop on this board.
 // canMarkReady: stage a not-yet-ready Opened task into the launch queue, or
@@ -11,7 +9,7 @@ import { cardReady } from "./cardPredicates";
 // concurrency slot is released: the ticket leaves the lane the moment it is
 // restaged, so the reservation evaporates before the launch gate is even
 // consulted and the card can never be refused by its own held slot.
-export function canMarkReady(card: PipelineBoardCard): boolean {
+export function canMarkReady(card: ActionRulesCard): boolean {
   if (!card.issue_id) return false;
   if (card.column_id === "needs_attention") return card.failed === true;
   if (card.column_id === "closed") return card.failed === true;
@@ -19,7 +17,7 @@ export function canMarkReady(card: PipelineBoardCard): boolean {
   return false;
 }
 
-export function canUnmarkReady(card: PipelineBoardCard): boolean {
+export function canUnmarkReady(card: ActionRulesCard): boolean {
   return (
     !!card.issue_id &&
     card.column_id === "opened" &&
@@ -28,7 +26,7 @@ export function canUnmarkReady(card: PipelineBoardCard): boolean {
   );
 }
 
-export function canDeleteTicket(card: PipelineBoardCard): boolean {
+export function canDeleteTicket(card: ActionRulesCard): boolean {
   return (
     !!card.issue_id &&
     card.kind === "task" &&
@@ -42,7 +40,7 @@ export function canDeleteTicket(card: PipelineBoardCard): boolean {
 // server's guards (POST .../tasks/{id}/launch) so the UI never offers a
 // drag the backend would 409 — except the concurrency cap, which is live
 // state the server owns and reports back.
-export function canLaunchNow(card: PipelineBoardCard): boolean {
+export function canLaunchNow(card: ActionRulesCard): boolean {
   return (
     !!card.issue_id &&
     card.kind === "task" &&
@@ -52,7 +50,7 @@ export function canLaunchNow(card: PipelineBoardCard): boolean {
   );
 }
 
-export function canPauseRun(card: PipelineBoardCard): boolean {
+export function canPauseRun(card: ActionRulesCard): boolean {
   return (
     card.column_id === "in_progress" &&
     !!card.run_id &&
@@ -61,7 +59,7 @@ export function canPauseRun(card: PipelineBoardCard): boolean {
   );
 }
 
-export function canResumeRun(card: PipelineBoardCard): boolean {
+export function canResumeRun(card: ActionRulesCard): boolean {
   return (
     card.column_id === "in_progress" &&
     !!card.run_id &&
@@ -69,14 +67,14 @@ export function canResumeRun(card: PipelineBoardCard): boolean {
   );
 }
 
-export function canResetTicket(card: PipelineBoardCard): boolean {
+export function canResetTicket(card: ActionRulesCard): boolean {
   if (!card.issue_id || !card.run_id) return false;
   return (
     card.column_id === "in_progress" || card.column_id === "needs_attention"
   );
 }
 
-export function canStopRun(card: PipelineBoardCard): boolean {
+export function canStopRun(card: ActionRulesCard): boolean {
   return card.column_id === "in_progress" && !!card.run_id && !card.issue_id;
 }
 
@@ -105,7 +103,7 @@ export function isTerminalRunStatus(status: string | undefined): boolean {
 // non-terminal, and the tree it reads includes descendants this card cannot
 // see — so the affordance mirrors the guard it can evaluate and the 409
 // remains the authority for the rest.
-export function canRetryFromZero(card: PipelineBoardCard): boolean {
+export function canRetryFromZero(card: ActionRulesCard): boolean {
   if (!card.issue_id || !card.run_id || card.failed !== true) return false;
   if (card.column_id !== "needs_attention" && card.column_id !== "closed") {
     return false;
@@ -122,11 +120,11 @@ export function canRetryFromZero(card: PipelineBoardCard): boolean {
 // standalone run has none. Such a run also reserves nothing and the
 // projection files it straight into Closed, so there is nothing to release.
 // Not offered in Closed, where the card has already reached its end.
-export function canCloseCard(card: PipelineBoardCard): boolean {
+export function canCloseCard(card: ActionRulesCard): boolean {
   return !!card.issue_id && card.column_id !== "closed";
 }
 
-export function isTicketEditable(card: PipelineBoardCard): boolean {
+export function isTicketEditable(card: ActionRulesCard): boolean {
   if (!card.issue_id) return false;
   return (
     (card.column_id === "opened" && card.kind === "task") ||

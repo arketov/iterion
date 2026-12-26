@@ -6,7 +6,6 @@ import { buildFeed, relatedRefsOf } from "./activityFeed";
 import { CommentComposer } from "./CommentComposer";
 import { FeedEntryView } from "./FeedEntries";
 import { ensureFeedMemory, usePanel } from "./panelContext";
-import { lastRunIdOf } from "./RunState";
 
 // The Activity tab (activity-tab.md): the issue's history as one feed — the
 // event journal, the run history and the comments merged by time, the whole of
@@ -21,21 +20,31 @@ function scrollToEnd(el: HTMLElement) {
   el.scrollTop = el.scrollHeight;
 }
 
-// `focusAnswer` is the panel's "Answer" button: once the answer form of the last
-// run's entry is on screen, the entry is scrolled into view and the first field
-// of the form takes the focus; `onAnswerFocused` tells the frame it was done.
+// `focusAnswer` is the panel's "Answer" button: once the answer form of the
+// current run's entry is on screen, the entry is scrolled into view and the
+// first field of the form takes the focus; `onAnswerFocused` tells the frame it
+// was done. `focusFeed` is "Runs in history": the feed itself takes the focus,
+// without moving its scroll.
 export function ActivityTab({
   focusAnswer,
   onAnswerFocused,
+  focusFeed = false,
+  onFeedFocused,
 }: {
   focusAnswer: boolean;
   onAnswerFocused: () => void;
+  focusFeed?: boolean;
+  onFeedFocused?: () => void;
 }) {
-  const { issue, events, eventsLoaded, eventsFailed, feedMemory, watchRelated } = usePanel();
+  const { issue, currentRunId, events, eventsLoaded, eventsFailed, feedMemory, watchRelated } =
+    usePanel();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const [showNew, setShowNew] = useState(false);
 
-  const entries = useMemo(() => buildFeed({ issue, events }), [issue, events]);
+  const entries = useMemo(
+    () => buildFeed({ issue, events, currentRunId }),
+    [issue, events, currentRunId],
+  );
 
   // The issues the feed names join the shared resolver (asked for once per id).
   const refs = useMemo(() => relatedRefsOf(entries), [entries]);
@@ -106,18 +115,23 @@ export function ActivityTab({
     setShowNew(false);
   }, [feedMemory, issue.id]);
 
-  // "Answer": scroll to the last run's entry and focus the first field of its
+  useEffect(() => {
+    if (!focusFeed) return;
+    feedRef.current?.focus({ preventScroll: true });
+    onFeedFocused?.();
+  }, [focusFeed, onFeedFocused]);
+
+  // "Answer": scroll to the current run's entry and focus the first field of its
   // answer form. The form's fields may arrive after the entry (its schema is
   // read first): watch the entry until they do.
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const lastRunId = lastRunIdOf(issue);
   useEffect(() => {
     if (!focusAnswer) return;
     const root = rootRef.current;
     if (!root) return;
     const tryFocus = (): boolean => {
       const entry = Array.from(root.querySelectorAll<HTMLElement>("[data-run-entry]")).find(
-        (n) => n.dataset.runEntry === lastRunId,
+        (n) => n.dataset.runEntry === currentRunId,
       );
       const form = entry?.querySelector<HTMLElement>("[data-run-answer]");
       const field = form?.querySelector<HTMLElement>("input, textarea, select");
@@ -133,7 +147,7 @@ export function ActivityTab({
     });
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [focusAnswer, lastRunId, onAnswerFocused]);
+  }, [focusAnswer, currentRunId, onAnswerFocused]);
 
   // Leaving the tab drops an "Answer" request that found no form: it must not
   // pull the focus into a form that appears later.

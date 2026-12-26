@@ -270,7 +270,7 @@ sibling planner from the workflow entry:
 | `running` | Hold while the owner process lives (run lock held). A dead owner (SIGKILL, host crash — lock free, past the 2-minute grace window) is promoted by the dispatcher itself: checkpoint → `failed_resumable` (then resumed), none → `failed` (a fresh run becomes legitimate). This works in `--no-server` deployments too, which have no runview orphan reaper. |
 | `queued` | Hold without probing the run lock. Pipeline-queued runs deliberately have no lock owner until a concurrency slot opens; their queue owner advances their state machine. |
 | `failed_resumable` | Resume the **same** run id — unless the resume is refused because the bot source changed: that is a [source-changed hold](#source-changed-hold), not a park. Internal stops (stall reap, external state change, daemon shutdown) cancel the run context with `runtime.ErrRunInterrupted` as the cause, so the engine persists this status — which is what keeps stall/shutdown recovery automatic. |
-| `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (⋯ → *Retry from zero* on the pipeline board, `iterion issue update --clear-last-run` from a terminal). |
+| `cancelled` | Hold, **never auto-resume**: only an operator produces this status now, and resuming it would undo their decision. The card is held before the claim with a visible reason; the way out is an explicit resume, or dropping the pointer (*Retry from zero* — ⋯ on the pipeline board or a button in the `/board` task panel, offered once the card has left the `backlog`, `inbox`, `ready` and `waiting_deps` columns — or `iterion issue update --clear-last-run` from a terminal). |
 | `finished` | No hold: a fresh run is allowed — dragging the card back to an eligible column **is** the re-queue gesture. The one exception: a card the dispatcher itself returned to its current column after the clean run (`state_reason = run_finished`, see [`completed_state` and eligible columns](#completed_state-and-eligible-columns)) is held until an operator moves it — unless the card now names another bot than the one that finished, which is a hand-off and dispatches. |
 | none, or hard `failed`, and the ticket is explicitly eligible | The only other legitimate fresh run. |
 
@@ -291,8 +291,11 @@ since **before** its run finished is not a re-queue but an unfinished move to
 again — see [terminal-state keys](#terminal-state-keys).) A `failed_resumable` one is not enough — the table above resumes it,
 so the board's **Retry** means *resume* on a dispatcher-owned board even
 though the studio's own admission loop would have minted a fresh run. Drop
-the pointer to make the restart deterministic: ⋯ → **Retry from zero** on the
-pipeline board (it also releases a claim the card still holds), or `iterion issue update --clear-last-run`. Same for a
+the pointer to make the restart deterministic: **Retry from zero** — ⋯ on the
+pipeline board or a button in the `/board`
+[task panel](native-tracker.md#task-panel), offered once the card has left the
+`backlog`, `inbox`, `ready` and `waiting_deps` columns (it also releases a
+claim the card still holds) — or `iterion issue update --clear-last-run`. Same for a
 `cancelled` `last_run`, which holds the ticket (no fresh sibling) but is
 never auto-resumed — resume it explicitly, or drop the pointer.
 
@@ -502,7 +505,11 @@ operator's *Reopen*, so a card reopened after the cap starts its retries
 afresh. The pipeline board shows a card filed this way in its **Needs
 attention** lane — the give-up stamp carries `launch: true`, so it needs
 no run to be current, and a card nobody could launch is not filed among
-the done ones.
+the done ones. The card's task panel on `/board` shows the ledger as one
+*Did not start* row — *The launch was refused*, the attempt count, the last
+instant and reason, and *Next attempt not before* while the card waits in
+`ready` — and, once the card is given up, *Retry launch* to reopen it
+([screen](features/board-panel-run-actions/screens/did-not-start.md)).
 
 Each verdict is logged **once per card and reason**, and every watchdog
 pass logs one tally line — `N refused at admission, M returned to their
@@ -555,6 +562,10 @@ Each row of the Dispatcher page's *Retry queue* has two actions:
   the card out of the dispatch column on the board instead.
 
 Both are plain HTTP calls too — see [HTTP / WS surface](#http--ws-surface).
+
+The card's task panel on `/board` offers the same *Retry now* request as
+*Retry launch*, where the card has a *Did not start* block
+([screen](features/board-panel-run-actions/screens/did-not-start.md)).
 
 A row also disappears by itself when its card is dragged out of the dispatch
 columns on the board (for example to `done` or `blocked`): a card there is no
@@ -646,11 +657,15 @@ lifecycle hook failed first) is therefore **also written on the card**
 attempt, the minted run id and the log path; at most 20, newest last) and
 stays there until the card's next successful launch or until the operator
 reopens the card. The board card
-shows *did not start: after_create hook, exit code 128*, the Details tab of
-the card's task panel lists every attempt under *Did not start* with *Show full error*, and the
-*Runs* and *Dispatcher* pages list such cards in a *Did not start* panel even
-while no dispatcher is attached. The failure is not a run: nothing opens a run
-console or a diff for it.
+shows *did not start: after_create hook, exit code 128*, and the *Runs* and
+*Dispatcher* pages list such cards in a *Did not start* panel (latest attempt,
+*Show full error*) even while no dispatcher is attached. The Details tab of the
+card's task panel groups the records that share hook, exit code and error into
+one row with the attempt count and the last lines of stderr, opens the full text
+with *Open log*, and offers *Retry launch* for a card in the retry queue or one
+the dispatcher gave up on
+([screen](features/board-panel-run-actions/screens/did-not-start.md)). The
+failure is not a run: nothing opens a run console or a diff for it.
 
 Retries are timer-driven (`time.AfterFunc` per issue, no min-heap).
 The timer callback posts `cmdRetryDue{issueID}` on the actor channel
@@ -797,8 +812,9 @@ store drops it on any write in a different state. Since a retry resumes the
 *same* run id, a merely-stale stamp would otherwise revive when a human filed
 the ticket back into that state. Closing a ticket that is already sitting in
 the give-up's state changes nothing, so the three close surfaces — the pipeline
-board's Close, `iterion issue close`, and the board tool `close_issue` — clear
-the stamp explicitly.
+board's Close (offered on `/pipelines` and in the `/board` task panel),
+`iterion issue close`, and the board tool `close_issue` — clear the stamp
+explicitly.
 
 ## Workspace lifecycle
 

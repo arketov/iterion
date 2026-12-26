@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!-- Covers: ФТ-11, ФТ-12, ФТ-13; ТЗ: screens/header-description-bot.md, board-task-sidebar/screens/task-panel.md, board-task-sidebar/screens/details-tab.md -->
+<title>Task panel — Header, description, Bot block - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="default,empty,editing,save-error,untrusted,bot-conflict,loading,loading-unlisted,long">
+<meta name="mockup-viewports" content="1440x900">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="panel-kit.css">
+<link rel="stylesheet" href="run-kit.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></symbol>
+<symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-chevd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-chevl2" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></symbol>
+<symbol id="i-alertt" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+</defs></svg>
+
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" class="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<a class="skip" href="#main-content">Skip to main content</a>
+<div class="app">
+<aside class="sb" aria-label="Primary">
+  <div class="sb-brand"><span class="sb-mark" aria-hidden="true"><svg class="i i-sm"><use href="#i-zap"/></svg></span><span class="sb-word">ITERION</span><button type="button" class="sb-fold" aria-label="Collapse sidebar" aria-expanded="true"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevl2"/></svg></button></div>
+  <div class="sb-ctx"><div class="sb-project" title="Project"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="truncate">billing-platform</span></div><div class="sb-search" role="search"><svg class="i i-sm" aria-hidden="true"><use href="#i-search"/></svg><span>Search…</span><kbd>Ctrl K</kbd></div></div>
+  <div class="sb-nav"><nav aria-label="Primary navigation" style="display:flex;flex-direction:column;gap:12px">
+    <ul class="sb-group"><li><a class="sb-row" href="#" title="Home"><svg class="i i-sm" aria-hidden="true"><use href="#i-home"/></svg><span class="sb-label">Home</span></a></li><li><a class="sb-row" href="#" title="What's Next"><svg class="i i-sm" aria-hidden="true"><use href="#i-send"/></svg><span class="sb-label">What's Next</span></a></li><li><a class="sb-row" href="#" title="Editor"><svg class="i i-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span class="sb-label">Editor</span></a></li><li><a class="sb-row" href="#" title="Runs"><svg class="i i-sm" aria-hidden="true"><use href="#i-list"/></svg><span class="sb-label">Runs</span></a></li><li><a class="sb-row" href="#" title="Bots"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="sb-label">Bots</span></a></li></ul>
+    <div class="sb-group"><div class="sb-cap" id="nav-op">Operate</div><ul class="sb-group" aria-labelledby="nav-op"><li><a class="sb-row" href="#" aria-current="page" title="Board"><svg class="i i-sm" aria-hidden="true"><use href="#i-grid"/></svg><span class="sb-label">Board</span></a></li><li><a class="sb-row" href="#" title="Pipelines"><svg class="i i-sm" aria-hidden="true"><use href="#i-layers"/></svg><span class="sb-label">Pipelines</span></a></li><li><a class="sb-row" href="#" title="Dispatcher"><svg class="i i-sm" aria-hidden="true"><use href="#i-rocket"/></svg><span class="sb-label">Dispatcher</span></a></li><li><a class="sb-row" href="#" title="Automations"><svg class="i i-sm" aria-hidden="true"><use href="#i-zap"/></svg><span class="sb-label">Automations</span></a></li></ul></div>
+  </nav></div>
+  <div class="sb-foot"><a class="sb-row" href="#" title="Sitemap"><svg class="i i-sm" aria-hidden="true"><use href="#i-map"/></svg><span class="sb-label">Sitemap</span></a><a class="sb-row" href="#" title="Preferences"><svg class="i i-sm" aria-hidden="true"><use href="#i-gear"/></svg><span class="sb-label">Preferences</span></a></div>
+</aside>
+<div class="page">
+<header class="hdr"><div class="hdr-l"><h1 style="font-size:var(--text-body);font-weight:500">Board</h1></div><div class="hdr-r"><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage <svg class="i i-xs" aria-hidden="true"><use href="#i-chevd"/></svg></button><button type="button" class="btn btn-primary">+ New issue</button></div></header>
+<main id="main-content" class="page-main">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+  <div class="ctl"><span class="pill pill-running">dispatcher: running</span><div class="ml-auto"><button type="button" class="btn btn-secondary">⏸ Pause</button><button type="button" class="btn btn-danger">■ Stop</button></div></div>
+  <div class="flt" role="group" aria-label="Board filters"><div class="sw-200"><input class="field" type="search" placeholder="Search title / body / id…" aria-label="Search issues"></div><span class="cnt">12 issues</span></div>
+  <div class="board" data-board tabindex="0" role="region" aria-label="Board columns">
+    <section class="col" style="--m-col:var(--color-board-ready)" aria-label="Ready"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Ready</span></span><span class="ct">1</span></div><div class="col-b"><div class="card sel-on" data-sel><div class="card-top"><button type="button" class="card-title">Retry webhook deliveries with exponential backoff</button><span class="badge badge-warning">P2</span></div><div class="chips"><span class="chip chip-success">feature</span><span class="chip chip-info">infra</span></div><div class="card-meta"><code>e4b19a6c</code><span class="badge badge-accent badge-mono">🤖 implement-feature</span><span>@implementer</span></div></div></div></section>
+    <section class="col" style="--m-col:var(--color-board-in-progress)" aria-label="In progress"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">In progress</span></span><span class="ct">1</span></div><div class="col-b"><div class="card"><div class="card-top"><button type="button" class="card-title">Return 429 with Retry-After from the public API</button></div><div class="card-meta"><code>5c0e13ab</code></div></div></div></section>
+  </div>
+</div>
+
+<aside class="tp" aria-labelledby="tp-title" tabindex="-1">
+  <div class="tp-sep" role="separator" aria-orientation="vertical" aria-label="Resize task panel" aria-valuenow="448" aria-valuemin="320" aria-valuemax="1400" tabindex="0"></div>
+  <div class="tp-head">
+    <div class="grow">
+      <h2 id="tp-title" class="truncate" data-show="default editing save-error untrusted bot-conflict loading" title="Retry webhook deliveries with exponential backoff">Retry webhook deliveries with exponential backoff</h2>
+      <h2 class="truncate" data-show="empty" title="Investigate flaky checkout test">Investigate flaky checkout test</h2>
+      <h2 class="truncate subtle" data-show="loading-unlisted" aria-busy="true">Loading issue…</h2>
+      <h2 class="truncate" data-show="long" data-long-title title="Migrate the legacy invoice rendering pipeline from wkhtmltopdf to the headless-browser PDF service and retire the old worker pool (phase 2 of 3)">Migrate the legacy invoice rendering pipeline from wkhtmltopdf to the headless-browser PDF service and retire the old worker pool (phase 2 of 3)</h2>
+
+      <div class="tp-meta" data-show="default editing save-error untrusted bot-conflict loading">
+        <span>Ready</span>
+        <span class="badge badge-warning" title="Priority 2 — higher numbers sort first"><span aria-hidden="true">P2</span><span class="sr-only">Priority 2</span></span>
+        <span class="badge badge-accent badge-mono" title="Bot: implement-feature"><span class="cut" aria-hidden="true">🤖 implement-feature</span><span class="sr-only">Bot implement-feature</span></span>
+        <span title="Assignee: implementer"><span class="cut" aria-hidden="true">@implementer</span><span class="sr-only">Assignee implementer</span></span>
+        <ul aria-label="Labels"><li><span class="chip-success" title="feature">feature</span></li><li><span class="chip-info" title="infra">infra</span></li></ul>
+      </div>
+      <!-- empty values are not shown: no dashes, no captions; priority 0 and -1 have no "P" -->
+      <div class="tp-meta" data-show="empty"><span>Ready</span></div>
+      <div class="tp-meta" data-show="long">
+        <span>Ready</span>
+        <span class="badge badge-warning" title="Priority 30 — higher numbers sort first"><span aria-hidden="true">P30</span><span class="sr-only">Priority 30</span></span>
+        <span class="badge badge-accent badge-mono" title="Bot: implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting"><span class="cut" aria-hidden="true">🤖 implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting</span><span class="sr-only">Bot implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting</span></span>
+        <span title="Assignee: billing-platform-release-captain-on-call-rotation-emea-and-apac"><span class="cut" aria-hidden="true">@billing-platform-release-captain-on-call-rotation-emea-and-apac</span><span class="sr-only">Assignee billing-platform-release-captain-on-call-rotation-emea-and-apac</span></span>
+        <ul aria-label="Labels">
+          <li><span class="chip-info">infra</span></li><li><span class="chip-success">feature</span></li><li><span class="chip-docs">docs</span></li><li><span class="chip-danger">bug</span></li><li><span class="chip-danger">urgent</span></li><li><span class="chip-danger">blocker</span></li><li><span class="chip-success">ready</span></li><li><span class="chip-neutral">billing</span></li><li><span class="chip-accent">pdf-migration</span></li><li><span class="chip-neutral">phase-2</span></li><li><span class="chip-info">observability</span></li><li><span class="chip-neutral">billing-invoices-rendering-pipeline-migration-phase-two-of-three-follow-up</span></li>
+        </ul>
+      </div>
+    </div>
+    <button type="button" class="ibtn" aria-label="Close panel" title="Close panel"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+
+  <div class="tp-pad" data-show="loading loading-unlisted" aria-busy="true"><div class="skel" style="height:96px" role="status" aria-label="Loading issue"></div></div>
+
+  <div class="tp-acts" data-show="default empty editing save-error untrusted bot-conflict long"><button type="button" class="btn btn-danger">Delete</button></div>
+  <div class="tp-tabs" role="tablist" aria-label="Issue sections" data-show="default empty editing save-error untrusted bot-conflict long"><button type="button" role="tab" class="tp-tab" id="tab-d" aria-controls="pane-d" aria-selected="true">Details</button><button type="button" role="tab" class="tp-tab" aria-selected="false" tabindex="-1">Activity</button></div>
+  <div class="tp-body" data-show="default empty editing save-error untrusted bot-conflict long"><div id="pane-d" role="tabpanel" aria-labelledby="tab-d" style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div class="tp-scroll" tabindex="0" role="region" aria-label="Details">
+    <div class="g2" data-show="default empty editing save-error untrusted bot-conflict long"><div><h3><label class="fl" for="f-col">Column</label></h3><div class="sel"><select class="field field-md" id="f-col"><option selected>Ready</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div></div><div><h3><label class="fl" for="f-p">Priority</label></h3><div class="lead"><span class="lead-i" aria-hidden="true">P</span><input class="field field-md" id="f-p" value="2"></div></div></div>
+
+    <!-- description: rendered by default -->
+    <div data-show="default bot-conflict">
+      <div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description" data-goto="editing">Edit</button></div>
+      <div class="desc md">
+        <p><strong>Problem</strong></p>
+        <p>Webhook deliveries that get a 5xx are dropped after the first attempt. See <a href="https://example.com/rfc/retry">the retry RFC</a>.</p>
+        <p><strong>Acceptance</strong></p>
+        <ol><li>Retry up to 6 times with exponential backoff and jitter.</li><li>Record every attempt in <code>delivery_attempts</code>.</li><li>Stop on the first 2xx.</li></ol>
+        <pre><code>delay = min(base * 2^attempt, 15m) + jitter</code></pre>
+      </div>
+    </div>
+    <div data-show="empty">
+      <div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description" data-goto="editing">Edit</button></div>
+      <p class="none">No description</p>
+    </div>
+    <!-- editor: source Markdown, focus in the field, no "Edit" button, no "Preview" toggle -->
+    <div data-show="editing">
+      <div class="desc-h"><h3 id="d-ed">Description</h3></div>
+      <textarea class="field body-edit" rows="9" aria-labelledby="d-ed" placeholder="Add context, repro steps, or notes…" data-editor>## Problem
+
+Webhook deliveries that get a 5xx are dropped after the first attempt. See [the retry RFC](https://example.com/rfc/retry).
+
+## Acceptance
+
+1. Retry up to 6 times with exponential backoff and jitter.
+2. Record every attempt in `delivery_attempts`.</textarea>
+    </div>
+    <div data-show="save-error">
+      <div class="desc-h"><h3 id="d-err">Description</h3></div>
+      <textarea class="field body-edit" rows="6" aria-labelledby="d-err" aria-invalid="true" aria-describedby="d-err-msg">## Problem
+
+Webhook deliveries that get a 5xx are dropped after the first attempt. Retry up to 8 times.</textarea>
+      <p class="ferr" id="d-err-msg" role="alert">Could not reach the server.</p>
+    </div>
+    <!-- untrusted text: raw HTML is shown as text, only allowed addresses are links, images are not loaded, a heading is a bold paragraph -->
+    <div data-show="untrusted">
+      <div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description">Edit</button></div>
+      <div class="desc md">
+        <p><strong>Report pasted from the tracker</strong></p>
+        <p>&lt;script&gt;alert(document.cookie)&lt;/script&gt;</p>
+        <p>Click here to verify your token.</p>
+        <p>Screenshot: <a href="https://example.com/screenshot.png">delivery dashboard</a></p>
+        <div class="wide"><table><thead><tr><th>Endpoint</th><th>Attempts</th><th>Last status</th><th>Last error</th><th>Next retry</th></tr></thead><tbody><tr><td><code>https://hooks.example.com/billing/invoices</code></td><td>6</td><td>502</td><td>bad gateway from upstream load balancer</td><td>in 15 minutes</td></tr></tbody></table></div>
+      </div>
+    </div>
+    <div data-show="long">
+      <div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description">Edit</button></div>
+      <div class="desc md">
+        <p><strong>Context</strong></p>
+        <p>The legacy renderer shells out to <code>wkhtmltopdf</code>, which is unmaintained and fails on modern CSS. The new service renders with a headless browser and exposes a queue-backed API.</p>
+        <pre><code>curl -X POST https://pdf.internal.example/v2/render -H 'content-type: application/json' -d '{"template":"invoice","locale":"de-DE","currency":"EUR","credit_notes":true}'</code></pre>
+        <p><strong>Plan</strong></p>
+        <ul><li>Dual-write invoices for two weeks and compare golden files.</li><li>Move credit notes and multi-currency statements next.</li><li>Delete the worker pool once the error rate stays under 0.1% for seven days.</li></ul>
+        <p>Rollback is a feature flag: <code>billing.pdf.renderer=legacy</code>. The flag stays for one release after the migration, then the legacy code is removed together with its container image, its autoscaling policy and its dashboards.</p>
+      </div>
+    </div>
+
+    <div class="g2" data-show="default empty untrusted bot-conflict long editing save-error"><div><h3><label class="fl" for="f-l">Labels</label></h3><div class="ftag"><span class="tag chip-success"><span>feature</span><button type="button" aria-label="Remove label feature"><svg class="i i-xs" aria-hidden="true"><use href="#i-x"/></svg></button></span><span class="tag chip-info"><span>infra</span><button type="button" aria-label="Remove label infra"><svg class="i i-xs" aria-hidden="true"><use href="#i-x"/></svg></button></span><input id="f-l" placeholder="urgent, infra…"></div></div><div><h3><label class="fl" for="f-a">Assignee</label></h3><div class="sel"><input class="field field-md" id="f-a" value="implementer"><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div></div></div>
+
+    <!-- Bot block: clean (BotBlock.tsx, unchanged by the feature) -->
+    <section class="sec" data-show="default editing save-error untrusted long" aria-labelledby="h-bot">
+      <h3 id="h-bot" class="sec-h">Bot</h3>
+      <div><p class="fl">Bot</p><div class="sel"><select class="field field-md" aria-label="Bot"><option>implement-feature</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div><p class="fhint">When set, this bot overrides the dispatcher's per-assignee or global workflow selection for this ticket.</p></div>
+      <div><p class="fl">Arguments</p><p class="cap">Schema-declared vars</p><label class="fl" for="a-base">base_branch</label><input class="field" id="a-base" value="main"></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-primary">Save</button></div>
+    </section>
+
+    <!-- Bot block: a card without a bot -->
+    <section class="sec" data-show="empty" aria-labelledby="h-bot0">
+      <h3 id="h-bot0" class="sec-h">Bot</h3>
+      <div><p class="fl">Bot</p><div class="sel"><select class="field field-md" aria-label="Bot"><option>(dispatcher default)</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div><p class="fhint">When set, this bot overrides the dispatcher's per-assignee or global workflow selection for this ticket.</p></div>
+      <div><p class="fl">Arguments</p><p class="cap">Custom args</p><p class="none">No custom args yet. A custom arg only reaches the bot if its key matches a declared var; keys the bot doesn't declare are dropped at runtime.</p></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-primary">Save</button></div>
+    </section>
+
+    <!-- Bot block: the server changed the values while the operator was editing -->
+    <section class="sec" data-show="bot-conflict" aria-labelledby="h-botc">
+      <div class="row row-wrap"><h3 id="h-botc" class="sec-h">Bot</h3><span class="subtle" data-unsaved>Unsaved changes</span></div>
+      <div><p class="fl">Bot</p><div class="sel"><select class="field field-md" aria-label="Bot" data-bot><option>implement-feature</option><option>fix-bug</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div><p class="fhint">When set, this bot overrides the dispatcher's per-assignee or global workflow selection for this ticket.</p></div>
+      <div><p class="fl">Arguments</p><p class="cap">Schema-declared vars</p><label class="fl" for="c-base">base_branch</label><input class="field" id="c-base" value="release/2.4" data-arg></div>
+      <div class="banner banner-warning" role="alert" data-conflict><svg class="i" aria-hidden="true"><use href="#i-alertt"/></svg><div class="bn-body"><p>The bot or its arguments changed on the server while you were editing.</p><div class="acts" style="margin-top:8px"><button type="button" class="btn btn-secondary" data-keep>Keep mine</button><button type="button" class="btn btn-secondary" data-take>Take new</button></div></div></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-primary" data-save disabled>Save</button></div>
+    </section>
+
+    <section class="sec" data-show="default empty editing save-error untrusted bot-conflict long" aria-labelledby="h-blk"><h3 id="h-blk" class="sec-h">Blocked by</h3><p class="muted">No blockers</p><input class="field" placeholder="Add blocker" aria-label="Add blocker"></section>
+  </div></div></div>
+</aside>
+</main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  var $ = function (q) { return document.querySelector(q); };
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  /* "bot-conflict": restore the unsaved edit with the warning */
+  function conflict() {
+    $('[data-conflict]').hidden = false; $('[data-save]').disabled = true; $('[data-unsaved]').hidden = false; $('[data-arg]').value = 'release/2.4'; $('[data-bot]').value = 'implement-feature';
+  }
+  /* labels and assignee follow the sample card of the state */
+  function fields(s) {
+    document.querySelectorAll('.ftag .tag').forEach(function (t) { t.hidden = s === 'empty'; });
+    $('#f-a').value = s === 'empty' ? '' : s === 'long' ? 'billing-platform-release-captain-on-call-rotation-emea-and-apac' : 'implementer';
+    $('#f-a').placeholder = '(unassigned)';
+  }
+  /* the selected board card is the same task as the panel */
+  function boardCard(s) {
+    var c = $('[data-sel]');
+    c.classList.toggle('sel-on', s !== 'loading-unlisted');
+    var title = s === 'empty' ? 'Investigate flaky checkout test' : s === 'long' ? $('[data-long-title]').textContent : 'Retry webhook deliveries with exponential backoff';
+    c.querySelector('.card-title').textContent = title;
+    var p = c.querySelector('.badge-warning');
+    p.textContent = s === 'long' ? 'P30' : 'P2';
+    p.hidden = s === 'empty';
+    c.querySelector('.chips').hidden = s === 'empty';
+    c.querySelectorAll('.card-meta > :not(code)').forEach(function (e) { e.hidden = s === 'empty' || s === 'long'; });
+  }
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+    $('#f-p').value = s === 'long' ? '30' : s === 'empty' ? '0' : '2';
+    conflict();
+    fields(s);
+    boardCard(s);
+    if (s === 'editing') { var t = $('[data-editor]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+  }
+  document.querySelectorAll('[data-goto]').forEach(function (b) { b.addEventListener('click', function () { location.hash = 'state=' + b.dataset.goto; }); });
+  $('[data-keep]').addEventListener('click', function () { $('[data-conflict]').hidden = true; $('[data-save]').disabled = false; $('[data-save]').focus(); });
+  $('[data-take]').addEventListener('click', function () { $('[data-conflict]').hidden = true; $('[data-save]').disabled = false; $('[data-unsaved]').hidden = true; $('[data-bot]').value = 'fix-bug'; $('[data-arg]').value = 'main'; $('[data-save]').focus(); });
+  document.getElementById('mk-theme').addEventListener('click', function () { root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>

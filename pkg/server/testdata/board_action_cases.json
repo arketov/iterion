@@ -1,0 +1,552 @@
+{
+  "description": "The cases of docs/features/board-panel-run-actions/action-cases.md, one file for both halves of the check. The server builds `task` and `runs` (with has_bot) and compares GET /api/v1/pipeline-board/tasks/{id} with `card` and `current_run_id` (pkg/server/pipeline_task_card_cases_test.go). The studio reads `card` and `has_bot` and checks that the panel's action set is `buttons`, in order. A task with has_bot names the bot task-bot. `last_run_id` \"\" with a non-empty `history` is a reset pointer. A run with `parent` is a child run; `pause_node` is the node an unanswered question stands on; `pausable` means this server process holds the run's handle; `after_pointer` is a run created after the pointer was set.",
+  "cases": [
+    {
+      "id": "A-01",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000001", "issue_state": "ready", "bot_id": "task-bot", "ready": true, "reserves_slot": true},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-02",
+      "has_bot": true,
+      "task": {"state": "inbox", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000002", "issue_state": "inbox", "bot_id": "task-bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-03",
+      "has_bot": true,
+      "task": {"state": "waiting_deps", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000003", "issue_state": "waiting_deps", "bot_id": "task-bot", "launch_blocked_reason": "waiting_deps"},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-04",
+      "has_bot": true,
+      "task": {"state": "backlog", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000004", "issue_state": "backlog", "bot_id": "task-bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-05",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000005", "issue_state": "ready", "bot_id": "task-bot", "ready": true, "reserves_slot": true},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-06",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot", "pausable": true},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000006", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pausable": true, "pending_reviews": [{"run_id": "run-child", "node_id": "approval", "interaction_id": "int-child"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Pause", "Reset", "Close"]
+    },
+    {
+      "id": "A-07",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot"},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000007", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pending_reviews": [{"run_id": "run-child", "node_id": "approval", "interaction_id": "int-child"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-08",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "paused_operator", "bot_id": "run-bot"},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000008", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_operator", "pending_reviews": [{"run_id": "run-child", "node_id": "approval", "interaction_id": "int-child"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Resume", "Reset", "Close"]
+    },
+    {
+      "id": "A-09",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-own"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000009", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_waiting_human", "pending_reviews": [{"run_id": "run-a", "node_id": "approval", "interaction_id": "int-own"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-10",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000010", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "failed_resumable", "failed": true, "pending_reviews": [{"run_id": "run-child", "node_id": "approval", "interaction_id": "int-child"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-11",
+      "has_bot": true,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "finished", "bot_id": "run-bot"},
+        {"id": "run-child", "status": "paused_waiting_human", "bot_id": "run-bot", "pause_node": "approval", "interaction_id": "int-child", "parent": "run-a"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000011", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "finished", "pending_reviews": [{"run_id": "run-child", "node_id": "approval", "interaction_id": "int-child"}]},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-12",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "queued", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000012", "issue_state": "ready", "bot_id": "run-bot", "run_id": "run-a", "status": "queued"},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-13",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot", "pausable": true}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000013", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pausable": true},
+      "current_run_id": "run-a",
+      "buttons": ["Pause", "Reset", "Close"]
+    },
+    {
+      "id": "A-14",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000014", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running"},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-15",
+      "has_bot": true,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot", "pausable": true}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000015", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pausable": true},
+      "current_run_id": "run-a",
+      "buttons": ["Pause", "Reset", "Close"]
+    },
+    {
+      "id": "A-16",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"},
+        {"id": "run-new", "status": "running", "bot_id": "run-bot", "pausable": true, "after_pointer": true}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000016", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-new", "status": "running", "pausable": true},
+      "current_run_id": "run-new",
+      "buttons": ["Pause", "Reset", "Close"]
+    },
+    {
+      "id": "A-17",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "paused_operator", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000017", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_operator"},
+      "current_run_id": "run-a",
+      "buttons": ["Resume", "Reset", "Close"]
+    },
+    {
+      "id": "A-18",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "paused_waiting_human", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000018", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_waiting_human"},
+      "current_run_id": "run-a",
+      "buttons": ["Reset", "Close"]
+    },
+    {
+      "id": "A-19",
+      "has_bot": true,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "finished", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000019", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "finished"},
+      "current_run_id": "run-a",
+      "buttons": []
+    },
+    {
+      "id": "A-20",
+      "has_bot": true,
+      "task": {"state": "review", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "finished", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000020", "issue_state": "review", "bot_id": "run-bot", "run_id": "run-a", "status": "finished"},
+      "current_run_id": "run-a",
+      "buttons": []
+    },
+    {
+      "id": "A-21",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "finished", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000021", "issue_state": "ready", "bot_id": "run-bot", "run_id": "run-a", "status": "finished"},
+      "current_run_id": "run-a",
+      "buttons": []
+    },
+    {
+      "id": "A-22",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000022", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "cancelled", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-23",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000023", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "cancelled", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-24",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"], "gave_up": {"run_id": "run-a"}},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000024", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "cancelled", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-25",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000025", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-26",
+      "has_bot": true,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000026", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "failed_resumable", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-27",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"], "gave_up": {"run_id": "run-other"}},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000027", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero"]
+    },
+    {
+      "id": "A-28",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000028", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true, "reserves_slot": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Reset", "Close"]
+    },
+    {
+      "id": "A-29",
+      "has_bot": true,
+      "task": {"state": "review", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000029", "issue_state": "review", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true, "reserves_slot": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Reset", "Close"]
+    },
+    {
+      "id": "A-30",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"], "gave_up": {"run_id": "run-a"}},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000030", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Reset", "Close"]
+    },
+    {
+      "id": "A-31",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"], "gave_up": {"launch": true}},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000031", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Reset", "Close"]
+    },
+    {
+      "id": "A-32",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000032", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "failed_resumable", "failed": true, "reserves_slot": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Resume from checkpoint", "Reset", "Close"]
+    },
+    {
+      "id": "A-33",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "run-a", "history": ["run-a"], "gave_up": {"run_id": "run-a"}},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000033", "issue_state": "blocked", "bot_id": "run-bot", "run_id": "run-a", "status": "failed_resumable", "failed": true},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Retry from zero", "Resume from checkpoint", "Reset", "Close"]
+    },
+    {
+      "id": "A-34",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "", "history": []},
+      "runs": [],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000034", "issue_state": "ready", "bot_id": "task-bot", "ready": true},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-35",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "", "history": []},
+      "runs": [],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000035", "issue_state": "in_progress", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-36",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000036", "issue_state": "ready", "bot_id": "task-bot", "ready": true},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-37",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000037", "issue_state": "in_progress", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-38",
+      "has_bot": true,
+      "task": {"state": "done", "last_run_id": "", "history": []},
+      "runs": [],
+      "card": {"kind": "task", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000038", "issue_state": "done", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": []
+    },
+    {
+      "id": "A-39",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000039", "issue_state": "blocked", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": []
+    },
+    {
+      "id": "A-40",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "", "history": [], "gave_up": {"launch": true}},
+      "runs": [],
+      "card": {"kind": "task", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000040", "issue_state": "blocked", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-41",
+      "has_bot": true,
+      "task": {"state": "blocked", "last_run_id": "", "history": ["run-a"], "gave_up": {"launch": true}},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "task", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000041", "issue_state": "blocked", "bot_id": "task-bot"},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-42",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "", "history": []},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot", "pausable": true}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000042", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pausable": true},
+      "current_run_id": "run-a",
+      "buttons": ["Pause", "Reset", "Close"]
+    },
+    {
+      "id": "A-43",
+      "has_bot": true,
+      "task": {"state": "in_progress", "last_run_id": "", "history": []},
+      "runs": [
+        {"id": "run-a", "status": "paused_operator", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000043", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_operator"},
+      "current_run_id": "run-a",
+      "buttons": ["Resume", "Reset", "Close"]
+    },
+    {
+      "id": "A-44",
+      "has_bot": true,
+      "task": {"state": "ready", "last_run_id": "", "history": []},
+      "runs": [
+        {"id": "run-a", "status": "queued", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000044", "issue_state": "ready", "bot_id": "run-bot", "run_id": "run-a", "status": "queued"},
+      "current_run_id": "run-a",
+      "buttons": ["Close"]
+    },
+    {
+      "id": "A-45",
+      "has_bot": false,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "running", "bot_id": "run-bot", "pausable": true}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000045", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "running", "pausable": true, "launch_blocked_reason": "no_bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Pause", "Close"]
+    },
+    {
+      "id": "A-46",
+      "has_bot": false,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "paused_operator", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "in_progress", "issue_id": "native:00000000-0000-4000-8000-000000000046", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "paused_operator", "launch_blocked_reason": "no_bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Resume", "Close"]
+    },
+    {
+      "id": "A-47",
+      "has_bot": false,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000047", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "failed", "failed": true, "launch_blocked_reason": "no_bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Retry"]
+    },
+    {
+      "id": "A-48",
+      "has_bot": false,
+      "task": {"state": "in_progress", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "failed_resumable", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "needs_attention", "issue_id": "native:00000000-0000-4000-8000-000000000048", "issue_state": "in_progress", "bot_id": "run-bot", "run_id": "run-a", "status": "failed_resumable", "failed": true, "launch_blocked_reason": "no_bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Retry", "Resume from checkpoint", "Close"]
+    },
+    {
+      "id": "A-49",
+      "has_bot": false,
+      "task": {"state": "done", "last_run_id": "run-a", "history": ["run-a"]},
+      "runs": [
+        {"id": "run-a", "status": "cancelled", "bot_id": "run-bot"}
+      ],
+      "card": {"kind": "run", "column_id": "closed", "issue_id": "native:00000000-0000-4000-8000-000000000049", "issue_state": "done", "bot_id": "run-bot", "run_id": "run-a", "status": "cancelled", "failed": true, "launch_blocked_reason": "no_bot"},
+      "current_run_id": "run-a",
+      "buttons": ["Retry"]
+    },
+    {
+      "id": "A-50",
+      "has_bot": false,
+      "task": {"state": "in_progress", "last_run_id": "", "history": []},
+      "runs": [],
+      "card": {"kind": "task", "column_id": "opened", "issue_id": "native:00000000-0000-4000-8000-000000000050", "issue_state": "in_progress", "launch_blocked_reason": "no_bot"},
+      "current_run_id": "",
+      "buttons": ["Close"]
+    }
+  ]
+}

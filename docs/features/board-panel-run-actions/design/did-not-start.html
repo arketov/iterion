@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!-- Covers: ФТ-6, ФТ-7, ФТ-8, ФТ-9, ФТ-10, ФТ-14; ТЗ: screens/did-not-start.md, screens/run-actions.md, action-cases.md -->
+<title>Task panel — Did not start, Retry launch, Dispatcher gave up - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="gave-up,log-open,queue-paused,inbox,cloud-waiting,cloud-gave-up,gave-up-only,queue-404,acting,long">
+<meta name="mockup-viewports" content="1440x900">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="panel-kit.css">
+<link rel="stylesheet" href="run-kit.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></symbol>
+<symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-chevd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-chevl2" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></symbol>
+<symbol id="i-alertc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+</defs></svg>
+
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" class="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<a class="skip" href="#main-content">Skip to main content</a>
+<div class="app">
+<aside class="sb" aria-label="Primary">
+  <div class="sb-brand"><span class="sb-mark" aria-hidden="true"><svg class="i i-sm"><use href="#i-zap"/></svg></span><span class="sb-word">ITERION</span><button type="button" class="sb-fold" aria-label="Collapse sidebar" aria-expanded="true"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevl2"/></svg></button></div>
+  <div class="sb-ctx"><div class="sb-project" title="Project"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="truncate">billing-platform</span></div><div class="sb-search" role="search"><svg class="i i-sm" aria-hidden="true"><use href="#i-search"/></svg><span>Search…</span><kbd>Ctrl K</kbd></div></div>
+  <div class="sb-nav"><nav aria-label="Primary navigation" style="display:flex;flex-direction:column;gap:12px">
+    <ul class="sb-group"><li><a class="sb-row" href="#" title="Home"><svg class="i i-sm" aria-hidden="true"><use href="#i-home"/></svg><span class="sb-label">Home</span></a></li><li><a class="sb-row" href="#" title="What's Next"><svg class="i i-sm" aria-hidden="true"><use href="#i-send"/></svg><span class="sb-label">What's Next</span></a></li><li><a class="sb-row" href="#" title="Editor"><svg class="i i-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span class="sb-label">Editor</span></a></li><li><a class="sb-row" href="#" title="Runs"><svg class="i i-sm" aria-hidden="true"><use href="#i-list"/></svg><span class="sb-label">Runs</span></a></li><li><a class="sb-row" href="#" title="Bots"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="sb-label">Bots</span></a></li></ul>
+    <div class="sb-group"><div class="sb-cap" id="nav-op">Operate</div><ul class="sb-group" aria-labelledby="nav-op"><li><a class="sb-row" href="#" aria-current="page" title="Board"><svg class="i i-sm" aria-hidden="true"><use href="#i-grid"/></svg><span class="sb-label">Board</span></a></li><li><a class="sb-row" href="#" title="Pipelines"><svg class="i i-sm" aria-hidden="true"><use href="#i-layers"/></svg><span class="sb-label">Pipelines</span></a></li><li><a class="sb-row" href="#" title="Dispatcher"><svg class="i i-sm" aria-hidden="true"><use href="#i-rocket"/></svg><span class="sb-label">Dispatcher</span></a></li><li><a class="sb-row" href="#" title="Automations"><svg class="i i-sm" aria-hidden="true"><use href="#i-zap"/></svg><span class="sb-label">Automations</span></a></li></ul></div>
+  </nav></div>
+  <div class="sb-foot"><a class="sb-row" href="#" title="Sitemap"><svg class="i i-sm" aria-hidden="true"><use href="#i-map"/></svg><span class="sb-label">Sitemap</span></a><a class="sb-row" href="#" title="Preferences"><svg class="i i-sm" aria-hidden="true"><use href="#i-gear"/></svg><span class="sb-label">Preferences</span></a></div>
+</aside>
+<div class="page">
+<header class="hdr"><div class="hdr-l"><h1 style="font-size:var(--text-body);font-weight:500">Board</h1></div><div class="hdr-r"><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage <svg class="i i-xs" aria-hidden="true"><use href="#i-chevd"/></svg></button><button type="button" class="btn btn-primary">+ New issue</button></div></header>
+<main id="main-content" class="page-main">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+  <!-- local mode only: the cloud states have no dispatcher bar -->
+  <div class="ctl" data-show="gave-up log-open inbox gave-up-only queue-404 acting long"><span class="pill pill-running">dispatcher: running</span><div class="ml-auto"><button type="button" class="btn btn-secondary">⏸ Pause</button><button type="button" class="btn btn-danger">■ Stop</button></div></div>
+  <div class="ctl" data-show="queue-paused"><span class="pill" style="background:var(--color-warning-soft);color:var(--color-warning-fg)">dispatcher: paused</span><div class="ml-auto"><button type="button" class="btn btn-secondary">▶ Resume</button><button type="button" class="btn btn-danger">■ Stop</button></div></div>
+  <div class="banner banner-warning banner-sticky" role="status" data-show="queue-paused"><div class="bn-body"><div class="bn-title">Dispatcher paused</div>New issues won't be dispatched until you resume from the toolbar above. In-flight runs continue unaffected.</div></div>
+  <div class="flt" role="group" aria-label="Board filters"><div class="sw-200"><input class="field" type="search" placeholder="Search title / body / id…" aria-label="Search issues"></div><span class="cnt">12 issues</span></div>
+  <div class="board" data-board tabindex="0" role="region" aria-label="Board columns">
+    <section class="col" data-col="Inbox" style="--m-col:var(--color-board-backlog)" aria-label="Inbox"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Inbox</span></span><span class="ct">0</span></div><div class="col-b"></div></section>
+    <section class="col" data-col="Ready" style="--m-col:var(--color-board-ready)" aria-label="Ready"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Ready</span></span><span class="ct">0</span></div><div class="col-b"></div></section>
+    <section class="col" data-col="Blocked" style="--m-col:var(--color-danger)" aria-label="Blocked"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Blocked</span></span><span class="ct">1</span></div><div class="col-b">
+      <div class="card sel-on" id="sel-card"><div class="card-top"><button type="button" class="card-title">Upgrade the Postgres driver to v5</button></div><div class="chips"><span class="chip chip-info">infra</span></div><div class="card-meta"><code>a31f9d07</code><span class="badge badge-accent badge-mono">🤖 implement-feature</span></div></div>
+    </div></section>
+  </div>
+</div>
+
+<aside class="tp" aria-labelledby="tp-title" tabindex="-1">
+  <div class="tp-sep" role="separator" aria-orientation="vertical" aria-label="Resize task panel" aria-valuenow="448" aria-valuemin="320" aria-valuemax="1400" tabindex="0"></div>
+  <div class="tp-head">
+    <div class="grow">
+      <h2 id="tp-title" class="truncate" title="Upgrade the Postgres driver to v5">Upgrade the Postgres driver to v5</h2>
+      <div class="tp-meta">
+        <span data-colname>Blocked</span>
+        <span class="badge badge-accent badge-mono" title="Bot: implement-feature"><span class="cut" aria-hidden="true">🤖 implement-feature</span><span class="sr-only">Bot implement-feature</span></span>
+        <ul aria-label="Labels"><li><span class="chip-info">infra</span></li></ul>
+      </div>
+    </div>
+    <button type="button" class="ibtn" aria-label="Close panel" title="Close panel"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+
+  <div class="tp-pad" data-show="queue-404"><div class="banner banner-danger" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alertc"/></svg><div class="bn-body">This issue is no longer in the retry queue. Check its current state before retrying.</div><button type="button" class="bn-x" aria-label="Dismiss"><svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+
+  <div class="tp-acts" data-show="inbox"><button type="button" class="btn btn-success">▶ Let's go</button><button type="button" class="btn btn-danger">Delete</button></div>
+  <div class="tp-acts" data-show="gave-up log-open queue-paused cloud-waiting cloud-gave-up gave-up-only queue-404 long"><button type="button" class="btn btn-danger">Delete</button></div>
+  <div class="tp-acts" data-show="acting"><button type="button" class="btn btn-danger" disabled>Delete</button></div>
+
+  <div class="tp-tabs" role="tablist" aria-label="Issue sections"><button type="button" role="tab" class="tp-tab" id="tab-d" aria-controls="pane-d" aria-selected="true">Details</button><button type="button" role="tab" class="tp-tab" aria-selected="false" tabindex="-1">Activity</button></div>
+  <div class="tp-body"><div id="pane-d" role="tabpanel" aria-labelledby="tab-d" style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div class="tp-scroll" tabindex="0" role="region" aria-label="Details">
+    <div><h3><label class="fl" for="f-t">Title <span class="req">required</span></label></h3><input class="field field-md" id="f-t" value="Upgrade the Postgres driver to v5"></div>
+    <div class="g2"><div><h3><label class="fl" for="f-col">Column</label></h3><div class="sel"><select class="field field-md" id="f-col" data-colsel><option>Inbox</option><option>Ready</option><option selected>Blocked</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div></div><div><h3><label class="fl" for="f-p">Priority</label></h3><div class="lead"><span class="lead-i" aria-hidden="true">P</span><input class="field field-md" id="f-p" value="0"></div></div></div>
+
+    <!-- 1. run block position: a failed run from before, then new hook failures -->
+    <section class="sec runblk" data-show="gave-up log-open acting long" aria-labelledby="h-cr">
+      <h3 id="h-cr" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">failed</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>Implement feature</dd></div><div><dt>Started</dt><dd><time datetime="2026-12-26T11:48:00Z" title="2026-12-26T11:48:00Z">Dec 26, 2026, 11:48 AM</time></dd></div><div><dt>Duration</dt><dd>9m31s</dd></div><div><dt>Cost</dt><dd>$1.06</dd></div></dl>
+      <div class="outcome"><span class="mono">TOOL_FAILED_PERMANENT</span><p>[TOOL_FAILED_PERMANENT] tool node "run_tests" failed: exit status 1</p><p>Inspect the failing tool call in the Tools tab, fix the input or the tool itself, then resume.</p></div>
+      <a class="runlink" href="#">View run</a>
+      <div class="acts" role="group" aria-label="Run actions" data-show="gave-up log-open long"><button type="button" class="btn btn-secondary">Retry</button><button type="button" class="btn btn-danger">Retry from zero</button></div>
+      <div class="acts" role="group" aria-label="Run actions" data-show="acting"><button type="button" class="btn btn-secondary" disabled>Retry</button><button type="button" class="btn btn-danger" disabled>Retry from zero</button></div>
+    </section>
+    <!-- never ran: "Close" stands alone -->
+    <div class="acts" role="group" aria-label="Run actions" data-show="queue-paused inbox cloud-waiting cloud-gave-up gave-up-only queue-404"><button type="button" class="btn btn-danger">Close</button></div>
+
+    <!-- 2. Dispatcher gave up -->
+    <section class="sec sec-warn" data-show="gave-up log-open acting long" aria-labelledby="h-gu1">
+      <h3 id="h-gu1" class="sec-h">Dispatcher gave up</h3>
+      <p>The dispatcher gave up on this issue after 5 attempts.</p>
+      <p class="why">Reason: hook after_create: exit status 128</p>
+    </section>
+    <section class="sec sec-warn" data-show="cloud-gave-up" aria-labelledby="h-gu2">
+      <h3 id="h-gu2" class="sec-h">Dispatcher gave up</h3>
+      <p>The dispatcher gave up on this issue after 5 attempts.</p>
+      <p class="why">Reason: launch refused: org monthly spend cap reached</p>
+    </section>
+    <!-- no "Did not start" block: "Retry launch" stands here -->
+    <section class="sec sec-warn" data-show="gave-up-only" aria-labelledby="h-gu3">
+      <h3 id="h-gu3" class="sec-h">Dispatcher gave up</h3>
+      <p>The dispatcher gave up on this issue after 3 attempts.</p>
+      <p class="why">Reason: workspace could not be prepared</p>
+      <div class="acts"><button type="button" class="btn btn-secondary">Retry launch</button></div>
+    </section>
+
+    <!-- 3. Did not start: hook refusals, grouped -->
+    <section class="sec sec-danger" data-show="gave-up log-open acting" aria-labelledby="h-dns1">
+      <h3 id="h-dns1" class="sec-h">Did not start</h3>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">did not start: after_create hook, exit code 128</span><span class="lf-meta">3 attempts · <time datetime="2026-12-26T14:41:00Z" title="2026-12-26T14:41:00Z">Dec 26, 2026, 2:41 PM</time></span></div>
+        <div class="lf-sub">Shell: <code>sh /usr/bin/sh, platform default</code></div>
+        <pre class="lf-out">Cloning into '.'...
+remote: Repository not found.
+fatal: repository 'https://github.com/example/billing-platform.git/' not found</pre>
+        <button type="button" class="lnk lf-open" data-log="log-a" aria-expanded="false" aria-controls="log-a">Open log</button>
+        <div id="log-a" hidden>
+          <pre class="lf-out err">hook after_create: exit status 128</pre>
+          <pre class="lf-out" style="margin-top:4px">+ git clone --depth 1 "$ITERION_REPO_URL" .
+Cloning into '.'...
+remote: Repository not found.
+fatal: repository 'https://github.com/example/billing-platform.git/' not found</pre>
+          <div class="lf-sub subtle" style="margin-top:4px">Attempt id run_01JF8QZ4KM3D — no run was created under it.</div>
+        </div>
+        <div class="lf-log"><span>Log:</span><code>/home/dev/.iterion/dispatcher/dispatcher.log</code><button type="button" class="copy" aria-label="Copy log path" title="Copy log path"><svg class="i i-xs" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+      </div>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">did not start: before_run hook (no exit code: could not start or timed out)</span><span class="lf-meta">2 attempts · <time datetime="2026-12-26T13:05:00Z" title="2026-12-26T13:05:00Z">Dec 26, 2026, 1:05 PM</time></span></div>
+        <pre class="lf-out">hook before_run: context deadline exceeded after 2m0s</pre>
+        <button type="button" class="lnk lf-open" data-log="log-b" aria-expanded="false" aria-controls="log-b">Open log</button>
+        <div id="log-b" hidden><pre class="lf-out err">hook before_run: context deadline exceeded after 2m0s</pre></div>
+      </div>
+      <div class="acts" data-show="gave-up log-open"><button type="button" class="btn btn-secondary">Retry launch</button><button type="button" class="btn btn-danger">Retry from zero</button></div>
+      <div class="acts" data-show="acting"><button type="button" class="btn btn-secondary" disabled>Retry launch</button><button type="button" class="btn btn-danger" disabled>Retry from zero</button></div>
+    </section>
+
+    <!-- hook refusals of a task in "Ready", "Inbox": no run, so no "Retry from zero" -->
+    <section class="sec sec-danger" data-show="queue-paused inbox queue-404" aria-labelledby="h-dns2">
+      <h3 id="h-dns2" class="sec-h">Did not start</h3>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">did not start: after_create hook, exit code 1</span><span class="lf-meta">2 attempts · <time datetime="2026-12-26T14:52:00Z" title="2026-12-26T14:52:00Z">Dec 26, 2026, 2:52 PM</time></span></div>
+        <pre class="lf-out">npm error code ETIMEDOUT
+npm error network request to https://registry.npmjs.org/pg failed
+npm error network This is a problem related to network connectivity.</pre>
+        <button type="button" class="lnk lf-open" data-log="log-c" aria-expanded="false" aria-controls="log-c">Open log</button>
+        <div id="log-c" hidden><pre class="lf-out err">hook after_create: exit status 1</pre></div>
+        <div class="lf-log"><span>Log:</span><code>/home/dev/.iterion/dispatcher/dispatcher.log</code><button type="button" class="copy" aria-label="Copy log path" title="Copy log path"><svg class="i i-xs" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+      </div>
+      <div class="acts" data-show="queue-paused"><button type="button" class="btn btn-secondary">Retry launch</button></div>
+      <div class="banner banner-info" role="status" data-show="queue-paused"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><div class="bn-body">The retry is queued — it runs after you resume the dispatcher.</div></div>
+    </section>
+
+    <!-- cloud: refusal of the run service, the dispatcher still retries -->
+    <section class="sec sec-danger" data-show="cloud-waiting" aria-labelledby="h-dns3">
+      <h3 id="h-dns3" class="sec-h">Did not start</h3>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">The launch was refused</span><span class="lf-meta">3 attempts · <time datetime="2026-12-26T14:55:00Z" title="2026-12-26T14:55:00Z">Dec 26, 2026, 2:55 PM</time></span></div>
+        <div class="lf-sub">Next attempt not before <time datetime="2026-12-26T15:05:00Z" title="2026-12-26T15:05:00Z">Dec 26, 2026, 3:05 PM</time></div>
+        <pre class="lf-out">launch refused: org monthly spend cap reached
+spent $500.00 of $500.00 in December 2026
+raise the cap in the organization settings or wait for the next period</pre>
+        <button type="button" class="lnk lf-open" data-log="log-d" aria-expanded="false" aria-controls="log-d">Open log</button>
+        <div id="log-d" hidden><pre class="lf-out err">launch refused: org monthly spend cap reached
+spent $500.00 of $500.00 in December 2026
+raise the cap in the organization settings or wait for the next period
+request id: req_7f3a9c21
+no run was created</pre></div>
+      </div>
+    </section>
+
+    <!-- cloud: the dispatcher gave up; the full reason opened -->
+    <section class="sec sec-danger" data-show="cloud-gave-up" aria-labelledby="h-dns4">
+      <h3 id="h-dns4" class="sec-h">Did not start</h3>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">The launch was refused</span><span class="lf-meta">5 attempts · <time datetime="2026-12-26T15:25:00Z" title="2026-12-26T15:25:00Z">Dec 26, 2026, 3:25 PM</time></span></div>
+        <pre class="lf-out">launch refused: org monthly spend cap reached
+spent $500.00 of $500.00 in December 2026
+raise the cap in the organization settings or wait for the next period</pre>
+        <button type="button" class="lnk lf-open" data-log="log-e" aria-expanded="true" aria-controls="log-e">Hide log</button>
+        <div id="log-e"><pre class="lf-out err">launch refused: org monthly spend cap reached
+spent $500.00 of $500.00 in December 2026
+raise the cap in the organization settings or wait for the next period
+request id: req_7f3a9c21
+no run was created</pre></div>
+      </div>
+      <div class="acts"><button type="button" class="btn btn-secondary">Retry launch</button></div>
+    </section>
+
+    <!-- long: newest first; a service refusal sits between hook groups by time -->
+    <section class="sec sec-danger" data-show="long" aria-labelledby="h-dns5">
+      <h3 id="h-dns5" class="sec-h">Did not start</h3>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">did not start: after_create hook, exit code 128</span><span class="lf-meta">20 attempts · <time datetime="2026-12-26T14:41:00Z" title="2026-12-26T14:41:00Z">Dec 26, 2026, 2:41 PM</time></span></div>
+        <div class="lf-sub">Shell: <code>bash C:\Program Files\Git\usr\bin\bash.exe, sh-written script kept on sh</code></div>
+        <pre class="lf-out">fatal: unable to access 'https://git.internal.example/platform/billing/services/invoice-rendering-and-delivery-worker.git/': Could not resolve host
+fatal: could not read from remote repository while fetching submodule 'third_party/headless-browser-pdf-service-client-generated-bindings'
+fatal: clone of 'https://git.internal.example/platform/billing/headless-browser-pdf-service-client.git' into submodule path failed</pre>
+        <button type="button" class="lnk lf-open" data-log="log-f" aria-expanded="false" aria-controls="log-f">Open log</button>
+        <div id="log-f" hidden><pre class="lf-out err">hook after_create: exit status 128</pre></div>
+        <div class="lf-log"><span>Log:</span><code>C:\Users\dev\AppData\Local\iterion\dispatcher\workspaces\billing-platform-invoice-rendering\logs\dispatcher.log</code><button type="button" class="copy" aria-label="Copy log path" title="Copy log path"><svg class="i i-xs" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+      </div>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">The launch was refused</span><span class="lf-meta">1 attempt · <time datetime="2026-12-26T13:30:00Z" title="2026-12-26T13:30:00Z">Dec 26, 2026, 1:30 PM</time></span></div>
+      </div>
+      <div class="lf">
+        <div class="lf-head"><span class="lf-title">did not start</span><span class="lf-meta">1 attempt · <time datetime="2026-12-26T12:02:00Z" title="2026-12-26T12:02:00Z">Dec 26, 2026, 12:02 PM</time></span></div>
+        <pre class="lf-out">workspace: create worktree: fatal: 'iterion/run/run_01JF8M0Q' is already used by worktree at '/srv/iterion/workspaces/billing-platform/a31f9d07'</pre>
+        <button type="button" class="lnk lf-open" data-log="log-g" aria-expanded="false" aria-controls="log-g">Open log</button>
+        <div id="log-g" hidden><pre class="lf-out err">workspace: create worktree: fatal: 'iterion/run/run_01JF8M0Q' is already used by worktree</pre></div>
+      </div>
+      <div class="acts"><button type="button" class="btn btn-secondary">Retry launch</button><button type="button" class="btn btn-danger">Retry from zero</button></div>
+    </section>
+
+    <div><div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description">Edit</button></div>
+      <div class="desc md"><p>Move from <code>pgx</code> v4 to v5 and drop the compatibility shim.</p></div></div>
+  </div></div></div>
+</aside>
+</main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  var column = { 'queue-paused': 'Ready', inbox: 'Inbox', 'cloud-waiting': 'Ready', 'queue-404': 'Ready' };
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function setLog(btn, open) {
+    btn.setAttribute('aria-expanded', String(open));
+    btn.textContent = open ? 'Hide log' : 'Open log';
+    document.getElementById(btn.getAttribute('aria-controls')).hidden = !open;
+  }
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+    var col = column[s] || 'Blocked';
+    document.querySelector('[data-colname]').textContent = col;
+    document.querySelector('[data-colsel]').value = col;
+    var target = document.querySelector('[data-col="' + col + '"]');
+    target.querySelector('.col-b').prepend(document.getElementById('sel-card'));
+    document.querySelectorAll('[data-col]').forEach(function (c) { c.querySelector('.ct').textContent = c.querySelectorAll('.card').length; });
+    setLog(document.querySelector('[data-log="log-a"]'), s === 'log-open');
+    var bd = document.querySelector('[data-board]');
+    /* the columns are positioned against the board itself */
+    bd.scrollLeft = Math.max(0, target.offsetLeft + target.offsetWidth - bd.clientWidth + 12);
+  }
+  document.querySelectorAll('[data-log]').forEach(function (b) {
+    b.addEventListener('click', function () { setLog(b, b.getAttribute('aria-expanded') !== 'true'); });
+  });
+  document.getElementById('mk-theme').addEventListener('click', function () { root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>
