@@ -69,6 +69,9 @@ export interface NativeIssue {
    *  first), newest-last, kept on the card until its next successful launch
    *  — so the reason outlives the dispatcher's in-memory retry queue. */
   launch_failures?: LaunchFailure[];
+  /** The cloud board dispatcher's record of a launch the run service keeps
+   *  refusing (mirrors Go's `launch_refusal`), cleared by a successful launch. */
+  launch_refusal?: LaunchRefusal;
   /** Typed forge linkage (mirrors Go's `external`). Present once a card is
    *  pushed to / synced from a forge. This is the canonical source of truth
    *  for the card's PR/CI panel + push semantics (replaces the legacy
@@ -77,8 +80,8 @@ export interface NativeIssue {
   /** Parent card id (mirrors Go's parent_id). */
   parent_id?: string;
   /** Dispatcher give-up stamp (mirrors Go's gave_up); current only while the
-   *  card still sits in `gave_up.state` and, for a run give-up, still points
-   *  at `gave_up.run_id`. */
+   *  card still sits in `gave_up.state` and, for a run give-up, `gave_up.run_id`
+   *  still names its current run or newest refused attempt. */
   gave_up?: GiveUp;
   /** When the card last changed column (UTC; the zero time on a card written
    *  before the field existed). */
@@ -166,6 +169,15 @@ export interface LaunchFailure {
   shell?: string;
   shell_path?: string;
   shell_source?: string;
+}
+
+// LaunchRefusal mirrors Go's native.LaunchRefusal: the consecutive refusals,
+// when and why the last one happened, and the earliest next attempt.
+export interface LaunchRefusal {
+  attempts: number;
+  last_at: string;
+  not_before?: string;
+  last_reason?: string;
 }
 
 // IssueComment mirrors Go's native.Comment. `episode` is the run-episode key of

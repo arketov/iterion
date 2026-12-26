@@ -15,6 +15,7 @@ import {
   FieldShell,
   LabelsField,
 } from "./fields";
+import type { LaunchControls } from "./DidNotStart";
 import { usePanel } from "./panelContext";
 import { BlockedByBlock, BlocksBlock, ParentBlock } from "./Relations";
 import { RepositoryBlock, RunStateBlocks } from "./RunState";
@@ -93,7 +94,13 @@ function DateRow({ label, iso }: { label: string; iso?: string }) {
   );
 }
 
-export function DetailsTab({ runActions }: { runActions?: ReactNode }) {
+export function DetailsTab({
+  runActions,
+  launch,
+}: {
+  runActions?: ReactNode;
+  launch: LaunchControls;
+}) {
   const {
     issue,
     board,
@@ -115,7 +122,7 @@ export function DetailsTab({ runActions }: { runActions?: ReactNode }) {
         onCommit={(t) => write({ title: t })}
       />
       <ColumnPriorityRow />
-      <RunStateBlocks runActions={runActions} />
+      <RunStateBlocks runActions={runActions} launch={launch} />
       <DescriptionField issue={issue} />
       <div className="grid grid-cols-2 gap-3">
         <LabelsField issue={issue} />

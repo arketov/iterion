@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import { is404 } from "@/api/client";
+import type { RetryView } from "@/api/dispatcher";
 import {
   commentIssue,
   patchIssue,
@@ -25,6 +26,8 @@ import { useBoardRun } from "../issueModal/useBoardRun";
 import { ActivityTab } from "./ActivityTab";
 import { currentRunIdOf } from "./currentRunRules";
 import { DetailsTab } from "./DetailsTab";
+import type { LaunchControls } from "./DidNotStart";
+import { useOpenLogs, useQueuedRetryNotice } from "./didNotStartState";
 import { commentComposer } from "./commentDrafts";
 import { HeaderFacts } from "./HeaderFacts";
 import { IssueDraftsProvider } from "./IssueDraftsProvider";
@@ -89,6 +92,10 @@ export interface TaskPanelProps {
   onStaleWriteFailed: (message: string) => void;
   /** A run action was answered, or not at all: the board re-reads its list. */
   onRunActionSettled?: () => void;
+  /** The dispatcher's retry queue and pause, from the poll the board runs; the
+   *  panel polls neither. Empty and false where there is no dispatcher. */
+  retryingByIssue?: ReadonlyMap<string, RetryView>;
+  dispatcherPaused?: boolean;
   /** The same transition as a drag: optimistic card, undo history. */
   transition: (
     id: string,
@@ -119,6 +126,8 @@ export default function TaskPanel(props: TaskPanelProps) {
     onIssueWritten,
     onStaleWriteFailed,
     onRunActionSettled,
+    retryingByIssue,
+    dispatcherPaused = false,
     transition,
     dispatchIssue,
     deleteIssue,
@@ -380,6 +389,9 @@ export default function TaskPanel(props: TaskPanelProps) {
     approveErrorState && approveErrorState.forId === issue?.id ? approveErrorState.msg : null;
 
   // ----- run actions ------------------------------------------------------
+  const queuedRetry = !!issue && !!retryingByIssue?.has(issue.id);
+  const openLogs = useOpenLogs(issue?.id ?? null);
+  const pauseNotice = useQueuedRetryNotice(issue?.id ?? null, queuedRetry, dispatcherPaused);
   const runActions = useRunActions({
     issue,
     card,
@@ -396,7 +408,19 @@ export default function TaskPanel(props: TaskPanelProps) {
     onRunActionSettled,
     rereadIssue: rereadAfterAction,
     refreshCard,
+    onRetryQueuedWhilePaused: pauseNotice.show,
   });
+  // The "Did not start" block repeats "Retry from zero" of the set of actions.
+  const fromZero = runActions.actions.find((a) => a.kind === "retry_fresh");
+  const launch: LaunchControls = {
+    queued: queuedRetry,
+    disabled: acting || deleted,
+    pauseNotice: pauseNotice.shown,
+    onRetryLaunch: runActions.retryLaunch,
+    onRetryFromZero: fromZero ? () => runActions.press(fromZero) : null,
+    openLogs: openLogs.open,
+    onToggleLog: openLogs.toggle,
+  };
 
   const reportError = useCallback(
     (e: unknown) => {
@@ -752,6 +776,7 @@ export default function TaskPanel(props: TaskPanelProps) {
                 details: (
                   <div className="h-full overflow-y-auto px-4 py-3">
                     <DetailsTab
+                      launch={launch}
                       runActions={
                         <RunActions
                           actions={runActions.actions}

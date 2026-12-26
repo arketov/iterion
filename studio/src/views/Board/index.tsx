@@ -626,6 +626,8 @@ export default function BoardView() {
             setIssues((cur) => cur.map((i) => (i.id === iss.id ? iss : i)))
           }
           onStaleWriteFailed={(message) => setError(message)}
+          retryingByIssue={retryingByIssue}
+          dispatcherPaused={dispatcherPaused}
           // Not refresh(): that would clear the banner a refusal was just put in.
           onRunActionSettled={() =>
             void queryClient.invalidateQueries({ queryKey: BOARD_DATA_KEY })

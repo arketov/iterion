@@ -3,11 +3,13 @@ import { GitBranch } from "lucide-react";
 
 import { forgeTeamRepoKey } from "@/api/forgeConnections";
 import type { NativeIssue } from "@/api/native";
-import { LaunchFailureDetails } from "@/components/shared/LaunchFailureDetails";
 import { Select } from "@/components/ui/Select";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
+import { latestLaunchFailure } from "@/lib/launchFailure";
 
 import { CurrentRunBlock } from "./CurrentRun";
+import { DidNotStartBlock, LaunchButtons, type LaunchControls } from "./DidNotStart";
+import { launchRows, nextAttemptAt, retryLaunchMode } from "./didNotStartRules";
 import { BlockHeading, FieldShell, useInstantWrite } from "./fields";
 import { usePanel } from "./panelContext";
 
@@ -17,12 +19,15 @@ import { usePanel } from "./panelContext";
 // repository block of the cloud mode.
 
 // The give-up stamp is current while the card sits in the column it wrote and
-// either it was made before any run (`launch`) or it names the current run.
+// either it was made before any run (`launch`), or it names the current run or
+// the attempt of the newest hook refusal.
 export function gaveUpCurrent(issue: NativeIssue, currentRunId: string): boolean {
   const g = issue.gave_up;
   if (!g) return false;
   if (g.state !== issue.state) return false;
-  return !!g.launch || (!!g.run_id && g.run_id === currentRunId);
+  if (g.launch) return true;
+  const newestAttempt = latestLaunchFailure(issue)?.run_id;
+  return !!g.run_id && (g.run_id === currentRunId || g.run_id === newestAttempt);
 }
 
 // The first line of the "Dispatcher gave up" block, shared with the Activity
@@ -31,13 +36,21 @@ export function gaveUpSentence(attempts?: number): string {
   return `The dispatcher gave up on this issue${attempts ? ` after ${attempts} attempts` : ""}.`;
 }
 
-export function RunStateBlocks({ runActions }: { runActions?: ReactNode }) {
+export function RunStateBlocks({
+  runActions,
+  launch,
+}: {
+  runActions?: ReactNode;
+  launch: LaunchControls;
+}) {
   const { issue, currentRunId } = usePanel();
-  const failures = issue.launch_failures ?? [];
+  const gaveUp = gaveUpCurrent(issue, currentRunId);
+  const rows = launchRows(issue);
+  const mode = retryLaunchMode(launch.queued, gaveUp);
   return (
     <>
       <CurrentRunBlock actions={runActions} />
-      {gaveUpCurrent(issue, currentRunId) && issue.gave_up && (
+      {gaveUp && issue.gave_up && (
         <div
           className="space-y-1 rounded border border-warning/40 bg-warning-soft p-2"
           data-testid="gave-up"
@@ -47,23 +60,21 @@ export function RunStateBlocks({ runActions }: { runActions?: ReactNode }) {
           {issue.gave_up.reason && (
             <p className="text-xs text-fg-muted">Reason: {issue.gave_up.reason}</p>
           )}
+          {/* With no "Did not start" block, a give-up made before any run is
+              retried from here. */}
+          {rows.length === 0 && issue.gave_up.launch && (
+            <LaunchButtons mode={mode} onRetryFromZero={null} launch={launch} />
+          )}
         </div>
       )}
-      {failures.length > 0 && (
-        <div
-          className="space-y-2 rounded border border-danger/40 bg-danger-soft p-2"
-          data-testid="launch-failures-section"
-        >
-          <BlockHeading tone="danger">Did not start</BlockHeading>
-          {[...failures].reverse().map((f, i) => (
-            <div
-              key={`${f.at}-${f.run_id ?? ""}-${i}`}
-              className={i > 0 ? "border-t border-danger/20 pt-2" : undefined}
-            >
-              <LaunchFailureDetails failure={f} />
-            </div>
-          ))}
-        </div>
+      {rows.length > 0 && (
+        <DidNotStartBlock
+          rows={rows}
+          // Judged at every refresh of the panel: no ticker of its own.
+          nextAttempt={nextAttemptAt(issue, gaveUp, Date.now())}
+          mode={mode}
+          launch={launch}
+        />
       )}
       {issue.claim && (
         <p

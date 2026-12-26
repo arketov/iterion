@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { retryNow } from "@/api/dispatcher";
 import type { NativeIssue } from "@/api/native";
 import type { PipelineTaskCard } from "@/api/pipelineBoards";
 import { useConfirm, type Confirmer } from "@/hooks/useConfirm";
@@ -18,7 +19,8 @@ import {
 } from "../../PipelineBoard/useCardActions";
 import { rereadBoardRun } from "../issueModal/useBoardRun";
 
-import { describeWriteRefusal } from "./writeRefusal";
+import type { RetryLaunchMode } from "./didNotStartRules";
+import { describeWriteRefusal, type RunActionRoute } from "./writeRefusal";
 
 // Which handler of the shared hook each button of the panel runs.
 const HANDLERS: Record<PanelActionKind, keyof CardActions> = {
@@ -30,14 +32,16 @@ const HANDLERS: Record<PanelActionKind, keyof CardActions> = {
   close: "onClose",
 };
 
-// The actions whose route names a run; the others name the task.
+// The actions whose route names a run; the others name the task, "Retry launch"
+// of a queued retry aside.
 const RUN_ROUTE: ReadonlySet<PanelActionKind> = new Set(["pause", "resume"]);
 
 const NOT_SENT = Symbol("an earlier change could not be saved");
 
 /** One press of an action button: what it was pressed on. */
 interface Press {
-  kind: PanelActionKind;
+  /** What a 404 of the request means. */
+  route: RunActionRoute;
   label: string;
   taskId: string;
   title: string;
@@ -51,8 +55,8 @@ interface Press {
 // useRunActions is the panel's side of the shared card actions
 // (screens/run-actions.md): which buttons the card gets and what each does is
 // the shared rules' and hook's; here are only the panel's queue, its one action
-// at a time, the re-reads after an outcome and where a refusal is said. An
-// action belongs to the issue its button was pressed on, wherever the panel is
+// at a time, the re-reads after an outcome and where a refusal is said. "Retry
+// launch" of the "Did not start" block goes the same way. An action belongs to the issue its button was pressed on, wherever the panel is
 // by the time it ends.
 export function useRunActions({
   issue,
@@ -70,6 +74,7 @@ export function useRunActions({
   onRunActionSettled,
   rereadIssue,
   refreshCard,
+  onRetryQueuedWhilePaused,
 }: {
   issue: NativeIssue | null;
   card: PipelineTaskCard | null;
@@ -88,9 +93,12 @@ export function useRunActions({
   onRunActionSettled?: () => void;
   rereadIssue: () => void;
   refreshCard: () => Promise<void>;
+  /** The dispatcher took a queued retry and says dispatch is paused. */
+  onRetryQueuedWhilePaused: (taskId: string) => void;
 }): {
   actions: PanelAction[];
   press: (action: PanelAction) => void;
+  retryLaunch: (mode: RetryLaunchMode) => void;
   /** A run action is under way. */
   running: MutableRefObject<boolean>;
   dialog: ReactNode;
@@ -142,8 +150,7 @@ export function useRunActions({
     const reason =
       error === NOT_SENT
         ? null
-        : describeWriteRefusal(error, { action: RUN_ROUTE.has(press.kind) ? "run" : "task" })
-            .message;
+        : describeWriteRefusal(error, { action: press.route }).message;
     if (currentIdRef.current === press.taskId) {
       setActionError(reason ?? `«${press.label}» was not sent: an earlier change could not be saved.`);
       return;
@@ -190,17 +197,39 @@ export function useRunActions({
 
   const handlers = useCardActions({ confirm: ask, execute });
 
+  const note = (task: NativeIssue, label: string, route: RunActionRoute) => {
+    pressed.current = {
+      route,
+      label,
+      taskId: task.id,
+      title: task.title,
+      runId: card?.run_id ?? "",
+      earlier: pendingWrites(task.id),
+    };
+  };
+
   const press = (action: PanelAction) => {
     if (!issue || !card || busy) return;
-    pressed.current = {
-      kind: action.kind,
-      label: action.label,
-      taskId: issue.id,
-      title: issue.title,
-      runId: card.run_id ?? "",
-      earlier: pendingWrites(issue.id),
-    };
+    note(issue, action.label, RUN_ROUTE.has(action.kind) ? "run" : "task");
     handlers[HANDLERS[action.kind]](card);
+  };
+
+  // A queued retry is made due, its attempt count kept; a given-up task goes
+  // back to "ready" by the same request as "Retry". Neither waits for the card.
+  const retryLaunch = (mode: RetryLaunchMode) => {
+    if (!issue || busy || deleted) return;
+    const taskId = issue.id;
+    note(issue, "Retry launch", mode === "queue" ? "queue" : "task");
+    if (mode === "ready") {
+      handlers.onRetry({ issue_id: taskId });
+      return;
+    }
+    void execute((send) =>
+      send(async () => {
+        const reply = await retryNow(taskId);
+        if (reply.paused) onRetryQueuedWhilePaused(taskId);
+      }),
+    );
   };
 
   // The focus stays in the panel. A dialog with no trigger of its own gives it
@@ -210,7 +239,7 @@ export function useRunActions({
   const asking = useRef(false);
   asking.current = dialog !== null;
   useEffect(() => {
-    const note = (e: FocusEvent) => {
+    const track = (e: FocusEvent) => {
       const el = e.target instanceof Element ? e.target : null;
       if (!el || el.closest("[role='dialog'], [role='alertdialog']")) return;
       focused.current = el.closest("[data-run-actions]") ? el : null;
@@ -222,10 +251,10 @@ export function useRunActions({
       if (asking.current || panelRef.current?.contains(e.target as Node)) return;
       focused.current = null;
     };
-    document.addEventListener("focusin", note);
+    document.addEventListener("focusin", track);
     document.addEventListener("pointerdown", leave, true);
     return () => {
-      document.removeEventListener("focusin", note);
+      document.removeEventListener("focusin", track);
       document.removeEventListener("pointerdown", leave, true);
     };
   }, [panelRef]);
@@ -248,6 +277,7 @@ export function useRunActions({
   return {
     actions: card ? resolvePanelActions(card, !!issue?.bot) : [],
     press,
+    retryLaunch,
     running,
     dialog,
   };

@@ -28,7 +28,8 @@ export type ActionExecutor = (
 export interface CardActions {
   onPause: (card: ActionCard) => void;
   onResume: (card: ActionCard) => void;
-  onRetry: (card: ActionCard) => void;
+  /** Names the task alone, so it serves a task whose card has not loaded. */
+  onRetry: (card: Pick<ActionCard, "issue_id">) => void;
   onStop: (card: ActionCard) => void;
   onReset: (card: ActionCard) => void;
   onRetryFromZero: (card: ActionCard) => void;

@@ -23,9 +23,10 @@ function serverText(err: ApiError): string {
 }
 
 // A run action is a write too, but its 404 never says the issue is gone: on a
-// route that names a run it says the run is missing, on a task route it reads
-// like any other 4xx. Whether the issue was deleted is its own re-read's to say.
-export type RunActionRoute = "run" | "task";
+// route that names a run it says the run is missing, on the retry queue's that
+// the task left it, on a task route it reads like any other 4xx. Whether the
+// issue was deleted is its own re-read's to say.
+export type RunActionRoute = "run" | "task" | "queue";
 
 // describeWriteRefusal maps whatever a write threw to what the panel shows.
 // `comment` and `action` select the busy-storage wording of the routes that
@@ -49,6 +50,13 @@ export function describeWriteRefusal(
     if (!opts.action) return { kind: "deleted", message: DELETED_MESSAGE };
     if (opts.action === "run") {
       return { kind: "message", message: "This run could not be found. It may have been deleted." };
+    }
+    if (opts.action === "queue") {
+      return {
+        kind: "message",
+        message:
+          "This issue is no longer in the retry queue. Check its current state before retrying.",
+      };
     }
   }
   if (status === 503 && err.errorCode === NATIVE_STORE_BUSY) {
