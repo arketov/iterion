@@ -248,8 +248,10 @@ func TestBoardCommentExample_CollectsOnlyTheAutoAnswersOfTheAskingNode(t *testin
 			"answerer_model": "anthropic/claude-haiku-4-5", "answer_cost_usd": 0.0123,
 		}}
 	}
+	// inspected is an `iterion inspect --events` reply: its events are a list,
+	// empty included — a nil slice would print null, which is a reply without one.
 	inspected := func(events ...map[string]any) []byte {
-		raw, err := json.Marshal(map[string]any{"events": events})
+		raw, err := json.Marshal(map[string]any{"events": append([]map[string]any{}, events...)})
 		if err != nil {
 			t.Fatal(err)
 		}
