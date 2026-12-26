@@ -46,6 +46,9 @@ func TestLive_Feat_AnswererAgent(t *testing.T) {
 		workspaceDir: workspaceDir,
 		timeout:      8 * time.Minute,
 		withWorkDir:  true,
+		// The answerer is the subject: the harness's ask_user auto-answer
+		// would reply from inside the tool and never reach it.
+		executorOpts: []liveExecutorOption{withLiveAskUserPause()},
 	})
 
 	if res.run.Status != store.RunStatusFinished {
