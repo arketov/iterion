@@ -826,6 +826,18 @@ describe("task panel — focus after an action", () => {
     await waitFor(() => expect(document.activeElement).toBe(panel()));
   });
 
+  it("leaves the focus outside once a click outside the panel took it", async () => {
+    const view = mount();
+    await row();
+    act(() => button("Reset").focus());
+    // A click on the board's blank space: the focus falls to the body.
+    fireEvent.pointerDown(document.body);
+    act(() => button("Reset").blur());
+    view.update({ refreshSignal: 1 });
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("gives the panel the focus after a confirmed dialog", async () => {
     pipeline.resetPipelineTask.mockReturnValue(deferred().promise);
     mount();

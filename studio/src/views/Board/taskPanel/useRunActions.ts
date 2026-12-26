@@ -207,15 +207,28 @@ export function useRunActions({
   // back to nothing: the pressed button takes it again, and when that button
   // vanished or turned unavailable (the action runs, the card changed) the panel
   // itself does.
+  const asking = useRef(false);
+  asking.current = dialog !== null;
   useEffect(() => {
     const note = (e: FocusEvent) => {
       const el = e.target instanceof Element ? e.target : null;
       if (!el || el.closest("[role='dialog'], [role='alertdialog']")) return;
       focused.current = el.closest("[data-run-actions]") ? el : null;
     };
+    // A click outside the panel takes the focus away on purpose, also when it
+    // lands on nothing focusable and no "focusin" follows. A click that only
+    // dismisses the panel's own question does not.
+    const leave = (e: PointerEvent) => {
+      if (asking.current || panelRef.current?.contains(e.target as Node)) return;
+      focused.current = null;
+    };
     document.addEventListener("focusin", note);
-    return () => document.removeEventListener("focusin", note);
-  }, []);
+    document.addEventListener("pointerdown", leave, true);
+    return () => {
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("pointerdown", leave, true);
+    };
+  }, [panelRef]);
   useEffect(() => {
     if (!focused.current || dialog) return;
     // After the closing dialog has had its own say.
