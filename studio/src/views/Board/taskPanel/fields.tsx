@@ -1,14 +1,16 @@
-import { useCallback, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { NativeField, NativeIssue } from "@/api/native";
+import MarkdownText from "@/components/Runs/conversation/MarkdownText";
+import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { FieldLabel } from "@/components/ui/FieldLabel";
 import { Input } from "@/components/ui/Input";
-import { MarkdownPreview } from "@/components/ui/MarkdownPreview";
 import { Select } from "@/components/ui/Select";
 import { TagInput } from "@/components/ui/TagInput";
 import { RequiredPill } from "@/lib/varValidation";
 
+import { useDescriptionDraft } from "./issueDrafts";
 import { usePanel } from "./panelContext";
 import { refusalText } from "./writeRefusal";
 
@@ -268,71 +270,84 @@ export function AssigneeField({
   );
 }
 
-// The description: a multi-line editor with an Edit / Preview switch. It saves
-// when focus leaves the whole element — switching between the editor and the
-// switch is not leaving.
+// The description (header-description-bot.md, "Описание"): rendered Markdown
+// under the comment's rules (it is untrusted text), with the source editor
+// opened by "Edit". Leaving the editor saves, Esc discards; both put the
+// rendered text back. The draft lives above the tabs (issueDrafts.ts).
 export function DescriptionField({ issue }: { issue: NativeIssue }) {
-  const { write } = usePanel();
-  const id = useId();
-  const errorId = `${id}-error`;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const sending = useRef(false);
+  const { open, draft, error, edit, change, leave, discard } = useDescriptionDraft();
+  const errorId = `${useId()}-error`;
   const server = issue.body ?? "";
-  const shown = draft ?? server;
-
-  const commit = async () => {
-    if (draft === null || sending.current) return;
-    const text = draft.trim();
-    if (text === server.trim()) {
-      setDraft(null);
-      setError(null);
-      return;
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  // Focus follows the operator's "Edit" and Esc only: an editor shown again by
+  // a tab switch takes none.
+  const focusNext = useRef<"editor" | "button" | null>(null);
+  useLayoutEffect(() => {
+    if (focusNext.current === "editor" && editor.current) {
+      const end = editor.current.value.length;
+      editor.current.focus();
+      editor.current.setSelectionRange(end, end);
+      focusNext.current = null;
+    } else if (focusNext.current === "button" && editButton.current) {
+      editButton.current.focus();
+      focusNext.current = null;
     }
-    sending.current = true;
-    try {
-      await write({ body: text });
-      setDraft((cur) => (cur === draft ? null : cur));
-      setError(null);
-    } catch (e) {
-      setError(refusalText(e));
-    } finally {
-      sending.current = false;
-    }
-  };
+  });
 
   return (
-    <FieldShell id={id} label="Description" error={error} errorId={errorId}>
-      <div
-        id={id}
-        role="group"
-        aria-label="Description"
-        onBlur={(e) => {
-          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-          void commit();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && draft !== null) {
+    <div className="min-w-0">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <h3 className="text-xs font-normal text-fg-subtle">Description</h3>
+        {!open && (
+          <Button
+            ref={editButton}
+            size="sm"
+            variant="ghost"
+            aria-label="Edit description"
+            onClick={() => {
+              focusNext.current = "editor";
+              edit();
+            }}
+          >
+            Edit
+          </Button>
+        )}
+      </div>
+      {open ? (
+        <textarea
+          ref={editor}
+          rows={8}
+          value={draft ?? server}
+          aria-label="Description"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder="Add context, repro steps, or notes…"
+          className="w-full max-h-[40vh] bg-surface-1 text-fg-default rounded-md border border-border-control outline-none focus:border-accent focus:ring-1 focus:ring-accent px-2 py-1.5 text-xs font-mono resize-y"
+          onChange={(e) => change(e.target.value)}
+          onBlur={(e) => leave(document.activeElement === e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
             e.preventDefault();
             e.stopPropagation();
-            setDraft(null);
-            setError(null);
-          }
-        }}
-      >
-        <MarkdownPreview
-          value={shown}
-          onChange={(v) => {
-            setDraft(v);
-            setError(null);
+            focusNext.current = "button";
+            discard();
           }}
-          rows={8}
-          textareaLabel="Description"
-          editorClassName="max-h-[40vh]"
-          placeholder="Add context, repro steps, or notes…"
         />
-      </div>
-    </FieldShell>
+      ) : server.trim() ? (
+        // A wide table scrolls inside itself rather than growing tall cells.
+        <div className="min-w-0 break-words [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+          <MarkdownText value={server} variant="comment" />
+        </div>
+      ) : (
+        <p className="text-xs italic text-fg-subtle">No description</p>
+      )}
+      {error && (
+        <p id={errorId} className="mt-1 text-xs text-danger-fg">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

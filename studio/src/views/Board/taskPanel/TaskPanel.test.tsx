@@ -578,7 +578,8 @@ describe("task panel — saving by field", () => {
     );
     mount();
     await loaded();
-    const labels = screen.getByLabelText(/^Labels/) as HTMLInputElement;
+    // The header's "Labels" list carries the same name: ask for the input.
+    const labels = screen.getByLabelText(/^Labels/, { selector: "input" }) as HTMLInputElement;
     fireEvent.change(labels, { target: { value: "infra" } });
     fireEvent.keyDown(labels, { key: "Enter" });
     await waitFor(() =>
@@ -598,22 +599,6 @@ describe("task panel — saving by field", () => {
     fireEvent.change(assignee, { target: { value: "" } });
     fireEvent.blur(assignee);
     await waitFor(() => expect(api.patchIssue).toHaveBeenCalledWith("native:aaaa", { assignee: "" }));
-  });
-
-  it("saves the description when focus leaves the whole editor, not when it moves to the Edit/Preview switch", async () => {
-    api.patchIssue.mockResolvedValue(issue({ body: "new text" }));
-    mount();
-    await loaded();
-    const editor = screen.getByRole("textbox", { name: "Description" });
-    fireEvent.change(editor, { target: { value: "  new text  " } });
-    fireEvent.blur(editor, { relatedTarget: screen.getByRole("button", { name: "Preview" }) });
-    expect(api.patchIssue).not.toHaveBeenCalled();
-    fireEvent.blur(screen.getByRole("group", { name: "Description" }).querySelector("button")!, {
-      relatedTarget: document.body,
-    });
-    await waitFor(() =>
-      expect(api.patchIssue).toHaveBeenCalledWith("native:aaaa", { body: "new text" }),
-    );
   });
 });
 

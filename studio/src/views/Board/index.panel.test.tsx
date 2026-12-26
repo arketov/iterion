@@ -221,6 +221,19 @@ describe("board — opening the panel (FT-2)", () => {
     await waitFor(() => expect(document.activeElement).toBe(panel));
   });
 
+  it.each(["e", "Enter"])(
+    "opens the panel from %s with the description rendered, not in its editor",
+    async (key) => {
+      await mountBoard();
+      fireEvent.click(cardEl("native:aaaa"), { ctrlKey: true });
+      fireEvent.keyDown(document.body, { key });
+      const panel = await screen.findByRole("complementary", { name: "Alpha" });
+      expect(await within(panel).findByRole("button", { name: "Edit description" })).toBeTruthy();
+      expect(within(panel).queryByRole("textbox", { name: "Description" })).toBeNull();
+      expect(document.activeElement).toBe(panel);
+    },
+  );
+
   it("opening by mouse leaves the focus on the board", async () => {
     await mountBoard();
     titleBtn("Alpha").focus();

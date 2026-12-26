@@ -24,6 +24,8 @@ import { useBoardRun } from "../issueModal/useBoardRun";
 import { ActivityTab } from "./ActivityTab";
 import { DetailsTab } from "./DetailsTab";
 import { commentComposer } from "./commentDrafts";
+import { HeaderFacts } from "./HeaderFacts";
+import { IssueDraftsProvider } from "./IssueDraftsProvider";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
 import { lastRunIdOf } from "./RunState";
@@ -460,11 +462,9 @@ export default function TaskPanel(props: TaskPanelProps) {
   };
 
   // ----- render -----------------------------------------------------------
-  const title = issue?.title ?? seed?.title ?? null;
-  const columnState = issue?.state ?? seed?.state ?? null;
-  const columnText = columnState
-    ? (board.states.find((s) => s.name === columnState)?.display ?? columnState)
-    : null;
+  // Until the server answers, the header shows the board list's copy.
+  const headerIssue = issue ?? seed;
+  const title = headerIssue?.title ?? null;
 
   return (
     <aside
@@ -506,21 +506,18 @@ export default function TaskPanel(props: TaskPanelProps) {
       />
 
       <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border-default px-4 py-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {title ? (
             <h2 className="text-sm font-semibold text-fg-default" title={title}>
-              <ClampText text={title} focusable={false} />
+              {/* "block": an inline box is never clipped. */}
+              <ClampText text={title} focusable={false} className="block" />
             </h2>
           ) : (
             <h2 className="text-sm font-semibold text-fg-subtle" aria-busy="true">
               Loading issue…
             </h2>
           )}
-          {columnText && (
-            <p className="mt-0.5 text-xs text-fg-subtle">
-              <ClampText text={columnText} focusable={false} />
-            </p>
-          )}
+          {headerIssue && <HeaderFacts issue={headerIssue} board={board} />}
         </div>
         <IconButton label="Close panel" size="sm" variant="ghost" onClick={onClose}>
           <X className="h-4 w-4" aria-hidden="true" />
@@ -636,28 +633,34 @@ export default function TaskPanel(props: TaskPanelProps) {
 
       {ctx && (
         <PanelContext.Provider value={ctx}>
-          <Tabs<PanelTab>
+          <IssueDraftsProvider
             key={ctx.issue.id}
-            value={tab}
-            onValueChange={setTab}
-            className="mt-2 min-h-0 flex-1"
-            items={[
-              { value: "details", label: "Details" },
-              { value: "activity", label: "Activity" },
-            ]}
-            panels={{
-              details: (
-                <div className="h-full overflow-y-auto px-4 py-3">
-                  <DetailsTab />
-                </div>
-              ),
-              activity: (
-                <div className="h-full min-h-0">
-                  <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
-                </div>
-              ),
-            }}
-          />
+            issue={ctx.issue}
+            deleted={deleted}
+            save={(patch) => enqueue(ctx.issue.id, ctx.issue.title, patch)}
+          >
+            <Tabs<PanelTab>
+              value={tab}
+              onValueChange={setTab}
+              className="mt-2 min-h-0 flex-1"
+              items={[
+                { value: "details", label: "Details" },
+                { value: "activity", label: "Activity" },
+              ]}
+              panels={{
+                details: (
+                  <div className="h-full overflow-y-auto px-4 py-3">
+                    <DetailsTab />
+                  </div>
+                ),
+                activity: (
+                  <div className="h-full min-h-0">
+                    <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
+                  </div>
+                ),
+              }}
+            />
+          </IssueDraftsProvider>
         </PanelContext.Provider>
       )}
     </aside>
