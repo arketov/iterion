@@ -140,8 +140,10 @@ func TestPipelineTaskCardResolvesTheIDLikeTheIssueRoutes(t *testing.T) {
 }
 
 func TestPipelineTaskCardWithoutABoardStoreIs404(t *testing.T) {
+	// newTestServer wires no board store; dev mode lets the anonymous
+	// request past the session gate to the handler.
 	srv, hs := newTestServer(t)
-	srv.cfg.NativeTrackerStore = nil
+	srv.cfg.DisableAuth = true
 	resp, err := http.Get(hs.URL + "/api/v1/pipeline-board/tasks/native:00000000-0000-4000-8000-000000000001")
 	if err != nil {
 		t.Fatal(err)
