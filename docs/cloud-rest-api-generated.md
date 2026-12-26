@@ -579,6 +579,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/v1/pipeline-board/bulk/recompute-deps` | session + write rung | yes |
 | `POST` | `/api/v1/pipeline-board/tasks` | session + write rung | yes |
 | `DELETE` | `/api/v1/pipeline-board/tasks/{id}` | session + write rung | yes |
+| `GET` | `/api/v1/pipeline-board/tasks/{id}` | session + write rung | yes |
 | `PATCH` | `/api/v1/pipeline-board/tasks/{id}` | session + write rung | yes |
 | `POST` | `/api/v1/pipeline-board/tasks/{id}/close` | session + write rung | yes |
 | `GET` | `/api/v1/pipeline-board/tasks/{id}/dependency-graph` | session + write rung | yes |
