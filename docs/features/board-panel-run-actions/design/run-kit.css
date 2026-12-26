@@ -1,0 +1,85 @@
+/* Rules added on top of panel-kit.css (the copy from board-task-sidebar) for the
+   run block, run actions, "Did not start", the header info line and the
+   description. Tailwind classes of the studio translated onto the tokens. */
+
+/* mockup chrome */
+.mk-bar { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: var(--color-surface-1); border-bottom: 1px solid var(--color-border-default); font-size: var(--text-micro); color: var(--color-fg-muted); overflow-x: auto; white-space: nowrap; }
+.mk-bar button { font: inherit; color: var(--color-fg-muted); background: transparent; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); padding: 1px 8px; cursor: pointer; }
+.mk-bar button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-text); border-color: var(--color-accent); }
+.mk-bar .mk-spacer { flex: 1; }
+.mk-bar .mk-states { display: flex; gap: 6px; }
+.mk-stage { height: calc(100% - 28px); overflow: hidden; }
+.mk-stage .scrim { top: 28px; }
+
+/* panel header: title, then one info line (column, priority, bot, assignee, labels) */
+.tp-head > .grow { min-width: 0; }
+.tp-meta { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--text-body); color: var(--color-fg-subtle); min-width: 0; }
+.tp-meta > * { min-width: 0; max-width: 100%; }
+.tp-meta .cut { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.tp-meta .badge { justify-content: flex-start; }
+.tp-meta ul { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
+.tp-meta li { display: flex; min-width: 0; max-width: 100%; }
+.tp-meta li > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); padding: 2px 6px; border-radius: 4px; }
+.chip-docs { background: color-mix(in srgb, var(--color-iteration-1) 18%, transparent); color: var(--color-fg-default); }
+
+/* areas above the tabs: refusal line, waiting strip, "Let's go" / "Delete" row (TaskPanel.tsx) */
+.tp-pad { flex: none; padding: 8px 16px 0; }
+.tp-wait { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-warning-fg); padding: 6px 8px; font-size: var(--text-body); }
+.tp-acts { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px 0; }
+.tp-tabs { margin-top: 8px; padding: 0; }
+.tp-scroll { padding: 12px 16px; gap: 16px; }
+.tp-scroll > * { flex: none; }
+
+/* "Current run" / "No current run" */
+.runblk { gap: 8px; }
+.runblk h3.sec-h { margin: 0; }
+.facts { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-body); }
+.facts > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.facts dt { flex: none; width: 56px; color: var(--color-fg-subtle); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--color-fg-default); }
+.outcome { font-size: var(--text-caption); color: var(--color-warning-fg); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.outcome p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.runlink { align-self: flex-start; font-size: var(--text-caption); text-decoration: underline; text-underline-offset: 2px; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.acts .btn { max-width: 100%; }
+.lnk { border: 0; background: transparent; padding: 0; color: var(--color-accent-text); text-decoration: underline; text-underline-offset: 2px; font-size: var(--text-body); }
+.lnk:disabled { color: var(--color-fg-subtle); cursor: not-allowed; }
+.hist-row { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
+
+/* "Did not start" and "Dispatcher gave up" */
+.lf { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: var(--text-body); }
+.lf + .lf { border-top: 1px solid color-mix(in srgb, var(--color-danger) 20%, transparent); padding-top: 8px; }
+.lf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.lf-title { font-weight: 600; color: var(--color-danger-fg); overflow-wrap: anywhere; }
+.lf-meta { color: var(--color-fg-muted); }
+.lf-sub { color: var(--color-fg-muted); overflow-wrap: anywhere; }
+.lf-sub code { font-size: var(--text-body); }
+.lf-out { margin: 0; background: color-mix(in srgb, var(--color-surface-2) 40%, transparent); border-radius: var(--radius-sm); padding: 6px; font-family: var(--font-mono); font-size: var(--text-micro); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-fg-muted); }
+.lf-out.err { color: var(--color-danger-fg); }
+.lf-log { display: flex; align-items: center; gap: 6px; color: var(--color-fg-muted); }
+.lf-log code { min-width: 0; overflow-wrap: anywhere; }
+.lf-open { align-self: flex-start; }
+.copy { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-fg-subtle); }
+.copy:hover { background: var(--color-surface-2); color: var(--color-fg-default); }
+.sec-warn p { font-size: var(--text-body); }
+.sec-warn .why { color: var(--color-fg-muted); overflow-wrap: anywhere; }
+.claimed { font-size: var(--text-body); color: var(--color-warning-fg); }
+
+/* Description: rendered Markdown with "Edit" */
+.desc-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.desc-h h3 { font-size: var(--text-body); font-weight: 400; color: var(--color-fg-subtle); }
+.desc { font-size: var(--text-body); line-height: 1.6; min-width: 0; }
+.desc.md > * + * { margin-top: 6px; }
+.desc .wide { overflow-x: auto; max-width: 100%; }
+.desc pre { white-space: pre; }
+.desc th, .desc td { white-space: nowrap; }
+.desc ol { list-style: decimal; padding-left: 18px; }
+.none { font-size: var(--text-body); font-style: italic; color: var(--color-fg-subtle); }
+.body-edit { font-family: var(--font-mono); }
+.cap { margin-bottom: 4px; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .025em; color: var(--color-fg-subtle); }
+textarea.field.body-edit { font-size: var(--text-body); }
+
+/* narrow panel (minimum width of the task panel) */
+.tp-320 { --m-panel-w: 320px; }
+.tp-320 .g2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.tp-320 .field { min-width: 0; }

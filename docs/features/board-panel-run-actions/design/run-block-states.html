@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!-- Covers: ФТ-1, ФТ-3, ФТ-4; ТЗ: screens/current-run.md, screens/run-actions.md, board-task-sidebar/screens/task-panel.md -->
+<title>Task panel — Run block edge states - mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mockup-states" content="before-launch,loading,load-error,no-card,record-missing,acting,deleted,no-bot,long">
+<meta name="mockup-viewports" content="1440x900">
+<link rel="stylesheet" href="studio-tokens.css">
+<link rel="stylesheet" href="panel-kit.css">
+<link rel="stylesheet" href="run-kit.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></symbol>
+<symbol id="i-rocket" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-chevd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-chevl2" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></symbol>
+<symbol id="i-alertc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></symbol>
+<symbol id="i-alertt" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+</defs></svg>
+
+<div class="mk-bar" role="toolbar" aria-label="Mockup controls"><strong>Mockup</strong><span id="mk-states" class="mk-states" role="group" aria-label="Screen state"></span><span class="mk-spacer"></span><button type="button" id="mk-theme">Theme</button></div>
+
+<div class="mk-stage">
+<a class="skip" href="#main-content">Skip to main content</a>
+<div class="app">
+<aside class="sb" aria-label="Primary">
+  <div class="sb-brand"><span class="sb-mark" aria-hidden="true"><svg class="i i-sm"><use href="#i-zap"/></svg></span><span class="sb-word">ITERION</span><button type="button" class="sb-fold" aria-label="Collapse sidebar" aria-expanded="true"><svg class="i i-sm" aria-hidden="true"><use href="#i-chevl2"/></svg></button></div>
+  <div class="sb-ctx"><div class="sb-project" title="Project"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="truncate">billing-platform</span></div><div class="sb-search" role="search"><svg class="i i-sm" aria-hidden="true"><use href="#i-search"/></svg><span>Search…</span><kbd>Ctrl K</kbd></div></div>
+  <div class="sb-nav"><nav aria-label="Primary navigation" style="display:flex;flex-direction:column;gap:12px">
+    <ul class="sb-group"><li><a class="sb-row" href="#" title="Home"><svg class="i i-sm" aria-hidden="true"><use href="#i-home"/></svg><span class="sb-label">Home</span></a></li><li><a class="sb-row" href="#" title="What's Next"><svg class="i i-sm" aria-hidden="true"><use href="#i-send"/></svg><span class="sb-label">What's Next</span></a></li><li><a class="sb-row" href="#" title="Editor"><svg class="i i-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span class="sb-label">Editor</span></a></li><li><a class="sb-row" href="#" title="Runs"><svg class="i i-sm" aria-hidden="true"><use href="#i-list"/></svg><span class="sb-label">Runs</span></a></li><li><a class="sb-row" href="#" title="Bots"><svg class="i i-sm" aria-hidden="true"><use href="#i-cube"/></svg><span class="sb-label">Bots</span></a></li></ul>
+    <div class="sb-group"><div class="sb-cap" id="nav-op">Operate</div><ul class="sb-group" aria-labelledby="nav-op"><li><a class="sb-row" href="#" aria-current="page" title="Board"><svg class="i i-sm" aria-hidden="true"><use href="#i-grid"/></svg><span class="sb-label">Board</span></a></li><li><a class="sb-row" href="#" title="Pipelines"><svg class="i i-sm" aria-hidden="true"><use href="#i-layers"/></svg><span class="sb-label">Pipelines</span></a></li><li><a class="sb-row" href="#" title="Dispatcher"><svg class="i i-sm" aria-hidden="true"><use href="#i-rocket"/></svg><span class="sb-label">Dispatcher</span></a></li><li><a class="sb-row" href="#" title="Automations"><svg class="i i-sm" aria-hidden="true"><use href="#i-zap"/></svg><span class="sb-label">Automations</span></a></li></ul></div>
+  </nav></div>
+  <div class="sb-foot"><a class="sb-row" href="#" title="Sitemap"><svg class="i i-sm" aria-hidden="true"><use href="#i-map"/></svg><span class="sb-label">Sitemap</span></a><a class="sb-row" href="#" title="Preferences"><svg class="i i-sm" aria-hidden="true"><use href="#i-gear"/></svg><span class="sb-label">Preferences</span></a></div>
+</aside>
+<div class="page">
+<header class="hdr"><div class="hdr-l"><h1 style="font-size:var(--text-body);font-weight:500">Board</h1></div><div class="hdr-r"><button type="button" class="btn btn-secondary">Refresh</button><button type="button" class="btn btn-secondary">Manage <svg class="i i-xs" aria-hidden="true"><use href="#i-chevd"/></svg></button><button type="button" class="btn btn-primary">+ New issue</button></div></header>
+<main id="main-content" class="page-main">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+  <div class="ctl"><span class="pill pill-running">dispatcher: running</span><div class="ml-auto"><button type="button" class="btn btn-secondary">⏸ Pause</button><button type="button" class="btn btn-danger">■ Stop</button></div></div>
+  <div class="flt" role="group" aria-label="Board filters"><div class="sw-200"><input class="field" type="search" placeholder="Search title / body / id…" aria-label="Search issues"></div><span class="cnt">12 issues</span></div>
+  <div class="board" data-board tabindex="0" role="region" aria-label="Board columns">
+    <section class="col" data-col="Inbox" style="--m-col:var(--color-board-backlog)" aria-label="Inbox"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Inbox</span></span><span class="ct">1</span></div><div class="col-b"><div class="card"><div class="card-top"><button type="button" class="card-title">Document the webhook signature header</button></div><div class="card-meta"><code>9b77e2f1</code></div></div></div></section>
+    <section class="col" data-col="In progress" style="--m-col:var(--color-board-in-progress)" aria-label="In progress"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">In progress</span></span><span class="ct">1</span></div><div class="col-b">
+      <div class="card sel-on" id="sel-card"><div class="card-top"><button type="button" class="card-title" data-card-title>Retry webhook deliveries with exponential backoff</button><span class="badge badge-warning">P2</span></div><div class="card-meta"><code>e4b19a6c</code><span class="badge badge-accent badge-mono" data-show="before-launch loading load-error no-card record-missing acting deleted long">🤖 implement-feature</span></div></div>
+    </div></section>
+    <section class="col" data-col="Review" style="--m-col:var(--color-board-review)" aria-label="Review"><div class="col-h"><span class="nm"><span class="dot" aria-hidden="true"></span><span class="truncate">Review</span></span><span class="ct">1</span></div><div class="col-b"><div class="card"><div class="card-top"><button type="button" class="card-title">Paginate the audit log endpoint</button></div><div class="card-meta"><code>f02b8e31</code></div></div></div></section>
+  </div>
+</div>
+
+<aside class="tp" aria-labelledby="tp-title" tabindex="-1">
+  <div class="tp-sep" role="separator" aria-orientation="vertical" aria-label="Resize task panel" aria-valuenow="448" aria-valuemin="320" aria-valuemax="1400" tabindex="0"></div>
+  <div class="tp-head">
+    <div class="grow">
+      <h2 id="tp-title" class="truncate" data-panel-title title="Retry webhook deliveries with exponential backoff">Retry webhook deliveries with exponential backoff</h2>
+      <div class="tp-meta" data-show="before-launch loading load-error no-card record-missing acting deleted">
+        <span data-colname>In progress</span>
+        <span class="badge badge-warning" title="Priority 2 — higher numbers sort first"><span aria-hidden="true">P2</span><span class="sr-only">Priority 2</span></span>
+        <span class="badge badge-accent badge-mono" title="Bot: implement-feature"><span class="cut" aria-hidden="true">🤖 implement-feature</span><span class="sr-only">Bot implement-feature</span></span>
+        <span title="Assignee: implementer"><span class="cut" aria-hidden="true">@implementer</span><span class="sr-only">Assignee implementer</span></span>
+        <ul aria-label="Labels"><li><span class="chip-success" title="feature">feature</span></li><li><span class="chip-info" title="infra">infra</span></li></ul>
+      </div>
+      <div class="tp-meta" data-show="no-bot">
+        <span>In progress</span>
+        <span class="badge badge-warning" title="Priority 2 — higher numbers sort first"><span aria-hidden="true">P2</span><span class="sr-only">Priority 2</span></span>
+        <ul aria-label="Labels"><li><span class="chip-info" title="infra">infra</span></li></ul>
+      </div>
+      <div class="tp-meta" data-show="long">
+        <span>In progress</span>
+        <span class="badge badge-warning" title="Priority 30 — higher numbers sort first"><span aria-hidden="true">P30</span><span class="sr-only">Priority 30</span></span>
+        <span class="badge badge-accent badge-mono" title="Bot: implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting"><span class="cut" aria-hidden="true">🤖 implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting</span><span class="sr-only">Bot implement-feature-with-exhaustive-cross-package-verification-and-release-notes-drafting</span></span>
+        <span title="Assignee: implementer"><span class="cut" aria-hidden="true">@implementer</span><span class="sr-only">Assignee implementer</span></span>
+        <ul aria-label="Labels"><li><span class="chip-info">infra</span></li><li><span class="chip-success">feature</span></li><li><span class="chip-docs">docs</span></li><li><span class="chip-danger">bug</span></li><li><span class="chip-danger">urgent</span></li><li><span class="chip-success">ready</span></li><li><span class="chip-neutral">billing-invoices-rendering-pipeline-migration-phase-two-of-three</span></li></ul>
+      </div>
+    </div>
+    <button type="button" class="ibtn" aria-label="Close panel" title="Close panel"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+
+  <!-- action row above the tabs: the existing buttons stay here; run actions never join them -->
+  <div class="tp-acts" data-show="before-launch"><button type="button" class="btn btn-success">▶ Let's go</button><button type="button" class="btn btn-danger">Delete</button></div>
+  <div class="tp-acts" data-show="no-card record-missing no-bot long"><button type="button" class="btn btn-danger">Delete</button></div>
+  <div class="tp-acts" data-show="acting deleted"><button type="button" class="btn btn-danger" disabled>Delete</button></div>
+
+  <div class="tp-pad" data-show="load-error"><div class="banner banner-danger" role="alert"><svg class="i" aria-hidden="true"><use href="#i-alertc"/></svg><div class="bn-body">Could not load this issue: HTTP 500</div><button type="button" class="btn btn-secondary">Retry</button></div></div>
+  <div class="tp-pad" data-show="deleted"><div class="banner banner-warning" role="status"><svg class="i" aria-hidden="true"><use href="#i-alertt"/></svg><div class="bn-body">This issue was deleted</div></div></div>
+
+  <div class="tp-pad" data-show="loading" aria-busy="true"><div class="skel" style="height:96px" role="status" aria-label="Loading issue"></div></div>
+
+  <div class="tp-tabs" role="tablist" aria-label="Issue sections" data-show="before-launch no-card record-missing acting deleted no-bot long"><button type="button" role="tab" class="tp-tab" id="tab-d" aria-controls="pane-d" aria-selected="true">Details</button><button type="button" role="tab" class="tp-tab" id="tab-a" aria-selected="false" tabindex="-1">Activity</button></div>
+
+  <div class="tp-body" data-show="before-launch no-card record-missing acting deleted no-bot long">
+  <div id="pane-d" role="tabpanel" aria-labelledby="tab-d" style="flex:1;min-height:0;display:flex;flex-direction:column">
+  <div class="tp-scroll" tabindex="0" role="region" aria-label="Details">
+    <div><h3><label class="fl" for="f-t">Title <span class="req">required</span></label></h3><input class="field field-md" id="f-t" data-title-input value="Retry webhook deliveries with exponential backoff"></div>
+    <div class="g2"><div><h3><label class="fl" for="f-col">Column</label></h3><div class="sel"><select class="field field-md" id="f-col" data-colsel><option>Inbox</option><option selected>In progress</option><option>Review</option></select><svg class="i" aria-hidden="true"><use href="#i-chevd"/></svg></div></div><div><h3><label class="fl" for="f-p">Priority</label></h3><div class="lead"><span class="lead-i" aria-hidden="true">P</span><input class="field field-md" id="f-p" data-prio value="2"></div></div></div>
+
+    <!-- task before launch: only "Close" among run actions; "Let's go" stays above the tabs -->
+    <section class="sec runblk" data-show="before-launch" aria-labelledby="h-before">
+      <h3 id="h-before" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">Failed — resumable</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>Implement feature</dd></div><div><dt>Started</dt><dd><time datetime="2026-12-25T11:02:00Z" title="2026-12-25T11:02:00Z">Dec 25, 2026, 11:02 AM</time></dd></div><div><dt>Duration</dt><dd>7m09s</dd></div><div><dt>Cost</dt><dd>$0.631</dd></div></dl>
+      <div class="outcome"><span class="mono">NETWORK_TRANSIENT</span><p>[NETWORK_TRANSIENT] model request failed: connection reset by peer</p><p>Resume to retry the LLM API call — a transient network blip interrupted the request.</p></div>
+      <a class="runlink" href="#">View run</a>
+      <div class="acts" role="group" aria-label="Run actions"><button type="button" class="btn btn-danger">Close</button></div>
+    </section>
+
+    <!-- card route never answered: block from the pointer, record not loaded, no actions and no placeholder -->
+    <section class="sec runblk" data-show="no-card" aria-labelledby="h-nocard">
+      <h3 id="h-nocard" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">Failed — resumable</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>—</dd></div><div><dt>Started</dt><dd>—</dd></div><div><dt>Duration</dt><dd>—</dd></div><div><dt>Cost</dt><dd>—</dd></div></dl>
+      <div class="outcome"><span class="mono">RATE_LIMITED</span><p>[RATE_LIMITED] provider rate limit exceeded</p><p>Wait a few minutes for the provider rate limit to clear, then resume — the engine retries from the failed node.</p></div>
+      <a class="runlink" href="#">View run</a>
+    </section>
+
+    <!-- run record answers 404: no "View run" -->
+    <section class="sec runblk" data-show="record-missing" aria-labelledby="h-404">
+      <h3 id="h-404" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">failed</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>—</dd></div><div><dt>Started</dt><dd>—</dd></div><div><dt>Duration</dt><dd>—</dd></div><div><dt>Cost</dt><dd>—</dd></div></dl>
+      <div class="outcome"><span class="mono">TIMEOUT</span><p>[TIMEOUT] max_duration 30m exceeded</p><p>Increase `max_duration` in the workflow's `budget:` block (or set a per-node timeout), then resume.</p></div>
+      <div class="acts" role="group" aria-label="Run actions"><button type="button" class="btn btn-secondary">Retry</button><button type="button" class="btn btn-danger">Retry from zero</button><button type="button" class="btn btn-danger">Reset</button><button type="button" class="btn btn-danger">Close</button></div>
+    </section>
+
+    <!-- one action in flight: every run button, "Let's go" and "Delete" are disabled -->
+    <section class="sec runblk" data-show="acting deleted" aria-labelledby="h-acting">
+      <h3 id="h-acting" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">Failed — resumable</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>Implement feature</dd></div><div><dt>Started</dt><dd><time datetime="2026-12-26T14:32:00Z" title="2026-12-26T14:32:00Z">Dec 26, 2026, 2:32 PM</time></dd></div><div><dt>Duration</dt><dd>18m44s</dd></div><div><dt>Cost</dt><dd>$5.02</dd></div></dl>
+      <div class="outcome"><span class="mono">BUDGET_EXCEEDED</span><p>[BUDGET_EXCEEDED] budget exceeded: max_cost_usd 5.00 reached (spent 5.02)</p></div>
+      <a class="runlink" href="#">View run</a>
+      <div class="acts" role="group" aria-label="Run actions"><button type="button" class="btn btn-secondary" disabled>Retry</button><button type="button" class="btn btn-danger" disabled>Retry from zero</button><button type="button" class="btn btn-secondary" disabled>Resume from checkpoint</button><button type="button" class="btn btn-danger" disabled>Reset</button><button type="button" class="btn btn-danger" disabled>Close</button></div>
+    </section>
+
+    <!-- task without a bot: no "Reset", no "Retry from zero" -->
+    <section class="sec runblk" data-show="no-bot" aria-labelledby="h-nobot">
+      <h3 id="h-nobot" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">Failed — resumable</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>triage</dd></div><div><dt>Started</dt><dd><time datetime="2026-12-26T09:14:00Z" title="2026-12-26T09:14:00Z">Dec 26, 2026, 9:14 AM</time></dd></div><div><dt>Duration</dt><dd>1m23s</dd></div><div><dt>Cost</dt><dd>$0.0042</dd></div></dl>
+      <div class="outcome"><span class="mono">CONTEXT_LENGTH_EXCEEDED</span><p>[CONTEXT_LENGTH_EXCEEDED] prompt is too long for the model's context window</p><p>Lower the per-node compaction `ratio:` (or enable compaction) and resume — the conversation overflowed the model's window.</p></div>
+      <a class="runlink" href="#">View run</a>
+      <div class="acts" role="group" aria-label="Run actions"><button type="button" class="btn btn-secondary">Retry</button><button type="button" class="btn btn-secondary">Resume from checkpoint</button><button type="button" class="btn btn-danger">Close</button></div>
+    </section>
+
+    <!-- long content: the error is shown whole, long words wrap -->
+    <section class="sec runblk" data-show="long" aria-labelledby="h-long">
+      <h3 id="h-long" class="sec-h">Current run</h3>
+      <div><span class="badge badge-danger">Failed — resumable</span></div>
+      <dl class="facts"><div><dt>Bot</dt><dd>Implement feature with exhaustive cross-package verification and release notes drafting for the billing platform monorepo</dd></div><div><dt>Started</dt><dd><time datetime="2026-12-26T06:01:00Z" title="2026-12-26T06:01:00Z">Dec 26, 2026, 6:01 AM</time></dd></div><div><dt>Duration</dt><dd>1h05m12s</dd></div><div><dt>Cost</dt><dd>$12.40</dd></div></dl>
+      <div class="outcome"><span class="mono">TOOL_FAILED_PERMANENT</span><p>[TOOL_FAILED_PERMANENT] tool node "run_integration_tests" failed: exit status 1
+--- FAIL: TestInvoiceRenderer_RendersMultiCurrencyCreditNotesWithRoundingAdjustments (12.41s)
+    renderer_integration_test.go:418: golden file mismatch: /workspaces/billing-platform/services/invoice-rendering/internal/renderer/testdata/golden/credit-note-multi-currency-rounding.pdf.sha256
+    renderer_integration_test.go:431: got 9f2c1a7b4e8d5c3f0a6b9e2d1c4f7a8b9f2c1a7b4e8d5c3f0a6b9e2d1c4f7a8b
+FAIL github.com/example/billing-platform/services/invoice-rendering/internal/renderer 74.902s</p><p>Inspect the failing tool call in the Tools tab, fix the input or the tool itself, then resume.</p></div>
+      <a class="runlink" href="#">View run</a>
+      <div class="acts" role="group" aria-label="Run actions"><button type="button" class="btn btn-secondary">Retry</button><button type="button" class="btn btn-danger">Retry from zero</button><button type="button" class="btn btn-secondary">Resume from checkpoint</button><button type="button" class="btn btn-danger">Reset</button><button type="button" class="btn btn-danger">Close</button></div>
+    </section>
+
+    <div><div class="desc-h"><h3>Description</h3><button type="button" class="btn btn-ghost" aria-label="Edit description" data-edit>Edit</button></div>
+      <div class="desc md"><p>Webhook deliveries that get a 5xx are dropped after the first attempt. Retry up to 6 times with exponential backoff and jitter.</p></div></div>
+    <section class="sec" aria-labelledby="h-blk"><h3 id="h-blk" class="sec-h">Blocked by</h3><p class="muted">No blockers</p><input class="field" placeholder="Add blocker" aria-label="Add blocker" data-field></section>
+  </div>
+  </div>
+  </div>
+</aside>
+</main>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var states = document.querySelector('meta[name="mockup-states"]').content.split(/[,\s]+/).filter(Boolean);
+  var bar = document.getElementById('mk-states');
+  var TITLE = 'Retry webhook deliveries with exponential backoff';
+  var LONG = 'Migrate the legacy invoice rendering pipeline from wkhtmltopdf to the headless-browser PDF service and retire the old worker pool (phase 2 of 3)';
+  states.forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = s; b.dataset.set = s;
+    b.addEventListener('click', function () { location.hash = 'state=' + s; });
+    bar.appendChild(b);
+  });
+  function apply() {
+    var m = /state=([a-z0-9-]+)/.exec(location.hash);
+    var s = m && states.indexOf(m[1]) > -1 ? m[1] : states[0];
+    root.dataset.state = s;
+    document.querySelectorAll('[data-show]').forEach(function (e) { e.hidden = e.dataset.show.split(/\s+/).indexOf(s) < 0; });
+    bar.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === s)); });
+    var col = s === 'before-launch' ? 'Inbox' : 'In progress';
+    var title = s === 'long' ? LONG : TITLE;
+    document.querySelector('[data-colname]').textContent = col;
+    document.querySelector('[data-colsel]').value = col;
+    document.querySelector('[data-prio]').value = s === 'long' ? '30' : '2';
+    var h = document.querySelector('[data-panel-title]'); h.textContent = title; h.title = title;
+    document.querySelector('[data-title-input]').value = title;
+    document.querySelector('[data-card-title]').textContent = title;
+    document.querySelector('#sel-card .badge-warning').textContent = s === 'long' ? 'P30' : 'P2';
+    var target = document.querySelector('[data-col="' + col + '"]');
+    target.querySelector('.col-b').prepend(document.getElementById('sel-card'));
+    document.querySelectorAll('[data-col]').forEach(function (c) { c.querySelector('.ct').textContent = c.querySelectorAll('.card').length; });
+    /* "deleted": fields and actions are disabled, the last data stays */
+    var off = s === 'deleted';
+    document.querySelectorAll('.tp-scroll input, .tp-scroll select, [data-edit], [data-field]').forEach(function (e) { e.disabled = off; });
+  }
+  document.getElementById('mk-theme').addEventListener('click', function () { root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; });
+  window.addEventListener('hashchange', apply);
+  apply();
+})();
+</script>
+</body>
+</html>
