@@ -275,7 +275,7 @@ export function AssigneeField({
 // opened by "Edit". Leaving the editor saves, Esc discards; both put the
 // rendered text back. The draft lives above the tabs (issueDrafts.ts).
 export function DescriptionField({ issue }: { issue: NativeIssue }) {
-  const { open, draft, error, edit, change, leave, discard } = useDescriptionDraft();
+  const { open, draft, error, edit, focus, change, leave, discard } = useDescriptionDraft();
   const errorId = `${useId()}-error`;
   const server = issue.body ?? "";
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -325,6 +325,7 @@ export function DescriptionField({ issue }: { issue: NativeIssue }) {
           placeholder="Add context, repro steps, or notes…"
           className="w-full max-h-[40vh] bg-surface-1 text-fg-default rounded-md border border-border-control outline-none focus:border-accent focus:ring-1 focus:ring-accent px-2 py-1.5 text-xs font-mono resize-y"
           onChange={(e) => change(e.target.value)}
+          onFocus={focus}
           onBlur={(e) => leave(document.activeElement === e.currentTarget)}
           onKeyDown={(e) => {
             if (e.key !== "Escape" || e.nativeEvent.isComposing) return;

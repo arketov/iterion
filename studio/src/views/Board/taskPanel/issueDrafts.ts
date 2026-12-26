@@ -13,6 +13,8 @@ export interface DescriptionDraftApi {
   /** The refusal of the last write, shown under the field. */
   error: string | null;
   edit: () => void;
+  /** The focus is in the field (again). */
+  focus: () => void;
   change: (text: string) => void;
   /** The field was left (`stillFocused`: only the browser window lost focus,
    *  the field keeps it): writes what differs from the server. */

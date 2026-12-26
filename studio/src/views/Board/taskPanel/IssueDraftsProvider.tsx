@@ -106,6 +106,11 @@ function useDescriptionState(
       setOpen(true);
       focused.current = true;
     },
+    // Coming back into the field is as much a fact as leaving it: an answer
+    // must not close the editor under the cursor.
+    focus: () => {
+      focused.current = true;
+    },
     change: (text) => {
       focused.current = true;
       setDraft(text);

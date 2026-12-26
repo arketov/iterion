@@ -415,6 +415,46 @@ describe("task panel — rendered description", () => {
     expect(editor().value).toBe("first and more");
   });
 
+  it("stays open and focused when the write is answered after the operator came back", async () => {
+    const answer = deferred<NativeIssue>();
+    api.patchIssue.mockReturnValue(answer.promise);
+    mount();
+    await loaded();
+    openEditor();
+    typeDescription("changed");
+    await focus(elsewhere());
+    await focus(editor());
+    // Nothing is typed before the answer lands.
+    await act(async () => answer.resolve(issue({ body: "changed" })));
+    expect(document.activeElement).toBe(editor());
+    expect(editor().value).toBe("changed");
+
+    await focus(elsewhere());
+    expect(editorOrNull()).toBeNull();
+    expect(within(description()).getByText("changed")).toBeTruthy();
+    expect(api.patchIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open under the cursor when the server catches up with the typed text", async () => {
+    api.patchIssue.mockRejectedValue(new Error("offline"));
+    const { update } = mount();
+    await loaded();
+    openEditor();
+    typeDescription("same words");
+    await focus(elsewhere());
+    await focus(editor());
+    // The label tells when the refresh has been taken.
+    api.getIssue.mockResolvedValue(issue({ body: "same words", labels: ["seen"] }));
+    update({ refreshSignal: 1 });
+    await within(facts()).findByText("seen");
+    expect(document.activeElement).toBe(editor());
+
+    await focus(elsewhere());
+    expect(editorOrNull()).toBeNull();
+    expect(within(description()).getByText("same words")).toBeTruthy();
+    expect(api.patchIssue).toHaveBeenCalledTimes(1);
+  });
+
   it("shows what the server wrote when Esc follows a request already sent", async () => {
     const answer = deferred<NativeIssue>();
     api.patchIssue.mockReturnValue(answer.promise);
