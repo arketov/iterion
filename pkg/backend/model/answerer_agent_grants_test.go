@@ -57,7 +57,7 @@ func TestAnswererAgent_TakesNoBoardGrantAndStartsNoMCPServer(t *testing.T) {
 	http.DefaultTransport = probe
 	manager := mcp.NewManager(map[string]*mcp.ServerConfig{
 		"probe": {Name: "probe", Transport: mcp.TransportHTTP, URL: "http://probe.invalid/mcp", Origin: mcp.OriginPlugin},
-	})
+	}, mcp.WithStartPolicy(mcp.StartAllServers))
 	t.Cleanup(func() { _ = manager.Close() })
 	node := a.rig.Workflow.Nodes["worker"].(*ir.AgentNode)
 	node.ActiveMCPServers = []string{"probe"}

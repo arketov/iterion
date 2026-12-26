@@ -38,6 +38,11 @@ func TestEveryAuxiliarySurfaceResolvesThroughTheChannel(t *testing.T) {
 		// RUN'S OWN LLM nodes, funded through the run's credential ctx
 		// (ResolveWithContext), not through the auxiliary channel.
 		"pkg/runview/executor.go": 1,
+		// The offline stand of the llm / llm_or_human answerer: a test
+		// support package only _test.go files import. It stands for the run
+		// plane above, registering its fake provider on the registry, and no
+		// production binary links it.
+		"internal/answererstand/rig.go": 1,
 		// cmd/iterion/claw_runner.go held an exemption for one NewRegistry
 		// call (the run's own execution plane, same class as the executor
 		// above) until #2244 moved its construction to the runner's own
