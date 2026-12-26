@@ -431,6 +431,8 @@ backend and model, it may hold whatever tools you grant, and it can share a
 session slot with an earlier research node:
 
 ```iter fragment
+dsl: 2
+
 vars:
   task: string
 
