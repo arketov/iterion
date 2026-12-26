@@ -415,12 +415,15 @@ are not shown. The description is rendered Markdown under the same rules as a
 comment — raw HTML shows as text, only `http`, `https`, `mailto` and
 single-slash studio links are live, images are not loaded. **Edit** opens the
 editor; leaving it saves and `Esc` discards, and both return to the rendered
-text (a refused write keeps the editor open with what was typed). When `bot` or
-`bot_args` change on the server while the *Bot* block holds
-unsaved edits, the block warns and **Save** stays disabled until the operator
-picks **Keep mine** (the block's values replace the server's on the next
-**Save**) or **Take new** (the edit is dropped). The check covers what the panel
-has already read; the write itself carries no version precondition.
+text (a refused write keeps the editor open with what was typed). Unsaved
+description text and unsaved *Bot* edits survive a switch to *Activity* and
+back; moving to another card drops the unsaved *Bot* edit (the description is
+saved as you leave its editor). When `bot` or `bot_args` change on the server
+while the *Bot* block holds unsaved edits, the block warns and **Save** stays
+disabled until the operator picks **Keep mine** (the block's values replace the
+server's on the next **Save**) or **Take new** (the edit is dropped). The check
+covers what the panel has already read; the write itself carries no version
+precondition.
 
 The *Current run* block shows the status, bot, start, duration without
 pauses, cost (`—` when the run record carries none), error and a *View run*
