@@ -422,6 +422,7 @@ Status legend: ✅ implemented · 🚧 planned.
 | Budget + resume + fork | `TestLive_Feat_Budget`, `_BudgetResume`, `_Fork` | ✅ |
 | Worktree finalization | `TestLive_Feat_Worktree` | ✅ |
 | Human llm modes | `TestLive_Feat_HumanLLM` | 🚧 |
+| claw answerer at `interaction_context: agent` (reads the working copy to answer a node's `ask_user`) | `TestLive_Feat_AnswererAgent` (`task test:live:feat:answerer-agent`) | ✅ |
 | Skills mirroring | `TestLive_Feat_Skills` | ✅ |
 | Backend auto-detect | `TestLive_Feat_BackendAutodetect` | ✅ |
 | Sandbox network allowlist (host_state/build: follow-up) | `TestLive_Feat_Sandbox_Network` (docker) | ✅ |
