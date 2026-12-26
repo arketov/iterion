@@ -363,10 +363,24 @@ func TestAnswererAgent_ParallelBranchesKeepTheirQuestionsApart(t *testing.T) {
 	if len(requests) != 8 {
 		t.Fatalf("provider calls = %d, want a turn and a final pass per answer", len(requests))
 	}
+	// The system prompt names the branch a request answers for; its messages
+	// carry that branch's questions and nothing of the other's.
 	for _, req := range requests {
-		text := conversationText(req)
-		if strings.Contains(text, "Decide about left") == strings.Contains(text, "Decide about right") {
-			t.Errorf("a request mixes the branches or names none:\n%s", text)
+		system := req.System
+		for _, block := range req.SystemBlocks {
+			system += block.Text
+		}
+		left := strings.Contains(system, "Decide about left")
+		if left == strings.Contains(system, "Decide about right") {
+			t.Errorf("a request's system prompt mixes the branches or names none: %q", system)
+			continue
+		}
+		own, other := "right", "left"
+		if left {
+			own, other = other, own
+		}
+		if text := conversationText(req); !strings.Contains(text, own) || strings.Contains(text, other) {
+			t.Errorf("the messages of the %s branch:\n%s", own, text)
 		}
 	}
 }

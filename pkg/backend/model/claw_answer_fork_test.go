@@ -164,6 +164,12 @@ workflow w:
 	if err := tool.RegisterClawBuiltins(tools, dir); err != nil {
 		t.Fatal(err)
 	}
+	// The task's assembly appends claw's task list to a node's tools, as every
+	// engine registers it.
+	if err := tools.RegisterBuiltin("todo_write", "todo_write", json.RawMessage(`{"type":"object"}`),
+		func(context.Context, json.RawMessage) (string, error) { return "ok", nil }); err != nil {
+		t.Fatal(err)
+	}
 	backends := delegate.NewRegistry()
 	backends.Register(delegate.BackendClaw, NewClawBackend(NewRegistry(), EventHooks{}, RetryPolicy{MaxAttempts: 1}))
 	e := NewClawExecutor(NewRegistry(), compiled.Workflow, WithBackendRegistry(backends), WithToolRegistry(tools))

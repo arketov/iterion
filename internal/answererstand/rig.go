@@ -117,9 +117,13 @@ func NewRig(bot, dir string, provider api.APIClient) (*Rig, error) {
 	if err := tool.RegisterAskUser(tools, nil); err != nil {
 		return nil, err
 	}
-	if err := tools.RegisterBuiltin("todo_write", "todo_write", json.RawMessage(`{"type":"object"}`),
-		func(context.Context, json.RawMessage) (string, error) { return "ok", nil }); err != nil {
-		return nil, err
+	// Names a node may hold beside the builtins: claw's task list and the
+	// search alias, neither of them a reading tool of the answerer.
+	for _, name := range []string{"todo_write", "workspace_grep"} {
+		if err := tools.RegisterBuiltin(name, name, json.RawMessage(`{"type":"object"}`),
+			func(context.Context, json.RawMessage) (string, error) { return "ok", nil }); err != nil {
+			return nil, err
+		}
 	}
 	return &Rig{Workflow: wf, Store: st, Provider: provider, ProviderName: "test", Backend: &Backend{}, dir: dir, tools: tools}, nil
 }
