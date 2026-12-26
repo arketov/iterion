@@ -271,10 +271,12 @@ direct call can resolve and a credential for it. Lowered with
 
 At `none` and `digest` it has no tools at all. At `agent` it cannot write or
 change a file, run a command, reach the network, use the board or an MCP
-server, or ask a question of its own. The node's
-[permission rules](permissions.md) apply to its reads: a `deny` refuses the
-call, and so does a rule that would ask, because the answerer cannot request
-an approval.
+server, or ask a question of its own. It takes no codemode, whether the node
+declares it or the run turns it on with `--codemode on`. Messages an operator
+queues for the run are not delivered to it; they stay queued for the run's
+nodes. The node's [permission rules](permissions.md) apply to its reads: a
+`deny` refuses the call, and so does a rule that would ask, because the
+answerer cannot request an approval.
 
 ### Ceilings and their overrides
 

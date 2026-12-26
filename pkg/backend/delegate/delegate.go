@@ -1060,7 +1060,7 @@ type Task struct {
 	// the result. No format nudge, no parsing of the loop's text, no
 	// re-request: an answer that does not fit the schema is a failure.
 	// Set by the agent answerer (`interaction_context: agent`); claw honours
-	// it.
+	// it, and keeps the operator inbox off such a task.
 	SchemaFinalPass bool
 
 	// ResumeConversation, when non-nil, instructs the backend to skip

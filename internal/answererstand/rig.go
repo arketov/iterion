@@ -91,6 +91,8 @@ type Rig struct {
 	// Hooks are the executor's and the answerer's claw backend's hooks, beside
 	// the rig's own prompt capture.
 	Hooks model.EventHooks
+	// ClawOptions are the answerer's claw backend's options.
+	ClawOptions []model.ClawBackendOption
 
 	dir     string
 	tools   *tool.Registry
@@ -178,7 +180,7 @@ func (r *Rig) models() *model.Registry {
 
 // answering is the backend registered as claw.
 func (r *Rig) answering(registry *model.Registry) *answeringBackend {
-	claw := model.NewClawBackend(registry, r.hooks(), model.RetryPolicy{MaxAttempts: 1})
+	claw := model.NewClawBackend(registry, r.hooks(), model.RetryPolicy{MaxAttempts: 1}, r.ClawOptions...)
 	return &answeringBackend{Backend: r.Backend, claw: claw}
 }
 

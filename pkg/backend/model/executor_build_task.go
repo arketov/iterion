@@ -64,7 +64,11 @@ type backendFields struct {
 	codemodeDefer     string                // node-level `codemode:` defer value ("" = inherit workflow)
 	codemodeBounds    *ir.CodemodeBounds    // node-level `codemode:` bounds (nil = inherit workflow, field by field)
 	codemodeSubagents *ir.CodemodeSubagents // node-level `codemode:` subagents reserve (nil = inherit workflow, field by field)
-	permission        string                // node-level `permission:` mode override ("" = inherit)
+	// codemodeWithheld keeps codemode off the task whatever any rung says,
+	// the run-level override included: a launch that is not the node's own
+	// (the interaction answerer) is offered its tools and nothing else.
+	codemodeWithheld bool
+	permission       string // node-level `permission:` mode override ("" = inherit)
 	// node-level `allow:`/`ask:`/`deny:` rule lists. A non-empty list
 	// REPLACES the workflow list of the same kind; see
 	// ir.EffectivePermissionRules, the single implementation of that rule.

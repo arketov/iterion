@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arketov/iterion/internal/answererstand"
 	"github.com/arketov/iterion/pkg/backend/delegate"
@@ -283,6 +284,71 @@ func TestAnswererAgent_ToolSetIsTheIntersectionWithTheNodesTools(t *testing.T) {
 				t.Errorf("offered = %v, want %v", names, tc.want)
 			}
 		})
+	}
+}
+
+// A launch that turns codemode on reaches the node; the answerer is offered
+// its reading tools and nothing else.
+func TestAnswererAgent_ARunThatTurnsCodemodeOnOffersTheReadingToolsAlone(t *testing.T) {
+	a := newAgentAnswer(t, allNodeTools...)
+	a.options = []model.ClawExecutorOption{model.WithCodemodeOverride("on")}
+	a.write("notes.txt", "note")
+	a.calls(answererstand.Call{Name: "read_file", Input: map[string]any{"path": "notes.txt"}})
+
+	got := a.answer(a.request(ir.InteractionLLM))
+	if got.Outcome != model.AnswerAnswered {
+		t.Fatalf("outcome = %q (%v)", got.Outcome, got.Err)
+	}
+	requests := a.provider.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("provider calls = %d, want two turns of the loop and the final pass", len(requests))
+	}
+	for i := range 2 {
+		if names := offeredTools(requests[i]); !slices.Equal(names, []string{"glob", "grep", "read_file"}) {
+			t.Errorf("turn %d offers %v", i+1, names)
+		}
+		if text := systemText(requests[i]); text != "Answer the question." {
+			t.Errorf("system of turn %d = %q", i+1, text)
+		}
+	}
+}
+
+// What the operator queued for the run is for the node: the answerer's loop
+// neither reads it nor marks it delivered.
+func TestAnswererAgent_LeavesTheOperatorsQueuedMessageToTheNode(t *testing.T) {
+	a := newAgentAnswer(t, allNodeTools...)
+	ctx := context.Background()
+	if _, err := a.rig.Store.CreateRun(ctx, "run", "w", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rig.Store.AppendQueuedMessage(ctx, "run", store.QueuedUserMessage{
+		ID: "msg", RunID: "run", Text: "OPERATOR-MESSAGE", QueuedAt: time.Now().UTC(), Status: store.QueuedMessageStatusQueued,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.rig.ClawOptions = []model.ClawBackendOption{model.WithInbox(&model.StoreInboxBinder{Store: a.rig.Store})}
+	a.write("notes.txt", "note")
+	a.calls(answererstand.Call{Name: "read_file", Input: map[string]any{"path": "notes.txt"}})
+
+	got := a.answer(a.request(ir.InteractionLLM))
+	if got.Outcome != model.AnswerAnswered {
+		t.Fatalf("outcome = %q (%v)", got.Outcome, got.Err)
+	}
+	requests := a.provider.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("provider calls = %d, want two turns of the loop and the final pass", len(requests))
+	}
+	for i, r := range requests {
+		if strings.Contains(wire(r), "OPERATOR-MESSAGE") {
+			t.Errorf("call %d carries the operator's message:\n%s", i+1, wire(r))
+		}
+	}
+	messages, err := a.rig.Store.ListQueuedMessages(ctx, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].Status != store.QueuedMessageStatusQueued {
+		t.Errorf("messages = %+v, want the one still queued", messages)
 	}
 }
 

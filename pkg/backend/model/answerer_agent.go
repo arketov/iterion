@@ -333,18 +333,19 @@ func (e *ClawExecutor) answererTask(ctx context.Context, req AnswerRequest, back
 
 	// What the node gives the answerer's task: its tool loop's bound, its
 	// compaction and its permission policy. A human node gives none, and the
-	// workflow's apply.
+	// workflow's apply. Codemode is withheld rather than declared "off": the
+	// run-level override beats every declaration.
 	f := backendFields{
-		id:           interactionNodeID(nodeID),
-		kind:         "interaction answerer",
-		model:        mdl,
-		backend:      backendName,
-		tools:        tools,
-		capabilities: []string{},
-		session:      ir.SessionFresh,
-		interaction:  ir.InteractionNone,
-		autoMemory:   "off",
-		codemode:     "off",
+		id:               interactionNodeID(nodeID),
+		kind:             "interaction answerer",
+		model:            mdl,
+		backend:          backendName,
+		tools:            tools,
+		capabilities:     []string{},
+		session:          ir.SessionFresh,
+		interaction:      ir.InteractionNone,
+		autoMemory:       "off",
+		codemodeWithheld: true,
 	}
 	if !isHuman {
 		fields, err := extractBackendFields(req.Node)

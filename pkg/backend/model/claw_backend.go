@@ -1098,8 +1098,11 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 
 	// Wire the operator-chatbox inbox if the runtime configured one.
 	// Resolved per-call so a backend shared across runs picks up the
-	// right hook for each run.
-	if b.inbox != nil {
+	// right hook for each run. A SchemaFinalPass task is the interaction
+	// answerer's temporary conversation: what the operator wrote is for the
+	// node, and a drain here would mark it consumed where the node never
+	// reads it.
+	if b.inbox != nil && !task.SchemaFinalPass {
 		if runID := RunIDFromContext(ctx); runID != "" {
 			opts.Inbox = b.inbox.Bind(ctx, runID)
 			// A misread window is refused before the first model call:
