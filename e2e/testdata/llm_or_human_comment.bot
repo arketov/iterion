@@ -1,0 +1,104 @@
+## llm_or_human_comment — an agent asks a question, the engine answers it
+## with `interaction: llm_or_human`, and the graph writes the question, the
+## answer, the model and the cost on a board card. The engine posts no
+## comment by itself: the data comes from the run's
+## `interaction_auto_answered` events.
+##
+## Local run: python3 and iterion on PATH, the card id in `card_id`, and
+## `store_dir` when the run was launched with --store-dir.
+
+dsl: 2
+
+vars:
+  card_id: string
+  task: string
+  store_dir: string = ""
+
+schema implement_result:
+  summary: string
+
+schema answers_report:
+  has_answers: bool
+  body: string
+
+schema comment_input:
+  body: string
+
+prompt implement_system:
+  You implement the task you are given. When a decision is not yours to take,
+  call ask_user with one precise question and continue with the answer.
+
+prompt implement_user:
+  {{vars.task}}
+
+agent implement:
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
+  interaction: llm_or_human
+  interaction_context: agent
+  interaction_max_cost_usd: 0.5
+  tools: [read_file, grep, glob, write_file]
+  system: implement_system
+  user: implement_user
+  output: implement_result
+
+tool collect_answers:
+  language: py
+  script: |
+    import json
+    import re
+    import subprocess
+    import sys
+
+    run_id = {{run.id}}
+    store_dir = {{vars.store_dir}}
+
+    argv = ["iterion", "--json", "inspect", "--run-id", run_id, "--events"]
+    if store_dir:
+        argv += ["--store-dir", store_dir]
+    done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr[-2000:])
+        raise SystemExit(1)
+
+    blocks = []
+    for event in json.loads(done.stdout)["events"]:
+        if event.get("type") != "interaction_auto_answered" or event.get("node_id") != "implement":
+            continue
+        data = event.get("data", {})
+        for key, question in data.get("questions", {}).items():
+            # An answer comes back under the schema-safe spelling of its key.
+            answer_key = re.sub(r"[^A-Za-z0-9_]", "_", key)
+            blocks.append(
+                "Question: %s\nAnswer: %s\nModel: %s\nCost (USD): %.4f"
+                % (
+                    question,
+                    data.get("answers", {}).get(answer_key, ""),
+                    data.get("answerer_model", ""),
+                    data.get("answer_cost_usd", 0),
+                )
+            )
+
+    print(json.dumps({"has_answers": bool(blocks), "body": "\n\n".join(blocks)}))
+  output: answers_report
+
+tool comment_card:
+  action: board.issue.comment
+  params:
+    id: "{{vars.card_id}}"
+    body: "{{input.body}}"
+  input: comment_input
+  capabilities: [board.comment]
+  timeout: 30s
+
+workflow llm_or_human_comment:
+  entry: implement
+  worktree: none
+  sandbox: none
+
+  implement -> collect_answers
+  collect_answers -> comment_card when has_answers with {
+    body: "{{outputs.collect_answers.body}}"
+  }
+  collect_answers -> done when not has_answers
+  comment_card -> done

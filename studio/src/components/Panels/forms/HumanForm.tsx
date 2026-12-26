@@ -11,6 +11,7 @@ import {
   HUMAN_INTERACTION_OPTIONS,
 } from "@/lib/dslOptions";
 import { TextField, CommittedTextField, NumberField, SelectField, SelectFieldWithCreate, PromptPickerField, NodeFormHeader } from "./FormField";
+import AnswererFields from "./AnswererFields";
 import { NODE_COLORS } from "@/lib/constants";
 import { NodeIcon } from "@/components/icons/NodeIcon";
 import { dslDeclNameError, dslNameError } from "@/lib/dslName";
@@ -115,6 +116,11 @@ export default function HumanForm({ decl }: Props) {
             value={decl.interaction_model ?? ""}
             onChange={(v) => updateHuman(decl.name, { interaction_model: v || undefined })}
             placeholder="(falls back to Model below)"
+          />
+          <AnswererFields
+            owner="human"
+            value={decl}
+            onChange={(updates) => updateHuman(decl.name, updates)}
           />
         </>
       )}

@@ -163,6 +163,9 @@ type Policy struct {
 	// (or non-absolute) means "no root captured": a relative path is then
 	// matched on its own spelling only. See SetPathRoot.
 	pathRoot string
+	// refuseAsks turns every Ask verdict into a refusal of the call: the
+	// gated conversation has no way to pause the run. See RefuseAsks.
+	refuseAsks bool
 }
 
 // PolicyConfig is the serialisable form of a Policy. It deliberately carries
@@ -186,6 +189,9 @@ type PolicyConfig struct {
 	// path differently from the engine, and the same call would reach two
 	// verdicts on the two sides of the process boundary.
 	PathRoot string `json:"path_root,omitempty"`
+	// RefuseAsks travels with the rules for the same reason: a gate rebuilt
+	// without it would try to pause a conversation that cannot pause.
+	RefuseAsks bool `json:"refuse_asks,omitempty"`
 }
 
 // Config returns a detached, serialisable snapshot of the policy.
@@ -214,6 +220,7 @@ func (p *Policy) Config() PolicyConfig {
 		EngineDeny: raw(p.engineDeny),
 		Exempt:     exempt,
 		PathRoot:   p.pathRoot,
+		RefuseAsks: p.refuseAsks,
 	}
 }
 
@@ -242,6 +249,9 @@ func NewPolicyFromConfig(cfg PolicyConfig) (*Policy, error) {
 	}
 	p.MarkExempt(cfg.Exempt...)
 	p.SetPathRoot(cfg.PathRoot)
+	if cfg.RefuseAsks {
+		p.RefuseAsks()
+	}
 	return p, nil
 }
 
@@ -250,7 +260,7 @@ func NewPolicyFromConfig(cfg PolicyConfig) (*Policy, error) {
 // an exemption check, or any ask rule naming the tool — argument scopes
 // included, which an Evaluate on unknown arguments cannot judge.
 func (p *Policy) CanAskAbout(tool string) bool {
-	if p == nil || !p.Enabled() {
+	if p == nil || !p.Enabled() || p.refuseAsks {
 		return false
 	}
 	if p.isExempt(tool) {
@@ -268,11 +278,26 @@ func (p *Policy) CanAskAbout(tool string) bool {
 	return false
 }
 
-// CanAsk reports whether evaluating this policy can produce an Ask decision.
+// RefuseAsks makes the gate refuse a call whose verdict is Ask instead of
+// pausing the run, for a conversation that has no operator to ask (the agent
+// answerer). The rules are unchanged: a call they allow runs, a call they
+// deny is denied, and Evaluate still reports Ask for the gate to refuse with
+// the matching rule.
+func (p *Policy) RefuseAsks() {
+	if p != nil {
+		p.refuseAsks = true
+	}
+}
+
+// AsksRefused reports whether an Ask verdict is a refusal (RefuseAsks).
+func (p *Policy) AsksRefused() bool { return p != nil && p.refuseAsks }
+
+// CanAsk reports whether evaluating this policy can produce an Ask decision
+// that pauses the run.
 // ModeDeny is not sufficient by itself: an explicit ask rule has precedence
 // over the mode default.
 func (p *Policy) CanAsk() bool {
-	return p != nil && (p.Mode == ModeAsk || len(p.ask) > 0)
+	return p != nil && !p.refuseAsks && (p.Mode == ModeAsk || len(p.ask) > 0)
 }
 
 // NewPolicy parses the workflow-declared rule strings into a Policy. A

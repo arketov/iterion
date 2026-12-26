@@ -78,23 +78,23 @@ func TestATaggedConsumerDecodesAnExactMessageExactly(t *testing.T) {
 	}
 }
 
-// TestAnExactMessageOfALegacyRunKeepsTheLegacyValueClass: a v36 message
+// TestAnExactMessageOfALegacyRunKeepsTheLegacyValueClass: a v37 message
 // whose header names the legacy value format delivers its payload values as
-// a v35 message of the same values does: a legacy run executes what it
+// a message of the emitted version does: a legacy run executes what it
 // always did, whatever version carried it.
 func TestAnExactMessageOfALegacyRunKeepsTheLegacyValueClass(t *testing.T) {
 	values := func() map[string]any {
 		return map[string]any{"big": json.Number("9007199254740993"), "lexeme": json.Number("1.10"), "bytes": []byte("hi"), "list": []any{json.Number("2")}}
 	}
-	v35 := &RunMessage{V: SchemaVersion, RunID: "run-legacy", WorkflowName: "wf", IRCompiled: json.RawMessage(`{}`), TenantID: "team-1",
+	emitted := &RunMessage{V: SchemaVersion, RunID: "run-legacy", WorkflowName: "wf", IRCompiled: json.RawMessage(`{}`), TenantID: "team-1",
 		Vars: values(), Resume: &ResumeSpec{Answers: values(), HostInputs: values()}}
-	v36 := *v35
-	v36.V = ExactSchemaVersion
-	v36.RunData = &RunDataHeader{Format: store.LegacyValueFormat, Protocol: store.HistoricalRunData, BirthID: "birth-l"}
-	v36.Resume = &ResumeSpec{Answers: values(), HostInputs: values()}
-	v36.Vars = values()
+	exact := *emitted
+	exact.V = ExactSchemaVersion
+	exact.RunData = &RunDataHeader{Format: store.LegacyValueFormat, Protocol: store.HistoricalRunData, BirthID: "birth-l"}
+	exact.Resume = &ResumeSpec{Answers: values(), HostInputs: values()}
+	exact.Vars = values()
 	var decoded [2]*RunMessage
-	for i, m := range []*RunMessage{v35, &v36} {
+	for i, m := range []*RunMessage{emitted, &exact} {
 		body, err := EncodeRunMessage(t.Context(), m)
 		if err != nil {
 			t.Fatal(err)
@@ -156,7 +156,7 @@ func TestAnExactMessageWithoutABindableHeaderIsMalformed(t *testing.T) {
 	}
 }
 
-// TestAnExactMessagesHeaderRefusalKeepsItsStoreType: a v36 header the store
+// TestAnExactMessagesHeaderRefusalKeepsItsStoreType: a v37 header the store
 // cannot bind is refused with the store's typed error, the one a store read
 // of the same header returns: a format of zero is an invalid format, any
 // other format outside {1, 2} an unsupported one, a protocol outside the

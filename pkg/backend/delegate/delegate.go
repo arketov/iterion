@@ -1054,6 +1054,15 @@ type Task struct {
 	// _interaction_questions fields in its output.
 	InteractionEnabled bool
 
+	// SchemaFinalPass selects how a task with BOTH tools and an output
+	// schema ends: the tool loop runs without the schema, and one forced
+	// schema call over the whole loop conversation, with no tools, produces
+	// the result. No format nudge, no parsing of the loop's text, no
+	// re-request: an answer that does not fit the schema is a failure.
+	// Set by the agent answerer (`interaction_context: agent`); claw honours
+	// it, and keeps the operator inbox off such a task.
+	SchemaFinalPass bool
+
 	// ResumeConversation, when non-nil, instructs the backend to skip
 	// rendering the system+user prompts from scratch and instead replay
 	// the persisted conversation history captured at the previous pause.

@@ -35,7 +35,7 @@ See [backend compilation and resolution](../../backends.md#compilation-and-targe
 | **Agent** | LLM node with tools, structured I/O, and any selected backend (`claw`, `claude_code`, `codex`, `pi`, `kimi`, `grok`, or `opencode`) |
 | **Judge** | LLM node producing verdicts (typically no tools) |
 | **Router** | Routing node with 5 modes: `fan_out_all`, `fan_out_each`, `condition`, `round_robin`, `llm` (see `docs/routers.md`) |
-| **Human** | Pause/resume via `interaction: human` (default for human nodes); optional `interaction: llm` or `llm_or_human` can auto-answer or escalate. Agent/judge nodes can instead declare **`interaction: async`** (**ADR-081**): the agent posts questions via `ask_user_async` and KEEPS WORKING — answers arrive in its message queue (node-scoped inbox) whenever the operator replies; the `await_answers` tool is the LLM-discretion sync point (pauses only if something is still pending). See [docs/async-interaction.md](../../async-interaction.md). |
+| **Human** | Pause/resume via `interaction: human` (default for human nodes); `llm` or `llm_or_human` auto-answers or escalates, an agent/judge's mid-step question too (trunk only; [human in the loop](../../human-in-the-loop.md), [ADR-195](../../adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)). Agent/judge **`interaction: async`** (**ADR-081**): the agent asks via `ask_user_async` and KEEPS WORKING; `await_answers` syncs ([async interaction](../../async-interaction.md)). |
 | **Tool** | Direct shell command execution (no LLM), a `script:` body, or an `action:` connector call (ADR-098) — the last served over HTTP by default and IN PROCESS by a registered native transport (ADR-151): the board's filing/verifying verbs and its comment (`board.issue.list/get/create/label/transition/comment`) run against the instance's own store with no credential (`connection:` waived, C333 if written), authorized by the node's own `capabilities:` grant exactly as on an agent/judge (#78=A; inert on a shell recipe, C332; missing grant named at compile time, C334). ACTION tool nodes may opt into the **Verified Action** quad (`goal`+`postcondition`+`policy`+`recovery`) so a brittle recipe self-heals (idempotent-skip → recipe → self-repair → agent → policy) instead of hard-blocking; the postcondition is the deterministic truth oracle at every rung. **Gates stay deterministic** — never attach recovery to a `recipe == postcondition` gate (enforced by C103–C106). See [docs/adr/044-adaptive-recovery-for-deterministic-action-nodes.md](../../adr/044-adaptive-recovery-for-deterministic-action-nodes.md). |
 | **Compute** | Deterministic expression node for derived structured output (no LLM, no shell) |
 | **Subbot** | Runs another `.bot` as a nested child run (`subbot <name>:` with `source:`, var mapping, resource leases, and an `isolated:` workspace-safety assertion); child outputs read back as `outputs.<subbot>.<field>`. Diagnostic C119. |
@@ -124,7 +124,7 @@ legacy var readings beside the run (the supervisors' `Engine.ResolveVars`,
 the sandbox's file-secret vars in `startSandbox`), the sandbox start's
 credential admission (`credentialRouteView`), which reads the executor
 before `pushExecutorVars` and so an Exact run's route gates in the legacy
-mode, the dry run's passes (`pkg/dryrun`), the queue's v36 emission and
+mode, the dry run's passes (`pkg/dryrun`), the queue's v37 emission and
 HTTP ingress (P11b, P12), the
 CLI's `--answers-file` read through
 `encoding/json`, and an action node's connector answer past its numbers: a

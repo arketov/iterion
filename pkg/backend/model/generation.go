@@ -1266,7 +1266,7 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 		}
 		var format formattingRetry
 		lowered, canLower := loweredFormattingEffort(ctx, opts)
-		if errtrack.IsAmbiguousEffect(err) || !errors.As(err, &format) || !canLower {
+		if errtrack.IsAmbiguousEffect(err) || !errors.As(err, &format) || !canLower || opts.SingleStructuredTurn {
 			return partial(), err
 		}
 		// ACP refuses a malformed forced structured_output call before
@@ -1312,6 +1312,9 @@ func GenerateObjectDirect[T any](ctx context.Context, client api.APIClient, opts
 	failure := &StructuredOutputError{
 		Schema:   schemaName,
 		Attempts: []StructuredAttempt{describe(firstLabel, opts, agg, step, problem)},
+	}
+	if opts.SingleStructuredTurn {
+		return partial(), failure
 	}
 
 	// The one re-ask. After a cut it must change what spent the budget —

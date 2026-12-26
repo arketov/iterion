@@ -50,7 +50,7 @@ func requireEmissionCeilingRefuses(t *testing.T, msg *queue.RunMessage) {
 // message is refused at publication, by the emission ceiling, and never
 // reaches the broker: its emission ships with the switch, not with the
 // consumer's window. In a build without the iterion_exact tag the message's
-// own validation refuses v36 too; the tagged build, where it does not, runs
+// own validation refuses v37 too; the tagged build, where it does not, runs
 // TestTheEmissionCeilingAloneRefusesAMessageTheTaggedWindowReads.
 func TestPublishRunEmitsNoVersionAboveSchemaVersion(t *testing.T) {
 	requireEmissionCeilingRefuses(t, exactEmissionMessage())

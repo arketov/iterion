@@ -221,6 +221,15 @@ var ebnfValueProductions = map[[2]string]string{
 	{"judge", "interaction"}:       "interaction_mode",
 	{"judge", "reasoning_effort"}:  "reasoning_effort",
 	{"budget", "on_exceeded"}:      "budget_on_exceeded",
+
+	{"agent", "interaction_context"}:       "interaction_context_mode",
+	{"agent", "on_ask_channel_missing"}:    "ask_channel_mode",
+	{"judge", "interaction_context"}:       "interaction_context_mode",
+	{"judge", "on_ask_channel_missing"}:    "ask_channel_mode",
+	{"human", "interaction_context"}:       "interaction_context_mode",
+	{"human", "on_ask_channel_missing"}:    "ask_channel_mode",
+	{"workflow", "interaction_context"}:    "interaction_context_mode",
+	{"workflow", "on_ask_channel_missing"}: "ask_channel_mode",
 }
 
 var quotedWordRe = regexp.MustCompile(`"([a-z_]+)"`)

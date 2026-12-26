@@ -65,6 +65,8 @@ type liveSpec struct {
 	// e.g. the permission ask-mode gate. The caller then asserts on
 	// res.run.Status == paused_waiting_human.
 	acceptPause bool
+	// executorOpts are further options of the run's executor.
+	executorOpts []liveExecutorOption
 }
 
 // liveResult is the loaded outcome of a runBotLive call.
@@ -127,7 +129,8 @@ func runBotLive(t *testing.T, spec liveSpec) liveResult {
 	}
 
 	logger := prepareLiveRunLog(t, storeDir, runID)
-	executor := newLiveExecutor(t, wf, s, runID, spec.workspaceDir, withLiveLogger(logger))
+	executorOpts := append([]liveExecutorOption{withLiveLogger(logger)}, spec.executorOpts...)
+	executor := newLiveExecutor(t, wf, s, runID, spec.workspaceDir, executorOpts...)
 	if len(spec.vars) > 0 {
 		executor.SetVars(spec.vars)
 	}

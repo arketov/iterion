@@ -95,8 +95,10 @@ MRs.
 > GitLab reply resumes it), but it holds the run open indefinitely, needs a
 > reply→run_id map, and is stateful (1 run = 1 conversation). Stateless
 > reply-as-new-run is more robust for an event-driven, multi-MR system.
-> `interaction: llm_or_human` stays useful for a different thing — the bot
-> deciding to **escalate** to a real human.
+> `interaction: llm_or_human` stays useful for a different thing — an
+> automatic answerer takes the routine questions and **escalates** the rest to
+> a real human, which pauses the run
+> ([what it is good for](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)).
 
 ## A2 — Webhook layer: note events + trigger + loop-guard
 

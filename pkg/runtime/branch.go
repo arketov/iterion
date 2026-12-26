@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
@@ -315,13 +316,27 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			}
 			return result
 		}
-		branchRS.outputs[currentNodeID] = output
-
-		if e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result) {
+		// A replayed answer was booked when it was first given.
+		overBudget := false
+		if !branchRS.replayedAnswer(currentNodeID, output) {
+			overBudget = e.recordBranchUsage(ctx, branchRS, runID, branchID, ledgerKey, currentNodeID, output, &result.costUSD, result)
+		}
+		if !overBudget && parallel.isRetired() {
+			branchRS.outputs[currentNodeID] = output
+			result.err = e.wrapContextErr(context.Canceled)
 			return result
 		}
-		if parallel.isRetired() {
-			result.err = e.wrapContextErr(context.Canceled)
+		// A paid answer leaves its trace even when its cost stops the run. It
+		// is saved before the node's output joins the branch: the cursor the
+		// save writes still has the node to run.
+		journalErr := e.commitAnswer(branchRS, currentNodeID, output, e.saveBranchAnswerCarry(rs, branchRS, result, currentNodeID, parallel))
+		branchRS.outputs[currentNodeID] = output
+		if overBudget {
+			return result
+		}
+		if journalErr != nil {
+			result.err = fmt.Errorf("node %q in branch %s: %w", currentNodeID, branchID, journalErr)
+			e.emitBranchNodeFailed(ctx, runID, branchID, currentNodeID, result.err, result)
 			return result
 		}
 
@@ -344,6 +359,9 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			return result
 		}
 
+		// The node has completed and its successor is chosen: its carried
+		// answers go, and the cursor moves past it.
+		answered := branchRS.dropCarried(currentNodeID)
 		currentNodeID = selected.To
 		if branchRS.modelEffectPending() {
 			if err := e.commitModelBranch(rs, branchRS, result, currentNodeID, parallel); err != nil {
@@ -358,7 +376,7 @@ func (e *Engine) execBranch(ctx context.Context, rs *runState, branchID string, 
 			if result.err != nil {
 				return result
 			}
-		} else if selected.IsBoundedIteration() {
+		} else if selected.IsBoundedIteration() || answered {
 			// A loop/foreach crossing is a restart boundary: persist its private
 			// counters and successor cursor. Linear edges deliberately stay
 			// in-memory; the next gate, iteration boundary, or branch completion
@@ -467,6 +485,7 @@ func newBranchRunState(parent *runState, cp *store.BranchCheckpoint, result *bra
 		local.loopCurrentOutput = copyOutputs(cp.LoopCurrentOutput)
 		restoreLoopBudgetMarks(local, cp.LoopBudgetMarks)
 		restoreLoopBudgetSizes(local, cp.LoopBudgetSizes)
+		local.autoAnswers = slices.Clone(cp.AutoAnswers)
 	}
 	return local
 }
@@ -497,6 +516,7 @@ func branchCheckpointFromState(rs *runState, result *branchResult, currentNodeID
 		LoopCurrentOutput:  copyOutputs(rs.loopCurrentOutput),
 		LoopBudgetMarks:    snapshotLoopBudgetMarks(rs),
 		LoopBudgetSizes:    snapshotLoopBudgetSizes(rs),
+		AutoAnswers:        slices.Clone(rs.autoAnswers),
 		SelectedIncoming:   cloneIncoming(result.selectedIncoming),
 		SettledIncoming:    cloneIncoming(result.settledIncoming),
 		JoinNodeID:         result.joinNodeID,
@@ -701,7 +721,7 @@ func (e *Engine) pauseBranchAtHuman(parent, branchRS *runState, branchID, nodeID
 	if err := e.store.WriteInteraction(parent.ctx, interaction); err != nil {
 		return fmt.Errorf("runtime: write branch interaction: %w", err)
 	}
-	eventData := e.pauseEventData(interactionID, questions, e.humanPauseExtra(nodeID, questions, branchRS))
+	eventData := e.pauseEventData(interactionID, questions, e.humanPauseExtra(nodeID, questions, nil, branchRS))
 	if err := e.emitBranch(parent.ctx, parent.runID, branchID, store.EventHumanInputRequested, nodeID, eventData); err != nil {
 		return err
 	}
@@ -984,6 +1004,9 @@ func (e *Engine) executeNodeForBranch(ctx context.Context, rs *runState, runID, 
 			err = fmt.Errorf("%w (%v)", e.wrapContextErr(ctxErr), err)
 		}
 		result.err = fmt.Errorf("node %q in branch %s: %w", currentNodeID, branchID, err)
+		if refusal, ok := branchQuestion(currentNodeID, branchID, err); ok && ctx.Err() == nil {
+			result.err, err = refusal, refusal
+		}
 		// The delegate stamps what the attempt burned on the result it
 		// returns beside the error, and this is the last frame that can see
 		// it: the branch ends here (nothing retries it in place) and the

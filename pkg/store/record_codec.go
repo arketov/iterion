@@ -21,7 +21,7 @@ const (
 	ExactResumePauseHandoff ExactRecordKind = "resume_pause_handoff"
 )
 
-var exactCheckpointPaths = []string{"Outputs", "LoopPreviousOutput", "LoopCurrentOutput", "Artifacts", "Vars", "InteractionQuestions", "FiredEvents", "Parallel/PendingInteractionQuestions", "Parallel/Branches/*/Outputs", "Parallel/Branches/*/Artifacts", "Parallel/Branches/*/LoopPreviousOutput", "Parallel/Branches/*/LoopCurrentOutput", "Parallel/Branches/*/ResumeAnswers"}
+var exactCheckpointPaths = []string{"Outputs", "LoopPreviousOutput", "LoopCurrentOutput", "Artifacts", "Vars", "InteractionQuestions", "FiredEvents", "Parallel/PendingInteractionQuestions", "Parallel/Branches/*/Outputs", "Parallel/Branches/*/Artifacts", "Parallel/Branches/*/LoopPreviousOutput", "Parallel/Branches/*/LoopCurrentOutput", "Parallel/Branches/*/ResumeAnswers", "AutoAnswers/[]/Answers", "Parallel/Branches/*/AutoAnswers/[]/Answers"}
 var exactRecordPlans = sync.OnceValues(func() (map[ExactRecordKind]recordcodec.Codec, error) {
 	handoffPaths := []string{"InteractionQuestions"}
 	runPaths := []string{"Inputs"}

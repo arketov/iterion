@@ -1075,8 +1075,18 @@ to that same policy:
   node's LLM half (`interaction: llm` / `llm_or_human`) is read as the
   direct generation it is — its `model:` prefix names the provider, no
   backend and no override cell applies, exactly as dispatch spends it — so
-  it narrows, is served or refused like any primary route; a Verified
-  Action's recovery rungs are read the same way, rung 3 as the direct
+  it narrows, is served or refused like any primary route. The answerer of
+  an `agent` or `judge` node's question follows its context level
+  (`interaction_context`, [ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+  at `none` and `digest` it is that same direct generation on
+  `interaction_model` (the node's own model when none is set); at `agent` a
+  route on a backend that runs the answerer (`claw`) is read as the node's
+  own dispatch on that route, with the answerer's model — it spends the
+  credential the route resolves, never a credential of its own — while a
+  route on any other backend (`claude_code` included) is read as the direct
+  generation, and a `human` node's answerer at `agent` stays the direct claw
+  route above. A
+  Verified Action's recovery rungs are read the same way, rung 3 as the direct
   generation it is and rung 4 as the synthetic agent dispatch it runs
   (override cell included, at the `<tool>__recover` id dispatch builds),
   each pinned at its own site (`node#self_repair`, `node#agent_recovery`);
@@ -1459,7 +1469,9 @@ Semantics worth knowing:
     pool-granted run skips the platform tier, pinned-only fills included,
     and the pool's own order does not read the facade policy. Direct
     generations (`interaction_model`, recoveries, the review companion) read
-    the process env, not the run's credentials. pi's `openai-codex`
+    the process env, not the run's credentials — except an answerer at
+    `interaction_context: agent` on a `claw` route, which is a dispatch on its
+    asking node's route and spends what that route resolves. pi's `openai-codex`
     provider is not an iterion provider id: its routes widen the
     resolution, and their spend of the ChatGPT forfait is booked on
     nobody. A claw `anthropic/…` node run in process spends the Claude

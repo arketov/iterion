@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1013,6 +1014,16 @@ func applyRewind(cp *store.Checkpoint, wf *ir.Workflow, nodeID string, dropped, 
 		// the streak of identical failures its old command left.
 		delete(cp.NodeAttempts, id)
 		delete(cp.NodeFailureStreaks, id)
+	}
+	// The carried auto-answers of a replayed node go with it: the replayed
+	// question is the answerer's to answer again. Over `invalidated`, since a
+	// node holding a carry is one that has not completed and so has no output.
+	// (Branch carries go with cp.Parallel below.)
+	cp.AutoAnswers = slices.DeleteFunc(cp.AutoAnswers, func(a store.AutoAnswer) bool {
+		return invalidatedNodes[a.NodeID]
+	})
+	if len(cp.AutoAnswers) == 0 {
+		cp.AutoAnswers = nil
 	}
 	// Any pending interaction belonged to the node the run was parked
 	// on, which is at or downstream of the pivot. Carrying it over would

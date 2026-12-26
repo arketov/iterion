@@ -13,7 +13,7 @@ Notified events (v1):
 
 | Event | Notification |
 |---|---|
-| `human_input_requested` (run paused on a human form) | "Input needed: *run name*" + the paused node's id |
+| `human_input_requested` (run paused on a human form, or on a question an automatic answerer handed to a human) | "Input needed: *run name*" + the paused node's id |
 | `run_finished` | "Run finished: *run name*" |
 | `run_failed` (incl. `failed_resumable`) | "Run failed: *run name*" (+ failing node) |
 | `run_cancelled` | "Run cancelled: *run name*" |
@@ -21,6 +21,12 @@ Notified events (v1):
 
 An **operator soft-pause** (`paused_operator`, no pending interaction)
 deliberately does not notify — the operator initiated it.
+
+A question an automatic answerer (`interaction: llm_or_human`) hands to a human
+is an ordinary human pause and notifies the same way. The push names the node
+and carries no answerer detail (reason, model, cost): those are in the run's
+`human_input_requested` event and console line, and an auto-answered question,
+which pauses nothing, sends no push.
 
 A run parked on a provider usage window is **not** a failure, and its episode
 is not a transition. It arrives as `run_failed` (that is the status the engine

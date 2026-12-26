@@ -95,10 +95,12 @@ erDiagram
         object _id PK "{run_id, interaction_id}"
         string run_id FK "runs._id"
         string interaction_id
-        string kind "blocking (empty) | async | await | recovery"
+        string kind "blocking (empty) | async | await | recovery | auto_answer"
         map questions
         object turns "an ARRAY of turns"
         datetime answered_at
+        string question_key "auto_answer and answerer-escalated pause records only"
+        string answered_by "llm | human; answerer records only"
         string tenant_id FK "team id"
     }
     user_messages {
@@ -171,7 +173,7 @@ erDiagram
 - `run_data_v1_user_messages` is the staged incarnation inbox; protocol-one admission remains closed. Its namespace also participates in reads, CAS and cleanup. Rows can outlive a published header, so the organization sweep removes all births by tenant, including orphan rows.
 - The five staged `run_data_v1_events`, `run_data_v1_logs`, `run_data_v1_plans`, `run_data_v1_notes` and `run_data_v1_seq` collections isolate stream data and counters by incarnation. Admission remains closed. Their logical relationships are optional because rows can outlive the parent header; tenant cleanup covers orphan births. Notes and counters have no TTL.
 - A gap in `seq` is normal.
-- `interactions` is the durable question/answer record and `runs.checkpoint.interaction_id` is only a pointer to the pending one.
+- `interactions` is the durable question/answer record and `runs.checkpoint.interaction_id` is only a pointer to the pending one. An `auto_answer` record is written already answered and masked, and no checkpoint points to it; what a node still in flight needs to resume with the same answers is embedded, unmasked, in `runs.checkpoint.auto_answers` (and in its parallel branch entry).
 - `dev` is a tenant *value*, not a team. A server started with `DisableAuth` stamps the store ctx under the id `dev` for both tenant and owner, so every row written in that ctx — for example `events` — carries `tenant_id: dev`.
 
 ## Block 2 — the run tree and the run's identity edges

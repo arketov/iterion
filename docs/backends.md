@@ -476,7 +476,8 @@ The citations, per cell that is not self-evident from the table:
   gate-enforcing table (`pkg/dsl/ir/validate_fallbacks.go`). ask_user
   has no wiring at all — the async pair is refused (C267), the sync
   form warned (C271): only the interaction protocol's prompt text
-  reaches the model, so the node never pauses.
+  reaches the model, so the node pauses only when the model's answer itself
+  carries `_needs_interaction`.
 - **pi.** Everything is wired through the embedded extension — gate,
   ask_user, MCP servers, session fork, provider-computed cost — and all
   of it on the **rpc transport only**; under `ITERION_PI_MODE=print` a
@@ -495,8 +496,9 @@ The citations, per cell that is not self-evident from the table:
   never saw) is refused with the **typed** capability refusal
   (`CAPABILITY_UNSUPPORTED`), never run ungated and never retried. `ask_user` is
   `refused (C267)` for the async pair and `warned (C271)` for the
-  synchronous one (the tool list never reaches the CLI, so the node
-  never pauses — the interaction protocol is prompt text only). Sandbox is `unwired (no image)`:
+  synchronous one (the tool list never reaches the CLI and the interaction
+  protocol is prompt text only, so the node pauses only when the model's
+  answer itself carries `_needs_interaction`). Sandbox is `unwired (no image)`:
   no published image ships an opencode binary, so a sandboxed run on a
   published image is refused at start — the refusal names the image, the
   `opencode` executable and both exits (`sandbox: none`, or an image of the
@@ -533,7 +535,13 @@ The citations, per cell that is not self-evident from the table:
   `delegate_*`-at-$0 risk) and sandbox are wired at best and unproven:
   unknown. ask_user is prompt-fallback only — no tool ever reaches the
   CLI — so the async pair is refused (C267) and the sync form warned
-  (C271): the node runs to completion without ever pausing.
+  (C271): the node pauses only when the model's answer itself carries
+  `_needs_interaction`. On these two, as on `codex` and
+  `opencode`, a node under `llm` or `llm_or_human` is also checked at run
+  time: it records `ask_channel_unavailable`, and fails before the CLI
+  starts when its prompt names `ask_user`, unless
+  `on_ask_channel_missing: warn`
+  ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
 - **`{{outputs.*}}` / `{{run.*}}`.** The resolver is engine-side — the
   executor substitutes templates before any backend sees the prompt
   (`pkg/backend/model/executor_template.go`), one resolver for seven
@@ -3218,6 +3226,26 @@ narrowing the child, and the resolution reported in the tool result, while a
 `tools: []` agent reads nothing. Last verdict: see the ledger
 (`e2e/testdata/live/ledger.json`).
 
+#### The answerer on a `claude_code` node
+
+For a node with `interaction: llm` or `llm_or_human`
+([human in the loop](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)):
+
+- **No `agent` answerer.** `interaction_context: agent` is lowered to
+  `digest` without tools, with `interaction_context_degraded`, reason
+  `backend_unsupported`. Route the node to `claw` for an answerer that reads
+  the code.
+- **`digest` has no history.** Nothing reads a `claude_code` session for the
+  answerer: it gets the node's task and the questions, and the answer is
+  marked `history_unavailable`.
+- **The answerer is a direct model call** at every level, so its model needs a
+  provider prefix.
+- **The `ask_user` channel can be missing**: outside a sandbox when no
+  `iterion` binary is found (`no_iterion_binary`), inside one without the
+  ask-user endpoint or run token (`sandbox_endpoint_missing`). The node then
+  records `ask_channel_unavailable` and, when its prompt names `ask_user`,
+  fails with `CAPABILITY_UNSUPPORTED` unless `on_ask_channel_missing: warn`.
+
 ### `codex`
 
 > 🧱 **Legacy bridge.** `codex` is deprecated: it retires in the v8 pruning
@@ -3461,6 +3489,24 @@ One thing it does **not** let through: `tools:` is the single node field
 iterion never expands — `model:`, `backend:`, `command:` and `timeout:`
 all go through `${VAR}` substitution, this one reaches the registry
 verbatim. A `${VAR}` entry can therefore only fail, and C135 says so.
+
+#### The answerer at `interaction_context: agent`
+
+`claw` is the one backend whose answerer reads the working copy
+([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context)):
+
+- It holds `read_file`, `grep` and `glob`; there is no listing tool, `glob`
+  does that. On an `agent` or `judge` node they are narrowed to the node's
+  `tools:` list, so such a node with no `tools:` list gets an answerer with no
+  tools. A `human` node declares no list and has no conversation: its
+  answerer gets the digest and all three tools.
+- Its history is the asking node's conversation as it stood at the question,
+  read without being changed — not the `session: persist` envelope. A
+  question that carries no readable conversation (the JSON fallback
+  protocol, a snapshot that did not cross a sandbox) is lowered with
+  `no_transcript`.
+- It runs where the node runs, on the node's route and credential, under the
+  node's permission rules.
 
 ### xAI Grok (`model: "xai/…"`)
 

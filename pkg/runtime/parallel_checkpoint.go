@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -455,6 +456,7 @@ func cloneRunStateForBranch(parent *runState) *runState {
 		artifactVersions:            parent.artifactVersions,
 		nodeSessions:                cloneNodeSessions(parent.nodeSessions),
 		sessionLedger:               parent.sessionLedger,
+		askChannel:                  parent.askChannel,
 		pauseSessionRef:             parent.pauseSessionRef,
 		lastGraceNode:               parent.lastGraceNode,
 		lastGraceDim:                parent.lastGraceDim,
@@ -926,6 +928,7 @@ func cloneBranchCheckpoint(src *store.BranchCheckpoint) *store.BranchCheckpoint 
 		LoopCurrentOutput:  copyOutputs(src.LoopCurrentOutput),
 		LoopBudgetMarks:    cloneNestedFloatMap(src.LoopBudgetMarks),
 		LoopBudgetSizes:    cloneMap(src.LoopBudgetSizes),
+		AutoAnswers:        slices.Clone(src.AutoAnswers),
 		SelectedIncoming:   cloneIncoming(src.SelectedIncoming),
 		SettledIncoming:    cloneIncoming(src.SettledIncoming),
 		JoinNodeID:         src.JoinNodeID,

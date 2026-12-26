@@ -1,11 +1,14 @@
 package model
 
 import (
+	"strings"
+
 	"github.com/arketov/iterion/pkg/dsl/ir"
 )
 
 // humanLLMModelOf returns the model a human node's LLM half spends — the
-// DIRECT generation executeHumanLLMWithSpend resolves from node.Model
+// DIRECT generation executeHumanLLMWithSpend resolves from node.Model, or
+// from interaction_model where the node writes no model
 // (resolveRoutingField, then the registry: no backend, no `default_backend`,
 // no override cell) — and false for a human node that only ever pauses.
 // The publisher's walk reads the kind through it (#2691): a node-kind switch
@@ -16,6 +19,9 @@ func humanLLMModelOf(n ir.Node) (string, bool) {
 	h, ok := n.(*ir.HumanNode)
 	if !ok || !ir.NodeUsesLLM(h) {
 		return "", false
+	}
+	if strings.TrimSpace(h.Model) == "" {
+		return h.InteractionModel, true
 	}
 	return h.Model, true
 }

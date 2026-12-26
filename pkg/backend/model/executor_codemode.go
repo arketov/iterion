@@ -52,6 +52,9 @@ func (e *ClawExecutor) codemodePolicy(f backendFields, backendName string) (ir.C
 	// ir.TestOnImpliesDeclared pins the invariant both rely on. The run rung
 	// is nearest: an operator's launch choice decides before anything the
 	// source wrote, in both directions.
+	if f.codemodeWithheld {
+		return ir.CodemodePolicy{}, nil, nil, nil
+	}
 	policy := ir.ResolveCodemode(e.codemodeOverride, f.codemode, e.wfCodemode)
 	if !policy.On {
 		return policy, nil, nil, nil

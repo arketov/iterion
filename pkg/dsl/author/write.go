@@ -370,6 +370,26 @@ func (p *props) bool(name string, v bool) {
 	}
 }
 
+// answerer records the answerer's controls a declaration wrote. Presence
+// decides, not emptiness: a written zero is a value (it lifts a ceiling).
+func (p *props) answerer(c ast.AnswererControls) {
+	if c.InteractionContext != nil {
+		p.set("interaction_context", str(c.InteractionContext.String()))
+	}
+	if c.InteractionMaxDepth != nil {
+		p.set("interaction_max_depth", intNode(int64(*c.InteractionMaxDepth)))
+	}
+	if c.InteractionMaxCostUSD != nil {
+		p.set("interaction_max_cost_usd", numberNode(*c.InteractionMaxCostUSD))
+	}
+	if c.InteractionTimeout != nil {
+		p.set("interaction_timeout", str(*c.InteractionTimeout))
+	}
+	if c.OnAskChannelMissing != nil {
+		p.set("on_ask_channel_missing", str(c.OnAskChannelMissing.String()))
+	}
+}
+
 func (p *props) node() *yaml.Node {
 	m := newMap()
 	m.n.Content = append(m.n.Content, p.lead.n.Content...)
@@ -1077,6 +1097,7 @@ func (w *writer) llm(kind, name string, d *ast.LLMDecl) *yaml.Node {
 	}
 	p.str("interaction_prompt", d.InteractionPrompt)
 	p.str("interaction_model", d.InteractionModel)
+	p.answerer(d.AnswererControls)
 	if d.Await != ast.AwaitNone {
 		p.set("await", str(d.Await.String()))
 	}
@@ -1329,6 +1350,7 @@ func (w *writer) human(d *ast.HumanDecl) *yaml.Node {
 	}
 	p.str("interaction_prompt", d.InteractionPrompt)
 	p.str("interaction_model", d.InteractionModel)
+	p.answerer(d.AnswererControls)
 	p.int("min_answers", d.MinAnswers)
 	if d.Await != ast.AwaitNone {
 		p.set("await", str(d.Await.String()))
@@ -1515,6 +1537,7 @@ func (w *writer) workflow(wf *ast.WorkflowDecl) *yaml.Node {
 	if wf.Interaction != nil {
 		p.set("interaction", str(wf.Interaction.String()))
 	}
+	p.answerer(wf.AnswererControls)
 	p.trail.set("edges", w.edges(wf.Edges))
 	return p.node()
 }

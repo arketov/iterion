@@ -156,6 +156,7 @@ type IOTask struct {
 	SessionFingerprint     string            `json:"session_fingerprint,omitempty"`
 	ProviderHint           string            `json:"provider_hint,omitempty"`
 	InteractionEnabled     bool              `json:"interaction_enabled,omitempty"`
+	SchemaFinalPass        bool              `json:"schema_final_pass,omitempty"`
 	ResumeConversation     json.RawMessage   `json:"resume_conversation,omitempty"`
 	ResumePendingToolUseID string            `json:"resume_pending_tool_use_id,omitempty"`
 	ResumeAnswer           string            `json:"resume_answer,omitempty"`
@@ -492,6 +493,7 @@ func ToIOTask(t Task) IOTask {
 		SessionFingerprint:     t.SessionFingerprint,
 		ProviderHint:           t.ProviderHint,
 		InteractionEnabled:     t.InteractionEnabled,
+		SchemaFinalPass:        t.SchemaFinalPass,
 		ResumeConversation:     t.ResumeConversation,
 		ResumePendingToolUseID: t.ResumePendingToolUseID,
 		ResumeAnswer:           t.ResumeAnswer,
@@ -567,6 +569,7 @@ func FromIOTask(t IOTask) Task {
 		SessionFingerprint:     t.SessionFingerprint,
 		ProviderHint:           t.ProviderHint,
 		InteractionEnabled:     t.InteractionEnabled,
+		SchemaFinalPass:        t.SchemaFinalPass,
 		ResumeConversation:     t.ResumeConversation,
 		ResumePendingToolUseID: t.ResumePendingToolUseID,
 		ResumeAnswer:           t.ResumeAnswer,

@@ -366,6 +366,9 @@ type ClawExecutor struct {
 	// hold a node id and no task — Compact on the recovery path — can
 	// resolve the node's session key.
 	wfNodes map[string]ir.Node
+	// workflow is the compiled workflow, read-only, for the rules that need
+	// its defaults beside a node's own values (ir.Workflow.AnswererSettings).
+	workflow *ir.Workflow
 
 	// boardRegister mints a per-node board MCP run token for the given
 	// capabilities and owning ticket (returns the token registered with
@@ -435,6 +438,10 @@ type ClawExecutor struct {
 	// for node_finished output redaction, (b) materialise ${secret.X}
 	// placeholders at tool/shell exec (Layer 1). Nil disables it.
 	secretGuard *secretguard.Guard
+
+	// answererModelWindow is the input window of an answerer's model
+	// (WithAnswererModelWindow); nil reads the model catalogs.
+	answererModelWindow func(modelSpec string) int
 
 	// extraClosers are auxiliary resources opened during executor
 	// construction (e.g. the native board store, whose fsnotify watcher runs
@@ -1200,6 +1207,7 @@ func NewClawExecutor(registry *Registry, wf *ir.Workflow, opts ...ClawExecutorOp
 		schemas:            wf.Schemas,
 		wfShapes:           WorkflowShapes(wf),
 		wfNodes:            wf.Nodes,
+		workflow:           wf,
 		cursors:            wf.Cursors,
 		imageAttachs:       imageAttachmentNames(wf),
 		defaultBackend:     wf.DefaultBackend,

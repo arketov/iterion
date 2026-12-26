@@ -29,7 +29,7 @@ for the dated super-admin API, existing-run resume exemption and local
 - **Explicit compatibility window.** A consumer accepts only
   `[MinSchemaVersion, MaxSchemaVersion]` and rejects anything outside it in
   both directions. `MaxSchemaVersion` is `SchemaVersion` in every release
-  build; only an `iterion_exact` build reads one version further (see v36
+  build; only an `iterion_exact` build reads one version further (see v37
   below). The current v32 consumer accepts v27 through v32: a v27
   message predates the wire-carried `bot_source_tier`, and the run document
   its publisher persisted already carries the stamp — the runner re-reads the
@@ -562,19 +562,33 @@ per-gateway bound moves to `enforce` requires every runner upgraded and the
 counted before its first scrape included (a relabel change, or an outage
 longer than 24 h, counts a series' lifetime value once).
 
-## v36: an Exact run's message, read under `iterion_exact`, never emitted
+## v36: the answerer's controls in the compiled IR
 
-**What it is.** `queue.ExactSchemaVersion` (ADR-181 D8, P11a). A v36 message
+**What rose.** `interaction_context`, `interaction_max_depth`,
+`interaction_max_cost_usd`, `interaction_timeout` and
+`on_ask_channel_missing`, on agent, judge and human nodes and on the
+workflow, ride the compiled AST. No `RunMessage` field is added.
+
+**Why a bump.** A v35 runner would drop them and run the node as if the
+author had written none. `MinSchemaVersion` stays **27**.
+
+**Order: runner-first.** Upgrade the runners before the server. The rollout
+and rollback steps are in
+[the checklist below](#checklist-v35--v36-answerer-fields-in-the-compiled-ir).
+
+## v37: an Exact run's message, read under `iterion_exact`, never emitted
+
+**What it is.** `queue.ExactSchemaVersion` (ADR-181 D8, P11a). A v37 message
 names the data header of its run in `run_data`: its value format, its data
 protocol and its birth (`birth_id`). It carries `vars`, `resume.answers` and
 `resume.host_inputs` as exact-value frames (`iterion.exact-values/1`), so
 their numbers keep the lexemes they were written with (`9007199254740993`,
 `1.10`). Every other field is ordinary JSON: the identity envelope a
-rejecting consumer parks a message by reads from a v36 payload as from any
+rejecting consumer parks a message by reads from a v37 payload as from any
 other.
 
 **Who reads it.** A consumer reads `[MinSchemaVersion, MaxSchemaVersion]`.
-In a release build `MaxSchemaVersion` is `SchemaVersion`: a v36 message is
+In a release build `MaxSchemaVersion` is `SchemaVersion`: a v37 message is
 the ordinary mismatch described above, refused before any of its fields is
 read, re-offered with a delayed Nak, parked verbatim on the DLQ on its final
 delivery, its run `failed_resumable` with `DLQ_PARKED`. It is never decoded.
@@ -583,50 +597,52 @@ compiles (`task test:exact`), sets `MaxSchemaVersion` to `ExactSchemaVersion`
 and reads it (`queue.DecodeRunMessage`). Such a consumer treats as malformed,
 and Terms like any payload no consumer can decode:
 
-- a v36 message without `run_data`;
-- a v36 header that does not state its value format, `format` 1 or 2 (an
+- a v37 message without `run_data`;
+- a v37 header that does not state its value format, `format` 1 or 2 (an
   empty `run_data`, a header without `format`, a `format` of 0): the zero the
   store reads as a legacy run's absent header would deliver an Exact run's
   numbers rounded to float64;
-- a v36 header the store cannot bind (an incarnation without a birth, an
+- a v37 header the store cannot bind (an incarnation without a birth, an
   unknown format or protocol);
-- a v36 payload that is not an exact-value frame;
-- a message below v36 that carries `run_data`.
+- a v37 payload that is not an exact-value frame;
+- a message below v37 that carries `run_data`.
 
-A v36 message whose header names the legacy value format delivers its
+A v37 message whose header names the legacy value format delivers its
 payload values in the class encoding/json gives them, the values every older
 version delivers: a legacy run executes what it always did.
 
-**The binding.** A runner binds each delivery of a v36 message to the
+**The binding.** A runner binds each delivery of a v37 message to the
 birth its header names before the pickup observes the run
 (`deliveryRunContext`, from `processOne`): the pickup compares its
 observation with that birth and never replaces it. A redelivery keeps the
 birth, and a run born again under the same ID between two deliveries is
 dropped as `incarnation_changed`, acknowledged, never served. A message
-below v36 names no birth: each of its deliveries observes the ID afresh.
+below v37 names no birth: each of its deliveries observes the ID afresh.
 
 **Who emits it.** Nobody. Every producer emits `SchemaVersion`, and
 `PublishRun` refuses a message above it. The emission ships with the switch
 (ADR-181 P11b, inside P17), with the reseed that raises the minimum to the
 maximum (L6-04), and its rollout entry goes with it. Two preconditions
-block it, each a reader or a measure of the v35 wire:
+block it, each a reader or a measure of the emitted wire:
 
 - The DLQ replay's admission (`pkg/server/queue_sweeper.go`) decodes a
-  parked payload with encoding/json, which refuses a frame: a parked v36
+  parked payload with encoding/json, which refuses a frame: a parked v37
   message cannot be replayed until it moves to `queue.DecodeRunMessage`.
 - The publisher's payload-size gates (`offloadOversizedIR`,
   `offloadBundleSnapshot`, `pkg/server/cloudpublisher`) measure
-  `json.Marshal` of the message, while a v36 body is several times larger
+  `json.Marshal` of the message, while a v37 body is several times larger
   for the same values (an exact-value frame names each value's kind): a
   message they judge to fit could exceed NATS `max_payload` at `PublishRun`.
-  They measure `queue.EncodeRunMessage` before v36 is emitted.
+  They measure `queue.EncodeRunMessage` before v37 is emitted.
 
 The DLQ admin view (`redactDLQPayload`, `pkg/server/queue_sweeper.go`) masks the forge publish
 grant in a parked message's `vars` and withholds a payload whose `vars` is
-not a JSON object, a v36 frame included: an admin reads the parked
+not a JSON object, a v37 frame included: an admin reads the parked
 message's metadata, never a grant it cannot mask.
 
-**Order.** None in v7: no release build reads or emits v36.
+**Order.** None in v7: no release build reads or emits v37. The number is
+the one above the emitted version: it moved from 36 to 37 when the
+answerer's controls took 36.
 
 ## Rollout procedure for a schema bump vN → vN+1
 
@@ -827,6 +843,46 @@ ones alike. That parks the whole queue, not one feature.
       the message was published — that turns a resumable run into a
       permanently failed one, which is why the packages are content-addressed
       rather than fetched-by-slug-and-version.
+
+## Checklist: v35 → v36 (answerer fields in the compiled IR)
+
+The bump carries five author-declared controls of the `llm` /
+`llm_or_human` answerer ([ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)):
+`interaction_context`, `interaction_max_depth`, `interaction_max_cost_usd`,
+`interaction_timeout` and `on_ask_channel_missing`, on nodes and on the
+workflow. No `RunMessage` field is added: the values ride the compiled AST in
+`ir_compiled` (or the `IRRef` blob), the same carrier as `env_expansion:` (v26)
+and `codemode:` (v31).
+
+**Why a bump.** The IR decoder is a plain `json.Unmarshal` with no
+`DisallowUnknownFields`, so a runner that predates the fields DROPS them and
+runs the node as if the author had written none: an answerer with less context
+than declared, ceilings that never apply, an `ask_user` refusal that never
+fires. The run still succeeds while doing less than its launch was configured
+to do — the shape the additive-field rule above exists for.
+
+The fields entered the wire at v36, in the same change that made the compiler
+accept them: no build accepts them while it still publishes the old version.
+
+- [ ] `MinSchemaVersion` stays unchanged: a new runner keeps consuming every
+      message the outgoing server publishes.
+- [ ] **Runners first, then the server.** The minimum is unchanged, so the
+      runner-first precondition above holds and nothing is rejected in either
+      direction. A server-first roll stays possible under the general rules
+      above, but then every message of the new server — not only the bots that
+      declare the fields — parks on old runners, and Path A or Path B applies.
+- [ ] Publish no bot that declares the fields until every server and runner
+      replica is new. A pre-bump runner would drop them; a pre-bump server
+      rejects the `.bot` (unknown property) before anything is queued.
+- [ ] A rollback re-publishes the previous version, which the new runners
+      still accept: roll the server back first, then the runners. A run of a
+      bot that declares the fields cannot be resumed by the previous version
+      (unknown property at compile time) until the author removes them or the
+      feature returns; a run paused by an answerer escalation stays resumable.
+- [ ] Nothing else crosses the wire: the carried auto-answers live in the run's
+      checkpoint, not in the message. An older replica that rewrites the
+      checkpoint drops them, and a resume asks the answerer again, billed
+      again.
 
 ## If something went wrong
 

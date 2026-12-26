@@ -233,7 +233,10 @@ iterion inspect --run-id RUN --exec exec:main:analyze:0
 Run-level mode takes `--events` and `--full` (show all details). Node
 selection supports `--branch`, `--iteration` (`-1` latest), `--section
 summary|events|trace|tools|artifacts|interactions|log|all`, and
-`--log-tail`.
+`--log-tail`. The `interactions` section and `--full` list each question
+record, including the answerer fields of auto-answered and escalated
+questions (answered by, model, cost, context level, hand-off reason; see
+[persisted formats](persisted-formats.md#interactions)).
 
 ### `iterion report`
 

@@ -180,7 +180,12 @@ They share the exact property surface (a tool-ref list accepts dotted refs and a
 | `images` | string list | Image paths sent with the prompt |
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | How the node asks the operator (ADR-081); human_or_host lets the host application answer in the operator's place, whichever comes first (docs/assistant-dock.md, C212) |
 | `interaction_prompt` | ident | Prompt the llm interaction mode answers with in the operator's place |
-| `interaction_model` | string | Model the llm interaction mode uses; a {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_model` | string | Model the llm interaction mode answers with, unset the node's own model (after the override cascade); on a human node `model` comes first and this one applies where `model` is unset. A {{vars.x}} reference resolves (vars only), then ${VAR:-default} |
+| `interaction_context` | one of `none`, `digest`, `agent` | Context the llm / llm_or_human answerer gets: none (the questions and the system prompt, the default), digest (plus the node's task and the tail of its history) or agent (plus read-only tools and a fork of the node's session); the node's value overrides the workflow's |
+| `interaction_max_depth` | int | Ceiling on the chain of consecutive auto-answers of one node execution: N admits N+1 in a row (default 5, the former constant, so six; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_max_cost_usd` | number | Ceiling in USD on the spend of one answer at interaction_context: agent (default 0.50; 0 lifts the ceiling); the node's value overrides the workflow's |
+| `interaction_timeout` | string | Ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration such as "180s" (the default; "0" lifts the ceiling); the node's value overrides the workflow's |
+| `on_ask_channel_missing` | one of `fail`, `warn` | What an agent or judge on interaction llm / llm_or_human does when its native ask_user channel is unavailable and its own text names ask_user: fail (the default) ends the node with a typed error before the CLI starts, warn lets it run; the node's value overrides the workflow's |
 | `await` | one of `wait_all`, `best_effort` | Convergence rule when several incoming branches reach the node |
 | `compress` | ident — `on`, `ultra`, `off` | Command-output compression: on, ultra or off (C102) |
 | `auto_memory` | ident — `on`, `off` | The backend's own auto-memory: on or off (C131/C132) |
@@ -248,7 +253,7 @@ router_mode = "fan_out_all" | "fan_out_each" | "condition"
 human = "human" IDENT ":" INDENT { human_property } DEDENT ;
 ```
 
-Accepted properties are `description: STRING`, `input/output/publish: IDENT`, `artifact_labels: tool_ref_list`, `instructions/system/interaction_prompt: IDENT`, `interaction: interaction_mode`, `interaction_model/model/review_url: STRING`, `min_answers/max_turns: INT`, `await: await_mode`, and the string-or-identifier review fields `posture`, `merge_strategy`, and `merge_into`.
+Accepted properties are `description: STRING`, `input/output/publish: IDENT`, `artifact_labels: tool_ref_list`, `instructions/system/interaction_prompt: IDENT`, `interaction: interaction_mode`, `interaction_context: interaction_context_mode`, `on_ask_channel_missing: ask_channel_mode`, `interaction_model/interaction_timeout/model/review_url: STRING`, `min_answers/max_turns/interaction_max_depth: INT`, `interaction_max_cost_usd: NUMBER`, `await: await_mode`, and the string-or-identifier review fields `posture`, `merge_strategy`, and `merge_into`.
 
 ## Tool and compute nodes
 
@@ -373,6 +378,11 @@ Workflow members — the properties below and the edges (`src -> dst …`) — m
 | `capabilities` | tool list | Run-wide board capabilities; a node's own `capabilities:` replaces them — `capabilities: []` on the node holds none |
 | `skills` | skill list | Run-wide skill-library skills |
 | `interaction` | one of `none`, `human`, `llm`, `llm_or_human`, `review`, `async`, `human_or_host` | Default interaction mode for the run's nodes that set none |
+| `interaction_context` | one of `none`, `digest`, `agent` | Default interaction_context for the run's nodes that do not set one |
+| `interaction_max_depth` | int | Default ceiling on the chain of auto-answers for the run's nodes that do not set one: N admits N+1 in a row (0 lifts the ceiling) |
+| `interaction_max_cost_usd` | number | Default ceiling in USD on one answer at interaction_context: agent for the run's nodes that do not set one (0 lifts the ceiling) |
+| `interaction_timeout` | string | Default ceiling on the duration of one answer at interaction_context: agent, a quoted Go duration, for the run's nodes that do not set one ("0" lifts the ceiling) |
+| `on_ask_channel_missing` | one of `fail`, `warn` | Default for the run's agent and judge nodes that do not set one: fail ends the node with a typed error when ask_user is unavailable and its text names it, warn lets it run |
 <!-- dsl-spec:end -->
 
 Budget fields are `max_parallel_branches: INT`, `max_duration: STRING`, `max_cost_usd: NUMBER`, `max_tokens: INT`, `warn_tokens: INT` (advisory-only — crossing it emits a `budget_warning`), and `max_iterations: INT`.

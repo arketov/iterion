@@ -1,0 +1,59 @@
+{
+  "requests": [
+    {
+      "model": "test-model",
+      "request": {
+        "max_tokens": 8192,
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "{\"_a__which_db_\":\"which db?\"}",
+                "type": "text"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "test-model",
+        "stream": false,
+        "system": "Answer this: which db?",
+        "thinking": {
+          "type": "off"
+        },
+        "tool_choice": {
+          "name": "structured_output",
+          "type": "tool"
+        },
+        "tools": [
+          {
+            "cache_control": {
+              "type": "ephemeral"
+            },
+            "description": "Return the structured output matching the required schema.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "_a__which_db_": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_a__which_db_"
+              ],
+              "type": "object"
+            },
+            "name": "structured_output"
+          }
+        ]
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "node_id": "worker_interaction",
+      "system": "Answer this: which db?",
+      "user": "{\"_a__which_db_\":\"which db?\"}"
+    }
+  ]
+}

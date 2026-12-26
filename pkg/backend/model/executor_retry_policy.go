@@ -195,6 +195,14 @@ type ErrNeedsInteraction struct {
 	Questions map[string]any // question_key → question text
 	SessionID string         // delegate session ID for re-invocation
 	Backend   string         // delegate backend name (empty for claw direct)
+	// Model is the model the asking call ran with, after the override cascade
+	// and the fallback chain: the answerer's model when the node writes no
+	// interaction_model.
+	Model string
+	// Task is the asking call's declared prompts as it received them, for the
+	// answerer of an llm / llm_or_human interaction. It serves the answer of
+	// this process only: never checkpointed, journalled or logged.
+	Task NodeTask `json:"-"`
 
 	// SessionFingerprint is the provider fingerprint that produced
 	// SessionID — the same value a successful output carries as

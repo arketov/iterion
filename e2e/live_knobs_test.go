@@ -276,13 +276,14 @@ func liveSubagentDefault(t *testing.T, pinned string) string {
 }
 
 // liveExecutorOption configures newLiveExecutor for callers that need
-// to override defaults (currently: the logger, used by `_Real` tests
-// that tee to <storeDir>/runs/<runID>/run.log so the desktop app's
-// cross-store log pane shows live test output).
+// to override defaults: the logger, used by `_Real` tests that tee to
+// <storeDir>/runs/<runID>/run.log so the desktop app's cross-store log pane
+// shows live test output, and the ask_user auto-answer.
 type liveExecutorOption func(*liveExecutorConfig)
 
 type liveExecutorConfig struct {
-	logger *iterlog.Logger
+	logger        *iterlog.Logger
+	askUserPauses bool
 }
 
 // withLiveLogger overrides the default stderr-only logger. Pass a
@@ -290,6 +291,13 @@ type liveExecutorConfig struct {
 // hooks + backend output land in run.log alongside stderr.
 func withLiveLogger(l *iterlog.Logger) liveExecutorOption {
 	return func(c *liveExecutorConfig) { c.logger = l }
+}
+
+// withLiveAskUserPause leaves ask_user on its default handler: the call raises
+// delegate.ErrAskUser and the node's interaction answers it, as in a run. For a
+// target whose subject is that answer.
+func withLiveAskUserPause() liveExecutorOption {
+	return func(c *liveExecutorConfig) { c.askUserPauses = true }
 }
 
 // newLiveExecutor creates a ClawExecutor with all standard backends registered
@@ -335,12 +343,17 @@ func newLiveExecutor(t *testing.T, wf *ir.Workflow, s store.RunStore, runID, wor
 	// delegate.ErrAskUser → runtime pause; in a headless test that
 	// hangs indefinitely. The claude_code backend ships its own
 	// ask_user via the CLI; only claw needs explicit wiring here.
-	if err := tool.RegisterAskUser(toolReg, func(_ context.Context, q clawtools.Question) (clawtools.Answer, error) {
-		t.Logf("ask_user auto-answered: %s", q.Prompt)
-		return clawtools.Answer{
-			FreeText: "Auto-answer (live e2e test, no human available). Use your best judgment based on the available context, prioritise correctness over speed, and continue.",
-		}, nil
-	}); err != nil {
+	// withLiveAskUserPause keeps the default handler.
+	var askUser tool.AskUserHandler
+	if !cfg.askUserPauses {
+		askUser = func(_ context.Context, q clawtools.Question) (clawtools.Answer, error) {
+			t.Logf("ask_user auto-answered: %s", q.Prompt)
+			return clawtools.Answer{
+				FreeText: "Auto-answer (live e2e test, no human available). Use your best judgment based on the available context, prioritise correctness over speed, and continue.",
+			}, nil
+		}
+	}
+	if err := tool.RegisterAskUser(toolReg, askUser); err != nil {
 		t.Fatalf("RegisterAskUser: %v", err)
 	}
 
