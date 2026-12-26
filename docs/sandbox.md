@@ -2548,6 +2548,13 @@ carries). The crossing's words stay as the detail of the error.
   tool_result envelope; the runner-side proxy rebuilds a typed
   *ErrAskUser so the LLM loop's existing pause/resume path triggers
   identically inside and outside the sandbox.
+- ✅ **The answerer at `interaction_context: agent`**
+  ([human in the loop](human-in-the-loop.md#what-the-answerer-knows-interaction_context))
+  runs in the asking node's container and reads the same working copy. The
+  node's conversation reaches it over the same channel as the slot history;
+  a conversation that does not cross leaves the question without one
+  (`no_transcript`). No approval channel is declared for it, so a
+  permission rule that would ask refuses the call.
 - ✅ **Compaction-retry across the IPC** now works (V2-4). The
   runner ships a [model.SessionCaptureSink] that emits
   `session_capture` envelopes after every save into its local
@@ -2749,6 +2756,17 @@ is started by the CLI itself, from the config iterion hands it on
 sandboxed node. That config is logged redacted: it carries each server's
 `env` and `headers` inline, and on a cloud run the backend's log is persisted
 with the run.
+
+For `ask_user` the reaction to a missing channel depends on the node's
+`interaction:` mode. Under `llm` or `llm_or_human`, a `claude_code` node
+with no way to reach the tool — no ask-user endpoint or run token inside a
+sandbox, no `iterion` binary outside one — records `ask_channel_unavailable`
+and a warning. Unlike the board, it is refused only when its own prompt
+names `ask_user` and `on_ask_channel_missing:` is not `warn`
+([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
+`claude_code` has no `agent` answerer, so no answerer runs in the container:
+the answer is a direct model call from the engine, without the node's
+history.
 
 Pi's RPC extension owns a separate MCP client. In a sandbox it uses the same
 per-run HTTP board endpoint, while `ask_user` and async questions ride its

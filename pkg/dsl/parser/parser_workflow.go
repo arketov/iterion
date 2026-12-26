@@ -211,6 +211,12 @@ func (p *parser) parseWorkflowDecl() *ast.WorkflowDecl {
 					p.recordProperty(&wd.Properties, t)
 					continue
 				}
+				if p.peek().Type == TokenColon && isAnswererProperty(t.Value) {
+					p.parseAnswererProperty(t.Value, &wd.AnswererControls)
+					p.recordProperty(&wd.Properties, t)
+					p.skipNewlines()
+					continue
+				}
 				if p.peek().Type == TokenColon {
 					p.unknownProperty("workflow", t, t.Value)
 					p.skipUnknownProperty() // a misspelt block header: its body is not a run of strays

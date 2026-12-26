@@ -50,6 +50,9 @@ type Workflow struct {
 	Capabilities    []string               // workflow-level default host capabilities (nil = none; a declared `capabilities: []` round-trips as declared)
 	Skills          []string               // workflow-level default skill-library references (nil = none)
 	Interaction     *InteractionMode       // workflow-level default interaction mode (nil = not set)
+	// Answerer is what the workflow wrote of the answerer's controls, the
+	// default of its nodes; read it through AnswererSettings.
+	Answerer AnswererControls
 	// Contracts are the unit's `contract` declarations by name, each bound
 	// to this program (ADR-099); Contract is the one the workflow names by
 	// `contract:` (nil = none).
@@ -280,6 +283,9 @@ type InteractionFields struct {
 	Interaction       InteractionMode // interaction handling mode
 	InteractionPrompt string          // prompt reference guiding LLM for llm_or_human decisions
 	InteractionModel  string          // model for llm/llm_or_human modes (fallback to Model)
+	// Answerer is what the node itself wrote of the answerer's controls; the
+	// effective value is Workflow.AnswererSettings, never read from here.
+	Answerer AnswererControls
 }
 
 // ---------------------------------------------------------------------------

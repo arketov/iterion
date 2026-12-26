@@ -335,6 +335,15 @@ its siblings. Over the 81 shipped `.bot` files, a check of that shape fires 13 t
 tell an author to change a node because of a rule written for its siblings
 (#1579).
 
+Both fields also bound the
+[automatic answerer](human-in-the-loop.md#the-answerer-only-reads) of a node
+at `interaction_context: agent`, on `claw`. Its read tools are narrowed to
+what the node's `tools:` grants, and its calls run under the node's policy,
+the run-level overrides included. A `deny` refuses the call. A decision that
+would ask refuses it too, without pausing the run: the answerer cannot request
+an approval. A `human` node declares neither field, so its answerer holds the
+whole read list under the workflow's policy.
+
 What the two fields no longer do is disagree about a *word*. Both read one
 spelling table (`toolcatalog.CanonicalToolName`): a `tools:` entry grants
 through a projection of that key onto each backend's roster, and a rule

@@ -27,6 +27,7 @@ import { NODE_COLORS } from "@/lib/constants";
 import { TextField, CommittedTextField, NumberField, CheckboxField, SelectField, SelectFieldWithCreate, TagListField, PromptPickerField, NodeFormHeader } from "./FormField";
 import { ProviderIcon, ProviderLabel } from "@/components/icons/ProviderIcon";
 import { detectProvider } from "@/components/icons/providerDetect";
+import AnswererFields from "./AnswererFields";
 import CompactionFields from "./CompactionFields";
 import CursorsFields from "./CursorsFields";
 import FallbacksFields from "./FallbacksFields";
@@ -349,6 +350,7 @@ export default function AgentForm({ decl, kind }: Props) {
             onChange={(v) => update({ interaction_model: v || undefined })}
             placeholder="(falls back to Model)"
           />
+          <AnswererFields owner="agent" value={decl} onChange={update} />
         </>
       ) : null}
       <FallbacksFields

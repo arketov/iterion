@@ -296,6 +296,20 @@ func TestCopiesAndUnknowns(t *testing.T) {
 	}
 }
 
+// The answerer's cell has three readings: the level runs, it does not, or the
+// frozen bridge refuses it (ADR-178).
+func TestTheAnswererAgentCellIsDeclaredOnEveryBackend(t *testing.T) {
+	for _, name := range Names() {
+		got := Verdict(name, InteractionAnswererAgent)
+		if !slices.Contains([]string{Shipped, Inert, TypedRefused}, got) {
+			t.Errorf("%s: verdict %q is none of shipped, inert, typed-refused", name, got)
+		}
+		if (name == ClaudeCode) != (got == TypedRefused) {
+			t.Errorf("%s: verdict %q; typed-refused is claude_code's alone", name, got)
+		}
+	}
+}
+
 // TestThePublishedCellCountsMatchTheRegistry is a canary for a class that
 // rotted silently: docs/backend-capability-registry.md publishes the size of
 // this registry in prose, and an adversarial round found the number four

@@ -791,7 +791,7 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	// The question, not the flag: a codemode node runs a tool loop even when
 	// it declared no tools, and this instruction is what that arm depends on
 	// to get its JSON back.
-	if task.OutputSchema != nil && task.NeedsToolLoop() {
+	if task.OutputSchema != nil && task.NeedsToolLoop() && !task.SchemaFinalPass {
 		schemaJSON, _ := json.MarshalIndent(task.OutputSchema, "", "  ")
 		userText += fmt.Sprintf(
 			"\n\nOUTPUT FORMAT: After completing all tool operations, your final message MUST be a raw JSON object matching this schema:\n%s\nNo markdown fences, no extra text — ONLY the JSON object.",
@@ -984,7 +984,7 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	}
 
 	// Observability hooks.
-	applyHooks(task.NodeID, task.Iteration, b.hooks, &opts)
+	applyHooks(task.NodeID, task.Iteration, b.taskHooks(ctx, task), &opts)
 	// The effort each model request of the call carried on the wire
 	// (StepResult.ReasoningEffort), folded into the Result on every exit:
 	// the node's record names what reached the model — after the model's
@@ -1098,8 +1098,11 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 
 	// Wire the operator-chatbox inbox if the runtime configured one.
 	// Resolved per-call so a backend shared across runs picks up the
-	// right hook for each run.
-	if b.inbox != nil {
+	// right hook for each run. A SchemaFinalPass task is the interaction
+	// answerer's temporary conversation: what the operator wrote is for the
+	// node, and a drain here would mark it consumed where the node never
+	// reads it.
+	if b.inbox != nil && !task.SchemaFinalPass {
 		if runID := RunIDFromContext(ctx); runID != "" {
 			opts.Inbox = b.inbox.Bind(ctx, runID)
 			// A misread window is refused before the first model call:
@@ -1257,6 +1260,8 @@ func (b *ClawBackend) Execute(ctx context.Context, task delegate.Task) (result d
 	switch {
 	case hasSchema && !task.NeedsToolLoop():
 		res, genErr = b.generateStructuredWithRetry(ctx, client, task, opts)
+	case hasSchema && task.NeedsToolLoop() && task.SchemaFinalPass:
+		res, genErr = b.generateLoopThenSchemaRetry(ctx, client, task, opts)
 	case hasSchema && task.NeedsToolLoop():
 		res, genErr = b.generateTextWithToolsAndSchemaRetry(ctx, client, task, opts)
 	default:
@@ -2774,7 +2779,7 @@ func (b *ClawBackend) executeViaSandboxRunner(ctx context.Context, task delegate
 	handler.OnCodemodeState = stateRelay
 	if relay != nil {
 		handler.OnModelRequest = relay.request
-		relay.bindSteps(&handler, task, b.hooks)
+		relay.bindSteps(&handler, task, b.taskHooks(ctx, task))
 	}
 	mirror := handler.OnSessionCapture
 	handler.OnSessionCapture = func(snapshot json.RawMessage) {
@@ -4704,6 +4709,7 @@ func (b *ClawBackend) multiplexerHandler(ctx context.Context, task delegate.Task
 	var stranded atomic.Bool
 	stranded.Store(seed.refused || task.SessionStranded)
 	var strandedOnce sync.Once
+	relayHooks := b.taskHooks(ctx, task)
 	return delegate.MultiplexerHandler{
 		OnPermissionAsk: func(askCtx context.Context, ask delegate.PermissionAskData) (delegate.PermissionDecisionData, error) {
 			return b.servePermissionAsk(askCtx, task, toolByName, toolNames, approvalSpent, ask)
@@ -4812,7 +4818,7 @@ func (b *ClawBackend) multiplexerHandler(ctx context.Context, task delegate.Task
 			// forkable like an in-process one — see sandbox_relay.go.
 			// A step's credential keys are the container's own (each call's,
 			// the node's or a subagent's): relayed as they came.
-			handled, err := ApplyRelayedEvent(b.hooks, task.NodeID, eventType, payload)
+			handled, err := ApplyRelayedEvent(relayHooks, task.NodeID, eventType, payload)
 			if b.logger == nil {
 				return
 			}

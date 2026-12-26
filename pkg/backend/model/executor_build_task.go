@@ -64,7 +64,11 @@ type backendFields struct {
 	codemodeDefer     string                // node-level `codemode:` defer value ("" = inherit workflow)
 	codemodeBounds    *ir.CodemodeBounds    // node-level `codemode:` bounds (nil = inherit workflow, field by field)
 	codemodeSubagents *ir.CodemodeSubagents // node-level `codemode:` subagents reserve (nil = inherit workflow, field by field)
-	permission        string                // node-level `permission:` mode override ("" = inherit)
+	// codemodeWithheld keeps codemode off the task whatever any rung says,
+	// the run-level override included: a launch that is not the node's own
+	// (the interaction answerer) is offered its tools and nothing else.
+	codemodeWithheld bool
+	permission       string // node-level `permission:` mode override ("" = inherit)
 	// node-level `allow:`/`ask:`/`deny:` rule lists. A non-empty list
 	// REPLACES the workflow list of the same kind; see
 	// ir.EffectivePermissionRules, the single implementation of that rule.
@@ -605,6 +609,11 @@ type nodeBuildSession struct {
 	// trusts to say what ran.
 	lastPrompt  string
 	lastBackend string
+	// authorSystem and authorUser are the node's declared prompts as rendered,
+	// before anything the engine adds around them (NodeTask). Every element of
+	// a chain renders the same two.
+	authorSystem string
+	authorUser   string
 	// ignoredFrontmatter names the command frontmatter keys this run
 	// dropped for THIS node. Keyed per node, not per command file: a second
 	// node invoking the same command with a broader `tools:` set is a
@@ -1010,6 +1019,8 @@ func (e *ClawExecutor) executeBackend(ctx context.Context, node ir.Node, input m
 				// backend — resuming against the requested one would
 				// hand a claw conversation to claude_code.
 				Backend:          servingBackendName,
+				Model:            servingTask.Model,
+				Task:             askingNodeTask(sess, servingTask),
 				Conversation:     result.PendingConversation,
 				PermissionInput:  result.PendingPermissionInput,
 				PendingToolUseID: result.PendingToolUseID,
@@ -1485,6 +1496,9 @@ func (e *ClawExecutor) buildTask(ctx context.Context, node ir.Node, f backendFie
 
 	systemText := e.resolveSystemPrompt(f.systemPrompt, input, td)
 	userText, userContent := e.buildUserPromptParts(ctx, f, input, td, backendName, sess)
+	if sess != nil {
+		sess.authorSystem = systemText
+	}
 
 	// Emit prompt content for observability — once per node execution,
 	// not once per chain element (see nodeBuildSession).
@@ -1708,6 +1722,10 @@ func (e *ClawExecutor) buildTask(ctx context.Context, node ir.Node, f backendFie
 	e.applyRunsEndpoint(&task, effectiveCaps, sess)
 	e.applyConnectorEndpoint(&task, effectiveCaps, sess)
 	e.applyAskUserEndpoint(&task)
+	// The ask_user endpoint is set: the channel of this route is decided.
+	if err := e.checkAskChannel(ctx, node, f, task, backendName, systemText, input, td); err != nil {
+		return delegate.Task{}, err
+	}
 
 	// Mark the tools the runtime opened for its OWN interaction/capability
 	// plumbing as gate-exempt (registration-linked, so a future internal
@@ -2028,6 +2046,9 @@ func (e *ClawExecutor) resolveSystemPrompt(promptName string, input map[string]a
 // persisted.
 func (e *ClawExecutor) buildUserPromptParts(ctx context.Context, f backendFields, input map[string]any, td *TemplateData, backendName string, sess *nodeBuildSession) (string, []delegate.ContentBlock) {
 	userText := e.buildUserMessage(f.userPrompt, input, td)
+	if sess != nil {
+		sess.authorUser = userText
+	}
 	// And the multimodal variant when this backend supports it AND the
 	// resolved prompt references at least one image attachment.
 	var userContent []delegate.ContentBlock

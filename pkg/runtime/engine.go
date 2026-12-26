@@ -171,6 +171,16 @@ type varsUnderSetter interface {
 // Engine executes workflows. It supports sequential execution and
 // parallel fan-out via bounded branch scheduling.
 type Engine struct {
+	// onHumanInstructions, set by tests, sees each rendering of a human
+	// node's instructions.
+	onHumanInstructions func()
+	// answererClock times the auto-answer records; nil is the wall clock.
+	answererClock func() time.Time
+	// answererTimer enforces interaction_timeout; nil is the process timer.
+	answererTimer AnswererTimer
+	// answererOffered, set by tests, stands in for the capability registry's
+	// interaction-answerer-agent cells; nil reads the registry.
+	answererOffered         func(backend string) bool
 	terminationWriteTimeout time.Duration
 	resourceScope           *runResourceScope
 	workflow                *ir.Workflow
@@ -688,6 +698,25 @@ type runState struct {
 	// keyed by session id, which no two items share — persisted in each
 	// checkpoint and restored on resume.
 	sessionLedger *delegate.MemorySessionLedger
+	// askChannel marks the unavailable ask_user channels this engine run has
+	// announced. One per run, shared by the trunk and every branch, never
+	// persisted: a resume announces again.
+	askChannel *askChannelMarks
+	// pendingHandoff is the answer attempt of the human node being executed
+	// when it left the question to a person, held until the pause is written.
+	pendingHandoff *answerHandoff
+
+	// pendingAnswer is the answer of the human node being executed, held
+	// until its spend is booked and its output validated (commitAnswer).
+	// Private to the trunk or to one branch, never persisted.
+	pendingAnswer *answerAttempt
+	// autoAnswers is the carry of this scope's auto-answers: those of the
+	// nodes still in flight (answer_carry.go). Private to the trunk or to one
+	// branch, persisted on its checkpoint.
+	autoAnswers []store.AutoAnswer
+	// resumedPauseNode is the node being run again from its pause, while the
+	// pause's checkpoint is still the one it resumes from.
+	resumedPauseNode string
 	// lastGraceNode/lastGraceDim dedupe the budget_exit_grace event: the
 	// pre-exec check and the post-resource-wait duration gate can route
 	// the SAME overrun through graceOrFailBudget at one node boundary,
@@ -1205,6 +1234,7 @@ func (e *Engine) newRunState(runID string, inputs map[string]any) *runState {
 		artifactVersions:   make(map[string]int),
 		nodeSessions:       make(map[string]store.NodeSessionSlot),
 		sessionLedger:      delegate.NewSessionLedger(nil),
+		askChannel:         &askChannelMarks{},
 		preMarked:          make(map[string]bool),
 		nodeAttempts:       make(map[string]map[ErrorCode]int),
 		nodeFailureStreaks: make(map[string]store.NodeFailureStreak),

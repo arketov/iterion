@@ -7,7 +7,9 @@ import {
   BACKEND_UNSET_LABEL,
   DEPRECATED_BACKENDS,
   HUMAN_INTERACTION_OPTIONS,
+  INTERACTION_CONTEXT_OPTIONS,
   INTERACTION_OPTIONS,
+  ON_ASK_CHANNEL_MISSING_OPTIONS,
   REASONING_EFFORT_OPTIONS,
   SESSION_OPTIONS,
 } from "./dslOptions";
@@ -31,6 +33,15 @@ describe("dslOptions registry-derived groups", () => {
 
   it("INTERACTION_OPTIONS carries exactly the registry interaction enum", () => {
     expect(sorted(values(INTERACTION_OPTIONS))).toEqual(sorted(iterDslEnumValuesByProperty.interaction));
+  });
+
+  it("the answerer selects carry exactly the registry enums", () => {
+    expect(sorted(values(INTERACTION_CONTEXT_OPTIONS))).toEqual(
+      sorted(iterDslEnumValuesByProperty.interaction_context),
+    );
+    expect(sorted(values(ON_ASK_CHANNEL_MISSING_OPTIONS))).toEqual(
+      sorted(iterDslEnumValuesByProperty.on_ask_channel_missing),
+    );
   });
 
   it("AWAIT_OPTIONS carries exactly the registry await enum — and no `none`", () => {

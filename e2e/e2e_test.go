@@ -1572,6 +1572,7 @@ func TestAllFixturesCompile(t *testing.T) {
 		"exhaustive_dsl_coverage.bot",
 		"dogfood_editor_ui_loop.bot",
 		"playwright_visual_qa.bot",
+		"llm_or_human_comment.bot",
 	}
 
 	for _, name := range fixtures {

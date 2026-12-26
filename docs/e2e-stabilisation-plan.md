@@ -33,19 +33,19 @@ Repeated from #1424 verbatim so the plan cannot drift from its own definition:
 
 | Surface | rows | det | live | uncov | unit-only | excluded |
 |---|--:|--:|--:|--:|--:|--:|
-| runtime | 60 | 59 | 1 | 0 | 0 | 0 |
+| runtime | 62 | 61 | 1 | 0 | 0 | 0 |
 | cli | 57 | 57 | 0 | 0 | 0 | 0 |
+| dsl | 52 | 50 | 0 | 0 | 2 | 0 |
 | cloud | 51 | 51 | 0 | 0 | 0 | 0 |
-| dsl | 51 | 49 | 0 | 0 | 2 | 0 |
 | server-api | 32 | 32 | 0 | 0 | 0 | 0 |
 | bots | 31 | 29 | 1 | 0 | 0 | 1 |
-| backends | 19 | 15 | 3 | 0 | 0 | 1 |
+| backends | 20 | 16 | 3 | 0 | 0 | 1 |
 | studio-ui | 16 | 16 | 0 | 0 | 0 | 0 |
 | dispatcher | 14 | 14 | 0 | 0 | 0 | 0 |
 | reliability | 14 | 9 | 0 | 4 | 1 | 0 |
 | tools-mcp | 14 | 13 | 0 | 0 | 1 | 0 |
 | triggers | 13 | 13 | 0 | 0 | 0 | 0 |
-| persistence | 9 | 9 | 0 | 0 | 0 | 0 |
+| persistence | 10 | 10 | 0 | 0 | 0 | 0 |
 | plugins | 9 | 7 | 2 | 0 | 0 | 0 |
 | sandbox | 9 | 8 | 0 | 0 | 0 | 1 |
 | webhooks | 9 | 9 | 0 | 0 | 0 | 0 |
@@ -53,7 +53,7 @@ Repeated from #1424 verbatim so the plan cannot drift from its own definition:
 | forge | 7 | 7 | 0 | 0 | 0 | 0 |
 | integrations | 6 | 3 | 0 | 0 | 0 | 3 |
 | desktop | 1 | 0 | 0 | 0 | 1 | 0 |
-| Total | 430 | 408 | 7 | 4 | 5 | 6 |
+| Total | 435 | 413 | 7 | 4 | 5 | 6 |
 
 The surface axis is the matrix's **Family** column — the one the gate reads and
 the "front door per family" section documents. The `ID` prefix is a naming
@@ -136,7 +136,7 @@ re-measuring it.
 
 ### 1. DSL / compiler — #2792 (epic #1401)
 
-- **Already free**: 49 / 51 rows. No live row, no gap.
+- **Already free**: 50 / 52 rows. No live row, no gap.
 - **Must become free**: possibly one of the two `unit-only` rows (`dsl.expr`,
   `dsl.parser-fuzz`) — each claims its operator-visible effect is carried by
   another row (`dsl.node-compute`, `dsl.diagnostics`). The reading is whether
@@ -156,7 +156,7 @@ re-measuring it.
 
 ### 2. Runtime — #2793 (epic #1403)
 
-- **Already free**: 57 / 58 rows.
+- **Already free**: 61 / 62 rows.
 - **Must become free**: the free half of `runtime.supervisor` — watch →
   inject with the steer decision stubbed.
 - **Stays paid**: *a real model produced a sensible steer*. A stub cannot
@@ -168,7 +168,7 @@ re-measuring it.
 
 ### 3. Backends — #2794 (epic #1404)
 
-- **Already free**: 15 / 19 rows.
+- **Already free**: 16 / 20 rows.
 - **The finding**: the three live rows are not the same kind of thing.
   `backends.opencode`'s live half is a conformance bench against the **real
   CLI** (`task test:clilive`) — no credential, no model turn, no money;

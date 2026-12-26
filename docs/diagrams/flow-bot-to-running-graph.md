@@ -179,7 +179,7 @@ An error exit takes none of this: the worktree is **preserved for inspection**, 
 | `run_seq` | engine | the per-run monotonic sequence `AppendEvent` allocates from |
 | `run_turns` | provider | one document per LLM turn a node's model call produces, written by the store event hooks `BuildExecutor` wires — `OnLLMTurnCapture` → `WriteTurn`, keyed on run, node, loop iteration and turn index |
 | `run_plans` | provider | one snapshot per plan-tool write, from the same hooks — `capturePlan` → `AppendPlanSnapshot`, secret-redacted, deduplicated against the previous snapshot |
-| `interactions` | engine | a human pause's questions, and the async `ask_user_async` ones |
+| `interactions` | engine | a human pause's questions, the async `ask_user_async` ones, and the answerer's `auto_answer` records |
 | `user_messages` | engine | the operator-message inbox the generation engine drains between the agent's tool iterations, through `model.StoreInboxBinder` over `store.DrainPending` and `store.MarkConsumed` |
 | `"S3: artifacts/<run>/<node>/<version>.json"` | engine | `WriteArtifact` PUTs the body, appends the event and `$max`-es `run.artifact_index.<node>`; artifacts are not a collection |
 | `"S3: tools/<run>/<tool-use-id>/<kind>"` | provider | a tool-call body over the inline threshold, redacted then set aside by the same hooks: one object per `input` and per `output`, through `WriteToolBlob`; under the threshold, or when the write fails, it rides the event capped inline |

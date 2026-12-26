@@ -678,6 +678,9 @@ type LLMDecl struct {
 	// Properties is the span of each property line the parser accepted in
 	// this declaration, by name (PropertySpans).
 	Properties PropertySpans
+
+	// AnswererControls are the llm/llm_or_human answerer's controls, as the node wrote them.
+	AnswererControls
 }
 
 // FallbackDecl is one named entry of a node's `fallbacks:` block — a
@@ -802,6 +805,23 @@ const (
 	InteractionHumanOrHost = types.InteractionHumanOrHost
 )
 
+// InteractionContext, AskChannelPolicy and AnswererControls are the
+// answerer's five properties, written on agent, judge, human and workflow.
+type (
+	InteractionContext = types.InteractionContext
+	AskChannelPolicy   = types.AskChannelPolicy
+	AnswererControls   = types.AnswererControls
+)
+
+const (
+	InteractionContextNone   = types.InteractionContextNone
+	InteractionContextDigest = types.InteractionContextDigest
+	InteractionContextAgent  = types.InteractionContextAgent
+
+	AskChannelFail = types.AskChannelFail
+	AskChannelWarn = types.AskChannelWarn
+)
+
 // ---------------------------------------------------------------------------
 // Nodes — Human
 // ---------------------------------------------------------------------------
@@ -837,6 +857,9 @@ type HumanDecl struct {
 	// this declaration, by name (PropertySpans).
 	Properties PropertySpans
 	Span       Span
+
+	// AnswererControls are the llm/llm_or_human answerer's controls, as the node wrote them.
+	AnswererControls
 }
 
 // ---------------------------------------------------------------------------
@@ -1072,6 +1095,9 @@ type WorkflowDecl struct {
 	// this declaration, by name (PropertySpans).
 	Properties PropertySpans
 	Span       Span
+
+	// AnswererControls are the workflow-level defaults of the answerer's controls.
+	AnswererControls
 }
 
 // BusinessStoreDecl names a business store the workflow expects. The launch

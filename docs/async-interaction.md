@@ -66,7 +66,9 @@ Runnable demo: [examples/async-questions/main.bot](../examples/async-questions/m
   `validateResumable` refuses for a paused run: the call returns an
   error with the answer already recorded.
 - **`ask_user`** — the blocking variant stays available for hard stops
-  (destructive/irreversible decisions).
+  (destructive/irreversible decisions). Under `interaction: async` a person
+  answers it; under `llm` and `llm_or_human` an answerer does first
+  ([what it is good for](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)).
 
 The system prompt of an async node carries an `[ASYNC QUESTIONS]`
 protocol section: front-load questions, keep working, sync only when
@@ -141,7 +143,11 @@ refused before starting its CLI.
   PreToolUse hooks run host-side on both transports, so the
   interaction-store paths and studio pause/answer UX are identical.
   If the listener fails to bind, the tools are disabled with a loud
-  per-node warning (never silently).
+  per-node warning (never silently). For an `async` node that warning is
+  the only signal; an `llm` or `llm_or_human` node in the same condition
+  also records `ask_channel_unavailable` and, when its prompt names
+  `ask_user`, fails
+  ([when `ask_user` is not there](human-in-the-loop.md#when-ask_user-is-not-there)).
 - An in-flight `await_answers` node keeps the run status `running`
   (in-process park bounded by `timeout:`); the durable
   `paused_waiting_event`-style parking is deferred (see ADR-051/081).

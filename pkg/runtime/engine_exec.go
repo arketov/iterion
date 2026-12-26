@@ -229,6 +229,9 @@ func (e *Engine) execLoopDispatchSpecial(ctx context.Context, rs *runState, curr
 			if edgeErr != nil {
 				return true, true, "", e.failRunErrWithCheckpoint(rs, currentNodeID, edgeErr)
 			}
+			if err := e.commitSuccessor(rs, currentNodeID, nextNodeID); err != nil {
+				return true, true, "", err
+			}
 			return true, false, nextNodeID, nil
 		default:
 			// InteractionHuman (default) and InteractionNone both pause.
@@ -730,14 +733,20 @@ func (e *Engine) execLoopAfterExec(ctx context.Context, rs *runState, currentNod
 	// Model spend is real even when validation/correction ultimately fails.
 	// Charge it before taking the failure path; the checkpoint then carries
 	// the consumed budget into any resume.
-	if err := e.recordAndDeferBudget(rs, currentNodeID, output); err != nil {
-		return "", err
+	// A replayed answer was booked when it was first given.
+	if !rs.replayedAnswer(currentNodeID, output) {
+		if err := e.recordAndDeferBudget(rs, currentNodeID, output); err != nil {
+			return "", err
+		}
 	}
 	if validationErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(validationErr, ctxErr) {
 			return "", e.handleContextDoneWithCheckpoint(rs, currentNodeID, ctxErr)
 		}
 		return "", e.failRunErrWithCheckpoint(rs, currentNodeID, validationErr)
+	}
+	if err := e.commitAnswer(rs, currentNodeID, output, e.saveAnswerCarry(rs, currentNodeID)); err != nil {
+		return "", e.failAnswerNotSaved(ctx, rs, currentNodeID, err)
 	}
 
 	// Verified Action (ADR-044): a tool node that escalated through the
@@ -766,8 +775,10 @@ func (e *Engine) execLoopAfterExec(ctx context.Context, rs *runState, currentNod
 		e.onNodeFinished(rs.ctx, rs.runID, currentNodeID, output)
 	}
 
-	// Best-effort checkpoint for resume-from-failed.
-	if !rs.modelEffectPending() {
+	// Best-effort checkpoint for resume-from-failed. An auto-answered node
+	// keeps the one that carries its answers until its successor is chosen
+	// (commitSuccessor).
+	if !rs.modelEffectPending() && !rs.carriesAnswersOf(currentNodeID) {
 		if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, currentNodeID)); err != nil {
 			if errors.Is(err, errCorrectionOwnershipLost) {
 				return "", err
@@ -785,7 +796,7 @@ func (e *Engine) execLoopAfterExec(ctx context.Context, rs *runState, currentNod
 
 	nextNodeID, edgeErr := e.selectEdgeRS(rs, currentNodeID, output)
 	if edgeErr == nil {
-		if err := e.commitModelSuccessor(rs, nextNodeID); err != nil {
+		if err := e.commitSuccessor(rs, currentNodeID, nextNodeID); err != nil {
 			return "", err
 		}
 	}

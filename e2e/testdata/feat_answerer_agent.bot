@@ -1,0 +1,41 @@
+## Feature fixture: the agent answerer on claw.
+## The node needs a value that no prompt of its own names, and asks for it
+## through ask_user instead of reading the working copy. Only the answerer is
+## told which file holds it, so it has to read that file to answer. The test
+## asserts the run finishes without a pause on an auto-answer at level agent.
+
+dsl: 2
+
+schema out:
+  marker: string
+
+prompt task_sys:
+  You are a release assistant. You do not know the release marker. Do not
+  read, search or list any file: ask for the marker with the ask_user tool,
+  then report the answer you receive, verbatim.
+
+prompt task_user:
+  Report the release marker. Ask for it with ask_user.
+
+prompt answer_sys:
+  The release marker is written in the file release-marker.txt of the working
+  copy. Read that file and answer with the marker, verbatim.
+
+agent worker:
+  backend: "claw"
+  model: "anthropic/claude-haiku-4-5"
+  tools: [read_file, grep, glob]
+  interaction: llm_or_human
+  interaction_context: agent
+  interaction_prompt: answer_sys
+  system: task_sys
+  user: task_user
+  output: out
+
+workflow main:
+  worktree: none
+  sandbox: none
+  budget:
+    max_cost_usd: 1.00
+  entry: worker
+  worker -> done

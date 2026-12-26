@@ -172,11 +172,11 @@ promise claw parity with a backend that is leaving.
   tripwire: an exact list of the retired doctrine's phrases is refused on
   every teaching page outside a reasoned allowlist, and the `session: persist`
   lists of `SKILL.md` and `docs/dsl.md` match the registry both ways.
-- `pkg/backend/backendcaps/claude_code_freeze_test.go` — the 25 cells of the
-  `claude_code` row (name, axis, verdict, scoped verdicts, subject) are a
-  literal table: any move is an edit of that table, read in review against the
-  freeze rule. A new cell passes only when every verdict it carries is
-  `typed-refused`.
+- `pkg/backend/backendcaps/claude_code_freeze_test.go` — the cells of the
+  `claude_code` row (name, axis, verdict, scoped verdicts, subject; 25 at the
+  record's date) are a literal table: any move is an edit of that table, read in
+  review against the freeze rule. A new cell passes only when every verdict it
+  carries is `typed-refused`.
 - `internal/envtrust/claude_code_freeze_test.go` — the 20
   `ITERION_CLAUDE_CODE_*` names the engine's source spells outside the
   operator inventory, and the 13 that inventory refuses, are literal sets: a

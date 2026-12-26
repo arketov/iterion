@@ -150,6 +150,11 @@ type GenerationOptions struct {
 	// write): a reasoning can end on an object it merely quotes.
 	AnswerFromReasoning bool
 
+	// SingleStructuredTurn makes GenerateObjectDirect take its one forced
+	// turn as final: an answer it cannot read is the failure, with no
+	// lowered formatting retry and no unforced re-ask.
+	SingleStructuredTurn bool
+
 	// Temperature controls randomness (nil = provider default).
 	Temperature *float64
 

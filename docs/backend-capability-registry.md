@@ -17,7 +17,7 @@ retire in v8 ([ADR-178](adr/178-claw-is-the-only-harness.md)). Each cell has a s
 file:line at the seed commit, or test name), and optional scope detail.
 The inventory records three different observations:
 
-- **175 implementation cells** record existing wiring, using `shipped`,
+- **182 implementation cells** record existing wiring, using `shipped`,
   `partial`, `typed-refused`, `inert`, `unwired (gap)`, `unwired (no image)`
   and explicit `unknown`. A partial capability still needs runtime checks.
 - **63 published proof cells** preserve the nine columns of
@@ -43,6 +43,18 @@ support: claw resolves it in-process, and pi needs its RPC transport to serve
 forwarded servers. `tool-list` arrival is neither name resolution nor proof
 of an empty effective tool surface. The Claude roster stays at its existing
 14 entries, including legacy `Task`; this does not resolve #1651.
+
+`interaction-answerer-agent` says whether the answerer of an `llm` or
+`llm_or_human` question runs at `interaction_context: agent` on a backend
+([ADR-195](adr/195-the-answerer-is-a-strategy-behind-one-seam-and-a-capability-row.md)).
+The engine's dispatcher reads it per answer, for the backend that served the
+question, and compares no backend name. Among the built-in cells `claw`'s is
+`shipped`. A backend that does not offer it — `typed-refused` on the frozen
+`claude_code`, `inert` on the others, or a name the registry does not know — is
+answered by one `digest` call without tools or node history, with
+`interaction_context_degraded` (`backend_unsupported`): never a node error. A
+`shipped` backend's adapter also implements `delegate.AnswerForker`, which the
+dispatcher asks whether this question's conversation can be forked.
 
 `image-presence` is the one cell **derived**, not seeded: it answers "does a
 published image put this backend's executable on PATH?", and

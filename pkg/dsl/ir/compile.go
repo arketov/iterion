@@ -802,6 +802,7 @@ func (c *compiler) compile() *Workflow {
 		Cursors:             cursors,
 		Supervisors:         supervisors,
 		Interaction:         interaction,
+		Answerer:            wf.AnswererControls,
 		Contracts:           contracts,
 		Contract:            contract,
 		Worktree:            c.worktreeMode(wf.Name, wf.Worktree),
@@ -1183,6 +1184,7 @@ func (c *compiler) buildLLMNodeShared(kind, name string, d *ast.LLMDecl) (LLMFie
 			Interaction:       interaction,
 			InteractionPrompt: d.InteractionPrompt,
 			InteractionModel:  d.InteractionModel,
+			Answerer:          d.AnswererControls,
 		}, true
 }
 
@@ -1417,6 +1419,7 @@ func (c *compiler) compileHumans() {
 				Interaction:       interaction,
 				InteractionPrompt: h.InteractionPrompt,
 				InteractionModel:  h.InteractionModel,
+				Answerer:          h.AnswererControls,
 			},
 			Publish:       h.Publish,
 			PublishLabels: h.ArtifactLabels,

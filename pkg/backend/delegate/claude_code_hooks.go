@@ -15,7 +15,6 @@ import (
 	"github.com/arketov/iterion/pkg/backend/permission"
 	"github.com/arketov/iterion/pkg/backend/rewrite"
 	"github.com/arketov/iterion/pkg/backend/secretguard"
-	"github.com/arketov/iterion/pkg/internal/proc"
 )
 
 // askUserMCPServerName is the name under which iterion registers itself as an
@@ -141,22 +140,21 @@ func (b *ClaudeCodeBackend) wireAskUserHook(task Task, opts []claudesdk.Option, 
 	if !task.InteractionEnabled {
 		return opts
 	}
+	missing, selfPath := ResolveTaskAskChannel(BackendClaudeCode, task)
+	switch missing {
+	case AskChannelSandboxEndpointMissing:
+		b.Logger.Warn("[%s#%d/claude-code] sandboxed run has no ask-user MCP HTTP endpoint (listener not bound); native ask_user disabled for this node (falling back to JSON _needs_interaction protocol)", task.NodeID, task.Iteration)
+		if task.PostAsyncQuestion != nil {
+			b.Logger.Warn("[%s#%d/claude-code] interaction: async unavailable without the ask-user HTTP endpoint — ask_user_async/await_answers disabled for this node; the [INTERACTION PROTOCOL] JSON fallback still allows a blocking escalation", task.NodeID, task.Iteration)
+		}
+		return opts
+	case AskChannelNoIterionBinary:
+		b.Logger.Warn("[%s#%d/claude-code] could not resolve iterion CLI binary path; native ask_user MCP server disabled (falling back to JSON _needs_interaction protocol)", task.NodeID, task.Iteration)
+		return opts
+	}
 	if task.Sandbox != nil {
-		srv := askUserSandboxHTTPServer(task)
-		if srv == nil {
-			b.Logger.Warn("[%s#%d/claude-code] sandboxed run has no ask-user MCP HTTP endpoint (listener not bound); native ask_user disabled for this node (falling back to JSON _needs_interaction protocol)", task.NodeID, task.Iteration)
-			if task.PostAsyncQuestion != nil {
-				b.Logger.Warn("[%s#%d/claude-code] interaction: async unavailable without the ask-user HTTP endpoint — ask_user_async/await_answers disabled for this node; the [INTERACTION PROTOCOL] JSON fallback still allows a blocking escalation", task.NodeID, task.Iteration)
-			}
-			return opts
-		}
-		opts = append(opts, claudesdk.WithMCPServer(askUserMCPServerName, srv))
+		opts = append(opts, claudesdk.WithMCPServer(askUserMCPServerName, askUserSandboxHTTPServer(task)))
 	} else {
-		selfPath := proc.LocateIterionBinary()
-		if selfPath == "" {
-			b.Logger.Warn("[%s#%d/claude-code] could not resolve iterion CLI binary path; native ask_user MCP server disabled (falling back to JSON _needs_interaction protocol)", task.NodeID, task.Iteration)
-			return opts
-		}
 		opts = append(opts, claudesdk.WithMCPServer(askUserMCPServerName, &claudesdk.MCPStdioServer{
 			Command: selfPath,
 			Args:    []string{askUserMCPSubcommand},
@@ -193,7 +191,10 @@ func (b *ClaudeCodeBackend) wireAskUserHook(task Task, opts []claudesdk.Option, 
 // ToolSearch hit and an unreachable endpoint fails loudly at session
 // start — the same rationale as the board HTTP transport (C082).
 func askUserSandboxHTTPServer(task Task) *claudesdk.MCPHTTPServer {
-	if task.AskUserHTTPEndpoint == "" || task.AskUserRunToken == "" {
+	if missing, _ := ResolveAskChannel(AskChannelRoute{
+		Backend: BackendClaudeCode, Sandboxed: true,
+		Endpoint: task.AskUserHTTPEndpoint, RunToken: task.AskUserRunToken,
+	}); missing != AskChannelAvailable {
 		return nil
 	}
 	return &claudesdk.MCPHTTPServer{

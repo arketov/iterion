@@ -814,6 +814,11 @@ tasks:
     cmds:
       - go test -v -tags live -count=1 -run 'TestLive_Feat_Fork$' -timeout 8m ./e2e/...
 
+  test:live:feat:answerer-agent:
+    desc: 'Live e2e for the claw answerer at interaction_context: agent — it reads the file that holds the value the node asks for (real cost: up to $0.10 estimated, unverified; needs ANTHROPIC_API_KEY).'
+    cmds:
+      - go test -v -tags live -count=1 -run 'TestLive_Feat_AnswererAgent$' -timeout 10m ./e2e/...
+
   test:live:bots:new:
     desc: 'Run ALL 16 new per-bot live e2e tests sequentially (very slow + very costly).'
     cmds:

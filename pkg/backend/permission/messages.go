@@ -41,6 +41,24 @@ func UndelegatableAskMessage(toolName string, input map[string]any, rule string)
 	return b.String()
 }
 
+// AnswererAskMessage is the tool_result text shown to the MODEL of a
+// conversation that answers another node's question, when the gate's verdict
+// is Ask: it cannot pause the run (Policy.RefuseAsks), so the call is refused
+// and the model carries on with what it may read.
+func AnswererAskMessage(toolName string, input map[string]any, rule string) string {
+	b := &strings.Builder{}
+	fmt.Fprintf(b, "Permission denied: the `%s` tool", toolName)
+	if arg := briefArg(toolName, input); arg != "" {
+		fmt.Fprintf(b, " for %q", arg)
+	}
+	b.WriteString(" requires operator approval")
+	if rule != "" {
+		fmt.Fprintf(b, " (ask rule: %s)", rule)
+	}
+	b.WriteString(", and this conversation cannot pause the run to obtain it. Do not retry this action; answer from what you can read.")
+	return b.String()
+}
+
 // AskPrompt is the question surfaced to the HUMAN when a call needs
 // approval (ModeAsk, off-policy). The operator answers with one of the
 // AnswerAllowOnce / AnswerAllowAlways / AnswerDeny tokens (the studio

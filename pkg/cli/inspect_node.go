@@ -92,7 +92,73 @@ type interactionSummary struct {
 	AnsweredAt  *time.Time     `json:"answered_at,omitempty"`
 	Questions   map[string]any `json:"questions,omitempty"`
 	Answers     map[string]any `json:"answers,omitempty"`
-	Error       string         `json:"error,omitempty"`
+	answererFields
+	Error string `json:"error,omitempty"`
+}
+
+// answererFields is the part of an interaction record the answerer journal
+// adds (and the record kind), under the record's own JSON names. All empty on a
+// record without an answerer.
+type answererFields struct {
+	Kind               string  `json:"kind,omitempty"`
+	QuestionKey        string  `json:"question_key,omitempty"`
+	ChainDepth         int     `json:"chain_depth,omitempty"`
+	AnsweredBy         string  `json:"answered_by,omitempty"`
+	AnswererModel      string  `json:"answerer_model,omitempty"`
+	AnswerCostUSD      float64 `json:"answer_cost_usd,omitempty"`
+	ContextLevel       string  `json:"context_level,omitempty"`
+	DegradedReason     string  `json:"degraded_reason,omitempty"`
+	HistoryTruncated   bool    `json:"history_truncated,omitempty"`
+	HistoryUnavailable bool    `json:"history_unavailable,omitempty"`
+	HandoffReason      string  `json:"handoff_reason,omitempty"`
+}
+
+func answererFieldsOf(i *store.Interaction) answererFields {
+	return answererFields{
+		Kind:               i.Kind,
+		QuestionKey:        i.QuestionKey,
+		ChainDepth:         i.ChainDepth,
+		AnsweredBy:         i.AnsweredBy,
+		AnswererModel:      i.AnswererModel,
+		AnswerCostUSD:      i.AnswerCostUSD,
+		ContextLevel:       i.ContextLevel,
+		DegradedReason:     i.DegradedReason,
+		HistoryTruncated:   i.HistoryTruncated,
+		HistoryUnavailable: i.HistoryUnavailable,
+		HandoffReason:      i.HandoffReason,
+	}
+}
+
+// print writes the text lines of the answerer fields, after a record's ID /
+// Requested / Answered lines. A line with no value is not printed.
+func (f answererFields) print(p *Printer) {
+	line := func(label, value string) {
+		if value != "" {
+			p.KV(label, value)
+		}
+	}
+	line("Kind", f.Kind)
+	line("Answered by", f.AnsweredBy)
+	line("Model", f.AnswererModel)
+	if f.AnswerCostUSD > 0 {
+		line("Cost", fmt.Sprintf("$%.4f", f.AnswerCostUSD))
+	}
+	var notes []string
+	if f.DegradedReason != "" {
+		notes = append(notes, "degraded: "+f.DegradedReason)
+	}
+	if f.HistoryTruncated {
+		notes = append(notes, "history truncated")
+	}
+	if f.HistoryUnavailable {
+		notes = append(notes, "history unavailable")
+	}
+	context := f.ContextLevel
+	if len(notes) > 0 {
+		context = strings.TrimSpace(context + " (" + strings.Join(notes, ", ") + ")")
+	}
+	line("Context", context)
+	line("Handoff", f.HandoffReason)
 }
 
 // nodeLogSlice is a best-effort timestamp-windowed slice of run.log.
@@ -669,14 +735,16 @@ func buildArtifactList(s store.RunStore, runID, nodeID string, events []*store.E
 }
 
 // buildInteractionList collects interactions whose IDs appear in the
-// per-execution event slice. Returns nil when no human_input_requested
-// or human_answers_recorded event referenced an interaction in the
-// window — that's the truthful answer ("no node-scoped interactions"),
-// not a signal to scan the whole run.
+// per-execution event slice. Returns nil when no human_input_requested,
+// human_answers_recorded or interaction_auto_answered event referenced an
+// interaction in the window — that's the truthful answer ("no node-scoped
+// interactions"), not a signal to scan the whole run.
 func buildInteractionList(s store.RunStore, runID, nodeID string, events []*store.Event) ([]interactionSummary, error) {
 	seen := make(map[string]bool)
 	for _, e := range events {
-		if e.Type != store.EventHumanInputRequested && e.Type != store.EventHumanAnswersRecorded {
+		switch e.Type {
+		case store.EventHumanInputRequested, store.EventHumanAnswersRecorded, store.EventInteractionAutoAnswered:
+		default:
 			continue
 		}
 		if e.Data == nil {
@@ -706,11 +774,12 @@ func buildInteractionList(s store.RunStore, runID, nodeID string, events []*stor
 			continue
 		}
 		out = append(out, interactionSummary{
-			ID:          inter.ID,
-			RequestedAt: inter.RequestedAt,
-			AnsweredAt:  inter.AnsweredAt,
-			Questions:   inter.Questions,
-			Answers:     inter.Answers,
+			ID:             inter.ID,
+			RequestedAt:    inter.RequestedAt,
+			AnsweredAt:     inter.AnsweredAt,
+			Questions:      inter.Questions,
+			Answers:        inter.Answers,
+			answererFields: answererFieldsOf(inter),
 		})
 	}
 	return out, nil
@@ -821,6 +890,7 @@ func renderNodeReport(r *nodeReport, p *Printer) {
 			if i.AnsweredAt != nil {
 				p.KV("Answered", FormatTime(*i.AnsweredAt))
 			}
+			i.answererFields.print(p)
 			if len(i.Questions) > 0 {
 				keys := make([]string, 0, len(i.Questions))
 				for k := range i.Questions {

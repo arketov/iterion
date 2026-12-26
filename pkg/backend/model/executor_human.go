@@ -92,23 +92,6 @@ func (e *ClawExecutor) executeHumanLLMWithSpend(ctx context.Context, node *ir.Hu
 		}
 	}
 
-	// User message from input.
-	userText := e.buildUserMessage("", input, td)
-
-	// Emit prompt content for observability.
-	if e.hooks.OnLLMPrompt != nil {
-		e.hooks.OnLLMPrompt(node.ID, systemText, userText)
-	}
-
-	if userText != "" {
-		genOpts.Messages = []api.Message{
-			{Role: "user", Content: []api.ContentBlock{{Type: "text", Text: userText}}},
-		}
-	}
-
-	// Observability hooks.
-	applyHooks(node.ID, LoopIterationFromContext(ctx), e.hooks, &genOpts)
-
 	// Determine the schema to use. A non-nil override takes precedence
 	// over the registered-schemas lookup; this is how the interaction
 	// path passes its per-call synthetic schema without mutating the
@@ -134,6 +117,30 @@ func (e *ClawExecutor) executeHumanLLMWithSpend(ctx context.Context, node *ir.Hu
 		return nil, nil, fmt.Errorf("model: human node %q: schema conversion: %w", node.ID, err)
 	}
 	genOpts.ExplicitSchema = jsonSchema
+
+	// User message from input.
+	userText := e.buildUserMessage("", input, td)
+
+	// An answer at interaction_context: digest adds the asking node's task and
+	// history around the questions.
+	if digest, ok := ctx.Value(answerDigestKey{}).(*answerDigest); ok {
+		userText = digest.userMessage(modelSpec, systemText, jsonSchema, userText)
+	}
+
+	// Emit prompt content for observability.
+	if e.hooks.OnLLMPrompt != nil {
+		e.hooks.OnLLMPrompt(node.ID, systemText, userText)
+	}
+
+	if userText != "" {
+		genOpts.Messages = []api.Message{
+			{Role: "user", Content: []api.ContentBlock{{Type: "text", Text: userText}}},
+		}
+	}
+
+	// Observability hooks.
+	applyHooks(node.ID, LoopIterationFromContext(ctx), e.hooks, &genOpts)
+	reportAnswerCalls(ctx, modelSpec, &genOpts)
 
 	result, err := GenerateObjectDirect[map[string]any](ctx, client, e.generationForModel(genOpts))
 	if err != nil {
@@ -273,7 +280,7 @@ func (e *ClawExecutor) ExecuteHumanLLMForInteraction(
 // "(a) which db?" arrives as the answer key `_a__which_db_`. Deleting that
 // discards an answer the LLM did produce: the agent is re-invoked with the
 // question still open, asks it again, and burns interaction depth until
-// maxInteractionDepth fails the run — with no event anywhere saying an answer
+// interaction_max_depth stops the chain — with no event anywhere saying an answer
 // was dropped. `asked` holds exactly the sanitized question keys, so it is the
 // set the strip must leave alone.
 func stripInteractionMetadata(answers, asked map[string]any) {

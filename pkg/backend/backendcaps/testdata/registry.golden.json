@@ -108,6 +108,15 @@
             "subject": "claude"
           },
           {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "typed-refused",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "The frozen bridge gains no answerer (ADR-178): interaction_context: agent is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
+          },
+          {
             "name": "interaction-async",
             "axis": "interaction",
             "verdict": "shipped",
@@ -408,6 +417,15 @@
               "sandbox": "shipped"
             },
             "subject": "iterion"
+          },
+          {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "shipped",
+            "evidence": [
+              "pkg/backend/model/answerer_agent_test.go:TestAnswererAgent_ClawForksTheConversationAndReadsWithTheNodesTools"
+            ],
+            "detail": "interaction_context: agent runs: the answerer forks the node's conversation and reads with the node's reading tools under its permission policy, with no channel to a person."
           },
           {
             "name": "interaction-async",
@@ -715,6 +733,15 @@
             "subject": "codex"
           },
           {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "inert",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "No answerer at interaction_context: agent: it is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
+          },
+          {
             "name": "interaction-async",
             "axis": "interaction",
             "verdict": "typed-refused",
@@ -1016,6 +1043,15 @@
               "sandbox": "shipped"
             },
             "subject": "pi"
+          },
+          {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "inert",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "No answerer at interaction_context: agent: it is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
           },
           {
             "name": "interaction-async",
@@ -1322,6 +1358,15 @@
             "subject": "grok"
           },
           {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "inert",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "No answerer at interaction_context: agent: it is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
+          },
+          {
             "name": "interaction-async",
             "axis": "interaction",
             "verdict": "typed-refused",
@@ -1624,6 +1669,15 @@
             "subject": "kimi"
           },
           {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "inert",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "No answerer at interaction_context: agent: it is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
+          },
+          {
             "name": "interaction-async",
             "axis": "interaction",
             "verdict": "typed-refused",
@@ -1924,6 +1978,15 @@
               "sandbox": "unwired (no image)"
             },
             "subject": "opencode"
+          },
+          {
+            "name": "interaction-answerer-agent",
+            "axis": "interaction",
+            "verdict": "inert",
+            "evidence": [
+              "pkg/runtime/answer_dispatch_test.go:TestAnswererDispatch_ABackendWithoutTheRowAnswersAsDigestWithoutTools"
+            ],
+            "detail": "No answerer at interaction_context: agent: it is lowered to digest without tools, with interaction_context_degraded (backend_unsupported)."
           },
           {
             "name": "interaction-async",
@@ -2299,6 +2362,11 @@
       },
       {
         "target": "test:live:coverage",
+        "last_run": "0001-01-01T00:00:00Z",
+        "verdict": "never"
+      },
+      {
+        "target": "test:live:feat:answerer-agent",
         "last_run": "0001-01-01T00:00:00Z",
         "verdict": "never"
       },

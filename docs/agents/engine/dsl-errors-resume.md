@@ -9,6 +9,11 @@ Read it when a run fails, resumes or rewinds, or a checkpoint looks torn ([docs/
 - **Diagnostics** (`pkg/dsl/ir/compile.go`, `pkg/dsl/ir/validate.go`) — compile-time warnings/errors with sparse codes in one flat Cnnn sequence, the C2xx bundle family included (unknown refs, routing issues, unreachable nodes, undeclared cycles, attachments, presets, capability checks (C080–C082), cursor declarations (C083–C086), etc.; the codes live in `pkg/dsl/ir` (`diagnostics_codes.go` and the per-feature files beside it)). A new code takes the NEXT FREE number (the C1xx space ran out long ago) on three surfaces — const, `Catalog` entry, row in [docs/references/diagnostics.md](../../references/diagnostics.md) — which two tests refuse; no golden moves
 - **Sentinel errors**: `ErrRunPaused` (resumable), `ErrRunCancelled` (resumable with checkpoint), `ErrBudgetExceeded`
 - **Resumable failures**: Most runtime failures produce `failed_resumable` status with a checkpoint. See `docs/resume.md` for the exhaustive matrix.
+- **The answerer under `interaction: llm`** (`llm_or_human` pauses instead; `pkg/runtime/answer_handoff.go`): the node fails `failed_resumable` / `EXECUTION_FAILED`, the text naming the ceiling and the property whose `0` lifts it:
+  - `exceeded interaction recursion depth (6 > 5) — raise interaction_max_depth …`
+  - `interaction answer exceeded interaction_max_cost_usd ($0.6200 > $0.5000) — raise interaction_max_cost_usd …`
+  - `interaction answer exceeded interaction_timeout (3m0s) — raise interaction_timeout or set it to "0s" …`
+  - `interaction LLM for node "<node>" failed: <masked cause>` for an answerer failure on an `agent` or `judge`; a `human` node fails with its ordinary node error.
 
 ### Refusals before the engine
 
@@ -62,6 +67,8 @@ The checkpoint embedded in `run.json` is the authoritative source for resume —
 **Run statuses:** `queued` (cloud mode only — submitted to the NATS queue, not yet claimed by a runner pod) → `running` → `paused_waiting_human` or `paused_operator` → `finished` | `failed` | `failed_resumable` | `cancelled`
 
 **Key event types:** `run_started`, `node_started`, `llm_request`, `llm_retry`, `tool_called`, `artifact_written`, `human_input_requested`, `run_paused`, `run_resumed`, `join_ready`, `edge_selected`, `budget_warning`, `budget_exceeded`, `budget_exit_grace`, `run_finished`, `run_failed`
+
+**Answerer journal events**: `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `ask_channel_unavailable`; escalation is `human_input_requested` with `escalated_by_answerer`. Keys: `docs/persisted-formats.md`.
 
 ### Resume from Failed/Cancelled Runs
 

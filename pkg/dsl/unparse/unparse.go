@@ -759,7 +759,7 @@ func (w *fileWriter) writeAgents(agents []*ast.AgentDecl) {
 			ToolMaxSteps: a.ToolMaxSteps, MaxTokens: a.MaxTokens, ReasoningEffort: a.ReasoningEffort,
 			Timeout:  a.Timeout,
 			Readonly: a.Readonly, FullAccess: a.FullAccess, Images: a.Images, Interaction: a.Interaction, InteractionPrompt: a.InteractionPrompt,
-			InteractionModel: a.InteractionModel, Await: a.Await,
+			InteractionModel: a.InteractionModel, Answerer: a.AnswererControls, Await: a.Await,
 			Compress: a.Compress, AutoMemory: a.AutoMemory, AmbientContext: a.AmbientContext, Codemode: codemodeShortMode(a.Codemode), Permission: a.Permission,
 			Allow: a.Allow, Ask: a.Ask, Deny: a.Deny, Needs: a.Needs,
 		})
@@ -799,7 +799,7 @@ func (w *fileWriter) writeJudges(judges []*ast.JudgeDecl) {
 			ToolMaxSteps: j.ToolMaxSteps, MaxTokens: j.MaxTokens, ReasoningEffort: j.ReasoningEffort,
 			Timeout:  j.Timeout,
 			Readonly: j.Readonly, FullAccess: j.FullAccess, Images: j.Images, Interaction: j.Interaction, InteractionPrompt: j.InteractionPrompt,
-			InteractionModel: j.InteractionModel, Await: j.Await,
+			InteractionModel: j.InteractionModel, Answerer: j.AnswererControls, Await: j.Await,
 			Compress: j.Compress, AutoMemory: j.AutoMemory, AmbientContext: j.AmbientContext, Codemode: codemodeShortMode(j.Codemode), Permission: j.Permission,
 			Allow: j.Allow, Ask: j.Ask, Deny: j.Deny, Needs: j.Needs,
 		})
@@ -905,6 +905,7 @@ func (w *fileWriter) writeHumans(humans []*ast.HumanDecl) {
 		if h.InteractionModel != "" {
 			writeQuotedProp(&w.b, "interaction_model", h.InteractionModel)
 		}
+		writeAnswererControls(&w.b, h.AnswererControls)
 		if h.Instructions != "" {
 			writePromptRef(&w.b, "instructions", h.Instructions)
 		}
@@ -1282,6 +1283,7 @@ func (w *fileWriter) writeWorkflows(workflows []*ast.WorkflowDecl) {
 		if wf.Interaction != nil {
 			writeProp(&w.b, "interaction", wf.Interaction.String())
 		}
+		writeAnswererControls(&w.b, wf.AnswererControls)
 
 		if len(wf.ToolPolicy) > 0 {
 			fmt.Fprintf(&w.b, "  tool_policy: [%s]\n", refList(&w.b, wf.ToolPolicy))
@@ -1372,6 +1374,27 @@ func (w *fileWriter) writeWorkflows(workflows []*ast.WorkflowDecl) {
 			w.b.WriteByte('\n')
 			writeEdge(&w.b, e)
 		}
+	}
+}
+
+// writeAnswererControls writes the answerer's controls a declaration wrote,
+// in their fixed order. A written zero is printed: it lifts a ceiling and is
+// not the absence of the property.
+func writeAnswererControls(b *buf, c ast.AnswererControls) {
+	if c.InteractionContext != nil {
+		writeProp(b, "interaction_context", c.InteractionContext.String())
+	}
+	if c.InteractionMaxDepth != nil {
+		writeProp(b, "interaction_max_depth", strconv.Itoa(*c.InteractionMaxDepth))
+	}
+	if c.InteractionMaxCostUSD != nil {
+		writeProp(b, "interaction_max_cost_usd", strconv.FormatFloat(*c.InteractionMaxCostUSD, 'f', -1, 64))
+	}
+	if c.InteractionTimeout != nil {
+		writeQuotedProp(b, "interaction_timeout", *c.InteractionTimeout)
+	}
+	if c.OnAskChannelMissing != nil {
+		writeProp(b, "on_ask_channel_missing", c.OnAskChannelMissing.String())
 	}
 }
 
@@ -1812,6 +1835,7 @@ type llmFields struct {
 	Images                              []string
 	Interaction                         ast.InteractionMode
 	InteractionPrompt, InteractionModel string
+	Answerer                            ast.AnswererControls
 	Await                               ast.AwaitMode
 	Compress                            string
 	AutoMemory                          string
@@ -1914,6 +1938,7 @@ func writeAgentFields(b *buf, f llmFields) {
 	if f.InteractionModel != "" {
 		writeQuotedProp(b, "interaction_model", f.InteractionModel)
 	}
+	writeAnswererControls(b, f.Answerer)
 	if f.Await != ast.AwaitNone {
 		writeProp(b, "await", f.Await.String())
 	}

@@ -1546,7 +1546,8 @@ func (e *Engine) resumeFromPauseWithHostInputs(ctx context.Context, r *store.Run
 			}
 			rs.retrySessionCosts[humanNodeID] = readings
 		}
-		loopErr := e.reInvokeBackend(resumeCtx, rs, humanNodeID, node, ni, answers, 0, exactClaim)
+		rs.resumedPauseNode = humanNodeID
+		loopErr := e.reInvokeBackend(resumeCtx, rs, humanNodeID, node, ni, answers, 0 /* a person answered: a new chain */, exactClaim)
 		e.evictRunSessions(runID, loopErr)
 		// A delegate-pause resume drives the rest of the graph to a terminal
 		// node here, so it needs the SAME worktree finalization the normal
@@ -2537,6 +2538,7 @@ func (e *Engine) resumeRebuildState(ctx context.Context, r *store.Run, cp *store
 	}
 	rs.sessionLedger = restoreSessionLedger(cp.SessionLedger)
 	rs.pauseSessionRef = cp.BackendSessionStateRef
+	rs.autoAnswers = slices.Clone(cp.AutoAnswers)
 	if cp.Parallel != nil {
 		rs.parallel = newParallelExecutionState(cp.Parallel)
 	}
@@ -3223,6 +3225,7 @@ func (e *Engine) restoreCheckpointState(rs *runState, cp *store.Checkpoint, arti
 	}
 	rs.sessionLedger = restoreSessionLedger(cp.SessionLedger)
 	rs.pauseSessionRef = cp.BackendSessionStateRef
+	rs.autoAnswers = slices.Clone(cp.AutoAnswers)
 	if cp.Parallel != nil {
 		rs.parallel = newParallelExecutionState(cp.Parallel)
 	}
@@ -3528,10 +3531,16 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		// after either, the checkpoint a resume reads its carry from is
 		// already on disk without this pass.
 		e.recordFailedNodeSpend(rs, nodeID, output)
-		if ctx.Err() != nil {
-			return false, e.failRunErrWithCheckpoint(rs, nodeID, wrapNodeFailure(nodeID, fmt.Sprintf("human node %q auto_or_pause execution failed: %v", nodeID, err), err))
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
-		e.logger.Warn("human node %q: llm half failed (%v) — falling back to a human pause", nodeID, err)
+		// An answer the store would not hand back is not a failure of the
+		// helper: the person has nothing to answer that it did not.
+		var notSaved *answerNotSavedError
+		if errors.As(err, &notSaved) {
+			return false, e.failAnswerNotSaved(ctx, rs, nodeID, err)
+		}
+		e.logger.Warn("human node %q: llm half failed (%s) — falling back to a human pause", nodeID, e.recordedFailureText(err.Error()))
 		_ = e.emit(rs.ctx, rs.runID, store.EventNodeRecovery, nodeID, map[string]any{
 			"strategy": "llm_or_human_fallback",
 			"reason":   err.Error(),
@@ -3554,7 +3563,12 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 	delete(output, "needs_human_input")
 
 	if needsHuman {
-		if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
+		// An answerer's hand-over is paused even when its own bill crossed the
+		// budget: the question reaches the person, and the totals on the
+		// checkpoint stop the run at the next check after the answer.
+		if rs.pendingHandoff != nil {
+			e.recordFailedNodeSpend(rs, nodeID, output)
+		} else if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
 			return false, err
 		}
 		if err := e.persistPause(rs, nodeID); err != nil {
@@ -3568,14 +3582,27 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 	// included in the node's accounting.
 	validatedOutput, validationErr := e.correctAndValidateNodeOutput(ctx, rs, nodeID, node, output)
 	output = validatedOutput
-	if err := e.recordAndCheckBudget(rs, nodeID, output); err != nil {
-		return false, err
+	// A replayed answer was booked when it was first given.
+	var budgetErr error
+	if !rs.replayedAnswer(nodeID, output) {
+		budgetErr = e.recordAndCheckBudget(rs, nodeID, output)
+	}
+	// A paid answer leaves its trace even when its cost stops the run.
+	var journalErr error
+	if validationErr == nil {
+		journalErr = e.commitAnswer(rs, nodeID, output, e.saveAnswerCarry(rs, nodeID))
+	}
+	if budgetErr != nil {
+		return false, budgetErr
 	}
 	if validationErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(validationErr, ctxErr) {
 			return false, e.handleContextDoneWithCheckpoint(rs, nodeID, ctxErr)
 		}
 		return false, e.failRunErrWithCheckpoint(rs, nodeID, validationErr)
+	}
+	if journalErr != nil {
+		return false, e.failAnswerNotSaved(ctx, rs, nodeID, journalErr)
 	}
 	rs.outputs[nodeID] = output
 
@@ -3611,12 +3638,15 @@ func (e *Engine) execAutoOrPauseHuman(ctx context.Context, rs *runState, nodeID 
 		e.onNodeFinished(rs.ctx, rs.runID, nodeID, output)
 	}
 
-	// Best-effort checkpoint for resume-from-failed (parity with execLoopAfterExec).
-	if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
-		if errors.Is(err, errCorrectionOwnershipLost) {
-			return false, err
+	// Best-effort checkpoint for resume-from-failed (parity with
+	// execLoopAfterExec, its wait for the successor included).
+	if !rs.carriesAnswersOf(nodeID) {
+		if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
+			if errors.Is(err, errCorrectionOwnershipLost) {
+				return false, err
+			}
+			e.logger.Error("failed to save checkpoint after node %q: %v", nodeID, err)
 		}
-		e.logger.Error("failed to save checkpoint after node %q: %v", nodeID, err)
 	}
 	// Per-node snapshot so the Fork API's rewind_code=true mode has an anchor.
 	e.snapshotAtNodeBoundary(rs, nodeID)
@@ -3658,14 +3688,21 @@ func (e *Engine) persistPause(rs *runState, nodeID string) error {
 		artifacts: rs.artifacts,
 		rs:        rs,
 	})
-	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, rs), pauseInfo{})
+	handoff := rs.takeHandoff(nodeID)
+	return e.doPause(rs, nodeID, questions, e.humanPauseExtra(nodeID, questions, handoff, rs), pauseInfo{Handoff: handoff})
 }
 
 // humanPauseExtra assembles everything the studio needs on the pause
 // payload: the author's instructions, plus the review range this gate
-// covers.
-func (e *Engine) humanPauseExtra(nodeID string, questions map[string]any, rs *runState) map[string]any {
-	extra := e.humanInstructionsExtra(nodeID, questions, rs)
+// covers. A question the answerer handed over keeps the instructions already
+// rendered for it.
+func (e *Engine) humanPauseExtra(nodeID string, questions map[string]any, handoff *answerHandoff, rs *runState) map[string]any {
+	var extra map[string]any
+	if handoff != nil && handoff.attempt.instructions != nil {
+		extra = instructionsExtra(*handoff.attempt.instructions)
+	} else {
+		extra = e.humanInstructionsExtra(nodeID, questions, rs)
+	}
 	scope := e.markReviewGate(rs, nodeID)
 	if len(scope) == 0 {
 		return extra
@@ -3814,23 +3851,32 @@ func nextReviewGateSeq(workDir, runID string) int {
 // events.jsonl, so both the live WS path and a page reload (event refetch)
 // surface it.
 func (e *Engine) humanInstructionsExtra(nodeID string, questions map[string]any, rs *runState) map[string]any {
-	node, ok := e.workflow.Nodes[nodeID]
-	if !ok {
-		return nil
-	}
-	hn, ok := node.(*ir.HumanNode)
-	if !ok || hn.Instructions == "" {
-		return nil
-	}
-	p := e.workflow.Prompts[hn.Instructions]
-	if p == nil {
-		return nil
-	}
-	text := e.renderHumanInstructions(p, questions, rs)
-	if strings.TrimSpace(text) == "" {
+	return instructionsExtra(e.humanInstructions(nodeID, questions, rs))
+}
+
+func instructionsExtra(text string) map[string]any {
+	if text == "" {
 		return nil
 	}
 	return map[string]any{"instructions": text}
+}
+
+// humanInstructions is a human node's rendered `instructions:`, "" when the
+// node has none or they render blank.
+func (e *Engine) humanInstructions(nodeID string, questions map[string]any, rs *runState) string {
+	hn, ok := e.workflow.Nodes[nodeID].(*ir.HumanNode)
+	if !ok || hn.Instructions == "" {
+		return ""
+	}
+	p := e.workflow.Prompts[hn.Instructions]
+	if p == nil {
+		return ""
+	}
+	text := e.renderHumanInstructions(p, questions, rs)
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text
 }
 
 // renderHumanInstructions substitutes a prompt body's {{...}} references
@@ -3841,6 +3887,9 @@ func (e *Engine) humanInstructionsExtra(nodeID string, questions map[string]any,
 func (e *Engine) renderHumanInstructions(p *ir.Prompt, questions map[string]any, rs *runState) string {
 	if p == nil {
 		return ""
+	}
+	if e.onHumanInstructions != nil {
+		e.onHumanInstructions()
 	}
 	if len(p.TemplateRefs) == 0 {
 		return p.Body
@@ -3985,18 +4034,9 @@ func coerceStringToFieldType(s string, t ir.FieldType) (any, bool) {
 // Delegate interaction handling
 // ---------------------------------------------------------------------------
 
-// maxInteractionDepth caps the number of consecutive interaction
-// auto-responses for a single node within one run. Each ErrNeedsInteraction
-// → handleNeedsInteraction → reInvokeBackend cycle increments depth; the
-// guard fires before reaching the budget/iteration limits, surfacing a
-// clear error rather than silently grinding on a runaway LLM that keeps
-// re-asking. 5 is generous for legitimate multi-turn dialogues — most
-// real interactions resolve in 1–2 rounds.
-const maxInteractionDepth = 5
-
 // errInteractionHandledInline is an execLoop-internal control-flow sentinel.
 // When a node with interaction: llm / llm_or_human auto-answers, the inline
-// path (handleNeedsInteraction → handleInteractionLLM → reInvokeBackend) drives
+// path (handleNeedsInteraction → answerMidStepQuestion → reInvokeBackend) drives
 // the REST of the workflow to completion via its own execLoop and returns nil.
 // execLoopRunNode converts that nil into this sentinel so the outer execLoop
 // STOPS rather than falling through to execLoopAfterExec — which would
@@ -4008,17 +4048,17 @@ var errInteractionHandledInline = errors.New("interaction handled inline")
 // handleNeedsInteraction is called when a delegate or LLM signals it needs
 // user input. The behavior depends on the node's InteractionMode:
 //   - InteractionHuman: pause the workflow for human input
-//   - InteractionLLM: auto-respond using the interaction model
-//   - InteractionLLMOrHuman: LLM decides whether to respond or escalate
+//   - InteractionLLM: the answerer answers and the node runs again
+//   - InteractionLLMOrHuman: the answerer answers or hands over to a person
 //
 // depth tracks the number of consecutive auto-respond cycles for the
-// current node. External callers pass 0; the recursive callsite in
-// reInvokeBackend forwards depth+1.
+// current node: 0 on the visit's first question and again after a person's
+// answer, one more after each auto-answer (reInvokeBackend's nextDepth). The
+// node's interaction_max_depth bounds it, so that a backend that keeps
+// re-asking does not run on to the budget.
 func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	if depth > maxInteractionDepth {
-		return e.failRunWithCheckpoint(rs, nodeID, fmt.Sprintf(
-			"node %q exceeded interaction recursion depth (%d > %d) — backend kept escalating without converging",
-			nodeID, depth, maxInteractionDepth))
+	if ceiling := e.workflow.AnswererSettings(node).MaxDepth; ceiling > 0 && depth > ceiling {
+		return e.refuseBeyondDepth(rs, node, ni, depth, ceiling)
 	}
 	// A tool-permission `ask` pause is inherently a human approval request:
 	// pause regardless of the node's interaction: mode (the gate is its own
@@ -4045,66 +4085,13 @@ func (e *Engine) handleNeedsInteraction(ctx context.Context, rs *runState, nodeI
 		// mid-turn ask_user — where the mode must change nothing at all.
 		return e.pauseForBackendInteraction(rs, nodeID, ni)
 
-	case ir.InteractionLLM:
-		return e.handleInteractionLLM(ctx, rs, nodeID, node, ni, depth)
-
-	case ir.InteractionLLMOrHuman:
-		return e.handleInteractionLLMOrHuman(ctx, rs, nodeID, node, ni, depth)
+	case ir.InteractionLLM, ir.InteractionLLMOrHuman:
+		return e.answerMidStepQuestion(ctx, rs, nodeID, node, ni, depth)
 
 	default:
 		// InteractionNone should not reach here (executor wouldn't return ErrNeedsInteraction).
 		return fmt.Errorf("runtime: node %q received interaction request but has interaction: none", nodeID)
 	}
-}
-
-// handleInteractionLLM invokes the interaction model to auto-respond to the
-// delegate's questions, then re-invokes the backend with the answers.
-func (e *Engine) handleInteractionLLM(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	clawExec, ok := e.executor.(*model.ClawExecutor)
-	if !ok {
-		// Fallback to pause if executor doesn't support interaction LLM.
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	fields := interactionFields(node)
-	answers, spend, _, err := clawExec.ExecuteHumanLLMForInteraction(rs.withModelEffect(ctx), nodeID, ni, fields)
-	// This generation ends here on every outcome. Book its independent bill
-	// before re-invoking the delegate or persisting a failure checkpoint.
-	e.recordUnsettledNodeSpend(rs, nodeID, spend)
-	if err != nil {
-		return e.failRunWithCheckpoint(rs, nodeID,
-			fmt.Sprintf("interaction LLM for node %q failed: %v", nodeID, err))
-	}
-
-	// Re-invoke the backend with the LLM-generated answers.
-	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, answers, depth, nil)
-}
-
-// handleInteractionLLMOrHuman invokes the interaction model to decide whether
-// to auto-respond or escalate to a human. If the LLM sets needs_human_input=true,
-// the run is paused for human input.
-func (e *Engine) handleInteractionLLMOrHuman(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, depth int) error {
-	clawExec, ok := e.executor.(*model.ClawExecutor)
-	if !ok {
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	fields := interactionFields(node)
-	answers, spend, needsHuman, err := clawExec.ExecuteHumanLLMForInteraction(rs.withModelEffect(ctx), nodeID, ni, fields)
-	// An auto-answer and an escalation both consume a real generation.
-	e.recordUnsettledNodeSpend(rs, nodeID, spend)
-	if err != nil {
-		return e.failRunWithCheckpoint(rs, nodeID,
-			fmt.Sprintf("interaction LLM for node %q failed: %v", nodeID, err))
-	}
-
-	if needsHuman {
-		// LLM decided it needs human input — pause.
-		return e.pauseForBackendInteraction(rs, nodeID, ni)
-	}
-
-	// LLM auto-responded — re-invoke the backend.
-	return e.reInvokeBackend(ctx, rs, nodeID, node, ni, answers, depth, nil)
 }
 
 // reInvokeBackend re-invokes the delegate backend with the LLM-provided
@@ -4116,7 +4103,7 @@ func (e *Engine) handleInteractionLLMOrHuman(ctx context.Context, rs *runState, 
 // framing; arbitrary `_interaction_questions` maps need the same continuity,
 // otherwise their answers exist in the checkpoint/input but are invisible to
 // a prompt that did not explicitly reference the model-chosen field names.
-func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, answers map[string]any, depth int, claim *store.ToolApprovalClaim) error {
+func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID string, node ir.Node, ni *model.ErrNeedsInteraction, answers map[string]any, nextDepth int, claim *store.ToolApprovalClaim) error {
 	run := rs.delegateHandoffRun
 	pending := run != nil && run.ResumePauseHandoff != nil
 
@@ -4321,10 +4308,10 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 		if errors.Is(err, ErrResumeSuperseded) {
 			return err
 		}
-		// Check for another interaction request (recursive). depth+1
-		// so the maxInteractionDepth guard in handleNeedsInteraction
-		// fires before a runaway LLM chains escalations to budget
-		// exhaustion.
+		// Check for another interaction request (recursive). nextDepth
+		// counts the answers of the chain, so that the
+		// interaction_max_depth ceiling in handleNeedsInteraction fires
+		// before a runaway LLM chains escalations to budget exhaustion.
 		var needsInput *model.ErrNeedsInteraction
 		if errors.As(err, &needsInput) {
 			if claim != nil {
@@ -4340,7 +4327,7 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 				})
 				return e.pauseForBackendInteraction(rs, nodeID, needsInput, claim)
 			}
-			return e.handleNeedsInteraction(ctx, rs, nodeID, node, needsInput, depth+1)
+			return e.handleNeedsInteraction(ctx, rs, nodeID, node, needsInput, nextDepth)
 		}
 		// Terminal, and the end of the chain the main loop's interaction exit
 		// defers to: the call that raised ErrNeedsInteraction was deliberately
@@ -4441,7 +4428,7 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 	// not at the node whose side effects may already have landed. A pending
 	// delegate handoff defers too: its successor checkpoint is committed
 	// atomically by finishResumePauseHandoff below.
-	if claim == nil && !pending && !rs.modelEffectPending() {
+	if claim == nil && !pending && !rs.modelEffectPending() && !rs.carriesAnswersOf(nodeID) {
 		if err := e.saveOwnedCheckpoint(rs.ctx, rs.runID, buildCheckpoint(rs, nodeID)); err != nil {
 			if errors.Is(err, errCorrectionOwnershipLost) {
 				return err
@@ -4454,10 +4441,15 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 	if err != nil {
 		return fail(err)
 	}
+	// The node has completed: from here its successor's checkpoint is built,
+	// not the pause's, and without the node's carried answers.
+	rs.resumedPauseNode = ""
 	if !pending && claim == nil {
-		if err := e.commitModelSuccessor(rs, nextNodeID); err != nil {
+		if err := e.commitSuccessor(rs, nodeID, nextNodeID); err != nil {
 			return err
 		}
+	} else {
+		rs.dropCarried(nodeID)
 	}
 	if pending {
 		// Keep the original delegate checkpoint until the successor is durable.
@@ -4533,6 +4525,18 @@ func (e *Engine) pauseForBackendInteraction(rs *runState, nodeID string, ni *mod
 	var claim *store.ToolApprovalClaim
 	if len(claims) != 0 {
 		claim = claims[0]
+	}
+	return e.pauseBackendQuestion(rs, nodeID, ni, claim, nil)
+}
+
+// pauseForHandoff is pauseForBackendInteraction for a question the answerer
+// left to a person: the pause carries the attempt.
+func (e *Engine) pauseForHandoff(rs *runState, nodeID string, ni *model.ErrNeedsInteraction, h *answerHandoff) error {
+	return e.pauseBackendQuestion(rs, nodeID, ni, nil, h)
+}
+
+func (e *Engine) pauseBackendQuestion(rs *runState, nodeID string, ni *model.ErrNeedsInteraction, claim *store.ToolApprovalClaim, h *answerHandoff) error {
+	if claim != nil {
 		if ni.Backend != delegate.BackendClaw || len(ni.Conversation) == 0 {
 			return &RuntimeError{Code: ErrCodeAmbiguousEffect, NodeID: nodeID, Message: "approved invocation has no durable conversation to resume"}
 		}
@@ -4550,6 +4554,7 @@ func (e *Engine) pauseForBackendInteraction(rs *runState, nodeID string, ni *mod
 		BackendPendingToolUseID:   ni.PendingToolUseID,
 		BackendSessionStranded:    ni.SessionStranded,
 		ApprovalClaim:             claim,
+		Handoff:                   h,
 	}
 	if ni.CommandNarrowing != nil {
 		if raw, err := json.Marshal(ni.CommandNarrowing); err == nil {
@@ -4631,6 +4636,10 @@ type pauseInfo struct {
 	// Interaction so the whole thread re-renders on resume. Nil for
 	// ordinary single-shot human pauses.
 	Turns []store.InteractionTurn
+	// Handoff is the answer attempt behind a pause that hands a question to a
+	// person; nil on every other pause, whose record and event stay as they
+	// are.
+	Handoff *answerHandoff
 	// RecoveryPause marks a pause the recovery dispatcher wrote for a node
 	// whose execution failed (RecoveryPauseForHuman). The node still owes
 	// its work, so resume re-executes it instead of taking the answers as
@@ -4792,6 +4801,13 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 		RequestedAt: time.Now().UTC(),
 		Questions:   questions,
 		Turns:       info.Turns,
+	}
+	if info.Handoff != nil {
+		info.Handoff.stamp(interaction)
+		if eventExtra == nil {
+			eventExtra = map[string]any{}
+		}
+		info.Handoff.describe(eventExtra)
 	}
 	if err := e.store.WriteInteraction(rs.ctx, interaction); err != nil {
 		return fmt.Errorf("runtime: write interaction: %w", err)

@@ -289,9 +289,45 @@ parent's).
   "budget_cost_usd": 1.25,
   "budget_iterations_used": 7,
   "budget_elapsed_ns": 90000000000,
-  "cost_usd_total": 1.25
+  "cost_usd_total": 1.25,
+  "auto_answers": [
+    {
+      "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+      "node_id": "review",
+      "answers": { "q1": "main" },
+      "requested_at": "2026-01-01T00:01:00Z",
+      "answered_at": "2026-01-01T00:01:07Z",
+      "answerer_model": "anthropic/claude-haiku-4-5",
+      "answer_cost_usd": 0.0123,
+      "context_level": "digest",
+      "history_truncated": true
+    }
+  ]
 }
 ```
+
+`auto_answers` carries what the answerer of an `interaction: llm` or
+`llm_or_human` node returned while that node is still in flight, so a resume
+takes the answer from the checkpoint instead of asking — and paying — again. A
+node inside a parallel branch keeps its elements on that branch's entry
+(`parallel.branches.<id>.auto_answers`). There is at most one element per
+`question_key`; `node_id` is the node that asked; `answers` is the map as the
+answerer returned it — on a `human` node, the validated node output — without
+the reserved `_` keys, and is **not masked** (like the node outputs beside it).
+The attempt fields (`answerer_model`,
+`answer_cost_usd`, `context_level`, `degraded_reason`, `history_truncated`,
+`history_unavailable`) have the names, types and values of the
+[interaction record](#answerer-fields-auto-answers-and-escalations). An element
+holds no question text, chain depth, session reference or error message. It
+lives until its node completes: a node failure or a pause keeps it, a rewind
+drops the elements of the nodes it replays (and the whole `parallel` block), and
+a fork starts without any. A node that completed on such answers leaves the
+checkpoint anchored on it, carry included, until its successor is chosen; the
+checkpoint then moves to the successor without it. A node run again from its
+pause adds its elements to the pause's checkpoint, which otherwise stays as it
+was. The field is additive: it is never written empty, a checkpoint without it
+reads as none, and an older replica ignores it (and drops it when it rewrites
+the checkpoint, which costs one more answerer call).
 
 `node_sessions` keys default to the node id. A `session: persist` node may
 declare `session_slot: <name>` so serial nodes share one durable conversation;
@@ -487,6 +523,7 @@ for the length of every rolling deploy.
 | Graph/budget/artifacts | `branch_started`, `branch_finished`, `branch_abandoned`, `node_started`, `node_recovery`, `node_verified_action`, `node_finished`, `edge_selected`, `join_ready`, `budget_warning`, `budget_exceeded`, `budget_exit_grace`, `artifact_written`, `plan_written` |
 | LLM, delegation, and tools | `llm_request`, `llm_prompt`, `llm_retry`, `llm_step_finished`, `assistant_text`, `llm_compacted`, `tool_started`, `tool_called`, `tool_error`, `tool_heartbeat`, `delegate_started`, `delegate_finished`, `delegate_error`, `delegate_retry`, `delegate_stall`, `delegate_background`, `model_fallback`, `model_drift`, `model_served_via_facade` |
 | Review gate | `review_turn`, `review_verdict`, `review_merged` |
+| Answerer journal (`interaction: llm` / `llm_or_human`) | `interaction_auto_answered`, `interaction_context_degraded`, `interaction_limit_exceeded`, `ask_channel_unavailable`; an escalation is the ordinary `human_input_requested` with extra keys |
 | Sandbox/network | `sandbox_skipped`, `sandbox_floor_applied`, `sandbox_started`, `sandbox_claw_routed_via_runner`, `sandbox_host_state_mounted`, `sandbox_no_credential_warning`, `sandbox_host_binds_dropped`, `sandbox_attachments_copied`, `sandbox_user_remap`, `sandbox_uid_mismatch_warning`, `sandbox_devbox_provisioned`, `sandbox_env_denied`, `sandbox_image_env_planted`, `sandbox_network_defaulted`, `sandbox_workspace_export_failed`, `sandbox_runfiles_drain_failed`, `sandbox_scratch_banked`, `sandbox_scratch_restored`, `network_blocked`, `sandbox_build_started`, `sandbox_build_finished`, `sandbox_build_failed` |
 | Browser/preview | `preview_url_available`, `browser_screenshot`, `browser_session_started`, `browser_session_ended` |
 | Operator messages | `user_message_queued`, `user_message_delivered`, `user_message_consumed`, `user_message_cancelled` |
@@ -541,6 +578,73 @@ by snapshots takes the key into account, the changes view only for executions
 after such a resume. A run working in place captured nothing
 from an event that carries it up to the next `run_resumed`, or the end of the
 stream.
+
+### Answerer journal events
+
+A node with `interaction: llm` or `llm_or_human` journals every question the
+answerer takes, next to the [interaction record](#interactions). All keys live
+in the event's `data`; they are additive, names and closed codes are the ones
+of the interaction record, and `interaction_id` names the record when it exists
+at the time of the event. Events written before the record exists (degradation,
+ceiling, channel) name the question by `question_key` instead. The decisions
+and rules are in the [feature spec](features/llm-or-human-answerer/spec/journal-events.md)
+(Russian).
+
+| Event | `data` keys |
+| --- | --- |
+| `interaction_auto_answered` | `interaction_id`, `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `questions` (masked), `answers` (masked), `answerer_model`, `answer_cost_usd`, `context_level`, `degraded_reason`?, `history_truncated`?, `history_unavailable`? |
+| `interaction_context_degraded` | `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `context_level` (always `agent`), `degraded_reason`, `backend`? |
+| `interaction_limit_exceeded` | `question_key`, `chain_depth`, `iteration`, `iteration_path`?, `limit` (`interaction_max_depth`, `interaction_max_cost_usd` or `interaction_timeout`), `limit_value` (count, USD or seconds), `outcome` (`escalated` or `node_failed`), `answerer_model`?, `answer_cost_usd`?, `context_level`? |
+| `ask_channel_unavailable` | `backend`, `channel_case` (`no_iterion_binary`, `sandbox_endpoint_missing` or `backend_without_sync_ask`), `iteration`, `iteration_path`? |
+
+`?` marks a key that is present only when it applies; the `?` keys of
+`interaction_limit_exceeded` appear when the answerer was called. The three
+booleans of the record (`history_truncated`, `history_unavailable`) and
+`escalated_by_answerer` are written only as `true`. The cost key is
+`answer_cost_usd`, never `cost_usd` or `_cost_usd`, which cost aggregators sum:
+it is informational, the answerer's spend reaches the run's spend through the
+usual path.
+
+An escalation keeps the usual `human_input_requested` event (record first, then
+the event, then `run_paused`) and adds, on a pause an answerer handed to a
+human: `escalated_by_answerer: true`; `handoff_reason` (`answerer_failed`,
+`limit_depth`, `limit_cost` or `limit_timeout`, absent when the answerer itself
+asked for a human); `question_key` and `chain_depth`; and, when the answerer was
+called, `answerer_model`, `answer_cost_usd`, `context_level`, `degraded_reason`,
+`history_truncated`, `history_unavailable`. `iteration` is deliberately not
+added to this event (the studio keys a pause on the iteration of `node_started`).
+Every other pause keeps its payload unchanged.
+
+```jsonc
+{
+  "seq": 41,
+  "timestamp": "2026-01-01T00:01:07Z",
+  "type": "interaction_auto_answered",
+  "run_id": "run_123",
+  "node_id": "review",
+  "data": {
+    "interaction_id": "run_123_review_auto_27234dcffc6f8086",
+    "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+    "chain_depth": 0,
+    "iteration": 0,
+    "questions": { "q1": "Which branch should the fix target?" },
+    "answers": { "q1": "main" },
+    "answerer_model": "anthropic/claude-haiku-4-5",
+    "answer_cost_usd": 0.0123,
+    "context_level": "digest",
+    "history_truncated": true
+  }
+}
+```
+
+Like every event, these pass the run's secret scrubber before they are
+appended (string values in `questions` and `answers` at any depth; map keys,
+numbers and booleans are not touched). Each event also prints one run-console
+line from the scrubbed data; the console line is derived and not a stored
+record. Events are never retired by a rewind: a replayed node that asks the
+same question gets the same `question_key` and a new event after `run_rewound`.
+Old runs carry none of these events or keys, and a reader that does not know
+them ignores them.
 
 ## Artifacts
 
@@ -599,7 +703,9 @@ path, naming the deployed commit.
 ## Interactions
 
 `interactions/<interaction_id>.json` records the durable question/answer
-exchange. Review gates additionally retain the ordered companion↔human turns:
+exchange. `kind` is empty for a blocking pause and one of `async`, `await`,
+`recovery` or `auto_answer`. Review gates additionally retain the ordered
+companion↔human turns:
 
 ```jsonc
 {
@@ -618,8 +724,88 @@ exchange. Review gates additionally retain the ordered companion↔human turns:
 }
 ```
 
+### Answerer fields (auto-answers and escalations)
+
+A node with `interaction: llm` or `llm_or_human` journals every question the
+answerer takes: an answered question as a `kind: "auto_answer"` record, a
+question handed to a human as the pause record plus these fields (the
+answerer's attempt). All fields are optional and omitted when empty; JSON and
+BSON names are identical.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `question_key` | string (64 hex) | identity of the question: run, node, loop iteration path, parallel branch, chain depth and the masked, normalized question texts; the algorithm is specified in the [feature spec](features/llm-or-human-answerer/spec/journal-record.md) (Russian) |
+| `chain_depth` | integer | position of the question in the node's auto-answer chain, from 0; read only with `question_key` |
+| `answered_by` | string | `llm` for an auto-answer; `human` on a pause the answerer handed over (set when the pause is written, before the human answers); empty when no answerer took part |
+| `answerer_model` | string | model the answerer ran with; empty if it never ran |
+| `answer_cost_usd` | number | spend of the answerer call(s), up to the stop on a failure or a ceiling; absent means none |
+| `context_level` | string | `none`, `digest` or `agent`: the level configured for the node, not the level reached |
+| `degraded_reason` | string | why an `agent` answerer was lowered: `human_node`, `backend_unsupported` or `no_transcript` |
+| `history_truncated` | boolean | the digest history was cut to fit the model window |
+| `history_unavailable` | boolean | the node had no history to put in the digest |
+| `handoff_reason` | string | on a pause only: `answerer_failed`, `limit_depth`, `limit_cost` or `limit_timeout`; absent when the answerer itself asked for a human |
+
+```jsonc
+// an auto-answer: written once, already answered, values masked
+{
+  "id": "run_123_review_auto_27234dcffc6f8086",
+  "run_id": "run_123",
+  "node_id": "review",
+  "kind": "auto_answer",
+  "requested_at": "2026-01-01T00:01:00Z",
+  "answered_at": "2026-01-01T00:01:07Z",
+  "questions": { "q1": "Which branch should the fix target?" },
+  "answers": { "q1": "main" },
+  "tenant_id": "",
+  "question_key": "27234dcffc6f8086de8697059eb438d4b1ef587ae966a53d6e4ecdb9cb52c66e",
+  "answered_by": "llm",
+  "answerer_model": "anthropic/claude-haiku-4-5",
+  "answer_cost_usd": 0.0123,
+  "context_level": "digest",
+  "history_truncated": true
+}
+
+// an escalation: the ordinary blocking-pause record, still unanswered
+{
+  "id": "run_123_review",
+  "run_id": "run_123",
+  "node_id": "review",
+  "requested_at": "2026-01-01T00:02:00Z",
+  "questions": { "q1": "Which credentials may I use?" },
+  "tenant_id": "",
+  "question_key": "e5e7f72979a4cc736d16971952e264736a28610b2cbf3d597aecac3107c1c79b",
+  "chain_depth": 1,
+  "answered_by": "human",
+  "answerer_model": "anthropic/claude-haiku-4-5",
+  "answer_cost_usd": 0.31,
+  "context_level": "agent",
+  "handoff_reason": "limit_cost"
+}
+```
+
+Rules readers can rely on:
+
+- An `auto_answer` record is written once per question, after the answerer
+  returned, with `questions` and `answers` masked by the same secret scrubber
+  the events use. A pause record is not masked: the engine reads it back to
+  resume. The attempt fields carry no free text (no answer text, no error
+  message).
+- The record id of an auto-answer is `<run_id>_<node_id>_auto_<first 16 hex of
+  question_key>`, so writing the same question again replaces the record
+  instead of adding a second one; the same holds in the filesystem store (same
+  file name) and in Mongo (same `_id`). A pause keeps its usual id.
+- A record without these fields (written before they existed, or a pause
+  without an answerer) reads without error; an empty `answered_by` means
+  "unspecified", never `human`.
+- An `auto_answer` record is closed: it cannot be answered and it is never
+  listed among the pending questions.
+- A rewind that replays a node retires its `auto_answer` records
+  (`retired_at`), whether or not it retires blocking pauses; a retired record is invisible to the lookup by key and is
+  replaced when the replayed node asks the same question again.
+
 The checkpoint embeds pending questions as a resilience fallback if the
-separate interaction record is lost.
+separate interaction record is lost; a pause record rebuilt that way has none
+of the answerer fields.
 
 ## Attachments, plans, tool blobs, and messages
 
