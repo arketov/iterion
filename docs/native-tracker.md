@@ -460,7 +460,8 @@ panel and `log_path` can be copied; the log file itself is never served.
 **Retry launch** makes a queued retry due at once (attempt count kept; while the
 dispatcher is paused the panel says it runs after *Resume*; a `404` says the
 card has left the queue) or, for a card the dispatcher gave up on, moves it to
-Ready with a fresh attempt budget. The button stands in *Did not start*, or,
+Ready, or to `waiting_deps` while blockers are open (out of a terminal column
+that reopens it with a fresh attempt budget). The button stands in *Did not start*, or,
 for a launch give-up without any recorded failure, in *Dispatcher gave up*.
 *Did not start* also carries **Retry from zero** when the card has that run
 action. *Dispatcher gave up* also recognizes a
