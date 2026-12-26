@@ -196,6 +196,11 @@ nodes:
     interaction: async
     interaction_prompt: terse
     interaction_model: anthropic/claude-haiku-4-5-20251001
+    interaction_context: agent
+    interaction_max_depth: 3
+    interaction_max_cost_usd: 0.25
+    interaction_timeout: 90s
+    on_ask_channel_missing: warn
     await: wait_all
     compress: on
     auto_memory: off
@@ -300,6 +305,11 @@ nodes:
     interaction: human_or_host
     interaction_prompt: terse
     interaction_model: anthropic/claude-haiku-4-5-20251001
+    interaction_context: digest
+    interaction_max_depth: 0
+    interaction_max_cost_usd: 1
+    interaction_timeout: "0"
+    on_ask_channel_missing: fail
     min_answers: 1
     await: best_effort
     review_url: '{{outputs.open.url}}'
@@ -441,6 +451,11 @@ workflow:
   capabilities: [board.read, board.move]
   skills: [house.style]
   interaction: human
+  interaction_context: none
+  interaction_max_depth: 5
+  interaction_max_cost_usd: 0.5
+  interaction_timeout: 180s
+  on_ask_channel_missing: fail
   edges:
     - survey -> split
     - split -> r1.look
