@@ -550,6 +550,10 @@
       "reads": true
     },
     {
+      "name": "digest",
+      "reads": true
+    },
+    {
       "name": "disable",
       "reads": true
     },
@@ -766,11 +770,27 @@
       "reads": true
     },
     {
+      "name": "interaction_context",
+      "reads": true
+    },
+    {
+      "name": "interaction_max_cost_usd",
+      "reads": true
+    },
+    {
+      "name": "interaction_max_depth",
+      "reads": true
+    },
+    {
       "name": "interaction_model",
       "reads": true
     },
     {
       "name": "interaction_prompt",
+      "reads": true
+    },
+    {
+      "name": "interaction_timeout",
       "reads": true
     },
     {
@@ -967,6 +987,10 @@
     },
     {
       "name": "on",
+      "reads": true
+    },
+    {
+      "name": "on_ask_channel_missing",
       "reads": true
     },
     {
@@ -1379,6 +1403,10 @@
     },
     {
       "name": "wall",
+      "reads": true
+    },
+    {
+      "name": "warn",
       "reads": true
     },
     {
