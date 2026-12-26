@@ -1,12 +1,16 @@
 package model
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/arketov/iterion/pkg/backend/delegate"
@@ -15,8 +19,90 @@ import (
 	"github.com/arketov/iterion/pkg/claw/pkg/api"
 	"github.com/arketov/iterion/pkg/dsl/ir"
 	"github.com/arketov/iterion/pkg/dsl/parser"
+	"github.com/arketov/iterion/pkg/sandbox"
 	"github.com/arketov/iterion/pkg/store"
 )
+
+// fakeAnswererRunnerArg makes this test binary stand for the in-container
+// runner: no shell is involved, so the crossing is tested on every host.
+const fakeAnswererRunnerArg = "iterion-fake-answerer-runner"
+
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == fakeAnswererRunnerArg {
+		os.Exit(fakeAnswererRunner(os.Args[2:]))
+	}
+}
+
+// fakeAnswererRunner keeps what the launcher sends up to the task in args[0],
+// says args[1], keeps the reply and says args[2]. Without arguments it is any
+// other command run in the box, which finds nothing to do.
+func fakeAnswererRunner(args []string) int {
+	if len(args) != 3 {
+		return 0
+	}
+	captured, err := os.OpenFile(args[0], os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer captured.Close()
+	in := bufio.NewReader(os.Stdin)
+	keep := func() (delegate.EnvelopeType, bool) {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			return "", false
+		}
+		var env delegate.Envelope
+		if _, err := captured.Write(line); err != nil || json.Unmarshal(line, &env) != nil {
+			return "", false
+		}
+		return env.Type, true
+	}
+	say := func(path string) bool {
+		f, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		_, err = io.Copy(os.Stdout, f)
+		return err == nil
+	}
+	for {
+		typ, ok := keep()
+		if !ok {
+			return 1
+		}
+		if typ == delegate.EnvelopeTask {
+			break
+		}
+	}
+	if !say(args[1]) {
+		return 1
+	}
+	if _, ok := keep(); !ok || !say(args[2]) {
+		return 1
+	}
+	return 0
+}
+
+// fakeRunnerSandbox is a box whose claw runner is fakeAnswererRunner.
+type fakeRunnerSandbox struct {
+	self    string
+	args    []string
+	spawned atomic.Int32
+}
+
+func (s *fakeRunnerSandbox) Driver() string { return "fake" }
+func (s *fakeRunnerSandbox) Command(ctx context.Context, argv []string, _ sandbox.ExecOpts) *exec.Cmd {
+	if n := len(argv); n >= 2 && argv[n-2] == "iterion" && argv[n-1] == "__claw-runner" {
+		s.spawned.Add(1)
+		return exec.CommandContext(ctx, s.self, append([]string{fakeAnswererRunnerArg}, s.args...)...)
+	}
+	return exec.CommandContext(ctx, s.self, fakeAnswererRunnerArg)
+}
+func (s *fakeRunnerSandbox) Exec(context.Context, []string, sandbox.ExecOpts) (sandbox.ExecResult, error) {
+	return sandbox.ExecResult{}, nil
+}
+func (s *fakeRunnerSandbox) Cleanup(context.Context) error { return nil }
 
 func forkFixture(t *testing.T, messages ...api.Message) json.RawMessage {
 	t.Helper()
@@ -197,12 +283,12 @@ workflow w:
 		t.Fatal(err)
 	}
 	captured := filepath.Join(t.TempDir(), "captured.ndjson")
-	box := &scriptedSandbox{
-		script: `while IFS= read -r line; do printf '%s\n' "$line" >>"$1"; case "$line" in *'"type":"task"'*) break;; esac; done; ` +
-			`cat "$2"; IFS= read -r reply; printf '%s\n' "$reply" >>"$1"; cat "$3"`,
-		args: []string{filepath.ToSlash(captured), filepath.ToSlash(says(call)),
-			filepath.ToSlash(says(resultEnvelope(t, map[string]any{delegate.AskUserQuestionKey: "postgres", "needs_human_input": false})))},
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
+	box := &fakeRunnerSandbox{self: self, args: []string{captured, says(call),
+		says(resultEnvelope(t, map[string]any{delegate.AskUserQuestionKey: "postgres", "needs_human_input": false}))}}
 	e.SetSandbox(box)
 
 	got := e.Answer(context.Background(), AnswerRequest{
