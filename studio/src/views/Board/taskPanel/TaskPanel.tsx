@@ -20,7 +20,7 @@ import { useUIStore } from "@/store/ui";
 
 import { ApproveTriageView, approveTriageLabels, needsApproval } from "../ApproveTriage";
 import { isDispatchable } from "../board/boardSort";
-import { rereadBoardRun, useBoardRun } from "../issueModal/useBoardRun";
+import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { currentRunIdOf } from "./currentRunRules";
