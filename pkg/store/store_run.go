@@ -1307,23 +1307,22 @@ func (s *FilesystemRunStore) listRunEntries(_ context.Context, requireDoc bool) 
 
 // ListRunsBySourceIssue returns the ids of runs whose Source.IssueID
 // equals issueID (the card←run reverse edge), sorted by created_at
-// ascending. At local scale we scan ListRuns + LoadRun each and filter
-// — mirroring how the other fs-side filters work (runview.List) — since
-// the filesystem store has no secondary index. Runs that fail to load
+// ascending, from the store's run index (runIndex). Runs that fail to load
 // are skipped rather than failing the whole query.
 func (s *FilesystemRunStore) ListRunsBySourceIssue(ctx context.Context, issueID string) ([]string, error) {
 	if issueID == "" {
 		return []string{}, nil
 	}
-	return s.filterRunsSorted(ctx, func(r *Run) bool {
-		return r.Source != nil && r.Source.IssueID == issueID
+	return s.indexedRunIDs(ctx, func(e runIndexEntry) bool {
+		return e.sourceIssueID == issueID
 	})
 }
 
 // ListRunsBySchedule returns the ids of runs whose Source.ScheduleID
 // equals scheduleID (the schedule←run reverse edge used by the
-// pkg/schedgate overlap gate), sorted by created_at ascending. Same
-// scan-and-filter strategy as ListRunsBySourceIssue.
+// pkg/schedgate overlap gate), sorted by created_at ascending. The run
+// index does not cover it: every run is scanned and filtered
+// (filterRunsSorted).
 func (s *FilesystemRunStore) ListRunsBySchedule(ctx context.Context, scheduleID string) ([]string, error) {
 	if scheduleID == "" {
 		return []string{}, nil
@@ -1335,20 +1334,20 @@ func (s *FilesystemRunStore) ListRunsBySchedule(ctx context.Context, scheduleID 
 
 // ListChildRuns returns the ids of runs whose ParentRunID equals
 // parentRunID (a run's shard/child subtree), sorted by created_at
-// ascending. Same scan-and-filter strategy as ListRunsBySourceIssue.
+// ascending, from the store's run index, as ListRunsBySourceIssue.
 func (s *FilesystemRunStore) ListChildRuns(ctx context.Context, parentRunID string) ([]string, error) {
 	if parentRunID == "" {
 		return []string{}, nil
 	}
-	return s.filterRunsSorted(ctx, func(r *Run) bool {
-		return r.ParentRunID == parentRunID
+	return s.indexedRunIDs(ctx, func(e runIndexEntry) bool {
+		return e.parentRunID == parentRunID
 	})
 }
 
 // ListDeliverableWatchers returns the ids of runs carrying at least one
 // watched card (WatchedIssueIDs non-empty) in a status a notification can
 // be delivered to (WatchDeliverableStatuses), sorted by created_at
-// ascending. Same scan-and-filter strategy as ListRunsBySourceIssue: the
+// ascending. Same scan-and-filter strategy as ListRunsBySchedule: the
 // filesystem store serves one process over a local tree, where the scan
 // is the index.
 func (s *FilesystemRunStore) ListDeliverableWatchers(ctx context.Context) ([]string, error) {
@@ -1358,8 +1357,8 @@ func (s *FilesystemRunStore) ListDeliverableWatchers(ctx context.Context) ([]str
 }
 
 // ListRunsForPR returns the ids of runs whose `pr_url` input equals prURL,
-// sorted by created_at then ID. Without a local projection index, every
-// scanned Run must be readable to decide the complete result: an unsupported
+// sorted by created_at then ID. Without a local projection index for PR URLs,
+// every scanned Run must be readable to decide the complete result: an unsupported
 // or malformed format refuses even when that Run might not match this URL.
 // Other reverse views retain their historical best-effort scan.
 func (s *FilesystemRunStore) ListRunsForPR(ctx context.Context, prURL string) ([]string, error) {

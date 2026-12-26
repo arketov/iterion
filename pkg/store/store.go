@@ -91,6 +91,11 @@ type FilesystemRunStore struct {
 	// loading the JSONL when nothing changed. Read+write under `mu`.
 	inboxVersion map[string]uint64
 
+	// runIndex answers ListRunsBySourceIssue and ListChildRuns
+	// (run_index_fs.go). It has its own gate: a refresh reads run documents,
+	// and nothing takes mu while holding it.
+	runIndex runIndex
+
 	// logPositionFn returns the current per-run log buffer byte total
 	// for stamping Event.LogOffset at AppendEvent time. nil disables
 	// stamping (LogOffset stays 0). Wired post-construction by the
@@ -179,6 +184,7 @@ func Open(root string, opts ...StoreOption) *FilesystemRunStore {
 		seqFormat:    make(map[string]ValueFormat),
 		inboxVersion: make(map[string]uint64),
 		seqFile:      make(map[string]os.FileInfo),
+		runIndex:     newRunIndex(),
 	}
 	for _, opt := range opts {
 		opt(s)
