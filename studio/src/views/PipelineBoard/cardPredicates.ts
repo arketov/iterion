@@ -10,7 +10,37 @@
 // it can be unit-tested and reused by badges without a circular import back
 // into PipelineColumns.
 
-import type { PipelineBoardCard } from "@/api/pipelineBoards";
+import type {
+  PipelineBoardCard,
+  PipelineBoardPendingReview,
+} from "@/api/pipelineBoards";
+
+/**
+ * The fields of a card the action rules read — all of them, so a card from
+ * the one-task route satisfies the rules as well as a full board card does.
+ * A rule that needs another field adds it here and to that route's response.
+ * Of a pending review only its identity is carried.
+ */
+export type ActionRulesCard = Pick<
+  PipelineBoardCard,
+  | "kind"
+  | "column_id"
+  | "issue_id"
+  | "issue_state"
+  | "bot_id"
+  | "ready"
+  | "run_id"
+  | "status"
+  | "pausable"
+  | "failed"
+  | "open_blocker_count"
+  | "launch_blocked_reason"
+> & {
+  pending_reviews?: Pick<
+    PipelineBoardPendingReview,
+    "run_id" | "node_id" | "interaction_id"
+  >[];
+};
 
 /**
  * The lanes this SPA build knows about. Used as a forward-compatibility
@@ -44,7 +74,7 @@ export function isKnownLane(columnId: string | undefined): boolean {
  * non-staged tickets (attachDeps, pkg/server/pipeline_boards_provenance.go),
  * so it is not a reliable signal here anyway.
  */
-export function cardBlocked(card: PipelineBoardCard): boolean {
+export function cardBlocked(card: ActionRulesCard): boolean {
   if ((card.open_blocker_count ?? 0) > 0) return true;
   if (card.issue_state === "waiting_deps") return true;
   const reason = card.launch_blocked_reason;
@@ -61,7 +91,7 @@ export function cardBlocked(card: PipelineBoardCard): boolean {
  * concurrency slot, AND its hard deps are satisfied. Drives the Ready badge
  * and the Opened tab's readiness chips.
  */
-export function cardReady(card: PipelineBoardCard): boolean {
+export function cardReady(card: ActionRulesCard): boolean {
   if (cardBlocked(card)) return false;
   return card.ready === true || card.status === "queued";
 }
@@ -71,7 +101,7 @@ export function cardReady(card: PipelineBoardCard): boolean {
  * over mid-flight failures, `failed === true` in Closed means specifically
  * "the operator stopped it" — the chip is labelled Stopped, not Failed.
  */
-export function closedOutcome(card: PipelineBoardCard): "success" | "failed" {
+export function closedOutcome(card: ActionRulesCard): "success" | "failed" {
   return card.failed === true ? "failed" : "success";
 }
 
