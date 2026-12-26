@@ -103,6 +103,16 @@ func (s *Service) Pausable(runID string) bool {
 	return s.publisher == nil && s.manager != nil && s.manager.Pausable(runID)
 }
 
+// RegisterHandleForTest installs the in-process handle a launch installs, with
+// no engine behind it, so the run reads as Pausable. The returned func releases
+// it.
+func (s *Service) RegisterHandleForTest(runID string) (release func(), err error) {
+	if _, err := s.manager.Register(context.Background(), runID); err != nil {
+		return nil, err
+	}
+	return func() { s.manager.Deregister(runID) }, nil
+}
+
 // CancelInactiveCtx is the tenant-aware variant of CancelInactive.
 //
 // The run is read through the read door (store.ObserveRunFrom), and the
