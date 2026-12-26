@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { GitBranch } from "lucide-react";
 
 import { forgeTeamRepoKey } from "@/api/forgeConnections";
@@ -30,12 +31,12 @@ export function gaveUpSentence(attempts?: number): string {
   return `The dispatcher gave up on this issue${attempts ? ` after ${attempts} attempts` : ""}.`;
 }
 
-export function RunStateBlocks() {
+export function RunStateBlocks({ runActions }: { runActions?: ReactNode }) {
   const { issue, currentRunId } = usePanel();
   const failures = issue.launch_failures ?? [];
   return (
     <>
-      <CurrentRunBlock />
+      <CurrentRunBlock actions={runActions} />
       {gaveUpCurrent(issue, currentRunId) && issue.gave_up && (
         <div
           className="space-y-1 rounded border border-warning/40 bg-warning-soft p-2"

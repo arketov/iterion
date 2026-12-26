@@ -20,7 +20,7 @@ import { useUIStore } from "@/store/ui";
 
 import { ApproveTriageView, approveTriageLabels, needsApproval } from "../ApproveTriage";
 import { isDispatchable } from "../board/boardSort";
-import { useBoardRun } from "../issueModal/useBoardRun";
+import { rereadBoardRun, useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
 import { currentRunIdOf } from "./currentRunRules";
@@ -30,6 +30,7 @@ import { HeaderFacts } from "./HeaderFacts";
 import { IssueDraftsProvider } from "./IssueDraftsProvider";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
+import { RunActions } from "./RunActions";
 import {
   TASK_PANEL_WIDTH_DEFAULT,
   TASK_PANEL_WIDTH_STEP,
@@ -40,6 +41,7 @@ import {
   viewportWidth,
   writeTaskPanelWidth,
 } from "./taskPanelWidth";
+import { useRunActions } from "./useRunActions";
 import { useTaskCard } from "./useTaskCard";
 import { useTaskPanelIssue, type UnavailableReason } from "./useTaskPanelIssue";
 import { describeWriteRefusal, refusalText } from "./writeRefusal";
@@ -85,6 +87,8 @@ export interface TaskPanelProps {
   /** A write made when leaving a field was refused after the panel had
    *  already moved to another issue: said by the board, not by a field. */
   onStaleWriteFailed: (message: string) => void;
+  /** A run action was answered, or not at all: the board re-reads its list. */
+  onRunActionSettled?: () => void;
   /** The same transition as a drag: optimistic card, undo history. */
   transition: (
     id: string,
@@ -114,19 +118,20 @@ export default function TaskPanel(props: TaskPanelProps) {
     onOpenIssue,
     onIssueWritten,
     onStaleWriteFailed,
+    onRunActionSettled,
     transition,
     dispatchIssue,
     deleteIssue,
   } = props;
 
   const state = useTaskPanelIssue({ id: issueId, seed });
-  const { issue, phase, accept, markDeleted, refreshNow } = state;
+  const { issue, phase, accept, markDeleted, refreshNow, rereadAfterAction } = state;
   const deleted = phase === "deleted";
   const addToast = useUIStore((s) => s.addToast);
   const { card, cardRunId, refreshCard } = useTaskCard(issue?.id ?? "", { stopped: deleted });
   const refreshAll = useCallback(() => {
     refreshNow();
-    refreshCard();
+    void refreshCard();
   }, [refreshNow, refreshCard]);
 
   // ----- identity ---------------------------------------------------------
@@ -244,15 +249,30 @@ export default function TaskPanel(props: TaskPanelProps) {
     );
     return queued;
   }, []);
+  // The writes not yet answered, the comment aside: a run action pressed now
+  // waits for those of its issue and is not sent if one of them fails.
+  const unanswered = useRef(new Set<{ forId: string; saved: Promise<boolean> }>());
+  const track = useCallback((forId: string, saved: Promise<boolean>) => {
+    const entry = { forId, saved };
+    unanswered.current.add(entry);
+    void saved.then(() => unanswered.current.delete(entry));
+  }, []);
+  const pendingWrites = useCallback(
+    (forId: string) =>
+      [...unanswered.current].filter((w) => w.forId === forId).map((w) => w.saved),
+    [],
+  );
   const enqueue = useCallback(
-    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> =>
-      runQueued(async () => {
+    (forId: string, title: string, patch: NativeIssuePatch): Promise<NativeIssue | null> => {
+      let saved = false;
+      const job = runQueued(async () => {
         try {
           const written = await patchIssue(forId, patch);
+          saved = true;
           onIssueWritten(written);
           if (currentIdRef.current === written.id) {
             accept(written);
-            refreshCard();
+            void refreshCard();
           }
           return written;
         } catch (e) {
@@ -264,8 +284,17 @@ export default function TaskPanel(props: TaskPanelProps) {
           if (refusal.kind === "deleted") markDeleted();
           throw e;
         }
-      }),
-    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, refreshCard, runQueued],
+      });
+      track(
+        forId,
+        job.then(
+          () => saved,
+          () => false,
+        ),
+      );
+      return job;
+    },
+    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, refreshCard, runQueued, track],
   );
 
   // The comment (activity-tab.md, "Поле комментария"): one request with the
@@ -291,7 +320,7 @@ export default function TaskPanel(props: TaskPanelProps) {
             commentComposer.clearDraft(forId);
             if (currentIdRef.current === written.id) {
               accept(written);
-              refreshCard();
+              void refreshCard();
             }
           } catch (e) {
             const refusal = describeWriteRefusal(e, { comment: true });
@@ -349,6 +378,25 @@ export default function TaskPanel(props: TaskPanelProps) {
   );
   const approveError =
     approveErrorState && approveErrorState.forId === issue?.id ? approveErrorState.msg : null;
+
+  // ----- run actions ------------------------------------------------------
+  const runActions = useRunActions({
+    issue,
+    card,
+    deleted,
+    busy: acting,
+    setBusy: setActing,
+    panelRef: asideRef,
+    currentIdRef,
+    currentRunId,
+    runQueued,
+    pendingWrites,
+    setActionError,
+    onStaleWriteFailed,
+    onRunActionSettled,
+    rereadIssue: rereadAfterAction,
+    refreshCard,
+  });
 
   const reportError = useCallback(
     (e: unknown) => {
@@ -421,7 +469,14 @@ export default function TaskPanel(props: TaskPanelProps) {
       changeColumn: async (to) => {
         setActionError(null);
         // The board re-reads the issue once the transition is done (reloadSignal).
-        const ok = await transition(issue.id, to, reportError);
+        // While a run action is under way it waits its turn behind it.
+        const go = () => transition(issue.id, to, reportError);
+        const move = runActions.running.current ? runQueued(go) : go();
+        track(
+          issue.id,
+          move.catch(() => false),
+        );
+        const ok = await move;
         if (ok) setActionError(null);
         return ok;
       },
@@ -461,6 +516,9 @@ export default function TaskPanel(props: TaskPanelProps) {
     resolveRelated,
     watchRelated,
     sendComment,
+    runActions.running,
+    runQueued,
+    track,
   ]);
 
   const letsGo = async () => {
@@ -693,7 +751,15 @@ export default function TaskPanel(props: TaskPanelProps) {
               panels={{
                 details: (
                   <div className="h-full overflow-y-auto px-4 py-3">
-                    <DetailsTab />
+                    <DetailsTab
+                      runActions={
+                        <RunActions
+                          actions={runActions.actions}
+                          disabled={acting || deleted}
+                          onPress={runActions.press}
+                        />
+                      }
+                    />
                   </div>
                 ),
                 activity: (
@@ -711,6 +777,7 @@ export default function TaskPanel(props: TaskPanelProps) {
           </IssueDraftsProvider>
         </PanelContext.Provider>
       )}
+      {runActions.dialog}
     </aside>
   );
 }

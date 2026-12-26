@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Select } from "@/components/ui/Select";
 import { formatDateTime } from "@/lib/format";
@@ -93,7 +93,7 @@ function DateRow({ label, iso }: { label: string; iso?: string }) {
   );
 }
 
-export function DetailsTab() {
+export function DetailsTab({ runActions }: { runActions?: ReactNode }) {
   const {
     issue,
     board,
@@ -115,7 +115,7 @@ export function DetailsTab() {
         onCommit={(t) => write({ title: t })}
       />
       <ColumnPriorityRow />
-      <RunStateBlocks />
+      <RunStateBlocks runActions={runActions} />
       <DescriptionField issue={issue} />
       <div className="grid grid-cols-2 gap-3">
         <LabelsField issue={issue} />

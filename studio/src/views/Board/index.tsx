@@ -40,7 +40,7 @@ import type { NativeIssue, NativeState } from "@/api/native";
 import { isDispatchable } from "./board/boardSort";
 import { useBoardBulkActions } from "./board/useBoardBulkActions";
 import { useBoardColumns } from "./board/useBoardColumns";
-import { useBoardData } from "./board/useBoardData";
+import { BOARD_DATA_KEY, useBoardData } from "./board/useBoardData";
 import { useBoardDragDrop } from "./board/useBoardDragDrop";
 import { useBoardFilters } from "./board/useBoardFilters";
 import { useBoardSelection } from "./board/useBoardSelection";
@@ -626,6 +626,10 @@ export default function BoardView() {
             setIssues((cur) => cur.map((i) => (i.id === iss.id ? iss : i)))
           }
           onStaleWriteFailed={(message) => setError(message)}
+          // Not refresh(): that would clear the banner a refusal was just put in.
+          onRunActionSettled={() =>
+            void queryClient.invalidateQueries({ queryKey: BOARD_DATA_KEY })
+          }
           transition={(id, to, reportError) => onDrop(id, to, { reportError })}
           dispatchIssue={async (id, reportError) => {
             const ok = await onDrop(id, dispatchState, { reportError });

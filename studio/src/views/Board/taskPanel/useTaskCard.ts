@@ -11,8 +11,9 @@ export interface UseTaskCardResult {
   /** `current_run_id` of that answer: "" says the task has no current run,
    *  null that no answer has arrived. */
   cardRunId: string | null;
-  /** Re-read now; an answer asked for before this call is dropped. */
-  refreshCard: () => void;
+  /** Re-read now; an answer asked for before this call is dropped. Resolves
+   *  once the card has answered or refused since, or nobody reads it any more. */
+  refreshCard: () => Promise<void>;
 }
 
 // useTaskCard polls the open task's card (GET /api/v1/pipeline-board/tasks/{id}).
@@ -41,12 +42,31 @@ export function useTaskCard(
     refetchOnWindowFocus: "always",
   });
 
-  const refreshCard = useCallback(() => {
+  const refreshCard = useCallback(async () => {
     if (!active) return;
     const filter = { queryKey: ["board-task-card", issueId], exact: true };
-    void queryClient
-      .cancelQueries(filter)
-      .then(() => queryClient.refetchQueries(filter));
+    await queryClient.cancelQueries(filter);
+    const cache = queryClient.getQueryCache();
+    const query = cache.find(filter);
+    if (!query) return;
+    // Counted rather than awaited on the request: a later refresh replaces this
+    // one, and then it is that one's answer that counts.
+    const reads = () => query.state.dataUpdateCount + query.state.errorUpdateCount;
+    const before = reads();
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        unsubscribe();
+        resolve();
+      };
+      const unsubscribe = cache.subscribe((event) => {
+        if (event.query !== query) return;
+        if (reads() > before || query.getObserversCount() === 0) done();
+      });
+      void queryClient.refetchQueries(filter).then(() => {
+        // Nothing was asked: the poll has stopped, or the browser is offline.
+        if (query.isDisabled() || query.state.fetchStatus === "paused") done();
+      });
+    });
   }, [active, issueId, queryClient]);
 
   return {
