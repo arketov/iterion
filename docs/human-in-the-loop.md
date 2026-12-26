@@ -247,7 +247,9 @@ conversation and leaves that conversation unchanged. It holds `read_file`,
 `grep` and `glob`. On an `agent` or `judge` node they are narrowed to what
 the node's own `tools:` grants, so such a node with no `tools:` list gets an
 answerer with no tools. A `human` node declares no list and has no
-conversation: its answerer gets the digest and all three tools.
+conversation: its answerer gets the digest and all three tools. An answerer
+left with no tools answers from the digest request; no degradation is
+recorded, and a warning line of the run log says why.
 `claude_code` is a frozen bridge ([ADR-178](adr/178-claw-is-the-only-harness.md)) and, like
 `pi`, `codex`, `kimi`, `grok` and `opencode`, has no `agent` answerer. A
 node that names no backend may resolve to `claude_code`, so pin
@@ -559,6 +561,7 @@ tool collect_answers:
   language: py
   script: |
     import json
+    import re
     import subprocess
     import sys
 
@@ -579,11 +582,13 @@ tool collect_answers:
             continue
         data = event.get("data", {})
         for key, question in data.get("questions", {}).items():
+            # An answer comes back under the schema-safe spelling of its key.
+            answer_key = re.sub(r"[^A-Za-z0-9_]", "_", key)
             blocks.append(
                 "Question: %s\nAnswer: %s\nModel: %s\nCost (USD): %.4f"
                 % (
                     question,
-                    data.get("answers", {}).get(key, ""),
+                    data.get("answers", {}).get(answer_key, ""),
                     data.get("answerer_model", ""),
                     data.get("answer_cost_usd", 0),
                 )

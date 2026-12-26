@@ -509,8 +509,9 @@ Current checkpoints include:
 re-runs the node and meets the same question gets the saved answer, without
 calling or paying the [answerer](human-in-the-loop.md#what-llm_or_human-is-good-for-and-what-it-is-not)
 again, and a record or event the stop cut short is written then, once. A stop
-between the answer and that save calls the answerer again. The saved answers
-are not masked, like node outputs, and leave the checkpoint when the node
+between the answer and that save calls the answerer again. The answerer keeps
+no state on a replica's disk, so it works the same on another replica. The
+saved answers are not masked, like node outputs, and leave the checkpoint when the node
 completes. A rewind that replays the node drops them, so the answerer is asked
 afresh. A replica of an older version ignores the field and drops it
 when it rewrites the checkpoint, so the answerer is then called again.
