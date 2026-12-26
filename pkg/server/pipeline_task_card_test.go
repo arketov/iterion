@@ -440,12 +440,15 @@ func TestPipelineTaskCardUnreadableRecords(t *testing.T) {
 }
 
 // cardStore is a filesystem run store that watches what the task card asks of
-// it: the full run list, and the team its questions are asked under.
+// it: the full run list, the team its questions are asked under, and the event
+// logs it reads.
 type cardStore struct {
 	*store.FilesystemRunStore
 	mu          sync.Mutex
 	fullListing int
 	tenants     []string
+	// scanned is the runs whose event log was read under a cardRequest context.
+	scanned []string
 	// failLoad, when set, answers the read of one run's record.
 	failLoad func(id string) error
 }
@@ -472,6 +475,19 @@ func (s *cardStore) ListRunsBySourceIssue(ctx context.Context, issueID string) (
 func (s *cardStore) ListChildRuns(ctx context.Context, parentRunID string) ([]string, error) {
 	s.asked(ctx)
 	return s.FilesystemRunStore.ListChildRuns(ctx, parentRunID)
+}
+
+// cardRequest marks the context of the card build under test, so the run
+// service's own background reads are not counted.
+type cardRequest struct{}
+
+func (s *cardStore) ScanEvents(ctx context.Context, runID string, visit func(*store.Event) bool) error {
+	if ctx.Value(cardRequest{}) != nil {
+		s.mu.Lock()
+		s.scanned = append(s.scanned, runID)
+		s.mu.Unlock()
+	}
+	return s.FilesystemRunStore.ScanEvents(ctx, runID, visit)
 }
 
 func (s *cardStore) LoadRunForListing(ctx context.Context, id string) (*store.Run, error) {
@@ -545,6 +561,59 @@ func TestPipelineTaskCardNeverListsAllRunsAndWritesNothing(t *testing.T) {
 	}
 	if after := storeFiles(t, env.storeDir); !reflect.DeepEqual(before, after) {
 		t.Errorf("the request changed the store:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// The card carries no node counts, so building it reads no event log for them.
+// The log that says a rewind released a child is still read.
+func TestPipelineTaskCardCountsNoNodeProgress(t *testing.T) {
+	env := newPipelineBoardTestEnv(t)
+	issue := cardTask(t, env, native.Issue{State: native.StateInProgress, Bot: "task-bot"})
+	cardRun(t, env, "run-a", issue.ID, store.RunStatusRunning, nil)
+	cardRun(t, env, "worker", "", store.RunStatusRunning, func(r *store.Run) { r.ParentRunID = "run-a" })
+	env.seedNodeStarted(t, "run-a", "plan")
+	env.seedNodeStarted(t, "worker", "work")
+	pointAt(t, env, issue.ID, "run-a")
+	issue, err := env.board.Get(issue.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watched := &cardStore{FilesystemRunStore: env.runStore(t)}
+	runs := newTestRunviewService(t, "", runview.WithStore(watched))
+	build := func() (PipelineTaskCardResponse, []string) {
+		t.Helper()
+		watched.mu.Lock()
+		watched.scanned = nil
+		watched.mu.Unlock()
+		ctx := context.WithValue(t.Context(), cardRequest{}, true)
+		got, err := env.server.buildPipelineTaskCard(ctx, env.board, runs, issue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		watched.mu.Lock()
+		defer watched.mu.Unlock()
+		return got, slices.Clone(watched.scanned)
+	}
+
+	if got, scanned := build(); got.CurrentRunID != "run-a" || len(scanned) != 0 {
+		t.Fatalf("current run %q, logs read %v; want run-a and no log read", got.CurrentRunID, scanned)
+	}
+
+	for _, id := range []string{"kept", "released"} {
+		cardRun(t, env, id, "", store.RunStatusPausedWaitingHuman, asQuestion("run-a", "gate"))
+	}
+	if _, err := env.runStore(t).AppendEvent(t.Context(), "run-a", store.Event{
+		Type: store.EventRunRewound,
+		Data: map[string]any{"orphaned_child_runs": []string{"released"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, scanned := build()
+	if !reflect.DeepEqual(reviewRunIDs(got.Card), []string{"kept"}) {
+		t.Fatalf("card = %+v, want only the question the rewind did not release", got.Card)
+	}
+	if slices.Contains(scanned, "worker") {
+		t.Errorf("logs read %v, want none of the running descendant's", scanned)
 	}
 }
 

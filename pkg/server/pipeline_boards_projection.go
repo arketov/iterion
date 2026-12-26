@@ -99,6 +99,11 @@ type pipelineProjectionBuilder struct {
 	// and a request cancelled midway would memoize an empty output.
 	omitOutput bool
 
+	// omitProgress leaves the node counts at zero, for a card that does not
+	// carry them: counting compiles each run's workflow and reads the event
+	// log of each unfinished run.
+	omitProgress bool
+
 	// finalOutputMemo caches finished runs' resolved output across polls so a
 	// DONE card's output isn't re-probed from artifacts every tick (PR #193
 	// M1). Server-owned so it survives per-poll builder recreation.

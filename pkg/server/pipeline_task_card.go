@@ -132,6 +132,7 @@ func (s *Server) buildPipelineTaskCard(ctx context.Context, boardStore native.Bo
 		return PipelineTaskCardResponse{}, err
 	}
 	builder.omitOutput = true
+	builder.omitProgress = true
 	var current *store.Run
 	if builder.rs != nil {
 		if current, err = s.loadPipelineTaskRuns(builder, issue); err != nil {
