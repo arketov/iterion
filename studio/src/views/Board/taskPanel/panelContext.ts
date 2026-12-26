@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 
+import type { PipelineTaskCard } from "@/api/pipelineBoards";
 import type { RunHeader } from "@/api/runs";
 import type {
   NativeBoard,
@@ -69,9 +70,21 @@ export interface PanelContextValue {
   setActionError: (message: string | null) => void;
   /** Open a related issue in the panel (a link in "Blocked by" and friends). */
   openIssue: (id: string) => void;
-  /** The last run's record, read once for every reader (the shared status
-   *  mechanism): the "Last run result" block's fallback source. */
-  lastRun: RunHeader | null;
+  /** The card the card route last answered with; null until it answers. */
+  card: PipelineTaskCard | null;
+  /** That answer's `current_run_id`: "" for no current run, null before it. */
+  cardRunId: string | null;
+  /** The run every reader shows: the card's, else the pointer's; "" for none. */
+  currentRunId: string;
+  /** Its record, read once for every reader (the shared status mechanism);
+   *  null until it loads, and when the store does not know the run. */
+  currentRun: RunHeader | null;
+  /** The record answered 404: there is no run console to link to. */
+  currentRunMissing: boolean;
+  /** When the record was last read (browser clock, ms). */
+  currentRunReadAt: number;
+  /** Switch to the Activity tab and put the focus on its feed. */
+  showActivity: () => void;
   /** Counts the board's "Refresh" presses: blocks that do not poll (pull
    *  requests) re-read on a change. */
   refreshSignal: number;
@@ -86,8 +99,8 @@ export interface PanelContextValue {
   /** The last events request failed: before the first answer the Activity tab
    *  warns that the history is missing. */
   eventsFailed: boolean;
-  /** Read the issue and its events at once (after an own action); the next
-   *  poll is one period after it. */
+  /** Read the issue, its events and its card at once (after an own action);
+   *  the next poll is one period after it. */
   refreshNow: () => void;
   /** Name and column of a related issue by id: the board's list first, else one
    *  request per opening of the issue and id, shared by the Details tab and the

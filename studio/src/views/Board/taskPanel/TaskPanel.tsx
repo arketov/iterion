@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
+import { is404 } from "@/api/client";
 import {
   commentIssue,
   patchIssue,
@@ -22,13 +23,13 @@ import { isDispatchable } from "../board/boardSort";
 import { useBoardRun } from "../issueModal/useBoardRun";
 
 import { ActivityTab } from "./ActivityTab";
+import { currentRunIdOf } from "./currentRunRules";
 import { DetailsTab } from "./DetailsTab";
 import { commentComposer } from "./commentDrafts";
 import { HeaderFacts } from "./HeaderFacts";
 import { IssueDraftsProvider } from "./IssueDraftsProvider";
 import { PanelContext, type FeedMemory, type PanelContextValue } from "./panelContext";
 import { useRelatedIssues } from "./Relations";
-import { lastRunIdOf } from "./RunState";
 import {
   TASK_PANEL_WIDTH_DEFAULT,
   TASK_PANEL_WIDTH_STEP,
@@ -39,6 +40,7 @@ import {
   viewportWidth,
   writeTaskPanelWidth,
 } from "./taskPanelWidth";
+import { useTaskCard } from "./useTaskCard";
 import { useTaskPanelIssue, type UnavailableReason } from "./useTaskPanelIssue";
 import { describeWriteRefusal, refusalText } from "./writeRefusal";
 
@@ -121,6 +123,11 @@ export default function TaskPanel(props: TaskPanelProps) {
   const { issue, phase, accept, markDeleted, refreshNow } = state;
   const deleted = phase === "deleted";
   const addToast = useUIStore((s) => s.addToast);
+  const { card, cardRunId, refreshCard } = useTaskCard(issue?.id ?? "", { stopped: deleted });
+  const refreshAll = useCallback(() => {
+    refreshNow();
+    refreshCard();
+  }, [refreshNow, refreshCard]);
 
   // ----- identity ---------------------------------------------------------
   const asideRef = useRef<HTMLElement | null>(null);
@@ -150,8 +157,8 @@ export default function TaskPanel(props: TaskPanelProps) {
   useEffect(() => {
     if (seenRefresh.current === refreshSignal + reloadSignal) return;
     seenRefresh.current = refreshSignal + reloadSignal;
-    refreshNow();
-  }, [refreshSignal, reloadSignal, refreshNow]);
+    refreshAll();
+  }, [refreshSignal, reloadSignal, refreshAll]);
 
   // ----- width ------------------------------------------------------------
   const [width, setWidth] = useState(() => readTaskPanelWidth());
@@ -198,19 +205,28 @@ export default function TaskPanel(props: TaskPanelProps) {
 
   // ----- tabs -------------------------------------------------------------
   const [tab, setTabState] = useState<PanelTab>(rememberedTab);
-  const setTab = (next: PanelTab) => {
+  const setTab = useCallback((next: PanelTab) => {
     rememberedTab = next;
     setTabState(next);
-  };
+  }, []);
   const [focusAnswer, setFocusAnswer] = useState(false);
   const answerFocused = useCallback(() => setFocusAnswer(false), []);
+  const [focusFeed, setFocusFeed] = useState(false);
+  const feedFocused = useCallback(() => setFocusFeed(false), []);
+  const showActivity = useCallback(() => {
+    setTab("activity");
+    setFocusFeed(true);
+  }, [setTab]);
 
-  // ----- the last run, read once for every reader --------------------------
-  const lastRunId = issue ? lastRunIdOf(issue) : "";
-  const runQuery = useBoardRun(lastRunId, { stopped: deleted });
+  // ----- the current run, read once for every reader -----------------------
+  const currentRunId = issue ? currentRunIdOf(issue, cardRunId) : "";
+  const runQuery = useBoardRun(currentRunId, { stopped: deleted });
+  const currentRunMissing = is404(runQuery.error);
   const runRecord = runQuery.data?.run;
-  const lastRun = runRecord && runRecord.id === lastRunId ? runRecord : null;
-  const waiting = lastRun?.status === "paused_waiting_human";
+  const currentRun =
+    !currentRunMissing && runRecord && runRecord.id === currentRunId ? runRecord : null;
+  const currentRunReadAt = runQuery.dataUpdatedAt;
+  const waiting = currentRun?.status === "paused_waiting_human";
 
   // ----- writes -----------------------------------------------------------
   // Records of one panel go out one at a time, in the order of the events: an
@@ -234,7 +250,10 @@ export default function TaskPanel(props: TaskPanelProps) {
         try {
           const written = await patchIssue(forId, patch);
           onIssueWritten(written);
-          if (currentIdRef.current === written.id) accept(written);
+          if (currentIdRef.current === written.id) {
+            accept(written);
+            refreshCard();
+          }
           return written;
         } catch (e) {
           const refusal = describeWriteRefusal(e);
@@ -246,7 +265,7 @@ export default function TaskPanel(props: TaskPanelProps) {
           throw e;
         }
       }),
-    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, runQueued],
+    [accept, markDeleted, onIssueWritten, onStaleWriteFailed, refreshCard, runQueued],
   );
 
   // The comment (activity-tab.md, "Поле комментария"): one request with the
@@ -270,7 +289,10 @@ export default function TaskPanel(props: TaskPanelProps) {
             const written = await commentIssue(forId, body);
             onIssueWritten(written);
             commentComposer.clearDraft(forId);
-            if (currentIdRef.current === written.id) accept(written);
+            if (currentIdRef.current === written.id) {
+              accept(written);
+              refreshCard();
+            }
           } catch (e) {
             const refusal = describeWriteRefusal(e, { comment: true });
             if (currentIdRef.current !== forId) {
@@ -280,7 +302,7 @@ export default function TaskPanel(props: TaskPanelProps) {
             if (refusal.kind === "deleted") markDeleted();
             else {
               commentComposer.setError(forId, refusal.message);
-              refreshNow();
+              refreshAll();
             }
           }
         });
@@ -288,7 +310,16 @@ export default function TaskPanel(props: TaskPanelProps) {
         commentComposer.endSend(forId);
       }
     },
-    [accept, issue?.title, markDeleted, onIssueWritten, onStaleWriteFailed, refreshNow, runQueued],
+    [
+      accept,
+      issue?.title,
+      markDeleted,
+      onIssueWritten,
+      onStaleWriteFailed,
+      refreshAll,
+      refreshCard,
+      runQueued,
+    ],
   );
 
   // The refusal under the comment field belongs to the opening of the issue:
@@ -379,7 +410,13 @@ export default function TaskPanel(props: TaskPanelProps) {
       },
       setActionError,
       openIssue: onOpenIssue,
-      lastRun,
+      card,
+      cardRunId,
+      currentRunId,
+      currentRun,
+      currentRunMissing,
+      currentRunReadAt,
+      showActivity,
       refreshSignal,
       changeColumn: async (to) => {
         setActionError(null);
@@ -391,7 +428,7 @@ export default function TaskPanel(props: TaskPanelProps) {
       events: state.events,
       eventsLoaded: state.eventsLoaded,
       eventsFailed: state.eventsFailed,
-      refreshNow,
+      refreshNow: refreshAll,
       resolveRelated,
       watchRelated,
       feedMemory,
@@ -407,14 +444,20 @@ export default function TaskPanel(props: TaskPanelProps) {
     enqueue,
     setActionError,
     onOpenIssue,
-    lastRun,
+    card,
+    cardRunId,
+    currentRunId,
+    currentRun,
+    currentRunMissing,
+    currentRunReadAt,
+    showActivity,
     refreshSignal,
     transition,
     reportError,
     state.events,
     state.eventsLoaded,
     state.eventsFailed,
-    refreshNow,
+    refreshAll,
     resolveRelated,
     watchRelated,
     sendComment,
@@ -655,7 +698,12 @@ export default function TaskPanel(props: TaskPanelProps) {
                 ),
                 activity: (
                   <div className="h-full min-h-0">
-                    <ActivityTab focusAnswer={focusAnswer} onAnswerFocused={answerFocused} />
+                    <ActivityTab
+                      focusAnswer={focusAnswer}
+                      onAnswerFocused={answerFocused}
+                      focusFeed={focusFeed}
+                      onFeedFocused={feedFocused}
+                    />
                   </div>
                 ),
               }}

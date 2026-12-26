@@ -912,7 +912,7 @@ describe("task panel — blockers and relations", () => {
 });
 
 describe("task panel — run state blocks", () => {
-  it("shows 'Last run result' from the run record when the issue has no last_run_status (FT-9), in either mode", async () => {
+  it("shows 'Current run' from the run record when the issue has no last_run_status, in either mode", async () => {
     runs.getRun.mockResolvedValue({
       run: {
         id: "run-1",
@@ -924,9 +924,10 @@ describe("task panel — run state blocks", () => {
     });
     mount({}, issue({ last_run_id: "run-1" }));
     await loaded();
-    expect(await screen.findByText(/Last run: failed/)).toBeTruthy();
-    expect(screen.getByText("tool exploded")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Last run result" })).toBeTruthy();
+    const block = await screen.findByTestId("current-run");
+    expect(within(block).getByText("failed")).toBeTruthy();
+    expect(within(block).getByText("tool exploded")).toBeTruthy();
+    expect(within(block).getByRole("heading", { name: "Current run" })).toBeTruthy();
   });
 
   it("shows 'Dispatcher gave up' only while the stamp is current", async () => {
@@ -968,7 +969,8 @@ describe("task panel — run state blocks", () => {
   it("hides the blocks and dates that have no data, and a zero 'Column changed' time", async () => {
     mount({}, issue({ state_at: "0001-01-01T00:00:00Z" }));
     await loaded();
-    expect(screen.queryByTestId("last-run-result")).toBeNull();
+    expect(screen.queryByTestId("current-run")).toBeNull();
+    expect(screen.queryByTestId("no-current-run")).toBeNull();
     expect(screen.queryByTestId("launch-failures-section")).toBeNull();
     expect(screen.queryByText(/Claimed by/)).toBeNull();
     expect(screen.queryByText("Column changed")).toBeNull();

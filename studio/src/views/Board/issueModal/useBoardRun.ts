@@ -15,7 +15,7 @@ function settled(state: { data?: { run?: { status?: string } }; error: unknown }
 
 // useBoardRun reads one run's record — the ONE status mechanism of the panel
 // (task-panel.md, "Статусы запусков"): every reader of a run's status — the
-// waiting-for-input strip, the "Last run result" block, the run entry and its
+// waiting-for-input strip, the "Current run" block, the run entry and its
 // answer form — shares this query key, so one request per run feeds them all.
 //
 // The rule: `finished` is the only status polled once per opening (a finished

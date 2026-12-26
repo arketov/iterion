@@ -2,7 +2,8 @@ import type { IssueComment, NativeIssue, NativeIssueEvent } from "@/api/native";
 
 // The Activity feed (activity-tab.md, "Сборка ленты"): a closed list of nine
 // entry kinds built from three sources — the event journal, the issue's
-// `runs` (or its `last_run_id` pointer) and its `comments`. Pure: the same
+// `runs` (or its `last_run_id` pointer, plus a current run neither names) and
+// its `comments`. Pure: the same
 // inputs always give the same entries, so an entry's identity (`key`) is
 // stable between polls.
 
@@ -231,12 +232,15 @@ export interface BuildFeedInput {
   issue: NativeIssue;
   /** The journal in response order; null when it has not loaded yet. */
   events: NativeIssueEvent[] | null;
+  /** The panel's current run; "" or absent for none. */
+  currentRunId?: string;
 }
 
 // buildFeed returns the feed top to bottom: "Created" first always, then the
-// merge of events, runs and comments by time, then a run known only by the
-// `last_run_id` pointer (it has no time, so it stands after every timed entry).
-export function buildFeed({ issue, events }: BuildFeedInput): FeedEntry[] {
+// merge of events, runs and comments by time, then the runs that have no time
+// and so stand after every timed entry: the one known only by the
+// `last_run_id` pointer, then a current run that no entry above names.
+export function buildFeed({ issue, events, currentRunId }: BuildFeedInput): FeedEntry[] {
   const journal = events ?? [];
 
   // "Created": the first issue_created event, else the issue's created_at.
@@ -290,6 +294,18 @@ export function buildFeed({ issue, events }: BuildFeedInput): FeedEntry[] {
           },
         ]
       : [];
+
+  // A task's run that `runs` does not record still has its entry, where
+  // "Answer" finds its form. No history entry, so no worktree of its own.
+  if (currentRunId && ![...runEntries, ...tail].some((e) => e.key === `run:${currentRunId}`)) {
+    tail.push({
+      kind: "run",
+      key: `run:${currentRunId}`,
+      time: null,
+      runId: currentRunId,
+      workdir: "",
+    });
+  }
 
   return [created, ...merged, ...tail];
 }

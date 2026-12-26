@@ -566,6 +566,61 @@ export async function getPipelineBoard(opts?: {
   return normalizePipelineBoard(raw);
 }
 
+// PipelineTaskCard is the card of ONE task: only the fields the shared action
+// rules and dialogs read, with the names and meaning of PipelineBoardCard. An
+// empty, false or zero field is omitted by the server
+// (docs/features/board-panel-run-actions/contracts/task-card.md).
+export type PipelineTaskCard = Pick<
+  PipelineBoardCard,
+  | "kind"
+  | "column_id"
+  | "issue_id"
+  | "issue_state"
+  | "bot_id"
+  | "ready"
+  | "run_id"
+  | "status"
+  | "pausable"
+  | "failed"
+  | "reserves_slot"
+  | "open_blocker_count"
+  | "launch_blocked_reason"
+  | "blocking"
+> & {
+  pending_reviews?: Pick<
+    PipelineBoardPendingReview,
+    "run_id" | "node_id" | "interaction_id"
+  >[];
+};
+
+export interface PipelineTaskCardResponse {
+  card: PipelineTaskCard;
+  /** The task's current run; "" when it has none. */
+  current_run_id: string;
+}
+
+// getPipelineTaskCard reads one task's card. Anything but an answer carrying a
+// `card` object throws: the card was not received. It says nothing about the
+// task itself — only the issue route tells that a task is gone.
+export async function getPipelineTaskCard(
+  issueId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<PipelineTaskCardResponse> {
+  const answer = record(
+    await apiRequest<unknown>(`${BASE}/tasks/${encodeURIComponent(issueId)}`, {
+      signal: opts?.signal,
+    }),
+  );
+  const card = record(answer?.card);
+  if (!answer || !card) {
+    throw new Error("the task card answer carries no card");
+  }
+  return {
+    card: card as unknown as PipelineTaskCard,
+    current_run_id: text(answer.current_run_id) ?? "",
+  };
+}
+
 export async function createPipelineTask(
   input: CreatePipelineTaskInput,
 ): Promise<NativeIssue> {
