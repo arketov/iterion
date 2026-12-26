@@ -440,11 +440,14 @@ from zero*, *Resume from checkpoint*, *Reset* and *Close*. Which of them a card
 gets, and the confirmations of *Reset*, *Retry from zero* and *Close*, are the
 [pipeline board's](#pipeline-board-the-second-board), from the same rules and
 texts; a card with no `bot` gets no *Reset* and no *Retry from zero*. The panel
-sends one action at a time, after the field saves already made, keeps *Let's
-go* and *Delete* disabled meanwhile, and after any outcome re-reads the card
-while the board re-reads its list. A refusal shows in the panel: a `404` does
-not mark the card deleted, and a busy file store does not claim that nothing
-was saved.
+sends one action at a time, after the field and column saves not yet answered
+(it is not sent when one of them fails), keeps *Let's go* and *Delete* disabled
+meanwhile, and after any outcome re-reads the card, its events and its current
+run while the board re-reads its list. A refusal shows in the panel, or on the
+board once the panel has moved to another card: a `404` does not mark the card
+deleted, and a busy file store does not claim that nothing was saved. An open
+confirmation is dropped, and nothing sent, when the panel moves to another card,
+closes or the card turns out deleted.
 
 *Did not start* shows what the dispatcher recorded when no run was created.
 Hook failures with the same hook, exit code and error are one row: the attempt
